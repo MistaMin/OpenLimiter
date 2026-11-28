@@ -11,7 +11,7 @@ on:
 
 env:
   # The OpenPluginSDK revision this release is built and tested with (as in scripts/build.sh).
-  OPENPLUGIN_SDK_REF: d93d926c09ce6ff90193d5824fc5ae831f321f0d
+  OPENPLUGIN_SDK_REF: 1777483ce87b43f4f24afd4babc9336207df9e76
   VST3_SDK_REF: v3.8.1_build_84
   CARGO_TERM_COLOR: always
 

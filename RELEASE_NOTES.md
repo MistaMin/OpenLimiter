@@ -1,4 +1,4 @@
-# OpenLimiter 1.0.3-Beta
+# OpenLimiter 1.0.4-Beta
 
 A maintenance release of OpenLimiter, a modular mastering chain by OpenGrid:
 seventeen modules you switch on, order and set in one plugin, ending in a
@@ -9,9 +9,9 @@ printed. This is a beta.
 
 | Download | System | Formats |
 |---|---|---|
-| `OpenLimiter-1.0.3-Beta-macos.pkg` | macOS 11 or later, Apple silicon and Intel (universal) | VST3, Audio Unit, CLAP, LV2, AAX |
-| `OpenLimiter-1.0.3-Beta-windows-x64-setup.exe` | Windows 10 or later, x64 | VST3, CLAP |
-| `OpenLimiter-1.0.3-Beta-linux-x86_64.tar.gz` | Linux x86_64 | CLAP, LV2 (no editor) |
+| `OpenLimiter-1.0.4-Beta-macos.pkg` | macOS 11 or later, Apple silicon and Intel (universal) | VST3, Audio Unit, CLAP, LV2, AAX |
+| `OpenLimiter-1.0.4-Beta-windows-x64-setup.exe` | Windows 10 or later, x64 | VST3, CLAP |
+| `OpenLimiter-1.0.4-Beta-linux-x86_64.tar.gz` | Linux x86_64 | CLAP, LV2 (no editor) |
 
 ## Install
 
@@ -25,20 +25,9 @@ printed. This is a beta.
 
 ## What is new
 
-- VST3: every value you set survives save and reopen, also in hosts that save
-  before they have handed the last changes to the plugin.
-- The macOS VST3, Audio Unit and AAX plugins are 7.8 MB instead of 19.5 MB.
-- Less idle CPU: a helper thread of PrecisionEQ no longer wakes 1000 times a
-  second in every instance.
-- NaN, infinity and denormal numbers in the audio are set to 0.
-- Pro Tools shows only the first 31 characters of a parameter name. Two
-  modules have shorter host names so every name is unique there: "Comp De-ess
-  ..." (Compressor / De-esser) and "Harmonic Comp ..." (Harmonic Compressor).
-  The editor shows the full module names. Parameter ids are unchanged, so
-  sessions and automation load as before; only the names a host lists change.
-- Hosts list the module group "Compressor / De-esser" as "Compressor &
-  De-esser".
-- Built on the latest OpenPluginSDK. See `CHANGELOG.md`.
+- Rebuilt on the latest OpenPluginSDK. Nothing changes for a user of
+  1.0.3-Beta: sound, parameters, sessions and automation are the same.
+- See `CHANGELOG.md` for what 1.0.3-Beta brought.
 
 ## What is in it
 
@@ -66,7 +55,7 @@ printed. This is a beta.
 - OpenGrid9 (macOS): VST3 and Audio Unit keep all of their values through save
   and reopen, compared value by value; LV2 loads.
 - Windows and Linux: the plugin's tests pass on each in GitHub Actions.
-- Details: `qa/2026-11-27-release-1.0.3-beta/ledger.md` in the repository.
+- Details: `qa/2026-11-28-release-1.0.4-beta/ledger.md` in the repository.
 
 ## Known limits
 
@@ -84,8 +73,8 @@ printed. This is a beta.
 
 ## Files
 
-- `OpenLimiter-1.0.3-Beta-macos.pkg` and `.sha256`
-- `OpenLimiter-1.0.3-Beta-windows-x64-setup.exe` and `.sha256`
-- `OpenLimiter-1.0.3-Beta-linux-x86_64.tar.gz` and `.sha256`
-- `OpenLimiter-1.0.3-Beta-User-Manual.pdf`
+- `OpenLimiter-1.0.4-Beta-macos.pkg` and `.sha256`
+- `OpenLimiter-1.0.4-Beta-windows-x64-setup.exe` and `.sha256`
+- `OpenLimiter-1.0.4-Beta-linux-x86_64.tar.gz` and `.sha256`
+- `OpenLimiter-1.0.4-Beta-User-Manual.pdf`
 - `opengrid-manifest.json`

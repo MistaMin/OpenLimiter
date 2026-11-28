@@ -16,7 +16,7 @@ from pathlib import Path
 NAME = "OpenLimiter"
 HIGHLIGHTS = [
     "VST3: every value survives save and reopen, also in hosts that save before delivering the last changes",
-    "Smaller macOS plug-ins (7.8 MB instead of 19.5 MB) and less idle CPU",
+    "Rebuilt on the latest OpenPluginSDK; sound and sessions unchanged",
     "NaN, infinity and denormal numbers in the audio are set to 0",
     "Seventeen mastering modules in one movable chain, then Requantise",
     "macOS universal (VST3, AU, CLAP, LV2, AAX), Windows and Linux",

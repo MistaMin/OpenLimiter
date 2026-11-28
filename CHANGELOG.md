@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.4 Beta (2026-11-28)
+
+- Rebuilt on the latest OpenPluginSDK. Sound, parameters, sessions and automation are unchanged.
+- Tests: the conformance kit's output bound is advisory in this SDK, so the tests use its default again instead of a raised limit.
+
 ## 1.0.3 Beta (2026-11-27)
 
 - VST3: every value set just before a host saves survives save and reopen again (OpenGrid9 lost up to 392 of 1982 with the newer SDK; fixed in OpenPluginSDK).
