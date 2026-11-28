@@ -68,6 +68,8 @@ printed. This is a beta.
 - The Windows and Linux builds are made by GitHub Actions and have only been
   through the automated tests, not a host.
 - The pop-out windows have been tried in a host on macOS only.
+- The Audio Unit sidechain has not been tried in Logic itself; Apple's auval
+  lists the sidechain input. The hover fix was not tried on screen.
 - The sound has not been compared sample by sample with 1.0.2; the changes
   are meant to leave it as it was.
 - One REAPER test run, on a very busy machine, rendered the same settings
