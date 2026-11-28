@@ -19,8 +19,12 @@ made to be the last plugin before the master is printed.
 
 ## Version 1.0.4-Beta
 
-The same plug-in as 1.0.3-Beta, rebuilt on the latest OpenPluginSDK. Sound,
-parameters, sessions and automation are unchanged.
+Built on the latest OpenPluginSDK. Sound, parameters, sessions and automation
+are the same as in 1.0.3-Beta.
+
+- Audio Unit: the sidechain input is offered by hosts that only read the number
+  of inputs (Logic's Side Chain menu).
+- macOS editor: a control no longer stays highlighted after the pointer leaves.
 
 - VST3: every value you set survives save and reopen, also in hosts that save
   before they hand the last changes to the plug-in.

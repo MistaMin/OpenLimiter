@@ -25,9 +25,12 @@ printed. This is a beta.
 
 ## What is new
 
-- Rebuilt on the latest OpenPluginSDK. Nothing changes for a user of
-  1.0.3-Beta: sound, parameters, sessions and automation are the same.
-- See `CHANGELOG.md` for what 1.0.3-Beta brought.
+- Audio Unit: the sidechain input is there from the start, so hosts that only
+  read the number of inputs (Logic's Side Chain menu) offer it.
+- macOS editor: a control no longer stays highlighted after the pointer leaves
+  the window.
+- Built on the latest OpenPluginSDK. Sound, parameters, sessions and
+  automation are the same as in 1.0.3-Beta.
 
 ## What is in it
 
@@ -55,7 +58,7 @@ printed. This is a beta.
 - OpenGrid9 (macOS): VST3 and Audio Unit keep all of their values through save
   and reopen, compared value by value; LV2 loads.
 - Windows and Linux: the plugin's tests pass on each in GitHub Actions.
-- Details: `qa/2026-11-28-release-1.0.4-beta/ledger.md` in the repository.
+- Details: `qa/2026-11-29-release-1.0.4-beta/ledger.md` in the repository.
 
 ## Known limits
 

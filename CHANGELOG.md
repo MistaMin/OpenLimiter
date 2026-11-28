@@ -1,8 +1,10 @@
 # Changelog
 
-## 1.0.4 Beta (2026-11-28)
+## 1.0.4 Beta (2026-11-29)
 
-- Rebuilt on the latest OpenPluginSDK. Sound, parameters, sessions and automation are unchanged.
+- Audio Unit: the sidechain input is there from the start, so hosts that only read the number of inputs (Logic's Side Chain menu) offer it. Unconnected, it changes nothing.
+- macOS editor: a control no longer stays highlighted after the pointer leaves the window.
+- Built on the latest OpenPluginSDK. Sound, parameters, sessions and automation are unchanged.
 - Tests: the conformance kit's output bound is advisory in this SDK, so the tests use its default again instead of a raised limit.
 
 ## 1.0.3 Beta (2026-11-27)
