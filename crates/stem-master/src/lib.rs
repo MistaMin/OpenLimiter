@@ -1,0 +1,403 @@
+//! Stem Mastering core: the master is split into vocals, drums, bass and other, each stem runs
+//! through its own tool slots, and the residual (input minus the sum of the stems) is added back,
+//! so untouched tools give the input.
+//!
+//! Separation is not live. While the host plays, the module records its input by timeline
+//! position; a worker thread analyses what was recorded with the stem engine; on the next pass the
+//! module looks the stems up by position. Where there are no stems, or the input is no longer what
+//! was recorded, the stems count as zero and the output is the input.
+//!
+//! `Module` has no transport call yet: the host side calls [`StemMaster::set_transport`] before
+//! each `process`. Without it the module passes its input through.
+
+mod ring;
+mod worker;
+
+use olm_api::{Module, ParamDesc};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering::{Acquire, Release};
+use worker::{Chunk, Update, Worker, CHUNK, FLOOR, MATCH};
+pub use worker::{
+    ERROR_ENGINE, ERROR_NONE, ERROR_NO_MODEL, ERROR_STEM_NAMES, STATE_ANALYSING, STATE_CAPTURED, STATE_EMPTY, STATE_ERROR, STATE_OFF,
+    STATE_READY,
+};
+
+pub const STEMS: usize = 4;
+/// The order of the stems everywhere in this module, whatever order the model uses.
+pub const STEM_NAMES: [&str; STEMS] = ["vocals", "drums", "bass", "other"];
+/// Tool slots per stem, run in order.
+pub const SLOTS: usize = 3;
+
+pub const P_ENABLE: usize = 0;
+pub const PARAM_COUNT: usize = 1;
+pub const PARAMS: [ParamDesc; PARAM_COUNT] = [ParamDesc::toggle("enable", "Stem Mastering", false)];
+
+/// `view` slots. One of the `STATE_*` values.
+pub const VIEW_STATE: usize = 0;
+/// 0..=1 while `STATE_ANALYSING`.
+pub const VIEW_PROGRESS: usize = 1;
+/// Seconds of timeline captured in whole pages.
+pub const VIEW_CAPTURED_S: usize = 2;
+/// Seconds of timeline whose stems the audio thread holds.
+pub const VIEW_READY_S: usize = 3;
+/// One of the `ERROR_*` values.
+pub const VIEW_ERROR: usize = 4;
+/// 0..=1: how much of the stems went through the tools at the end of the last block (0 where the
+/// timeline is not covered or the input changed).
+pub const VIEW_ACTIVE: usize = 5;
+pub const VIEW_LEN: usize = 6;
+
+/// Samples per page of the timeline. Stems are stored, handed over and dropped in whole pages.
+const PAGE: usize = 4096;
+/// One page of stems, planar: stem, then channel, then sample.
+type Page = Box<[f32; STEMS * 2 * PAGE]>;
+/// The timeline the page table covers, from position 0.
+const MAX_TIMELINE_S: f64 = 2.0 * 3600.0;
+/// Page updates taken per block, so a block's cost stays bounded.
+const MAX_UPDATES: usize = 64;
+/// The stems fade in and out over this time when they start or stop matching the input.
+const GATE_S: f32 = 0.005;
+/// Averaging time of the comparison between the input and the sum of the stems.
+const DETECTOR_S: f32 = 0.010;
+/// Longest tool chain latency that is still aligned.
+const MAX_DELAY_S: f32 = 1.0;
+
+/// A plain delay; with 0 samples it returns its input bit for bit.
+#[derive(Default)]
+struct Delay {
+    buffer: Vec<f32>,
+    write: usize,
+}
+
+impl Delay {
+    fn process(&mut self, samples: &mut [f32], delay: usize) {
+        let mask = self.buffer.len().wrapping_sub(1);
+        if self.buffer.is_empty() || delay > mask {
+            return;
+        }
+        for sample in samples {
+            self.buffer[self.write & mask] = *sample;
+            *sample = self.buffer[self.write.wrapping_sub(delay) & mask];
+            self.write = self.write.wrapping_add(1);
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct StemMaster {
+    enable: bool,
+    rate: f32,
+    max_block: usize,
+    model: Option<PathBuf>,
+    worker: Option<Worker>,
+    /// Stems by timeline page; `None` where nothing is analysed.
+    pages: Vec<Option<Page>>,
+    ready_pages: usize,
+    /// A replaced page the worker has not taken back yet (the audio thread never frees).
+    trash: Option<Page>,
+    playing: bool,
+    position: i64,
+    offline: bool,
+    chunk: Option<Chunk>,
+    tools: [[Option<Box<dyn Module>>; SLOTS]; STEMS],
+    /// Scratch, `max_block` each: the stems (stem, channel) and the residual (channel).
+    stems: Vec<f32>,
+    residual: Vec<f32>,
+    /// One per stem channel, then one per residual channel.
+    delays: [Delay; STEMS * 2 + 2],
+    gate: f32,
+    /// The gate in the last block that had stems, for the editor.
+    active: f32,
+    err: f32,
+    reference: f32,
+}
+
+impl StemMaster {
+    pub fn param(&self, index: usize) -> f32 {
+        if index == P_ENABLE && self.enable {
+            1.0
+        } else {
+            0.0
+        }
+    }
+
+    /// The model file the stem engine loads (a graph of `crates/stems`). Main thread only.
+    pub fn set_model(&mut self, path: &Path) {
+        self.model = Some(path.to_owned());
+        if let Some(worker) = &self.worker {
+            if let Ok(mut model) = worker.shared.model.lock() {
+                *model = self.model.clone();
+            }
+            worker.shared.model_version.fetch_add(1, Release);
+        }
+    }
+
+    /// Where the host is: `sample_pos` is the timeline position of the first sample of the next
+    /// `process` call. Call it before every `process`; never allocates.
+    pub fn set_transport(&mut self, playing: bool, sample_pos: i64) {
+        self.playing = playing;
+        self.position = sample_pos;
+    }
+
+    /// Puts a tool into a slot of a stem and returns the one that was there. Main thread only,
+    /// not while `process` runs.
+    pub fn set_tool(&mut self, stem: usize, slot: usize, mut tool: Option<Box<dyn Module>>) -> Option<Box<dyn Module>> {
+        let place = self.tools.get_mut(stem)?.get_mut(slot)?;
+        if let (Some(tool), true) = (&mut tool, self.max_block > 0) {
+            tool.prepare(self.rate, self.max_block);
+        }
+        std::mem::replace(place, tool)
+    }
+
+    pub fn tool_mut(&mut self, stem: usize, slot: usize) -> Option<&mut (dyn Module + 'static)> {
+        self.tools.get_mut(stem)?.get_mut(slot)?.as_deref_mut()
+    }
+
+    fn chain_latency(&self, stem: usize) -> usize {
+        self.tools[stem].iter().flatten().map(|tool| tool.latency()).sum()
+    }
+
+    /// Takes finished pages from the worker and gives replaced ones back.
+    fn poll(&mut self) {
+        let Some(worker) = &mut self.worker else { return };
+        for _ in 0..MAX_UPDATES {
+            if let Some(page) = self.trash.take() {
+                if let Err(page) = worker.trash.push(page) {
+                    self.trash = Some(page);
+                    return;
+                }
+            }
+            let (index, page) = match worker.updates.pop() {
+                Some(Update::Put(index, page)) => (index, Some(page)),
+                Some(Update::Drop(index)) => (index, None),
+                None => return,
+            };
+            match self.pages.get_mut(index) {
+                Some(slot) => {
+                    self.ready_pages = self.ready_pages + usize::from(page.is_some()) - usize::from(slot.is_some());
+                    self.trash = std::mem::replace(slot, page);
+                }
+                None => self.trash = page,
+            }
+        }
+    }
+
+    fn send_chunk(&mut self) {
+        if let (Some(chunk), Some(worker)) = (&mut self.chunk, &mut self.worker) {
+            if chunk.len > 0 {
+                worker.send(*chunk, self.offline);
+                chunk.len = 0;
+            }
+        }
+    }
+
+    fn capture(&mut self, left: &[f32], right: &[f32], position: u64) {
+        // A jump or a loop: what was collected so far goes out with its own position.
+        if self.chunk.as_ref().is_some_and(|chunk| chunk.position + chunk.len as u64 != position) {
+            self.send_chunk();
+        }
+        for (i, (l, r)) in left.iter().zip(right).enumerate() {
+            let Some(chunk) = &mut self.chunk else { return };
+            if chunk.len == 0 {
+                chunk.position = position + i as u64;
+            }
+            chunk.frames[chunk.len] = [*l, *r];
+            chunk.len += 1;
+            if chunk.len == CHUNK {
+                self.send_chunk();
+            }
+        }
+    }
+
+    /// One block of at most `max_block` samples.
+    fn block(&mut self, left: &mut [f32], right: &mut [f32]) {
+        let n = left.len();
+        let mb = self.max_block;
+        // shortcut: a block that starts before timeline position 0 (pre-roll) is not captured or
+        // looked up as a whole; split it at 0 if hosts with pre-roll need its last samples.
+        let position = (self.enable && self.playing).then(|| u64::try_from(self.position).ok()).flatten();
+        match position {
+            Some(position) => self.capture(left, right, position),
+            None => self.send_chunk(),
+        }
+
+        // The stems at these timeline positions, zero where the timeline has none.
+        let mut done = 0;
+        while done < n {
+            let at = position.map(|p| p as usize + done);
+            let offset = at.map_or(0, |q| q % PAGE);
+            let run = (PAGE - offset).min(n - done);
+            let page = at.and_then(|q| self.pages.get(q / PAGE)).and_then(|slot| slot.as_deref());
+            for channel in 0..STEMS * 2 {
+                let out = &mut self.stems[channel * mb + done..][..run];
+                match page {
+                    Some(page) => out.copy_from_slice(&page[channel * PAGE + offset..][..run]),
+                    None => out.fill(0.0),
+                }
+            }
+            done += run;
+        }
+
+        // Stems are used only while they add up to the input; the gate fades them otherwise.
+        // The residual is the input minus exactly what goes into the tools.
+        let step = 1.0 / (GATE_S * self.rate);
+        let k = 1.0 / (DETECTOR_S * self.rate);
+        self.active = 0.0;
+        for i in 0..n {
+            let x = [left[i], right[i]];
+            let mut frame = [[0.0f32; 2]; STEMS];
+            for (stem, values) in frame.iter_mut().enumerate() {
+                *values = [self.stems[stem * 2 * mb + i], self.stems[(stem * 2 + 1) * mb + i]];
+            }
+            let sum = |f: &[[f32; 2]; STEMS], c: usize| ((f[0][c] + f[1][c]) + f[2][c]) + f[3][c];
+            let present = frame.iter().flatten().any(|v| *v != 0.0);
+            if present && x[0].is_finite() && x[1].is_finite() {
+                let d = [x[0] - sum(&frame, 0), x[1] - sum(&frame, 1)];
+                self.err += k * (d[0] * d[0] + d[1] * d[1] - self.err);
+                self.reference += k * (x[0] * x[0] + x[1] * x[1] - self.reference);
+            }
+            let matched = self.err <= MATCH * self.reference + FLOOR;
+            self.gate = if matched { (self.gate + step).min(1.0) } else { (self.gate - step).max(0.0) };
+            if present {
+                self.active = self.gate;
+            }
+            for (stem, values) in frame.iter_mut().enumerate() {
+                for (c, value) in values.iter_mut().enumerate() {
+                    *value *= self.gate;
+                    self.stems[(stem * 2 + c) * mb + i] = *value;
+                }
+            }
+            self.residual[i] = x[0] - sum(&frame, 0);
+            self.residual[mb + i] = x[1] - sum(&frame, 1);
+        }
+        // Averages that have decayed to nothing must not linger as denormals.
+        if self.err < 1.0e-30 {
+            self.err = 0.0;
+        }
+        if self.reference < 1.0e-30 {
+            self.reference = 0.0;
+        }
+
+        // Each stem through its tools, then padded to the longest chain.
+        let latencies: [usize; STEMS] = std::array::from_fn(|stem| self.chain_latency(stem));
+        let latency = latencies.iter().copied().max().unwrap_or(0);
+        for (stem, (tools, own)) in self.tools.iter_mut().zip(latencies).enumerate() {
+            let (l, r) = self.stems[stem * 2 * mb..(stem * 2 + 2) * mb].split_at_mut(mb);
+            let (l, r) = (&mut l[..n], &mut r[..n]);
+            for tool in tools.iter_mut().flatten() {
+                tool.process(l, r);
+            }
+            self.delays[stem * 2].process(l, latency - own);
+            self.delays[stem * 2 + 1].process(r, latency - own);
+        }
+        let (residual_l, residual_r) = self.residual.split_at_mut(mb);
+        self.delays[STEMS * 2].process(&mut residual_l[..n], latency);
+        self.delays[STEMS * 2 + 1].process(&mut residual_r[..n], latency);
+
+        // The same order of additions as in the residual, so untouched stems cancel exactly.
+        for (c, out) in [left, right].into_iter().enumerate() {
+            for (i, out) in out.iter_mut().enumerate() {
+                let s = |stem: usize| self.stems[(stem * 2 + c) * mb + i];
+                *out = (((s(0) + s(1)) + s(2)) + s(3)) + self.residual[c * mb + i];
+            }
+        }
+        if position.is_some() {
+            self.position = self.position.saturating_add(n as i64);
+        }
+    }
+}
+
+impl Module for StemMaster {
+    fn params(&self) -> &'static [ParamDesc] {
+        &PARAMS
+    }
+
+    fn prepare(&mut self, sample_rate: f32, max_block: usize) {
+        let rate = if sample_rate.is_finite() && sample_rate > 0.0 { sample_rate.clamp(8_000.0, 768_000.0) } else { 48_000.0 };
+        // Stems belong to a sample rate. The same rate again keeps them: hosts prepare often.
+        if self.worker.is_none() || rate != self.rate {
+            self.worker = None;
+            self.pages = (0..(MAX_TIMELINE_S * f64::from(rate)) as usize / PAGE).map(|_| None).collect();
+            (self.ready_pages, self.trash) = (0, None);
+            self.chunk = Some(Chunk { position: 0, len: 0, frames: [[0.0; 2]; CHUNK] });
+            self.worker = Worker::start(f64::from(rate), self.pages.len(), self.enable, self.model.clone());
+        }
+        self.rate = rate;
+        self.max_block = max_block.max(1);
+        self.stems = vec![0.0; STEMS * 2 * self.max_block];
+        self.residual = vec![0.0; 2 * self.max_block];
+        let delay = ((MAX_DELAY_S * rate) as usize).next_power_of_two();
+        for line in &mut self.delays {
+            *line = Delay { buffer: vec![0.0; delay], write: 0 };
+        }
+        for tool in self.tools.iter_mut().flatten().flatten() {
+            tool.prepare(rate, self.max_block);
+        }
+        self.reset();
+    }
+
+    /// Clears the audio state. The captured timeline and its stems stay.
+    fn reset(&mut self) {
+        for line in &mut self.delays {
+            line.buffer.fill(0.0);
+        }
+        (self.gate, self.active, self.err, self.reference) = (0.0, 0.0, 0.0, 0.0);
+        for tool in self.tools.iter_mut().flatten().flatten() {
+            tool.reset();
+        }
+    }
+
+    fn set_param(&mut self, index: usize, value: f32) {
+        if index == P_ENABLE && !value.is_nan() {
+            self.enable = value >= 0.5;
+            if let Some(worker) = &self.worker {
+                worker.shared.enabled.store(self.enable, Release);
+            }
+        }
+    }
+
+    fn latency(&self) -> usize {
+        (0..STEMS).map(|stem| self.chain_latency(stem)).max().unwrap_or(0)
+    }
+
+    fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+        // Before `prepare` there is nothing to work with: the input passes.
+        if self.max_block == 0 {
+            return;
+        }
+        self.poll();
+        let n = left.len().min(right.len());
+        for (l, r) in left[..n].chunks_mut(self.max_block).zip(right[..n].chunks_mut(self.max_block)) {
+            self.block(l, r);
+        }
+    }
+
+    fn set_offline(&mut self, offline: bool) {
+        self.offline = offline;
+        for tool in self.tools.iter_mut().flatten().flatten() {
+            tool.set_offline(offline);
+        }
+    }
+
+    fn set_zero_latency(&mut self, on: bool) {
+        for tool in self.tools.iter_mut().flatten().flatten() {
+            tool.set_zero_latency(on);
+        }
+    }
+
+    fn view(&self, out: &mut [f32]) -> usize {
+        let mut values = [0.0; VIEW_LEN];
+        let seconds = |samples: u64| (samples as f64 / f64::from(self.rate.max(1.0))) as f32;
+        if let Some(worker) = &self.worker {
+            values[VIEW_STATE] = worker.shared.state.load(Acquire) as f32;
+            values[VIEW_PROGRESS] = f32::from_bits(worker.shared.progress.load(Acquire));
+            values[VIEW_CAPTURED_S] = seconds(worker.shared.captured.load(Acquire));
+            values[VIEW_ERROR] = worker.shared.error.load(Acquire) as f32;
+        }
+        values[VIEW_READY_S] = seconds((self.ready_pages * PAGE) as u64);
+        values[VIEW_ACTIVE] = self.active;
+        let len = out.len().min(VIEW_LEN);
+        out[..len].copy_from_slice(&values[..len]);
+        len
+    }
+}

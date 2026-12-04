@@ -1,0 +1,165 @@
+//! Shared by the test files: test signals, two test tools, and helpers that capture, wait for the
+//! analysis and play back. The model is the toy graph of `crates/stems` (four stems, each a scaled
+//! copy of the mix), so the real engine runs in milliseconds.
+#![allow(dead_code)]
+
+use olm_api::{Module, ParamDesc};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+use stem_master::*;
+
+pub const RATE: f32 = 44_100.0;
+pub const PAGE: usize = 4096;
+pub const BLOCK: usize = 512;
+
+pub fn model() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../stems/tests/fixtures/toy_demucs.onnx")
+}
+
+/// Noise plus two tones, different in each channel and for each seed.
+pub fn music(n: usize, seed: u64) -> (Vec<f32>, Vec<f32>) {
+    let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+    let mut noise = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 40) as f32 / (1u64 << 24) as f32 - 0.5
+    };
+    let tone = |i: usize, hz: f64| (std::f64::consts::TAU * hz * i as f64 / f64::from(RATE)).sin() as f32;
+    let left = (0..n).map(|i| 0.2 * noise() + 0.3 * tone(i, 220.0) + 0.1 * tone(i, 3_100.0)).collect();
+    let right = (0..n).map(|i| 0.2 * noise() + 0.2 * tone(i, 220.0) - 0.1 * tone(i, 1_700.0)).collect();
+    (left, right)
+}
+
+/// A tool that only delays.
+pub struct DelayTool {
+    pub samples: usize,
+    lines: [Vec<f32>; 2],
+    at: usize,
+}
+
+impl DelayTool {
+    pub fn boxed(samples: usize) -> Option<Box<dyn Module>> {
+        Some(Box::new(Self { samples, lines: [vec![0.0; samples.max(1)], vec![0.0; samples.max(1)]], at: 0 }))
+    }
+}
+
+impl Module for DelayTool {
+    fn params(&self) -> &'static [ParamDesc] {
+        &[]
+    }
+    fn prepare(&mut self, _: f32, _: usize) {
+        self.reset();
+    }
+    fn reset(&mut self) {
+        self.lines.iter_mut().for_each(|line| line.fill(0.0));
+    }
+    fn set_param(&mut self, _: usize, _: f32) {}
+    fn latency(&self) -> usize {
+        self.samples
+    }
+    fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+        if self.samples == 0 {
+            return;
+        }
+        for (l, r) in left.iter_mut().zip(right) {
+            std::mem::swap(l, &mut self.lines[0][self.at]);
+            std::mem::swap(r, &mut self.lines[1][self.at]);
+            self.at = (self.at + 1) % self.samples;
+        }
+    }
+}
+
+/// A tool that only changes the level, so a stem that is in use shows in the output.
+pub struct GainTool(pub f32);
+
+impl GainTool {
+    pub fn boxed(gain: f32) -> Option<Box<dyn Module>> {
+        Some(Box::new(Self(gain)))
+    }
+}
+
+impl Module for GainTool {
+    fn params(&self) -> &'static [ParamDesc] {
+        &[]
+    }
+    fn prepare(&mut self, _: f32, _: usize) {}
+    fn reset(&mut self) {}
+    fn set_param(&mut self, _: usize, _: f32) {}
+    fn latency(&self) -> usize {
+        0
+    }
+    fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+        left.iter_mut().chain(right).for_each(|v| *v *= self.0);
+    }
+}
+
+pub fn view(m: &StemMaster) -> [f32; VIEW_LEN] {
+    let mut out = [0.0; VIEW_LEN];
+    assert_eq!(m.view(&mut out), VIEW_LEN);
+    out
+}
+
+/// A prepared, enabled module with the toy model. Offline, so a test that plays faster than real
+/// time still captures every sample.
+pub fn module(rate: f32) -> StemMaster {
+    let mut m = StemMaster::default();
+    m.set_model(&model());
+    m.set_param(P_ENABLE, 1.0);
+    m.prepare(rate, BLOCK);
+    m.set_offline(true);
+    m
+}
+
+/// Plays `left`/`right` from timeline position `start` in blocks of the given sizes (cycled).
+pub fn play_blocks(m: &mut StemMaster, left: &[f32], right: &[f32], start: i64, sizes: &[usize]) -> (Vec<f32>, Vec<f32>) {
+    let (mut l, mut r) = (left.to_vec(), right.to_vec());
+    let (mut i, mut k) = (0, 0);
+    while i < l.len() {
+        let n = sizes[k % sizes.len()].min(l.len() - i);
+        m.set_transport(true, start + i as i64);
+        m.process(&mut l[i..i + n], &mut r[i..i + n]);
+        i += n;
+        k += 1;
+    }
+    (l, r)
+}
+
+pub fn play(m: &mut StemMaster, left: &[f32], right: &[f32], start: i64) -> (Vec<f32>, Vec<f32>) {
+    play_blocks(m, left, right, start, &[BLOCK])
+}
+
+/// The host stopped: blocks keep coming, so the module takes its finished pages. Returns when
+/// the analysis is done and the audio side holds stems for `pages` pages, or panics after 30 s.
+pub fn wait_ready(m: &mut StemMaster, rate: f32, pages: usize) {
+    let start = Instant::now();
+    let want = (pages * PAGE) as f32 / rate;
+    loop {
+        m.set_transport(false, 0);
+        m.process(&mut [0.0; 16], &mut [0.0; 16]);
+        let v = view(m);
+        if v[VIEW_STATE] == STATE_READY as f32 && (v[VIEW_READY_S] - want).abs() < 1e-3 {
+            return;
+        }
+        assert!(start.elapsed() < Duration::from_secs(30), "analysis did not finish: view {v:?}, want {want} s");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// A module whose timeline holds analysed stems for `pages` pages of `music(.., seed)` from position 0.
+pub fn ready(pages: usize, seed: u64) -> (StemMaster, Vec<f32>, Vec<f32>) {
+    let mut m = module(RATE);
+    let (l, r) = music(pages * PAGE, seed);
+    play(&mut m, &l, &r, 0);
+    wait_ready(&mut m, RATE, pages);
+    m.reset();
+    (m, l, r)
+}
+
+/// Error energy over reference energy, in dB.
+pub fn db(got: &[f32], want: &[f32]) -> f64 {
+    assert_eq!(got.len(), want.len());
+    let err: f64 = got.iter().zip(want).map(|(g, w)| (f64::from(*g) - f64::from(*w)).powi(2)).sum();
+    let reference: f64 = want.iter().map(|w| f64::from(*w).powi(2)).sum();
+    10.0 * (err / reference).log10()
+}
