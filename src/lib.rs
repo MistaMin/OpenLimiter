@@ -58,8 +58,6 @@ pub static PARAMS: [ParamInfo; 20] = [
 /// Where everything sits in the host parameter list.
 pub struct Layout {
     pub slots: Vec<SlotInfo>,
-    /// The chain's parameters are `0..chain_count`.
-    pub chain_count: usize,
     pub dither_base: usize,
     pub dither_count: usize,
     pub input_gain: [usize; 2],
@@ -82,15 +80,33 @@ pub struct SlotInfo {
 
 const DITHER_KEY: &str = "dither";
 
+/// The slots of 1.0.x. Their parameters come first, then the plugin's own (dither, input gain,
+/// rack, listening aids), then the parameters of every slot added since: nothing a 1.0.x
+/// session or automation lane points at may move.
+const LEGACY_SLOTS: usize = 17;
+/// The most slots the chain can ever have: the rack keeps one bit per slot in an `f32`.
+const MAX_SLOTS: usize = 24;
+
+/// How many parameters the plugin has of its own, between the old slots and the newer ones.
+fn own_param_count() -> usize {
+    requantiser::Requantiser::default().params().len() + 6
+}
+
+fn new_chain(shared: Option<Arc<Shared>>) -> Chain {
+    Chain::new(modules(shared)).with_gap(LEGACY_SLOTS, own_param_count()).with_position_max(MAX_SLOTS)
+}
+
 static TABLE: LazyLock<(Vec<ParamInfo>, Layout)> = LazyLock::new(|| {
-    let chain = Chain::new(modules(None));
-    let mut params = chain.param_infos();
+    let chain = new_chain(None);
+    let mut later = chain.param_infos();
+    let legacy_len = chain.slots().get(LEGACY_SLOTS).map_or(later.len(), |s| s.base - own_param_count());
+    let mut params: Vec<ParamInfo> = later.drain(..legacy_len).collect();
     let slots: Vec<SlotInfo> = chain
         .slots()
         .iter()
         .map(|s| SlotInfo { key: s.key, label: s.label, base: s.base, count: s.count, on: s.on_index(), position: s.position_index() })
         .collect();
-    let chain_count = params.len();
+    let dither_base = params.len();
     let dither = requantiser::Requantiser::default();
     for (i, d) in dither.params().iter().enumerate() {
         let mut info = chain::info_for(DITHER_KEY, "Requantise", d);
@@ -100,7 +116,7 @@ static TABLE: LazyLock<(Vec<ParamInfo>, Layout)> = LazyLock::new(|| {
         }
         params.push(info);
     }
-    let dither_count = params.len() - chain_count;
+    let dither_count = params.len() - dither_base;
     let input_gain = [params.len(), params.len() + 1];
     params.push(ParamInfo::new("inputGainL", "Input Gain L", -24.0, 24.0, 0.0, Unit::Db).with_steps(481).with_group("Input"));
     params.push(ParamInfo::new("inputGainR", "Input Gain R", -24.0, 24.0, 0.0, Unit::Db).with_steps(481).with_group("Input"));
@@ -118,7 +134,9 @@ static TABLE: LazyLock<(Vec<ParamInfo>, Layout)> = LazyLock::new(|| {
     params.push(ParamInfo::new("autogain", "Autogain", 0.0, 1.0, 0.0, Unit::Toggle).with_flags(ParamFlags::PRESET_EXCLUDE).with_group("Monitor"));
     let delta = params.len();
     params.push(ParamInfo::new("delta", "Delta", 0.0, 1.0, 0.0, Unit::Toggle).with_flags(ParamFlags::PRESET_EXCLUDE).with_group("Monitor"));
-    (params, Layout { slots, chain_count, dither_base: chain_count, dither_count, input_gain, input_link, rack_shown, autogain, delta })
+    assert_eq!(params.len() - dither_base, own_param_count(), "the gap left for the plugin's own parameters");
+    params.extend(later);
+    (params, Layout { slots, dither_base, dither_count, input_gain, input_link, rack_shown, autogain, delta })
 });
 
 pub static LAYOUT: LazyLock<&'static Layout> = LazyLock::new(|| &TABLE.1);
@@ -400,7 +418,7 @@ impl Default for OpenLimiter {
         let shared = Arc::new(Shared::default());
         let mut plugin = Self {
             values: PRESET_VALUES[0].clone(),
-            chain: Chain::new(modules(Some(shared.clone()))),
+            chain: new_chain(Some(shared.clone())),
             dither: requantiser::Requantiser::default(),
             gain: [1.0; 2],
             gain_target: [1.0; 2],
@@ -616,9 +634,9 @@ impl Plugin for OpenLimiter {
         self.values[index] = value;
         self.shared.set_value(index, value);
         let l = &*LAYOUT;
-        let known = if index < l.chain_count {
-            self.chain.set(index, value)
-        } else if index < l.dither_base + l.dither_count {
+        let known = if self.chain.set(index, value) {
+            true
+        } else if (l.dither_base..l.dither_base + l.dither_count).contains(&index) {
             self.dither.set_param(index - l.dither_base, value);
             true
         } else if let Some(c) = l.input_gain.iter().position(|&g| g == index) {

@@ -31,6 +31,8 @@ impl Slot {
 }
 
 pub struct Chain {
+    /// The top of every slot's position parameter.
+    position_max: usize,
     slots: Vec<Slot>,
     /// Slot indices in processing order.
     order: Vec<usize>,
@@ -120,22 +122,39 @@ impl Chain {
             })
             .collect();
         let order = (0..slots.len()).collect();
-        Self { slots, order, scratch: Vec::new(), max_block: 0, key_ring: [Vec::new(), Vec::new()], key_pos: 0, key_buf: [Vec::new(), Vec::new()], watch: None, tap: Default::default(), tap_len: 0, view: Vec::new(), view_len: 0, playing: false, position: 0 }
+        let position_max = slots.len().max(2);
+        Self { position_max, slots, order, scratch: Vec::new(), max_block: 0, key_ring: [Vec::new(), Vec::new()], key_pos: 0, key_buf: [Vec::new(), Vec::new()], watch: None, tap: Default::default(), tap_len: 0, view: Vec::new(), view_len: 0, playing: false, position: 0 }
     }
 
     pub fn slots(&self) -> &[Slot] {
         &self.slots
     }
 
+    /// Leaves `len` host parameter indices free in front of slot `slot`, for parameters that
+    /// are not the chain's and must keep the indices they had before that slot was added.
+    pub fn with_gap(mut self, slot: usize, len: usize) -> Self {
+        for s in self.slots.iter_mut().skip(slot) {
+            s.base += len;
+        }
+        self
+    }
+
+    /// Fixes the top of every position parameter, so that adding a slot later does not change
+    /// what a host's stored 0..1 value means.
+    pub fn with_position_max(mut self, max: usize) -> Self {
+        self.position_max = max.max(self.slots.len()).max(2);
+        self
+    }
+
     /// Every host parameter: per slot the module's own, then its on switch and its position.
     pub fn param_infos(&self) -> Vec<ParamInfo> {
-        let n = self.slots.len();
+        let n = self.position_max;
         let mut out = Vec::new();
         for (i, slot) in self.slots.iter().enumerate() {
             out.extend(slot.module.params().iter().map(|d| info_for(slot.key, slot.label, d)));
             let key = if slot.key.is_empty() { "chain0" } else { slot.key };
             out.push(ParamInfo::new(leak(format!("{key}.on")), leak(format!("{} On", host_prefix(slot.label))), 0.0, 1.0, if i == 0 { 1.0 } else { 0.0 }, Unit::Toggle).with_group(host_group(slot.label)));
-            out.push(ParamInfo::new(leak(format!("{key}.position")), leak(format!("{} Position", host_prefix(slot.label))), 1.0, n.max(2) as f32, (i + 1) as f32, Unit::None).with_steps(n.max(2) as u32).with_group(host_group(slot.label)));
+            out.push(ParamInfo::new(leak(format!("{key}.position")), leak(format!("{} Position", host_prefix(slot.label))), 1.0, n as f32, (i + 1) as f32, Unit::None).with_steps(n as u32).with_group(host_group(slot.label)));
         }
         out
     }

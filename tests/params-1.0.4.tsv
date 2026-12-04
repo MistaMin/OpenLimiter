@@ -1,0 +1,1981 @@
+gainL	Gain L	-24	24	0
+gainR	Gain R	-24	24	0
+threshold	Threshold	-25	0.1	0
+softClip	Soft Clip	-12	24	0
+releaseA	Release A	-3	3	0
+releaseM	Release M	20	7000	300
+autoRelease	Auto Release	0	1	1
+output	Output	-120	0	0
+delayL	Delay L	0	300	0
+delayR	Delay R	0	300	0
+delayFineL	Delay Fine L	0	100	0
+delayFineR	Delay Fine R	0	100	0
+phaseL	Phase Inv L	0	1	0
+phaseR	Phase Inv R	0	1	0
+delayUnit	Delay Unit	0	3	0
+upsample	Upsample	0	1	1
+link	Link	0	1	1
+headroom	Headroom	0	24	0
+dither	Dither	8	26	25
+noLatency	No Latency	0	1	0
+chain0.on	Classic Limiter On	0	1	1
+chain0.position	Classic Limiter Position	1	17	1
+shaper.curve	Punch & Energy Curve	0	7	0
+shaper.threshold	Punch & Energy Threshold	-24	6	0
+shaper.drive	Punch & Energy Drive	-12	24	0
+shaper.mix	Punch & Energy Mix	0	100	100
+shaper.oversample	Punch & Energy Oversample 4x	0	1	1
+shaper.upward	Punch & Energy Upward amount	0	10	0
+shaper.upwardThreshold	Punch & Energy Upward threshold	-60	0	-16
+shaper.transient	Punch & Energy Transient amount	0	200	0
+shaper.on	Punch & Energy On	0	1	0
+shaper.position	Punch & Energy Position	1	17	2
+modes.style	Loudness MAX Style	0	12	0
+modes.character	Loudness MAX Character	0	10	2
+modes.learnTarget	Loudness MAX Learn Target (LUFS)	-32	-1	-11
+modes.learnLoudness	Loudness MAX Learn: Measured Loudness (LUFS)	-70	0	-70
+modes.drive	Loudness MAX Drive	0	20	0
+modes.ceiling	Loudness MAX Ceiling	-20	0	0
+modes.truePeak	Loudness MAX True Peak Ceiling	0	1	0
+modes.stereoLink	Loudness MAX Stereo Link	0	100	100
+modes.inputLinked	Loudness MAX Input Gains Linked	0	1	1
+modes.inputGain	Loudness MAX Input Gain	-144	10	0
+modes.inputGainLeft	Loudness MAX Input Gain Left	-144	10	0
+modes.inputGainRight	Loudness MAX Input Gain Right	-144	10	0
+modes.outputLinked	Loudness MAX Output Gains Linked	0	1	1
+modes.outputGain	Loudness MAX Output Gain	-144	10	0
+modes.outputGainLeft	Loudness MAX Output Gain Left	-144	10	0
+modes.outputGainRight	Loudness MAX Output Gain Right	-144	10	0
+modes.unityGain	Loudness MAX Unity Gain	0	1	0
+modes.on	Loudness MAX On	0	1	0
+modes.position	Loudness MAX Position	1	17	3
+eq.eqOn	SimplEQ EQ On	0	1	1
+eq.matrix	SimplEQ Channel Matrix	0	1	0
+eq.linkSets	SimplEQ Link Channel Sets	0	1	1
+eq.lowCutOn	SimplEQ Low Cut On	0	1	0
+eq.lowCutFreq	SimplEQ Low Cut Frequency	2	200	20
+eq.b1On	SimplEQ Band 1 On	0	1	1
+eq.b1Type	SimplEQ Band 1 Type	0	9	2
+eq.b1Freq	SimplEQ Band 1 Frequency	20	20000	50
+eq.b1Gain	SimplEQ Band 1 Gain	-12	12	0
+eq.b1Width	SimplEQ Band 1 Width	0.02	4	2
+eq.b1Depth	SimplEQ Band 1 Reject Depth	-100	0	0
+eq.b2On	SimplEQ Band 2 On	0	1	1
+eq.b2Type	SimplEQ Band 2 Type	0	9	0
+eq.b2Freq	SimplEQ Band 2 Frequency	20	20000	150
+eq.b2Gain	SimplEQ Band 2 Gain	-12	12	0
+eq.b2Width	SimplEQ Band 2 Width	0.02	4	2
+eq.b2Depth	SimplEQ Band 2 Reject Depth	-100	0	0
+eq.b3On	SimplEQ Band 3 On	0	1	1
+eq.b3Type	SimplEQ Band 3 Type	0	9	0
+eq.b3Freq	SimplEQ Band 3 Frequency	20	20000	500
+eq.b3Gain	SimplEQ Band 3 Gain	-12	12	0
+eq.b3Width	SimplEQ Band 3 Width	0.02	4	2
+eq.b3Depth	SimplEQ Band 3 Reject Depth	-100	0	0
+eq.b4On	SimplEQ Band 4 On	0	1	1
+eq.b4Type	SimplEQ Band 4 Type	0	9	0
+eq.b4Freq	SimplEQ Band 4 Frequency	20	20000	2000
+eq.b4Gain	SimplEQ Band 4 Gain	-12	12	0
+eq.b4Width	SimplEQ Band 4 Width	0.02	4	2
+eq.b4Depth	SimplEQ Band 4 Reject Depth	-100	0	0
+eq.b5On	SimplEQ Band 5 On	0	1	1
+eq.b5Type	SimplEQ Band 5 Type	0	9	0
+eq.b5Freq	SimplEQ Band 5 Frequency	20	20000	6000
+eq.b5Gain	SimplEQ Band 5 Gain	-12	12	0
+eq.b5Width	SimplEQ Band 5 Width	0.02	4	2
+eq.b5Depth	SimplEQ Band 5 Reject Depth	-100	0	0
+eq.b6On	SimplEQ Band 6 On	0	1	1
+eq.b6Type	SimplEQ Band 6 Type	0	9	5
+eq.b6Freq	SimplEQ Band 6 Frequency	20	20000	14000
+eq.b6Gain	SimplEQ Band 6 Gain	-12	12	0
+eq.b6Width	SimplEQ Band 6 Width	0.02	4	2
+eq.b6Depth	SimplEQ Band 6 Reject Depth	-100	0	0
+eq.b1OnCh2	SimplEQ Band 1 On (R/S)	0	1	1
+eq.b1TypeCh2	SimplEQ Band 1 Type (R/S)	0	9	2
+eq.b1FreqCh2	SimplEQ Band 1 Frequency (R/S)	20	20000	50
+eq.b1GainCh2	SimplEQ Band 1 Gain (R/S)	-12	12	0
+eq.b1WidthCh2	SimplEQ Band 1 Width (R/S)	0.02	4	2
+eq.b1DepthCh2	SimplEQ Band 1 Reject Depth (R/S)	-100	0	0
+eq.b2OnCh2	SimplEQ Band 2 On (R/S)	0	1	1
+eq.b2TypeCh2	SimplEQ Band 2 Type (R/S)	0	9	0
+eq.b2FreqCh2	SimplEQ Band 2 Frequency (R/S)	20	20000	150
+eq.b2GainCh2	SimplEQ Band 2 Gain (R/S)	-12	12	0
+eq.b2WidthCh2	SimplEQ Band 2 Width (R/S)	0.02	4	2
+eq.b2DepthCh2	SimplEQ Band 2 Reject Depth (R/S)	-100	0	0
+eq.b3OnCh2	SimplEQ Band 3 On (R/S)	0	1	1
+eq.b3TypeCh2	SimplEQ Band 3 Type (R/S)	0	9	0
+eq.b3FreqCh2	SimplEQ Band 3 Frequency (R/S)	20	20000	500
+eq.b3GainCh2	SimplEQ Band 3 Gain (R/S)	-12	12	0
+eq.b3WidthCh2	SimplEQ Band 3 Width (R/S)	0.02	4	2
+eq.b3DepthCh2	SimplEQ Band 3 Reject Depth (R/S)	-100	0	0
+eq.b4OnCh2	SimplEQ Band 4 On (R/S)	0	1	1
+eq.b4TypeCh2	SimplEQ Band 4 Type (R/S)	0	9	0
+eq.b4FreqCh2	SimplEQ Band 4 Frequency (R/S)	20	20000	2000
+eq.b4GainCh2	SimplEQ Band 4 Gain (R/S)	-12	12	0
+eq.b4WidthCh2	SimplEQ Band 4 Width (R/S)	0.02	4	2
+eq.b4DepthCh2	SimplEQ Band 4 Reject Depth (R/S)	-100	0	0
+eq.b5OnCh2	SimplEQ Band 5 On (R/S)	0	1	1
+eq.b5TypeCh2	SimplEQ Band 5 Type (R/S)	0	9	0
+eq.b5FreqCh2	SimplEQ Band 5 Frequency (R/S)	20	20000	6000
+eq.b5GainCh2	SimplEQ Band 5 Gain (R/S)	-12	12	0
+eq.b5WidthCh2	SimplEQ Band 5 Width (R/S)	0.02	4	2
+eq.b5DepthCh2	SimplEQ Band 5 Reject Depth (R/S)	-100	0	0
+eq.b6OnCh2	SimplEQ Band 6 On (R/S)	0	1	1
+eq.b6TypeCh2	SimplEQ Band 6 Type (R/S)	0	9	5
+eq.b6FreqCh2	SimplEQ Band 6 Frequency (R/S)	20	20000	14000
+eq.b6GainCh2	SimplEQ Band 6 Gain (R/S)	-12	12	0
+eq.b6WidthCh2	SimplEQ Band 6 Width (R/S)	0.02	4	2
+eq.b6DepthCh2	SimplEQ Band 6 Reject Depth (R/S)	-100	0	0
+eq.on	SimplEQ On	0	1	0
+eq.position	SimplEQ Position	1	17	4
+sone.detector	DualSone Detector	0	1	0
+sone.mode	DualSone Mode	0	3	0
+sone.threshold	DualSone Threshold	-40	0	-18
+sone.mix	DualSone Mix	0	100	100
+sone.output	DualSone Output	-24	24	0
+sone.slowOn	DualSone Slow On	0	1	1
+sone.slowRatio	DualSone Slow Ratio	1	10	2
+sone.slowAttack	DualSone Slow Attack	50	5000	800
+sone.slowRelease	DualSone Slow Release	100	10000	2500
+sone.slowWindow	DualSone Slow Window	0	2	1
+sone.fastOn	DualSone Fast On	0	1	1
+sone.fastCrest	DualSone Fast Crest	0	24	6
+sone.fastRatio	DualSone Fast Ratio	1	20	3
+sone.fastAttack	DualSone Fast Attack	0.5	30	10
+sone.fastRelease	DualSone Fast Release	5	1000	100
+sone.fastLookahead	DualSone Fast Lookahead	0	100	100
+sone.input	DualSone Input	-24	24	0
+sone.autoGain	DualSone Autogain	0	1	0
+sone.delta	DualSone Delta	0	1	0
+sone.on	DualSone On	0	1	0
+sone.position	DualSone Position	1	17	5
+clear.inputGain	Clean Peak Input Gain	-18	18	0
+clear.threshold	Clean Peak Threshold	-12	0	0
+clear.attack	Clean Peak Attack	0.0519	1.038	0.0519
+clear.release	Clean Peak Release	0.0519	1038	7.34
+clear.knee	Clean Peak Knee	0	10	0
+clear.lift	Clean Peak Lift	0	125	0
+clear.outputTrim	Clean Peak Output Trim	-18	0	0
+clear.slowHold	Clean Peak Slow Hold	0	1	1
+clear.peakGuard	Clean Peak Peak Guard	0	1	1
+clear.truePeak	Clean Peak True Peak Hold	0	1	0
+clear.on	Clean Peak On	0	1	0
+clear.position	Clean Peak Position	1	17	6
+dual.inputGain	Comp De-ess Input Gain	-60	12	0
+dual.outputGain	Comp De-ess Output Gain	-60	12	0
+dual.limiterGain	Comp De-ess Limiter Drive	0	30	0
+dual.limiterOn	Comp De-ess Safety Limiter	0	1	1
+dual.limiterType	Comp De-ess Ceiling Type	0	2	1
+dual.bandSolo	Comp De-ess Band Solo	0	1	0
+dual.channelMode	Comp De-ess Channel Mode	0	2	0
+dual.gangedSet	Comp De-ess Ganged Set	0	1	0
+dual.autoMakeup	Comp De-ess Auto Make-Up	0	1	0
+dual.lookahead	Comp De-ess Look-Ahead	0.02	63	0.02
+dual.detector	Comp De-ess Detector	0	1	0
+dual.rmsTime	Comp De-ess RMS Time	0.12	8000	20
+dual.keySource	Comp De-ess Key Source	0	1	0
+dual.keyLink	Comp De-ess Key Link	0	1	0
+dual.keyFilter	Comp De-ess Key Filter	0	1	0
+dual.parallelMode	Comp De-ess Parallel	0	2	0
+dual.parallelMix	Comp De-ess Parallel Mix	0	100	100
+dual.filterType1	Comp De-ess Band 1	0	3	3
+dual.bandwidth1	Comp De-ess Band Width 1 (oct)	0.16666667	8	2
+dual.centerFreq1	Comp De-ess Band Frequency 1	41	17740	415
+dual.attack1	Comp De-ess Attack 1	0.02	800	31.5
+dual.releaseDelay1	Comp De-ess Release Hold 1	0.02	8000	0.02
+dual.releaseFast1	Comp De-ess Release Fast 1	0.02	8000	100
+dual.releaseAverage1	Comp De-ess Release Average 1	0.02	8000	50
+dual.releaseSlow1	Comp De-ess Release Slow 1	0.02	8000	200
+dual.autoRelease1	Comp De-ess Auto Release 1	0	1	0
+dual.autoReleaseTime1	Comp De-ess Auto Release Time 1	0.63	8000	100
+dual.softKnee1	Comp De-ess Soft Knee 1	0	100	100
+dual.threshold1	Comp De-ess Threshold 1	-60	0	0
+dual.ratio1	Comp De-ess Ratio 1	0.2	1000	2
+dual.makeup1	Comp De-ess Make-Up 1	-60	60	0
+dual.filterType2	Comp De-ess Band 2	0	3	3
+dual.bandwidth2	Comp De-ess Band Width 2 (oct)	0.16666667	8	2
+dual.centerFreq2	Comp De-ess Band Frequency 2	41	17740	415
+dual.attack2	Comp De-ess Attack 2	0.02	800	31.5
+dual.releaseDelay2	Comp De-ess Release Hold 2	0.02	8000	0.02
+dual.releaseFast2	Comp De-ess Release Fast 2	0.02	8000	100
+dual.releaseAverage2	Comp De-ess Release Average 2	0.02	8000	50
+dual.releaseSlow2	Comp De-ess Release Slow 2	0.02	8000	200
+dual.autoRelease2	Comp De-ess Auto Release 2	0	1	0
+dual.autoReleaseTime2	Comp De-ess Auto Release Time 2	0.63	8000	100
+dual.softKnee2	Comp De-ess Soft Knee 2	0	100	100
+dual.threshold2	Comp De-ess Threshold 2	-60	0	0
+dual.ratio2	Comp De-ess Ratio 2	0.2	1000	2
+dual.makeup2	Comp De-ess Make-Up 2	-60	60	0
+dual.on	Comp De-ess On	0	1	0
+dual.position	Comp De-ess Position	1	17	7
+wall.style	Final Wall Style	0	1	0
+wall.drive	Final Wall Drive	0	18	0
+wall.threshold	Final Wall Threshold	-30	0	0
+wall.ceiling	Final Wall Ceiling	-30	0	-0.2
+wall.autoRelease	Final Wall Auto Release	0	1	1
+wall.release	Final Wall Release	0.01	3000	200
+wall.profile	Final Wall Auto Profile	0	3	0
+wall.softClip	Final Wall Soft Clip	0	1	0
+wall.softClipThreshold	Final Wall Soft Clip Threshold	-20	0	0
+wall.softClipCurve	Final Wall Soft Clip Curve	0	2	0
+wall.strictTruePeak	Final Wall Strict True Peak	0	1	0
+wall.on	Final Wall On	0	1	0
+wall.position	Final Wall Position	1	17	8
+bands.mode	Multiband Mode	0	3	0
+bands.referenceLevel	Multiband Reference Level	-24	0	-8
+bands.lookahead	Multiband Look-Ahead	0	15	10
+bands.detector	Multiband Detector	0	8	8
+bands.wetGain	Multiband Parallel Wet Gain	-40	6	0
+bands.floorGuardThreshold	Multiband Floor Guard Threshold	-50	-3	-30
+bands.floorGuardRatio	Multiband Floor Guard Ratio	1	100	1
+bands.split1	Multiband Split 1 (Low | Low-Mid)	20	4000	125
+bands.split2	Multiband Split 2 (Low-Mid | Mid)	20	4000	500
+bands.split3	Multiband Split 3 (Mid | High-Mid)	100	20000	2000
+bands.split4	Multiband Split 4 (High-Mid | High)	100	20000	8000
+bands.bandLimiter	Multiband Band Limiter	0	1	0
+bands.bandLimiterRelease	Multiband Band Limiter Release	10	1000	100
+bands.lowThreshold	Multiband Low Threshold	-25	20	-7
+bands.lowRatio	Multiband Low Ratio	1	100	2
+bands.lowAttack	Multiband Low Attack	0.3	350	50
+bands.lowRelease	Multiband Low Release	20	7000	300
+bands.lowMakeup	Multiband Low Make-Up	-24	12	0
+bands.lowLift	Multiband Low Lift Amount	0	50	35
+bands.lowSolo	Multiband Low Solo	0	1	0
+bands.lowBypass	Multiband Low Bypass	0	1	0
+bands.lowCeiling	Multiband Low Limiter Ceiling	-24	0	-3
+bands.lowMidThreshold	Multiband Low-Mid Threshold	-25	20	-7
+bands.lowMidRatio	Multiband Low-Mid Ratio	1	100	2
+bands.lowMidAttack	Multiband Low-Mid Attack	0.3	350	40
+bands.lowMidRelease	Multiband Low-Mid Release	20	7000	250
+bands.lowMidMakeup	Multiband Low-Mid Make-Up	-24	12	0
+bands.lowMidLift	Multiband Low-Mid Lift Amount	0	50	35
+bands.lowMidSolo	Multiband Low-Mid Solo	0	1	0
+bands.lowMidBypass	Multiband Low-Mid Bypass	0	1	0
+bands.lowMidCeiling	Multiband Low-Mid Limiter Ceiling	-24	0	-3
+bands.midThreshold	Multiband Mid Threshold	-25	20	-8
+bands.midRatio	Multiband Mid Ratio	1	100	2
+bands.midAttack	Multiband Mid Attack	0.3	350	35
+bands.midRelease	Multiband Mid Release	20	7000	200
+bands.midMakeup	Multiband Mid Make-Up	-24	12	0
+bands.midLift	Multiband Mid Lift Amount	0	50	35
+bands.midSolo	Multiband Mid Solo	0	1	0
+bands.midBypass	Multiband Mid Bypass	0	1	0
+bands.midCeiling	Multiband Mid Limiter Ceiling	-24	0	-3
+bands.highMidThreshold	Multiband High-Mid Threshold	-25	20	-9
+bands.highMidRatio	Multiband High-Mid Ratio	1	100	2
+bands.highMidAttack	Multiband High-Mid Attack	0.3	350	30
+bands.highMidRelease	Multiband High-Mid Release	20	7000	175
+bands.highMidMakeup	Multiband High-Mid Make-Up	-24	12	0
+bands.highMidLift	Multiband High-Mid Lift Amount	0	50	35
+bands.highMidSolo	Multiband High-Mid Solo	0	1	0
+bands.highMidBypass	Multiband High-Mid Bypass	0	1	0
+bands.highMidCeiling	Multiband High-Mid Limiter Ceiling	-24	0	-3
+bands.highThreshold	Multiband High Threshold	-25	20	-10
+bands.highRatio	Multiband High Ratio	1	100	2
+bands.highAttack	Multiband High Attack	0.3	350	25
+bands.highRelease	Multiband High Release	20	7000	150
+bands.highMakeup	Multiband High Make-Up	-24	12	0
+bands.highLift	Multiband High Lift Amount	0	50	35
+bands.highSolo	Multiband High Solo	0	1	0
+bands.highBypass	Multiband High Bypass	0	1	0
+bands.highCeiling	Multiband High Limiter Ceiling	-24	0	-3
+bands.keySource	Multiband Key Source	0	1	0
+bands.on	Multiband On	0	1	0
+bands.position	Multiband Position	1	17	9
+peq.b1On	PrecisionEQ Band 1 On	0	1	1
+peq.b1Type	PrecisionEQ Band 1 Type	0	47	0
+peq.b1Freq	PrecisionEQ Band 1 Frequency	20	20000	60
+peq.b1Gain	PrecisionEQ Band 1 Gain	-30	30	0
+peq.b1Q	PrecisionEQ Band 1 Q	0.025	40	1
+peq.b1Slope	PrecisionEQ Band 1 Slope	0	100	0
+peq.b1Placement	PrecisionEQ Band 1 Placement	0	5	0
+peq.b1Pan	PrecisionEQ Band 1 Pan	-100	100	0
+peq.b1Solo	PrecisionEQ Band 1 Solo	0	1	0
+peq.b1Phase	PrecisionEQ Band 1 Phase	-100	100	0
+peq.b1Split	PrecisionEQ Band 1 Split	0	1	0
+peq.b1SplitTrans	PrecisionEQ Band 1 Split Transient Gain	-30	30	0
+peq.b1SplitTail	PrecisionEQ Band 1 Split Tail Gain	-30	30	0
+peq.b2On	PrecisionEQ Band 2 On	0	1	1
+peq.b2Type	PrecisionEQ Band 2 Type	0	47	0
+peq.b2Freq	PrecisionEQ Band 2 Frequency	20	20000	105
+peq.b2Gain	PrecisionEQ Band 2 Gain	-30	30	0
+peq.b2Q	PrecisionEQ Band 2 Q	0.025	40	1
+peq.b2Slope	PrecisionEQ Band 2 Slope	0	100	0
+peq.b2Placement	PrecisionEQ Band 2 Placement	0	5	0
+peq.b2Pan	PrecisionEQ Band 2 Pan	-100	100	0
+peq.b2Solo	PrecisionEQ Band 2 Solo	0	1	0
+peq.b2Phase	PrecisionEQ Band 2 Phase	-100	100	0
+peq.b2Split	PrecisionEQ Band 2 Split	0	1	0
+peq.b2SplitTrans	PrecisionEQ Band 2 Split Transient Gain	-30	30	0
+peq.b2SplitTail	PrecisionEQ Band 2 Split Tail Gain	-30	30	0
+peq.b3On	PrecisionEQ Band 3 On	0	1	1
+peq.b3Type	PrecisionEQ Band 3 Type	0	47	0
+peq.b3Freq	PrecisionEQ Band 3 Frequency	20	20000	183.75
+peq.b3Gain	PrecisionEQ Band 3 Gain	-30	30	0
+peq.b3Q	PrecisionEQ Band 3 Q	0.025	40	1
+peq.b3Slope	PrecisionEQ Band 3 Slope	0	100	0
+peq.b3Placement	PrecisionEQ Band 3 Placement	0	5	0
+peq.b3Pan	PrecisionEQ Band 3 Pan	-100	100	0
+peq.b3Solo	PrecisionEQ Band 3 Solo	0	1	0
+peq.b3Phase	PrecisionEQ Band 3 Phase	-100	100	0
+peq.b3Split	PrecisionEQ Band 3 Split	0	1	0
+peq.b3SplitTrans	PrecisionEQ Band 3 Split Transient Gain	-30	30	0
+peq.b3SplitTail	PrecisionEQ Band 3 Split Tail Gain	-30	30	0
+peq.b4On	PrecisionEQ Band 4 On	0	1	0
+peq.b4Type	PrecisionEQ Band 4 Type	0	47	0
+peq.b4Freq	PrecisionEQ Band 4 Frequency	20	20000	321.5625
+peq.b4Gain	PrecisionEQ Band 4 Gain	-30	30	0
+peq.b4Q	PrecisionEQ Band 4 Q	0.025	40	1
+peq.b4Slope	PrecisionEQ Band 4 Slope	0	100	0
+peq.b4Placement	PrecisionEQ Band 4 Placement	0	5	0
+peq.b4Pan	PrecisionEQ Band 4 Pan	-100	100	0
+peq.b4Solo	PrecisionEQ Band 4 Solo	0	1	0
+peq.b4Phase	PrecisionEQ Band 4 Phase	-100	100	0
+peq.b4Split	PrecisionEQ Band 4 Split	0	1	0
+peq.b4SplitTrans	PrecisionEQ Band 4 Split Transient Gain	-30	30	0
+peq.b4SplitTail	PrecisionEQ Band 4 Split Tail Gain	-30	30	0
+peq.b5On	PrecisionEQ Band 5 On	0	1	0
+peq.b5Type	PrecisionEQ Band 5 Type	0	47	0
+peq.b5Freq	PrecisionEQ Band 5 Frequency	20	20000	562.7344
+peq.b5Gain	PrecisionEQ Band 5 Gain	-30	30	0
+peq.b5Q	PrecisionEQ Band 5 Q	0.025	40	1
+peq.b5Slope	PrecisionEQ Band 5 Slope	0	100	0
+peq.b5Placement	PrecisionEQ Band 5 Placement	0	5	0
+peq.b5Pan	PrecisionEQ Band 5 Pan	-100	100	0
+peq.b5Solo	PrecisionEQ Band 5 Solo	0	1	0
+peq.b5Phase	PrecisionEQ Band 5 Phase	-100	100	0
+peq.b5Split	PrecisionEQ Band 5 Split	0	1	0
+peq.b5SplitTrans	PrecisionEQ Band 5 Split Transient Gain	-30	30	0
+peq.b5SplitTail	PrecisionEQ Band 5 Split Tail Gain	-30	30	0
+peq.b6On	PrecisionEQ Band 6 On	0	1	0
+peq.b6Type	PrecisionEQ Band 6 Type	0	47	0
+peq.b6Freq	PrecisionEQ Band 6 Frequency	20	20000	984.78516
+peq.b6Gain	PrecisionEQ Band 6 Gain	-30	30	0
+peq.b6Q	PrecisionEQ Band 6 Q	0.025	40	1
+peq.b6Slope	PrecisionEQ Band 6 Slope	0	100	0
+peq.b6Placement	PrecisionEQ Band 6 Placement	0	5	0
+peq.b6Pan	PrecisionEQ Band 6 Pan	-100	100	0
+peq.b6Solo	PrecisionEQ Band 6 Solo	0	1	0
+peq.b6Phase	PrecisionEQ Band 6 Phase	-100	100	0
+peq.b6Split	PrecisionEQ Band 6 Split	0	1	0
+peq.b6SplitTrans	PrecisionEQ Band 6 Split Transient Gain	-30	30	0
+peq.b6SplitTail	PrecisionEQ Band 6 Split Tail Gain	-30	30	0
+peq.b7On	PrecisionEQ Band 7 On	0	1	0
+peq.b7Type	PrecisionEQ Band 7 Type	0	47	0
+peq.b7Freq	PrecisionEQ Band 7 Frequency	20	20000	1723.374
+peq.b7Gain	PrecisionEQ Band 7 Gain	-30	30	0
+peq.b7Q	PrecisionEQ Band 7 Q	0.025	40	1
+peq.b7Slope	PrecisionEQ Band 7 Slope	0	100	0
+peq.b7Placement	PrecisionEQ Band 7 Placement	0	5	0
+peq.b7Pan	PrecisionEQ Band 7 Pan	-100	100	0
+peq.b7Solo	PrecisionEQ Band 7 Solo	0	1	0
+peq.b7Phase	PrecisionEQ Band 7 Phase	-100	100	0
+peq.b7Split	PrecisionEQ Band 7 Split	0	1	0
+peq.b7SplitTrans	PrecisionEQ Band 7 Split Transient Gain	-30	30	0
+peq.b7SplitTail	PrecisionEQ Band 7 Split Tail Gain	-30	30	0
+peq.b8On	PrecisionEQ Band 8 On	0	1	0
+peq.b8Type	PrecisionEQ Band 8 Type	0	47	0
+peq.b8Freq	PrecisionEQ Band 8 Frequency	20	20000	3015.9045
+peq.b8Gain	PrecisionEQ Band 8 Gain	-30	30	0
+peq.b8Q	PrecisionEQ Band 8 Q	0.025	40	1
+peq.b8Slope	PrecisionEQ Band 8 Slope	0	100	0
+peq.b8Placement	PrecisionEQ Band 8 Placement	0	5	0
+peq.b8Pan	PrecisionEQ Band 8 Pan	-100	100	0
+peq.b8Solo	PrecisionEQ Band 8 Solo	0	1	0
+peq.b8Phase	PrecisionEQ Band 8 Phase	-100	100	0
+peq.b8Split	PrecisionEQ Band 8 Split	0	1	0
+peq.b8SplitTrans	PrecisionEQ Band 8 Split Transient Gain	-30	30	0
+peq.b8SplitTail	PrecisionEQ Band 8 Split Tail Gain	-30	30	0
+peq.b9On	PrecisionEQ Band 9 On	0	1	0
+peq.b9Type	PrecisionEQ Band 9 Type	0	47	0
+peq.b9Freq	PrecisionEQ Band 9 Frequency	20	20000	5277.833
+peq.b9Gain	PrecisionEQ Band 9 Gain	-30	30	0
+peq.b9Q	PrecisionEQ Band 9 Q	0.025	40	1
+peq.b9Slope	PrecisionEQ Band 9 Slope	0	100	0
+peq.b9Placement	PrecisionEQ Band 9 Placement	0	5	0
+peq.b9Pan	PrecisionEQ Band 9 Pan	-100	100	0
+peq.b9Solo	PrecisionEQ Band 9 Solo	0	1	0
+peq.b9Phase	PrecisionEQ Band 9 Phase	-100	100	0
+peq.b9Split	PrecisionEQ Band 9 Split	0	1	0
+peq.b9SplitTrans	PrecisionEQ Band 9 Split Transient Gain	-30	30	0
+peq.b9SplitTail	PrecisionEQ Band 9 Split Tail Gain	-30	30	0
+peq.b10On	PrecisionEQ Band 10 On	0	1	0
+peq.b10Type	PrecisionEQ Band 10 Type	0	47	0
+peq.b10Freq	PrecisionEQ Band 10 Frequency	20	20000	9236.208
+peq.b10Gain	PrecisionEQ Band 10 Gain	-30	30	0
+peq.b10Q	PrecisionEQ Band 10 Q	0.025	40	1
+peq.b10Slope	PrecisionEQ Band 10 Slope	0	100	0
+peq.b10Placement	PrecisionEQ Band 10 Placement	0	5	0
+peq.b10Pan	PrecisionEQ Band 10 Pan	-100	100	0
+peq.b10Solo	PrecisionEQ Band 10 Solo	0	1	0
+peq.b10Phase	PrecisionEQ Band 10 Phase	-100	100	0
+peq.b10Split	PrecisionEQ Band 10 Split	0	1	0
+peq.b10SplitTrans	PrecisionEQ Band 10 Split Transient Gain	-30	30	0
+peq.b10SplitTail	PrecisionEQ Band 10 Split Tail Gain	-30	30	0
+peq.b11On	PrecisionEQ Band 11 On	0	1	0
+peq.b11Type	PrecisionEQ Band 11 Type	0	47	0
+peq.b11Freq	PrecisionEQ Band 11 Frequency	20	20000	16163.364
+peq.b11Gain	PrecisionEQ Band 11 Gain	-30	30	0
+peq.b11Q	PrecisionEQ Band 11 Q	0.025	40	1
+peq.b11Slope	PrecisionEQ Band 11 Slope	0	100	0
+peq.b11Placement	PrecisionEQ Band 11 Placement	0	5	0
+peq.b11Pan	PrecisionEQ Band 11 Pan	-100	100	0
+peq.b11Solo	PrecisionEQ Band 11 Solo	0	1	0
+peq.b11Phase	PrecisionEQ Band 11 Phase	-100	100	0
+peq.b11Split	PrecisionEQ Band 11 Split	0	1	0
+peq.b11SplitTrans	PrecisionEQ Band 11 Split Transient Gain	-30	30	0
+peq.b11SplitTail	PrecisionEQ Band 11 Split Tail Gain	-30	30	0
+peq.b12On	PrecisionEQ Band 12 On	0	1	0
+peq.b12Type	PrecisionEQ Band 12 Type	0	47	0
+peq.b12Freq	PrecisionEQ Band 12 Frequency	20	20000	20000
+peq.b12Gain	PrecisionEQ Band 12 Gain	-30	30	0
+peq.b12Q	PrecisionEQ Band 12 Q	0.025	40	1
+peq.b12Slope	PrecisionEQ Band 12 Slope	0	100	0
+peq.b12Placement	PrecisionEQ Band 12 Placement	0	5	0
+peq.b12Pan	PrecisionEQ Band 12 Pan	-100	100	0
+peq.b12Solo	PrecisionEQ Band 12 Solo	0	1	0
+peq.b12Phase	PrecisionEQ Band 12 Phase	-100	100	0
+peq.b12Split	PrecisionEQ Band 12 Split	0	1	0
+peq.b12SplitTrans	PrecisionEQ Band 12 Split Transient Gain	-30	30	0
+peq.b12SplitTail	PrecisionEQ Band 12 Split Tail Gain	-30	30	0
+peq.b13On	PrecisionEQ Band 13 On	0	1	0
+peq.b13Type	PrecisionEQ Band 13 Type	0	47	0
+peq.b13Freq	PrecisionEQ Band 13 Frequency	20	20000	20000
+peq.b13Gain	PrecisionEQ Band 13 Gain	-30	30	0
+peq.b13Q	PrecisionEQ Band 13 Q	0.025	40	1
+peq.b13Slope	PrecisionEQ Band 13 Slope	0	100	0
+peq.b13Placement	PrecisionEQ Band 13 Placement	0	5	0
+peq.b13Pan	PrecisionEQ Band 13 Pan	-100	100	0
+peq.b13Solo	PrecisionEQ Band 13 Solo	0	1	0
+peq.b13Phase	PrecisionEQ Band 13 Phase	-100	100	0
+peq.b13Split	PrecisionEQ Band 13 Split	0	1	0
+peq.b13SplitTrans	PrecisionEQ Band 13 Split Transient Gain	-30	30	0
+peq.b13SplitTail	PrecisionEQ Band 13 Split Tail Gain	-30	30	0
+peq.b14On	PrecisionEQ Band 14 On	0	1	0
+peq.b14Type	PrecisionEQ Band 14 Type	0	47	0
+peq.b14Freq	PrecisionEQ Band 14 Frequency	20	20000	20000
+peq.b14Gain	PrecisionEQ Band 14 Gain	-30	30	0
+peq.b14Q	PrecisionEQ Band 14 Q	0.025	40	1
+peq.b14Slope	PrecisionEQ Band 14 Slope	0	100	0
+peq.b14Placement	PrecisionEQ Band 14 Placement	0	5	0
+peq.b14Pan	PrecisionEQ Band 14 Pan	-100	100	0
+peq.b14Solo	PrecisionEQ Band 14 Solo	0	1	0
+peq.b14Phase	PrecisionEQ Band 14 Phase	-100	100	0
+peq.b14Split	PrecisionEQ Band 14 Split	0	1	0
+peq.b14SplitTrans	PrecisionEQ Band 14 Split Transient Gain	-30	30	0
+peq.b14SplitTail	PrecisionEQ Band 14 Split Tail Gain	-30	30	0
+peq.b15On	PrecisionEQ Band 15 On	0	1	0
+peq.b15Type	PrecisionEQ Band 15 Type	0	47	0
+peq.b15Freq	PrecisionEQ Band 15 Frequency	20	20000	20000
+peq.b15Gain	PrecisionEQ Band 15 Gain	-30	30	0
+peq.b15Q	PrecisionEQ Band 15 Q	0.025	40	1
+peq.b15Slope	PrecisionEQ Band 15 Slope	0	100	0
+peq.b15Placement	PrecisionEQ Band 15 Placement	0	5	0
+peq.b15Pan	PrecisionEQ Band 15 Pan	-100	100	0
+peq.b15Solo	PrecisionEQ Band 15 Solo	0	1	0
+peq.b15Phase	PrecisionEQ Band 15 Phase	-100	100	0
+peq.b15Split	PrecisionEQ Band 15 Split	0	1	0
+peq.b15SplitTrans	PrecisionEQ Band 15 Split Transient Gain	-30	30	0
+peq.b15SplitTail	PrecisionEQ Band 15 Split Tail Gain	-30	30	0
+peq.b16On	PrecisionEQ Band 16 On	0	1	0
+peq.b16Type	PrecisionEQ Band 16 Type	0	47	0
+peq.b16Freq	PrecisionEQ Band 16 Frequency	20	20000	20000
+peq.b16Gain	PrecisionEQ Band 16 Gain	-30	30	0
+peq.b16Q	PrecisionEQ Band 16 Q	0.025	40	1
+peq.b16Slope	PrecisionEQ Band 16 Slope	0	100	0
+peq.b16Placement	PrecisionEQ Band 16 Placement	0	5	0
+peq.b16Pan	PrecisionEQ Band 16 Pan	-100	100	0
+peq.b16Solo	PrecisionEQ Band 16 Solo	0	1	0
+peq.b16Phase	PrecisionEQ Band 16 Phase	-100	100	0
+peq.b16Split	PrecisionEQ Band 16 Split	0	1	0
+peq.b16SplitTrans	PrecisionEQ Band 16 Split Transient Gain	-30	30	0
+peq.b16SplitTail	PrecisionEQ Band 16 Split Tail Gain	-30	30	0
+peq.b17On	PrecisionEQ Band 17 On	0	1	0
+peq.b17Type	PrecisionEQ Band 17 Type	0	47	0
+peq.b17Freq	PrecisionEQ Band 17 Frequency	20	20000	20000
+peq.b17Gain	PrecisionEQ Band 17 Gain	-30	30	0
+peq.b17Q	PrecisionEQ Band 17 Q	0.025	40	1
+peq.b17Slope	PrecisionEQ Band 17 Slope	0	100	0
+peq.b17Placement	PrecisionEQ Band 17 Placement	0	5	0
+peq.b17Pan	PrecisionEQ Band 17 Pan	-100	100	0
+peq.b17Solo	PrecisionEQ Band 17 Solo	0	1	0
+peq.b17Phase	PrecisionEQ Band 17 Phase	-100	100	0
+peq.b17Split	PrecisionEQ Band 17 Split	0	1	0
+peq.b17SplitTrans	PrecisionEQ Band 17 Split Transient Gain	-30	30	0
+peq.b17SplitTail	PrecisionEQ Band 17 Split Tail Gain	-30	30	0
+peq.b18On	PrecisionEQ Band 18 On	0	1	0
+peq.b18Type	PrecisionEQ Band 18 Type	0	47	0
+peq.b18Freq	PrecisionEQ Band 18 Frequency	20	20000	20000
+peq.b18Gain	PrecisionEQ Band 18 Gain	-30	30	0
+peq.b18Q	PrecisionEQ Band 18 Q	0.025	40	1
+peq.b18Slope	PrecisionEQ Band 18 Slope	0	100	0
+peq.b18Placement	PrecisionEQ Band 18 Placement	0	5	0
+peq.b18Pan	PrecisionEQ Band 18 Pan	-100	100	0
+peq.b18Solo	PrecisionEQ Band 18 Solo	0	1	0
+peq.b18Phase	PrecisionEQ Band 18 Phase	-100	100	0
+peq.b18Split	PrecisionEQ Band 18 Split	0	1	0
+peq.b18SplitTrans	PrecisionEQ Band 18 Split Transient Gain	-30	30	0
+peq.b18SplitTail	PrecisionEQ Band 18 Split Tail Gain	-30	30	0
+peq.b19On	PrecisionEQ Band 19 On	0	1	0
+peq.b19Type	PrecisionEQ Band 19 Type	0	47	0
+peq.b19Freq	PrecisionEQ Band 19 Frequency	20	20000	20000
+peq.b19Gain	PrecisionEQ Band 19 Gain	-30	30	0
+peq.b19Q	PrecisionEQ Band 19 Q	0.025	40	1
+peq.b19Slope	PrecisionEQ Band 19 Slope	0	100	0
+peq.b19Placement	PrecisionEQ Band 19 Placement	0	5	0
+peq.b19Pan	PrecisionEQ Band 19 Pan	-100	100	0
+peq.b19Solo	PrecisionEQ Band 19 Solo	0	1	0
+peq.b19Phase	PrecisionEQ Band 19 Phase	-100	100	0
+peq.b19Split	PrecisionEQ Band 19 Split	0	1	0
+peq.b19SplitTrans	PrecisionEQ Band 19 Split Transient Gain	-30	30	0
+peq.b19SplitTail	PrecisionEQ Band 19 Split Tail Gain	-30	30	0
+peq.b20On	PrecisionEQ Band 20 On	0	1	0
+peq.b20Type	PrecisionEQ Band 20 Type	0	47	0
+peq.b20Freq	PrecisionEQ Band 20 Frequency	20	20000	20000
+peq.b20Gain	PrecisionEQ Band 20 Gain	-30	30	0
+peq.b20Q	PrecisionEQ Band 20 Q	0.025	40	1
+peq.b20Slope	PrecisionEQ Band 20 Slope	0	100	0
+peq.b20Placement	PrecisionEQ Band 20 Placement	0	5	0
+peq.b20Pan	PrecisionEQ Band 20 Pan	-100	100	0
+peq.b20Solo	PrecisionEQ Band 20 Solo	0	1	0
+peq.b20Phase	PrecisionEQ Band 20 Phase	-100	100	0
+peq.b20Split	PrecisionEQ Band 20 Split	0	1	0
+peq.b20SplitTrans	PrecisionEQ Band 20 Split Transient Gain	-30	30	0
+peq.b20SplitTail	PrecisionEQ Band 20 Split Tail Gain	-30	30	0
+peq.b21On	PrecisionEQ Band 21 On	0	1	0
+peq.b21Type	PrecisionEQ Band 21 Type	0	47	0
+peq.b21Freq	PrecisionEQ Band 21 Frequency	20	20000	20000
+peq.b21Gain	PrecisionEQ Band 21 Gain	-30	30	0
+peq.b21Q	PrecisionEQ Band 21 Q	0.025	40	1
+peq.b21Slope	PrecisionEQ Band 21 Slope	0	100	0
+peq.b21Placement	PrecisionEQ Band 21 Placement	0	5	0
+peq.b21Pan	PrecisionEQ Band 21 Pan	-100	100	0
+peq.b21Solo	PrecisionEQ Band 21 Solo	0	1	0
+peq.b21Phase	PrecisionEQ Band 21 Phase	-100	100	0
+peq.b21Split	PrecisionEQ Band 21 Split	0	1	0
+peq.b21SplitTrans	PrecisionEQ Band 21 Split Transient Gain	-30	30	0
+peq.b21SplitTail	PrecisionEQ Band 21 Split Tail Gain	-30	30	0
+peq.b22On	PrecisionEQ Band 22 On	0	1	0
+peq.b22Type	PrecisionEQ Band 22 Type	0	47	0
+peq.b22Freq	PrecisionEQ Band 22 Frequency	20	20000	20000
+peq.b22Gain	PrecisionEQ Band 22 Gain	-30	30	0
+peq.b22Q	PrecisionEQ Band 22 Q	0.025	40	1
+peq.b22Slope	PrecisionEQ Band 22 Slope	0	100	0
+peq.b22Placement	PrecisionEQ Band 22 Placement	0	5	0
+peq.b22Pan	PrecisionEQ Band 22 Pan	-100	100	0
+peq.b22Solo	PrecisionEQ Band 22 Solo	0	1	0
+peq.b22Phase	PrecisionEQ Band 22 Phase	-100	100	0
+peq.b22Split	PrecisionEQ Band 22 Split	0	1	0
+peq.b22SplitTrans	PrecisionEQ Band 22 Split Transient Gain	-30	30	0
+peq.b22SplitTail	PrecisionEQ Band 22 Split Tail Gain	-30	30	0
+peq.b23On	PrecisionEQ Band 23 On	0	1	0
+peq.b23Type	PrecisionEQ Band 23 Type	0	47	0
+peq.b23Freq	PrecisionEQ Band 23 Frequency	20	20000	20000
+peq.b23Gain	PrecisionEQ Band 23 Gain	-30	30	0
+peq.b23Q	PrecisionEQ Band 23 Q	0.025	40	1
+peq.b23Slope	PrecisionEQ Band 23 Slope	0	100	0
+peq.b23Placement	PrecisionEQ Band 23 Placement	0	5	0
+peq.b23Pan	PrecisionEQ Band 23 Pan	-100	100	0
+peq.b23Solo	PrecisionEQ Band 23 Solo	0	1	0
+peq.b23Phase	PrecisionEQ Band 23 Phase	-100	100	0
+peq.b23Split	PrecisionEQ Band 23 Split	0	1	0
+peq.b23SplitTrans	PrecisionEQ Band 23 Split Transient Gain	-30	30	0
+peq.b23SplitTail	PrecisionEQ Band 23 Split Tail Gain	-30	30	0
+peq.b24On	PrecisionEQ Band 24 On	0	1	0
+peq.b24Type	PrecisionEQ Band 24 Type	0	47	0
+peq.b24Freq	PrecisionEQ Band 24 Frequency	20	20000	20000
+peq.b24Gain	PrecisionEQ Band 24 Gain	-30	30	0
+peq.b24Q	PrecisionEQ Band 24 Q	0.025	40	1
+peq.b24Slope	PrecisionEQ Band 24 Slope	0	100	0
+peq.b24Placement	PrecisionEQ Band 24 Placement	0	5	0
+peq.b24Pan	PrecisionEQ Band 24 Pan	-100	100	0
+peq.b24Solo	PrecisionEQ Band 24 Solo	0	1	0
+peq.b24Phase	PrecisionEQ Band 24 Phase	-100	100	0
+peq.b24Split	PrecisionEQ Band 24 Split	0	1	0
+peq.b24SplitTrans	PrecisionEQ Band 24 Split Transient Gain	-30	30	0
+peq.b24SplitTail	PrecisionEQ Band 24 Split Tail Gain	-30	30	0
+peq.b25On	PrecisionEQ Band 25 On	0	1	0
+peq.b25Type	PrecisionEQ Band 25 Type	0	47	0
+peq.b25Freq	PrecisionEQ Band 25 Frequency	20	20000	20000
+peq.b25Gain	PrecisionEQ Band 25 Gain	-30	30	0
+peq.b25Q	PrecisionEQ Band 25 Q	0.025	40	1
+peq.b25Slope	PrecisionEQ Band 25 Slope	0	100	0
+peq.b25Placement	PrecisionEQ Band 25 Placement	0	5	0
+peq.b25Pan	PrecisionEQ Band 25 Pan	-100	100	0
+peq.b25Solo	PrecisionEQ Band 25 Solo	0	1	0
+peq.b25Phase	PrecisionEQ Band 25 Phase	-100	100	0
+peq.b25Split	PrecisionEQ Band 25 Split	0	1	0
+peq.b25SplitTrans	PrecisionEQ Band 25 Split Transient Gain	-30	30	0
+peq.b25SplitTail	PrecisionEQ Band 25 Split Tail Gain	-30	30	0
+peq.b26On	PrecisionEQ Band 26 On	0	1	0
+peq.b26Type	PrecisionEQ Band 26 Type	0	47	0
+peq.b26Freq	PrecisionEQ Band 26 Frequency	20	20000	20000
+peq.b26Gain	PrecisionEQ Band 26 Gain	-30	30	0
+peq.b26Q	PrecisionEQ Band 26 Q	0.025	40	1
+peq.b26Slope	PrecisionEQ Band 26 Slope	0	100	0
+peq.b26Placement	PrecisionEQ Band 26 Placement	0	5	0
+peq.b26Pan	PrecisionEQ Band 26 Pan	-100	100	0
+peq.b26Solo	PrecisionEQ Band 26 Solo	0	1	0
+peq.b26Phase	PrecisionEQ Band 26 Phase	-100	100	0
+peq.b26Split	PrecisionEQ Band 26 Split	0	1	0
+peq.b26SplitTrans	PrecisionEQ Band 26 Split Transient Gain	-30	30	0
+peq.b26SplitTail	PrecisionEQ Band 26 Split Tail Gain	-30	30	0
+peq.b27On	PrecisionEQ Band 27 On	0	1	0
+peq.b27Type	PrecisionEQ Band 27 Type	0	47	0
+peq.b27Freq	PrecisionEQ Band 27 Frequency	20	20000	20000
+peq.b27Gain	PrecisionEQ Band 27 Gain	-30	30	0
+peq.b27Q	PrecisionEQ Band 27 Q	0.025	40	1
+peq.b27Slope	PrecisionEQ Band 27 Slope	0	100	0
+peq.b27Placement	PrecisionEQ Band 27 Placement	0	5	0
+peq.b27Pan	PrecisionEQ Band 27 Pan	-100	100	0
+peq.b27Solo	PrecisionEQ Band 27 Solo	0	1	0
+peq.b27Phase	PrecisionEQ Band 27 Phase	-100	100	0
+peq.b27Split	PrecisionEQ Band 27 Split	0	1	0
+peq.b27SplitTrans	PrecisionEQ Band 27 Split Transient Gain	-30	30	0
+peq.b27SplitTail	PrecisionEQ Band 27 Split Tail Gain	-30	30	0
+peq.b28On	PrecisionEQ Band 28 On	0	1	0
+peq.b28Type	PrecisionEQ Band 28 Type	0	47	0
+peq.b28Freq	PrecisionEQ Band 28 Frequency	20	20000	20000
+peq.b28Gain	PrecisionEQ Band 28 Gain	-30	30	0
+peq.b28Q	PrecisionEQ Band 28 Q	0.025	40	1
+peq.b28Slope	PrecisionEQ Band 28 Slope	0	100	0
+peq.b28Placement	PrecisionEQ Band 28 Placement	0	5	0
+peq.b28Pan	PrecisionEQ Band 28 Pan	-100	100	0
+peq.b28Solo	PrecisionEQ Band 28 Solo	0	1	0
+peq.b28Phase	PrecisionEQ Band 28 Phase	-100	100	0
+peq.b28Split	PrecisionEQ Band 28 Split	0	1	0
+peq.b28SplitTrans	PrecisionEQ Band 28 Split Transient Gain	-30	30	0
+peq.b28SplitTail	PrecisionEQ Band 28 Split Tail Gain	-30	30	0
+peq.b29On	PrecisionEQ Band 29 On	0	1	0
+peq.b29Type	PrecisionEQ Band 29 Type	0	47	0
+peq.b29Freq	PrecisionEQ Band 29 Frequency	20	20000	20000
+peq.b29Gain	PrecisionEQ Band 29 Gain	-30	30	0
+peq.b29Q	PrecisionEQ Band 29 Q	0.025	40	1
+peq.b29Slope	PrecisionEQ Band 29 Slope	0	100	0
+peq.b29Placement	PrecisionEQ Band 29 Placement	0	5	0
+peq.b29Pan	PrecisionEQ Band 29 Pan	-100	100	0
+peq.b29Solo	PrecisionEQ Band 29 Solo	0	1	0
+peq.b29Phase	PrecisionEQ Band 29 Phase	-100	100	0
+peq.b29Split	PrecisionEQ Band 29 Split	0	1	0
+peq.b29SplitTrans	PrecisionEQ Band 29 Split Transient Gain	-30	30	0
+peq.b29SplitTail	PrecisionEQ Band 29 Split Tail Gain	-30	30	0
+peq.b30On	PrecisionEQ Band 30 On	0	1	0
+peq.b30Type	PrecisionEQ Band 30 Type	0	47	0
+peq.b30Freq	PrecisionEQ Band 30 Frequency	20	20000	20000
+peq.b30Gain	PrecisionEQ Band 30 Gain	-30	30	0
+peq.b30Q	PrecisionEQ Band 30 Q	0.025	40	1
+peq.b30Slope	PrecisionEQ Band 30 Slope	0	100	0
+peq.b30Placement	PrecisionEQ Band 30 Placement	0	5	0
+peq.b30Pan	PrecisionEQ Band 30 Pan	-100	100	0
+peq.b30Solo	PrecisionEQ Band 30 Solo	0	1	0
+peq.b30Phase	PrecisionEQ Band 30 Phase	-100	100	0
+peq.b30Split	PrecisionEQ Band 30 Split	0	1	0
+peq.b30SplitTrans	PrecisionEQ Band 30 Split Transient Gain	-30	30	0
+peq.b30SplitTail	PrecisionEQ Band 30 Split Tail Gain	-30	30	0
+peq.b31On	PrecisionEQ Band 31 On	0	1	0
+peq.b31Type	PrecisionEQ Band 31 Type	0	47	0
+peq.b31Freq	PrecisionEQ Band 31 Frequency	20	20000	20000
+peq.b31Gain	PrecisionEQ Band 31 Gain	-30	30	0
+peq.b31Q	PrecisionEQ Band 31 Q	0.025	40	1
+peq.b31Slope	PrecisionEQ Band 31 Slope	0	100	0
+peq.b31Placement	PrecisionEQ Band 31 Placement	0	5	0
+peq.b31Pan	PrecisionEQ Band 31 Pan	-100	100	0
+peq.b31Solo	PrecisionEQ Band 31 Solo	0	1	0
+peq.b31Phase	PrecisionEQ Band 31 Phase	-100	100	0
+peq.b31Split	PrecisionEQ Band 31 Split	0	1	0
+peq.b31SplitTrans	PrecisionEQ Band 31 Split Transient Gain	-30	30	0
+peq.b31SplitTail	PrecisionEQ Band 31 Split Tail Gain	-30	30	0
+peq.b32On	PrecisionEQ Band 32 On	0	1	0
+peq.b32Type	PrecisionEQ Band 32 Type	0	47	0
+peq.b32Freq	PrecisionEQ Band 32 Frequency	20	20000	20000
+peq.b32Gain	PrecisionEQ Band 32 Gain	-30	30	0
+peq.b32Q	PrecisionEQ Band 32 Q	0.025	40	1
+peq.b32Slope	PrecisionEQ Band 32 Slope	0	100	0
+peq.b32Placement	PrecisionEQ Band 32 Placement	0	5	0
+peq.b32Pan	PrecisionEQ Band 32 Pan	-100	100	0
+peq.b32Solo	PrecisionEQ Band 32 Solo	0	1	0
+peq.b32Phase	PrecisionEQ Band 32 Phase	-100	100	0
+peq.b32Split	PrecisionEQ Band 32 Split	0	1	0
+peq.b32SplitTrans	PrecisionEQ Band 32 Split Transient Gain	-30	30	0
+peq.b32SplitTail	PrecisionEQ Band 32 Split Tail Gain	-30	30	0
+peq.processingMode	PrecisionEQ Processing Mode	0	4	0
+peq.linearPhaseQuality	PrecisionEQ Linear Phase Quality	0	3	1
+peq.windowShape	PrecisionEQ FIR Window	0	5	0
+peq.windowParameter	PrecisionEQ FIR Window Tightening	0	100	0
+peq.mixCrossover	PrecisionEQ Mix Crossover	0	4	1
+peq.digitalPlus	PrecisionEQ Digital+ Steps	0	4	0
+peq.ultraPrecision	PrecisionEQ 117-bit Precision	0	1	0
+peq.oversample2x	PrecisionEQ 2x Oversampling	0	1	0
+peq.inputGain	PrecisionEQ Input Trim	-24	24	0
+peq.outputGain	PrecisionEQ Output Gain	-24	24	0
+peq.gainScale	PrecisionEQ Gain Scale	-200	200	100
+peq.stereoWidth	PrecisionEQ Stereo Width	0	200	100
+peq.sideGain	PrecisionEQ Side Level	-100	12	0
+peq.outputPan	PrecisionEQ Balance	-100	100	0
+peq.drive	PrecisionEQ Drive	0	100	0
+peq.polarity	PrecisionEQ Polarity Invert	0	1	0
+peq.autoGain	PrecisionEQ Auto Gain	0	1	0
+peq.bypass	PrecisionEQ Bypass	0	1	0
+peq.splitSource	PrecisionEQ Split Source	0	4	0
+peq.splitSeparation	PrecisionEQ Transient Separation	0	100	50
+peq.splitDecay	PrecisionEQ Transient Decay	0	100	50
+peq.splitSmoothing	PrecisionEQ Split Smoothing	0	50	5
+peq.splitSolo	PrecisionEQ Split Solo	0	2	0
+peq.on	PrecisionEQ On	0	1	0
+peq.position	PrecisionEQ Position	1	17	10
+deq.b1On	DynEQ Band 1 On	0	1	1
+deq.b1Type	DynEQ Band 1 Type	0	47	0
+deq.b1Freq	DynEQ Band 1 Frequency	20	20000	60
+deq.b1Gain	DynEQ Band 1 Gain	-30	30	0
+deq.b1Q	DynEQ Band 1 Q	0.025	40	1
+deq.b1Slope	DynEQ Band 1 Slope	0	100	0
+deq.b1Placement	DynEQ Band 1 Placement	0	5	0
+deq.b1Pan	DynEQ Band 1 Pan	-100	100	0
+deq.b1Solo	DynEQ Band 1 Solo	0	1	0
+deq.b1Dyn	DynEQ Band 1 Dynamic	0	1	0
+deq.b1Thresh	DynEQ Band 1 Threshold	-60	0	-24
+deq.b1Range	DynEQ Band 1 Range	-30	30	6
+deq.b1Attack	DynEQ Band 1 Attack	1	500	15
+deq.b1Release	DynEQ Band 1 Release	1	2000	150
+deq.b1Action	DynEQ Band 1 Action	0	1	0
+deq.b1Knee	DynEQ Band 1 Knee	0	24	0
+deq.b1Source	DynEQ Band 1 Detector Source	0	5	0
+deq.b1Relative	DynEQ Band 1 Relative	0	100	0
+deq.b1Lookahead	DynEQ Band 1 Lookahead	0	20	0
+deq.b1Transient	DynEQ Band 1 Transient	0	100	0
+deq.b1Auto	DynEQ Band 1 Auto	0	1	0
+deq.b1DetLink	DynEQ Band 1 Detector Link	0	1	1
+deq.b1DetFreq	DynEQ Band 1 Detector Frequency	20	20000	60
+deq.b1DetQ	DynEQ Band 1 Detector Q	0.025	40	1
+deq.b1BelowOn	DynEQ Band 1 Below On	0	1	0
+deq.b1BelowRange	DynEQ Band 1 Below Range	-30	30	6
+deq.b1BelowRatio	DynEQ Band 1 Below Ratio	0	200	100
+deq.b1AboveOn	DynEQ Band 1 Above On	0	1	0
+deq.b1AboveRange	DynEQ Band 1 Above Range	-30	30	-6
+deq.b1AboveRatio	DynEQ Band 1 Above Ratio	0	200	100
+deq.b1RelFree	DynEQ Band 1 Relative Free	0	1	0
+deq.b1RelFreq	DynEQ Band 1 Relative Frequency	20	20000	60
+deq.b1RelQ	DynEQ Band 1 Relative Q	0.025	40	1
+deq.b1RelSource	DynEQ Band 1 Relative Source	0	5	0
+deq.b2On	DynEQ Band 2 On	0	1	1
+deq.b2Type	DynEQ Band 2 Type	0	47	0
+deq.b2Freq	DynEQ Band 2 Frequency	20	20000	105
+deq.b2Gain	DynEQ Band 2 Gain	-30	30	0
+deq.b2Q	DynEQ Band 2 Q	0.025	40	1
+deq.b2Slope	DynEQ Band 2 Slope	0	100	0
+deq.b2Placement	DynEQ Band 2 Placement	0	5	0
+deq.b2Pan	DynEQ Band 2 Pan	-100	100	0
+deq.b2Solo	DynEQ Band 2 Solo	0	1	0
+deq.b2Dyn	DynEQ Band 2 Dynamic	0	1	0
+deq.b2Thresh	DynEQ Band 2 Threshold	-60	0	-24
+deq.b2Range	DynEQ Band 2 Range	-30	30	6
+deq.b2Attack	DynEQ Band 2 Attack	1	500	15
+deq.b2Release	DynEQ Band 2 Release	1	2000	150
+deq.b2Action	DynEQ Band 2 Action	0	1	0
+deq.b2Knee	DynEQ Band 2 Knee	0	24	0
+deq.b2Source	DynEQ Band 2 Detector Source	0	5	0
+deq.b2Relative	DynEQ Band 2 Relative	0	100	0
+deq.b2Lookahead	DynEQ Band 2 Lookahead	0	20	0
+deq.b2Transient	DynEQ Band 2 Transient	0	100	0
+deq.b2Auto	DynEQ Band 2 Auto	0	1	0
+deq.b2DetLink	DynEQ Band 2 Detector Link	0	1	1
+deq.b2DetFreq	DynEQ Band 2 Detector Frequency	20	20000	105
+deq.b2DetQ	DynEQ Band 2 Detector Q	0.025	40	1
+deq.b2BelowOn	DynEQ Band 2 Below On	0	1	0
+deq.b2BelowRange	DynEQ Band 2 Below Range	-30	30	6
+deq.b2BelowRatio	DynEQ Band 2 Below Ratio	0	200	100
+deq.b2AboveOn	DynEQ Band 2 Above On	0	1	0
+deq.b2AboveRange	DynEQ Band 2 Above Range	-30	30	-6
+deq.b2AboveRatio	DynEQ Band 2 Above Ratio	0	200	100
+deq.b2RelFree	DynEQ Band 2 Relative Free	0	1	0
+deq.b2RelFreq	DynEQ Band 2 Relative Frequency	20	20000	105
+deq.b2RelQ	DynEQ Band 2 Relative Q	0.025	40	1
+deq.b2RelSource	DynEQ Band 2 Relative Source	0	5	0
+deq.b3On	DynEQ Band 3 On	0	1	1
+deq.b3Type	DynEQ Band 3 Type	0	47	0
+deq.b3Freq	DynEQ Band 3 Frequency	20	20000	183.75
+deq.b3Gain	DynEQ Band 3 Gain	-30	30	0
+deq.b3Q	DynEQ Band 3 Q	0.025	40	1
+deq.b3Slope	DynEQ Band 3 Slope	0	100	0
+deq.b3Placement	DynEQ Band 3 Placement	0	5	0
+deq.b3Pan	DynEQ Band 3 Pan	-100	100	0
+deq.b3Solo	DynEQ Band 3 Solo	0	1	0
+deq.b3Dyn	DynEQ Band 3 Dynamic	0	1	0
+deq.b3Thresh	DynEQ Band 3 Threshold	-60	0	-24
+deq.b3Range	DynEQ Band 3 Range	-30	30	6
+deq.b3Attack	DynEQ Band 3 Attack	1	500	15
+deq.b3Release	DynEQ Band 3 Release	1	2000	150
+deq.b3Action	DynEQ Band 3 Action	0	1	0
+deq.b3Knee	DynEQ Band 3 Knee	0	24	0
+deq.b3Source	DynEQ Band 3 Detector Source	0	5	0
+deq.b3Relative	DynEQ Band 3 Relative	0	100	0
+deq.b3Lookahead	DynEQ Band 3 Lookahead	0	20	0
+deq.b3Transient	DynEQ Band 3 Transient	0	100	0
+deq.b3Auto	DynEQ Band 3 Auto	0	1	0
+deq.b3DetLink	DynEQ Band 3 Detector Link	0	1	1
+deq.b3DetFreq	DynEQ Band 3 Detector Frequency	20	20000	183.75
+deq.b3DetQ	DynEQ Band 3 Detector Q	0.025	40	1
+deq.b3BelowOn	DynEQ Band 3 Below On	0	1	0
+deq.b3BelowRange	DynEQ Band 3 Below Range	-30	30	6
+deq.b3BelowRatio	DynEQ Band 3 Below Ratio	0	200	100
+deq.b3AboveOn	DynEQ Band 3 Above On	0	1	0
+deq.b3AboveRange	DynEQ Band 3 Above Range	-30	30	-6
+deq.b3AboveRatio	DynEQ Band 3 Above Ratio	0	200	100
+deq.b3RelFree	DynEQ Band 3 Relative Free	0	1	0
+deq.b3RelFreq	DynEQ Band 3 Relative Frequency	20	20000	183.75
+deq.b3RelQ	DynEQ Band 3 Relative Q	0.025	40	1
+deq.b3RelSource	DynEQ Band 3 Relative Source	0	5	0
+deq.b4On	DynEQ Band 4 On	0	1	0
+deq.b4Type	DynEQ Band 4 Type	0	47	0
+deq.b4Freq	DynEQ Band 4 Frequency	20	20000	321.5625
+deq.b4Gain	DynEQ Band 4 Gain	-30	30	0
+deq.b4Q	DynEQ Band 4 Q	0.025	40	1
+deq.b4Slope	DynEQ Band 4 Slope	0	100	0
+deq.b4Placement	DynEQ Band 4 Placement	0	5	0
+deq.b4Pan	DynEQ Band 4 Pan	-100	100	0
+deq.b4Solo	DynEQ Band 4 Solo	0	1	0
+deq.b4Dyn	DynEQ Band 4 Dynamic	0	1	0
+deq.b4Thresh	DynEQ Band 4 Threshold	-60	0	-24
+deq.b4Range	DynEQ Band 4 Range	-30	30	6
+deq.b4Attack	DynEQ Band 4 Attack	1	500	15
+deq.b4Release	DynEQ Band 4 Release	1	2000	150
+deq.b4Action	DynEQ Band 4 Action	0	1	0
+deq.b4Knee	DynEQ Band 4 Knee	0	24	0
+deq.b4Source	DynEQ Band 4 Detector Source	0	5	0
+deq.b4Relative	DynEQ Band 4 Relative	0	100	0
+deq.b4Lookahead	DynEQ Band 4 Lookahead	0	20	0
+deq.b4Transient	DynEQ Band 4 Transient	0	100	0
+deq.b4Auto	DynEQ Band 4 Auto	0	1	0
+deq.b4DetLink	DynEQ Band 4 Detector Link	0	1	1
+deq.b4DetFreq	DynEQ Band 4 Detector Frequency	20	20000	321.5625
+deq.b4DetQ	DynEQ Band 4 Detector Q	0.025	40	1
+deq.b4BelowOn	DynEQ Band 4 Below On	0	1	0
+deq.b4BelowRange	DynEQ Band 4 Below Range	-30	30	6
+deq.b4BelowRatio	DynEQ Band 4 Below Ratio	0	200	100
+deq.b4AboveOn	DynEQ Band 4 Above On	0	1	0
+deq.b4AboveRange	DynEQ Band 4 Above Range	-30	30	-6
+deq.b4AboveRatio	DynEQ Band 4 Above Ratio	0	200	100
+deq.b4RelFree	DynEQ Band 4 Relative Free	0	1	0
+deq.b4RelFreq	DynEQ Band 4 Relative Frequency	20	20000	321.5625
+deq.b4RelQ	DynEQ Band 4 Relative Q	0.025	40	1
+deq.b4RelSource	DynEQ Band 4 Relative Source	0	5	0
+deq.b5On	DynEQ Band 5 On	0	1	0
+deq.b5Type	DynEQ Band 5 Type	0	47	0
+deq.b5Freq	DynEQ Band 5 Frequency	20	20000	562.7344
+deq.b5Gain	DynEQ Band 5 Gain	-30	30	0
+deq.b5Q	DynEQ Band 5 Q	0.025	40	1
+deq.b5Slope	DynEQ Band 5 Slope	0	100	0
+deq.b5Placement	DynEQ Band 5 Placement	0	5	0
+deq.b5Pan	DynEQ Band 5 Pan	-100	100	0
+deq.b5Solo	DynEQ Band 5 Solo	0	1	0
+deq.b5Dyn	DynEQ Band 5 Dynamic	0	1	0
+deq.b5Thresh	DynEQ Band 5 Threshold	-60	0	-24
+deq.b5Range	DynEQ Band 5 Range	-30	30	6
+deq.b5Attack	DynEQ Band 5 Attack	1	500	15
+deq.b5Release	DynEQ Band 5 Release	1	2000	150
+deq.b5Action	DynEQ Band 5 Action	0	1	0
+deq.b5Knee	DynEQ Band 5 Knee	0	24	0
+deq.b5Source	DynEQ Band 5 Detector Source	0	5	0
+deq.b5Relative	DynEQ Band 5 Relative	0	100	0
+deq.b5Lookahead	DynEQ Band 5 Lookahead	0	20	0
+deq.b5Transient	DynEQ Band 5 Transient	0	100	0
+deq.b5Auto	DynEQ Band 5 Auto	0	1	0
+deq.b5DetLink	DynEQ Band 5 Detector Link	0	1	1
+deq.b5DetFreq	DynEQ Band 5 Detector Frequency	20	20000	562.7344
+deq.b5DetQ	DynEQ Band 5 Detector Q	0.025	40	1
+deq.b5BelowOn	DynEQ Band 5 Below On	0	1	0
+deq.b5BelowRange	DynEQ Band 5 Below Range	-30	30	6
+deq.b5BelowRatio	DynEQ Band 5 Below Ratio	0	200	100
+deq.b5AboveOn	DynEQ Band 5 Above On	0	1	0
+deq.b5AboveRange	DynEQ Band 5 Above Range	-30	30	-6
+deq.b5AboveRatio	DynEQ Band 5 Above Ratio	0	200	100
+deq.b5RelFree	DynEQ Band 5 Relative Free	0	1	0
+deq.b5RelFreq	DynEQ Band 5 Relative Frequency	20	20000	562.7344
+deq.b5RelQ	DynEQ Band 5 Relative Q	0.025	40	1
+deq.b5RelSource	DynEQ Band 5 Relative Source	0	5	0
+deq.b6On	DynEQ Band 6 On	0	1	0
+deq.b6Type	DynEQ Band 6 Type	0	47	0
+deq.b6Freq	DynEQ Band 6 Frequency	20	20000	984.78516
+deq.b6Gain	DynEQ Band 6 Gain	-30	30	0
+deq.b6Q	DynEQ Band 6 Q	0.025	40	1
+deq.b6Slope	DynEQ Band 6 Slope	0	100	0
+deq.b6Placement	DynEQ Band 6 Placement	0	5	0
+deq.b6Pan	DynEQ Band 6 Pan	-100	100	0
+deq.b6Solo	DynEQ Band 6 Solo	0	1	0
+deq.b6Dyn	DynEQ Band 6 Dynamic	0	1	0
+deq.b6Thresh	DynEQ Band 6 Threshold	-60	0	-24
+deq.b6Range	DynEQ Band 6 Range	-30	30	6
+deq.b6Attack	DynEQ Band 6 Attack	1	500	15
+deq.b6Release	DynEQ Band 6 Release	1	2000	150
+deq.b6Action	DynEQ Band 6 Action	0	1	0
+deq.b6Knee	DynEQ Band 6 Knee	0	24	0
+deq.b6Source	DynEQ Band 6 Detector Source	0	5	0
+deq.b6Relative	DynEQ Band 6 Relative	0	100	0
+deq.b6Lookahead	DynEQ Band 6 Lookahead	0	20	0
+deq.b6Transient	DynEQ Band 6 Transient	0	100	0
+deq.b6Auto	DynEQ Band 6 Auto	0	1	0
+deq.b6DetLink	DynEQ Band 6 Detector Link	0	1	1
+deq.b6DetFreq	DynEQ Band 6 Detector Frequency	20	20000	984.78516
+deq.b6DetQ	DynEQ Band 6 Detector Q	0.025	40	1
+deq.b6BelowOn	DynEQ Band 6 Below On	0	1	0
+deq.b6BelowRange	DynEQ Band 6 Below Range	-30	30	6
+deq.b6BelowRatio	DynEQ Band 6 Below Ratio	0	200	100
+deq.b6AboveOn	DynEQ Band 6 Above On	0	1	0
+deq.b6AboveRange	DynEQ Band 6 Above Range	-30	30	-6
+deq.b6AboveRatio	DynEQ Band 6 Above Ratio	0	200	100
+deq.b6RelFree	DynEQ Band 6 Relative Free	0	1	0
+deq.b6RelFreq	DynEQ Band 6 Relative Frequency	20	20000	984.78516
+deq.b6RelQ	DynEQ Band 6 Relative Q	0.025	40	1
+deq.b6RelSource	DynEQ Band 6 Relative Source	0	5	0
+deq.b7On	DynEQ Band 7 On	0	1	0
+deq.b7Type	DynEQ Band 7 Type	0	47	0
+deq.b7Freq	DynEQ Band 7 Frequency	20	20000	1723.374
+deq.b7Gain	DynEQ Band 7 Gain	-30	30	0
+deq.b7Q	DynEQ Band 7 Q	0.025	40	1
+deq.b7Slope	DynEQ Band 7 Slope	0	100	0
+deq.b7Placement	DynEQ Band 7 Placement	0	5	0
+deq.b7Pan	DynEQ Band 7 Pan	-100	100	0
+deq.b7Solo	DynEQ Band 7 Solo	0	1	0
+deq.b7Dyn	DynEQ Band 7 Dynamic	0	1	0
+deq.b7Thresh	DynEQ Band 7 Threshold	-60	0	-24
+deq.b7Range	DynEQ Band 7 Range	-30	30	6
+deq.b7Attack	DynEQ Band 7 Attack	1	500	15
+deq.b7Release	DynEQ Band 7 Release	1	2000	150
+deq.b7Action	DynEQ Band 7 Action	0	1	0
+deq.b7Knee	DynEQ Band 7 Knee	0	24	0
+deq.b7Source	DynEQ Band 7 Detector Source	0	5	0
+deq.b7Relative	DynEQ Band 7 Relative	0	100	0
+deq.b7Lookahead	DynEQ Band 7 Lookahead	0	20	0
+deq.b7Transient	DynEQ Band 7 Transient	0	100	0
+deq.b7Auto	DynEQ Band 7 Auto	0	1	0
+deq.b7DetLink	DynEQ Band 7 Detector Link	0	1	1
+deq.b7DetFreq	DynEQ Band 7 Detector Frequency	20	20000	1723.374
+deq.b7DetQ	DynEQ Band 7 Detector Q	0.025	40	1
+deq.b7BelowOn	DynEQ Band 7 Below On	0	1	0
+deq.b7BelowRange	DynEQ Band 7 Below Range	-30	30	6
+deq.b7BelowRatio	DynEQ Band 7 Below Ratio	0	200	100
+deq.b7AboveOn	DynEQ Band 7 Above On	0	1	0
+deq.b7AboveRange	DynEQ Band 7 Above Range	-30	30	-6
+deq.b7AboveRatio	DynEQ Band 7 Above Ratio	0	200	100
+deq.b7RelFree	DynEQ Band 7 Relative Free	0	1	0
+deq.b7RelFreq	DynEQ Band 7 Relative Frequency	20	20000	1723.374
+deq.b7RelQ	DynEQ Band 7 Relative Q	0.025	40	1
+deq.b7RelSource	DynEQ Band 7 Relative Source	0	5	0
+deq.b8On	DynEQ Band 8 On	0	1	0
+deq.b8Type	DynEQ Band 8 Type	0	47	0
+deq.b8Freq	DynEQ Band 8 Frequency	20	20000	3015.9045
+deq.b8Gain	DynEQ Band 8 Gain	-30	30	0
+deq.b8Q	DynEQ Band 8 Q	0.025	40	1
+deq.b8Slope	DynEQ Band 8 Slope	0	100	0
+deq.b8Placement	DynEQ Band 8 Placement	0	5	0
+deq.b8Pan	DynEQ Band 8 Pan	-100	100	0
+deq.b8Solo	DynEQ Band 8 Solo	0	1	0
+deq.b8Dyn	DynEQ Band 8 Dynamic	0	1	0
+deq.b8Thresh	DynEQ Band 8 Threshold	-60	0	-24
+deq.b8Range	DynEQ Band 8 Range	-30	30	6
+deq.b8Attack	DynEQ Band 8 Attack	1	500	15
+deq.b8Release	DynEQ Band 8 Release	1	2000	150
+deq.b8Action	DynEQ Band 8 Action	0	1	0
+deq.b8Knee	DynEQ Band 8 Knee	0	24	0
+deq.b8Source	DynEQ Band 8 Detector Source	0	5	0
+deq.b8Relative	DynEQ Band 8 Relative	0	100	0
+deq.b8Lookahead	DynEQ Band 8 Lookahead	0	20	0
+deq.b8Transient	DynEQ Band 8 Transient	0	100	0
+deq.b8Auto	DynEQ Band 8 Auto	0	1	0
+deq.b8DetLink	DynEQ Band 8 Detector Link	0	1	1
+deq.b8DetFreq	DynEQ Band 8 Detector Frequency	20	20000	3015.9045
+deq.b8DetQ	DynEQ Band 8 Detector Q	0.025	40	1
+deq.b8BelowOn	DynEQ Band 8 Below On	0	1	0
+deq.b8BelowRange	DynEQ Band 8 Below Range	-30	30	6
+deq.b8BelowRatio	DynEQ Band 8 Below Ratio	0	200	100
+deq.b8AboveOn	DynEQ Band 8 Above On	0	1	0
+deq.b8AboveRange	DynEQ Band 8 Above Range	-30	30	-6
+deq.b8AboveRatio	DynEQ Band 8 Above Ratio	0	200	100
+deq.b8RelFree	DynEQ Band 8 Relative Free	0	1	0
+deq.b8RelFreq	DynEQ Band 8 Relative Frequency	20	20000	3015.9045
+deq.b8RelQ	DynEQ Band 8 Relative Q	0.025	40	1
+deq.b8RelSource	DynEQ Band 8 Relative Source	0	5	0
+deq.b9On	DynEQ Band 9 On	0	1	0
+deq.b9Type	DynEQ Band 9 Type	0	47	0
+deq.b9Freq	DynEQ Band 9 Frequency	20	20000	5277.833
+deq.b9Gain	DynEQ Band 9 Gain	-30	30	0
+deq.b9Q	DynEQ Band 9 Q	0.025	40	1
+deq.b9Slope	DynEQ Band 9 Slope	0	100	0
+deq.b9Placement	DynEQ Band 9 Placement	0	5	0
+deq.b9Pan	DynEQ Band 9 Pan	-100	100	0
+deq.b9Solo	DynEQ Band 9 Solo	0	1	0
+deq.b9Dyn	DynEQ Band 9 Dynamic	0	1	0
+deq.b9Thresh	DynEQ Band 9 Threshold	-60	0	-24
+deq.b9Range	DynEQ Band 9 Range	-30	30	6
+deq.b9Attack	DynEQ Band 9 Attack	1	500	15
+deq.b9Release	DynEQ Band 9 Release	1	2000	150
+deq.b9Action	DynEQ Band 9 Action	0	1	0
+deq.b9Knee	DynEQ Band 9 Knee	0	24	0
+deq.b9Source	DynEQ Band 9 Detector Source	0	5	0
+deq.b9Relative	DynEQ Band 9 Relative	0	100	0
+deq.b9Lookahead	DynEQ Band 9 Lookahead	0	20	0
+deq.b9Transient	DynEQ Band 9 Transient	0	100	0
+deq.b9Auto	DynEQ Band 9 Auto	0	1	0
+deq.b9DetLink	DynEQ Band 9 Detector Link	0	1	1
+deq.b9DetFreq	DynEQ Band 9 Detector Frequency	20	20000	5277.833
+deq.b9DetQ	DynEQ Band 9 Detector Q	0.025	40	1
+deq.b9BelowOn	DynEQ Band 9 Below On	0	1	0
+deq.b9BelowRange	DynEQ Band 9 Below Range	-30	30	6
+deq.b9BelowRatio	DynEQ Band 9 Below Ratio	0	200	100
+deq.b9AboveOn	DynEQ Band 9 Above On	0	1	0
+deq.b9AboveRange	DynEQ Band 9 Above Range	-30	30	-6
+deq.b9AboveRatio	DynEQ Band 9 Above Ratio	0	200	100
+deq.b9RelFree	DynEQ Band 9 Relative Free	0	1	0
+deq.b9RelFreq	DynEQ Band 9 Relative Frequency	20	20000	5277.833
+deq.b9RelQ	DynEQ Band 9 Relative Q	0.025	40	1
+deq.b9RelSource	DynEQ Band 9 Relative Source	0	5	0
+deq.b10On	DynEQ Band 10 On	0	1	0
+deq.b10Type	DynEQ Band 10 Type	0	47	0
+deq.b10Freq	DynEQ Band 10 Frequency	20	20000	9236.208
+deq.b10Gain	DynEQ Band 10 Gain	-30	30	0
+deq.b10Q	DynEQ Band 10 Q	0.025	40	1
+deq.b10Slope	DynEQ Band 10 Slope	0	100	0
+deq.b10Placement	DynEQ Band 10 Placement	0	5	0
+deq.b10Pan	DynEQ Band 10 Pan	-100	100	0
+deq.b10Solo	DynEQ Band 10 Solo	0	1	0
+deq.b10Dyn	DynEQ Band 10 Dynamic	0	1	0
+deq.b10Thresh	DynEQ Band 10 Threshold	-60	0	-24
+deq.b10Range	DynEQ Band 10 Range	-30	30	6
+deq.b10Attack	DynEQ Band 10 Attack	1	500	15
+deq.b10Release	DynEQ Band 10 Release	1	2000	150
+deq.b10Action	DynEQ Band 10 Action	0	1	0
+deq.b10Knee	DynEQ Band 10 Knee	0	24	0
+deq.b10Source	DynEQ Band 10 Detector Source	0	5	0
+deq.b10Relative	DynEQ Band 10 Relative	0	100	0
+deq.b10Lookahead	DynEQ Band 10 Lookahead	0	20	0
+deq.b10Transient	DynEQ Band 10 Transient	0	100	0
+deq.b10Auto	DynEQ Band 10 Auto	0	1	0
+deq.b10DetLink	DynEQ Band 10 Detector Link	0	1	1
+deq.b10DetFreq	DynEQ Band 10 Detector Frequency	20	20000	9236.208
+deq.b10DetQ	DynEQ Band 10 Detector Q	0.025	40	1
+deq.b10BelowOn	DynEQ Band 10 Below On	0	1	0
+deq.b10BelowRange	DynEQ Band 10 Below Range	-30	30	6
+deq.b10BelowRatio	DynEQ Band 10 Below Ratio	0	200	100
+deq.b10AboveOn	DynEQ Band 10 Above On	0	1	0
+deq.b10AboveRange	DynEQ Band 10 Above Range	-30	30	-6
+deq.b10AboveRatio	DynEQ Band 10 Above Ratio	0	200	100
+deq.b10RelFree	DynEQ Band 10 Relative Free	0	1	0
+deq.b10RelFreq	DynEQ Band 10 Relative Frequency	20	20000	9236.208
+deq.b10RelQ	DynEQ Band 10 Relative Q	0.025	40	1
+deq.b10RelSource	DynEQ Band 10 Relative Source	0	5	0
+deq.b11On	DynEQ Band 11 On	0	1	0
+deq.b11Type	DynEQ Band 11 Type	0	47	0
+deq.b11Freq	DynEQ Band 11 Frequency	20	20000	16163.364
+deq.b11Gain	DynEQ Band 11 Gain	-30	30	0
+deq.b11Q	DynEQ Band 11 Q	0.025	40	1
+deq.b11Slope	DynEQ Band 11 Slope	0	100	0
+deq.b11Placement	DynEQ Band 11 Placement	0	5	0
+deq.b11Pan	DynEQ Band 11 Pan	-100	100	0
+deq.b11Solo	DynEQ Band 11 Solo	0	1	0
+deq.b11Dyn	DynEQ Band 11 Dynamic	0	1	0
+deq.b11Thresh	DynEQ Band 11 Threshold	-60	0	-24
+deq.b11Range	DynEQ Band 11 Range	-30	30	6
+deq.b11Attack	DynEQ Band 11 Attack	1	500	15
+deq.b11Release	DynEQ Band 11 Release	1	2000	150
+deq.b11Action	DynEQ Band 11 Action	0	1	0
+deq.b11Knee	DynEQ Band 11 Knee	0	24	0
+deq.b11Source	DynEQ Band 11 Detector Source	0	5	0
+deq.b11Relative	DynEQ Band 11 Relative	0	100	0
+deq.b11Lookahead	DynEQ Band 11 Lookahead	0	20	0
+deq.b11Transient	DynEQ Band 11 Transient	0	100	0
+deq.b11Auto	DynEQ Band 11 Auto	0	1	0
+deq.b11DetLink	DynEQ Band 11 Detector Link	0	1	1
+deq.b11DetFreq	DynEQ Band 11 Detector Frequency	20	20000	16163.364
+deq.b11DetQ	DynEQ Band 11 Detector Q	0.025	40	1
+deq.b11BelowOn	DynEQ Band 11 Below On	0	1	0
+deq.b11BelowRange	DynEQ Band 11 Below Range	-30	30	6
+deq.b11BelowRatio	DynEQ Band 11 Below Ratio	0	200	100
+deq.b11AboveOn	DynEQ Band 11 Above On	0	1	0
+deq.b11AboveRange	DynEQ Band 11 Above Range	-30	30	-6
+deq.b11AboveRatio	DynEQ Band 11 Above Ratio	0	200	100
+deq.b11RelFree	DynEQ Band 11 Relative Free	0	1	0
+deq.b11RelFreq	DynEQ Band 11 Relative Frequency	20	20000	16163.364
+deq.b11RelQ	DynEQ Band 11 Relative Q	0.025	40	1
+deq.b11RelSource	DynEQ Band 11 Relative Source	0	5	0
+deq.b12On	DynEQ Band 12 On	0	1	0
+deq.b12Type	DynEQ Band 12 Type	0	47	0
+deq.b12Freq	DynEQ Band 12 Frequency	20	20000	20000
+deq.b12Gain	DynEQ Band 12 Gain	-30	30	0
+deq.b12Q	DynEQ Band 12 Q	0.025	40	1
+deq.b12Slope	DynEQ Band 12 Slope	0	100	0
+deq.b12Placement	DynEQ Band 12 Placement	0	5	0
+deq.b12Pan	DynEQ Band 12 Pan	-100	100	0
+deq.b12Solo	DynEQ Band 12 Solo	0	1	0
+deq.b12Dyn	DynEQ Band 12 Dynamic	0	1	0
+deq.b12Thresh	DynEQ Band 12 Threshold	-60	0	-24
+deq.b12Range	DynEQ Band 12 Range	-30	30	6
+deq.b12Attack	DynEQ Band 12 Attack	1	500	15
+deq.b12Release	DynEQ Band 12 Release	1	2000	150
+deq.b12Action	DynEQ Band 12 Action	0	1	0
+deq.b12Knee	DynEQ Band 12 Knee	0	24	0
+deq.b12Source	DynEQ Band 12 Detector Source	0	5	0
+deq.b12Relative	DynEQ Band 12 Relative	0	100	0
+deq.b12Lookahead	DynEQ Band 12 Lookahead	0	20	0
+deq.b12Transient	DynEQ Band 12 Transient	0	100	0
+deq.b12Auto	DynEQ Band 12 Auto	0	1	0
+deq.b12DetLink	DynEQ Band 12 Detector Link	0	1	1
+deq.b12DetFreq	DynEQ Band 12 Detector Frequency	20	20000	20000
+deq.b12DetQ	DynEQ Band 12 Detector Q	0.025	40	1
+deq.b12BelowOn	DynEQ Band 12 Below On	0	1	0
+deq.b12BelowRange	DynEQ Band 12 Below Range	-30	30	6
+deq.b12BelowRatio	DynEQ Band 12 Below Ratio	0	200	100
+deq.b12AboveOn	DynEQ Band 12 Above On	0	1	0
+deq.b12AboveRange	DynEQ Band 12 Above Range	-30	30	-6
+deq.b12AboveRatio	DynEQ Band 12 Above Ratio	0	200	100
+deq.b12RelFree	DynEQ Band 12 Relative Free	0	1	0
+deq.b12RelFreq	DynEQ Band 12 Relative Frequency	20	20000	20000
+deq.b12RelQ	DynEQ Band 12 Relative Q	0.025	40	1
+deq.b12RelSource	DynEQ Band 12 Relative Source	0	5	0
+deq.b13On	DynEQ Band 13 On	0	1	0
+deq.b13Type	DynEQ Band 13 Type	0	47	0
+deq.b13Freq	DynEQ Band 13 Frequency	20	20000	20000
+deq.b13Gain	DynEQ Band 13 Gain	-30	30	0
+deq.b13Q	DynEQ Band 13 Q	0.025	40	1
+deq.b13Slope	DynEQ Band 13 Slope	0	100	0
+deq.b13Placement	DynEQ Band 13 Placement	0	5	0
+deq.b13Pan	DynEQ Band 13 Pan	-100	100	0
+deq.b13Solo	DynEQ Band 13 Solo	0	1	0
+deq.b13Dyn	DynEQ Band 13 Dynamic	0	1	0
+deq.b13Thresh	DynEQ Band 13 Threshold	-60	0	-24
+deq.b13Range	DynEQ Band 13 Range	-30	30	6
+deq.b13Attack	DynEQ Band 13 Attack	1	500	15
+deq.b13Release	DynEQ Band 13 Release	1	2000	150
+deq.b13Action	DynEQ Band 13 Action	0	1	0
+deq.b13Knee	DynEQ Band 13 Knee	0	24	0
+deq.b13Source	DynEQ Band 13 Detector Source	0	5	0
+deq.b13Relative	DynEQ Band 13 Relative	0	100	0
+deq.b13Lookahead	DynEQ Band 13 Lookahead	0	20	0
+deq.b13Transient	DynEQ Band 13 Transient	0	100	0
+deq.b13Auto	DynEQ Band 13 Auto	0	1	0
+deq.b13DetLink	DynEQ Band 13 Detector Link	0	1	1
+deq.b13DetFreq	DynEQ Band 13 Detector Frequency	20	20000	20000
+deq.b13DetQ	DynEQ Band 13 Detector Q	0.025	40	1
+deq.b13BelowOn	DynEQ Band 13 Below On	0	1	0
+deq.b13BelowRange	DynEQ Band 13 Below Range	-30	30	6
+deq.b13BelowRatio	DynEQ Band 13 Below Ratio	0	200	100
+deq.b13AboveOn	DynEQ Band 13 Above On	0	1	0
+deq.b13AboveRange	DynEQ Band 13 Above Range	-30	30	-6
+deq.b13AboveRatio	DynEQ Band 13 Above Ratio	0	200	100
+deq.b13RelFree	DynEQ Band 13 Relative Free	0	1	0
+deq.b13RelFreq	DynEQ Band 13 Relative Frequency	20	20000	20000
+deq.b13RelQ	DynEQ Band 13 Relative Q	0.025	40	1
+deq.b13RelSource	DynEQ Band 13 Relative Source	0	5	0
+deq.b14On	DynEQ Band 14 On	0	1	0
+deq.b14Type	DynEQ Band 14 Type	0	47	0
+deq.b14Freq	DynEQ Band 14 Frequency	20	20000	20000
+deq.b14Gain	DynEQ Band 14 Gain	-30	30	0
+deq.b14Q	DynEQ Band 14 Q	0.025	40	1
+deq.b14Slope	DynEQ Band 14 Slope	0	100	0
+deq.b14Placement	DynEQ Band 14 Placement	0	5	0
+deq.b14Pan	DynEQ Band 14 Pan	-100	100	0
+deq.b14Solo	DynEQ Band 14 Solo	0	1	0
+deq.b14Dyn	DynEQ Band 14 Dynamic	0	1	0
+deq.b14Thresh	DynEQ Band 14 Threshold	-60	0	-24
+deq.b14Range	DynEQ Band 14 Range	-30	30	6
+deq.b14Attack	DynEQ Band 14 Attack	1	500	15
+deq.b14Release	DynEQ Band 14 Release	1	2000	150
+deq.b14Action	DynEQ Band 14 Action	0	1	0
+deq.b14Knee	DynEQ Band 14 Knee	0	24	0
+deq.b14Source	DynEQ Band 14 Detector Source	0	5	0
+deq.b14Relative	DynEQ Band 14 Relative	0	100	0
+deq.b14Lookahead	DynEQ Band 14 Lookahead	0	20	0
+deq.b14Transient	DynEQ Band 14 Transient	0	100	0
+deq.b14Auto	DynEQ Band 14 Auto	0	1	0
+deq.b14DetLink	DynEQ Band 14 Detector Link	0	1	1
+deq.b14DetFreq	DynEQ Band 14 Detector Frequency	20	20000	20000
+deq.b14DetQ	DynEQ Band 14 Detector Q	0.025	40	1
+deq.b14BelowOn	DynEQ Band 14 Below On	0	1	0
+deq.b14BelowRange	DynEQ Band 14 Below Range	-30	30	6
+deq.b14BelowRatio	DynEQ Band 14 Below Ratio	0	200	100
+deq.b14AboveOn	DynEQ Band 14 Above On	0	1	0
+deq.b14AboveRange	DynEQ Band 14 Above Range	-30	30	-6
+deq.b14AboveRatio	DynEQ Band 14 Above Ratio	0	200	100
+deq.b14RelFree	DynEQ Band 14 Relative Free	0	1	0
+deq.b14RelFreq	DynEQ Band 14 Relative Frequency	20	20000	20000
+deq.b14RelQ	DynEQ Band 14 Relative Q	0.025	40	1
+deq.b14RelSource	DynEQ Band 14 Relative Source	0	5	0
+deq.b15On	DynEQ Band 15 On	0	1	0
+deq.b15Type	DynEQ Band 15 Type	0	47	0
+deq.b15Freq	DynEQ Band 15 Frequency	20	20000	20000
+deq.b15Gain	DynEQ Band 15 Gain	-30	30	0
+deq.b15Q	DynEQ Band 15 Q	0.025	40	1
+deq.b15Slope	DynEQ Band 15 Slope	0	100	0
+deq.b15Placement	DynEQ Band 15 Placement	0	5	0
+deq.b15Pan	DynEQ Band 15 Pan	-100	100	0
+deq.b15Solo	DynEQ Band 15 Solo	0	1	0
+deq.b15Dyn	DynEQ Band 15 Dynamic	0	1	0
+deq.b15Thresh	DynEQ Band 15 Threshold	-60	0	-24
+deq.b15Range	DynEQ Band 15 Range	-30	30	6
+deq.b15Attack	DynEQ Band 15 Attack	1	500	15
+deq.b15Release	DynEQ Band 15 Release	1	2000	150
+deq.b15Action	DynEQ Band 15 Action	0	1	0
+deq.b15Knee	DynEQ Band 15 Knee	0	24	0
+deq.b15Source	DynEQ Band 15 Detector Source	0	5	0
+deq.b15Relative	DynEQ Band 15 Relative	0	100	0
+deq.b15Lookahead	DynEQ Band 15 Lookahead	0	20	0
+deq.b15Transient	DynEQ Band 15 Transient	0	100	0
+deq.b15Auto	DynEQ Band 15 Auto	0	1	0
+deq.b15DetLink	DynEQ Band 15 Detector Link	0	1	1
+deq.b15DetFreq	DynEQ Band 15 Detector Frequency	20	20000	20000
+deq.b15DetQ	DynEQ Band 15 Detector Q	0.025	40	1
+deq.b15BelowOn	DynEQ Band 15 Below On	0	1	0
+deq.b15BelowRange	DynEQ Band 15 Below Range	-30	30	6
+deq.b15BelowRatio	DynEQ Band 15 Below Ratio	0	200	100
+deq.b15AboveOn	DynEQ Band 15 Above On	0	1	0
+deq.b15AboveRange	DynEQ Band 15 Above Range	-30	30	-6
+deq.b15AboveRatio	DynEQ Band 15 Above Ratio	0	200	100
+deq.b15RelFree	DynEQ Band 15 Relative Free	0	1	0
+deq.b15RelFreq	DynEQ Band 15 Relative Frequency	20	20000	20000
+deq.b15RelQ	DynEQ Band 15 Relative Q	0.025	40	1
+deq.b15RelSource	DynEQ Band 15 Relative Source	0	5	0
+deq.b16On	DynEQ Band 16 On	0	1	0
+deq.b16Type	DynEQ Band 16 Type	0	47	0
+deq.b16Freq	DynEQ Band 16 Frequency	20	20000	20000
+deq.b16Gain	DynEQ Band 16 Gain	-30	30	0
+deq.b16Q	DynEQ Band 16 Q	0.025	40	1
+deq.b16Slope	DynEQ Band 16 Slope	0	100	0
+deq.b16Placement	DynEQ Band 16 Placement	0	5	0
+deq.b16Pan	DynEQ Band 16 Pan	-100	100	0
+deq.b16Solo	DynEQ Band 16 Solo	0	1	0
+deq.b16Dyn	DynEQ Band 16 Dynamic	0	1	0
+deq.b16Thresh	DynEQ Band 16 Threshold	-60	0	-24
+deq.b16Range	DynEQ Band 16 Range	-30	30	6
+deq.b16Attack	DynEQ Band 16 Attack	1	500	15
+deq.b16Release	DynEQ Band 16 Release	1	2000	150
+deq.b16Action	DynEQ Band 16 Action	0	1	0
+deq.b16Knee	DynEQ Band 16 Knee	0	24	0
+deq.b16Source	DynEQ Band 16 Detector Source	0	5	0
+deq.b16Relative	DynEQ Band 16 Relative	0	100	0
+deq.b16Lookahead	DynEQ Band 16 Lookahead	0	20	0
+deq.b16Transient	DynEQ Band 16 Transient	0	100	0
+deq.b16Auto	DynEQ Band 16 Auto	0	1	0
+deq.b16DetLink	DynEQ Band 16 Detector Link	0	1	1
+deq.b16DetFreq	DynEQ Band 16 Detector Frequency	20	20000	20000
+deq.b16DetQ	DynEQ Band 16 Detector Q	0.025	40	1
+deq.b16BelowOn	DynEQ Band 16 Below On	0	1	0
+deq.b16BelowRange	DynEQ Band 16 Below Range	-30	30	6
+deq.b16BelowRatio	DynEQ Band 16 Below Ratio	0	200	100
+deq.b16AboveOn	DynEQ Band 16 Above On	0	1	0
+deq.b16AboveRange	DynEQ Band 16 Above Range	-30	30	-6
+deq.b16AboveRatio	DynEQ Band 16 Above Ratio	0	200	100
+deq.b16RelFree	DynEQ Band 16 Relative Free	0	1	0
+deq.b16RelFreq	DynEQ Band 16 Relative Frequency	20	20000	20000
+deq.b16RelQ	DynEQ Band 16 Relative Q	0.025	40	1
+deq.b16RelSource	DynEQ Band 16 Relative Source	0	5	0
+deq.b17On	DynEQ Band 17 On	0	1	0
+deq.b17Type	DynEQ Band 17 Type	0	47	0
+deq.b17Freq	DynEQ Band 17 Frequency	20	20000	20000
+deq.b17Gain	DynEQ Band 17 Gain	-30	30	0
+deq.b17Q	DynEQ Band 17 Q	0.025	40	1
+deq.b17Slope	DynEQ Band 17 Slope	0	100	0
+deq.b17Placement	DynEQ Band 17 Placement	0	5	0
+deq.b17Pan	DynEQ Band 17 Pan	-100	100	0
+deq.b17Solo	DynEQ Band 17 Solo	0	1	0
+deq.b17Dyn	DynEQ Band 17 Dynamic	0	1	0
+deq.b17Thresh	DynEQ Band 17 Threshold	-60	0	-24
+deq.b17Range	DynEQ Band 17 Range	-30	30	6
+deq.b17Attack	DynEQ Band 17 Attack	1	500	15
+deq.b17Release	DynEQ Band 17 Release	1	2000	150
+deq.b17Action	DynEQ Band 17 Action	0	1	0
+deq.b17Knee	DynEQ Band 17 Knee	0	24	0
+deq.b17Source	DynEQ Band 17 Detector Source	0	5	0
+deq.b17Relative	DynEQ Band 17 Relative	0	100	0
+deq.b17Lookahead	DynEQ Band 17 Lookahead	0	20	0
+deq.b17Transient	DynEQ Band 17 Transient	0	100	0
+deq.b17Auto	DynEQ Band 17 Auto	0	1	0
+deq.b17DetLink	DynEQ Band 17 Detector Link	0	1	1
+deq.b17DetFreq	DynEQ Band 17 Detector Frequency	20	20000	20000
+deq.b17DetQ	DynEQ Band 17 Detector Q	0.025	40	1
+deq.b17BelowOn	DynEQ Band 17 Below On	0	1	0
+deq.b17BelowRange	DynEQ Band 17 Below Range	-30	30	6
+deq.b17BelowRatio	DynEQ Band 17 Below Ratio	0	200	100
+deq.b17AboveOn	DynEQ Band 17 Above On	0	1	0
+deq.b17AboveRange	DynEQ Band 17 Above Range	-30	30	-6
+deq.b17AboveRatio	DynEQ Band 17 Above Ratio	0	200	100
+deq.b17RelFree	DynEQ Band 17 Relative Free	0	1	0
+deq.b17RelFreq	DynEQ Band 17 Relative Frequency	20	20000	20000
+deq.b17RelQ	DynEQ Band 17 Relative Q	0.025	40	1
+deq.b17RelSource	DynEQ Band 17 Relative Source	0	5	0
+deq.b18On	DynEQ Band 18 On	0	1	0
+deq.b18Type	DynEQ Band 18 Type	0	47	0
+deq.b18Freq	DynEQ Band 18 Frequency	20	20000	20000
+deq.b18Gain	DynEQ Band 18 Gain	-30	30	0
+deq.b18Q	DynEQ Band 18 Q	0.025	40	1
+deq.b18Slope	DynEQ Band 18 Slope	0	100	0
+deq.b18Placement	DynEQ Band 18 Placement	0	5	0
+deq.b18Pan	DynEQ Band 18 Pan	-100	100	0
+deq.b18Solo	DynEQ Band 18 Solo	0	1	0
+deq.b18Dyn	DynEQ Band 18 Dynamic	0	1	0
+deq.b18Thresh	DynEQ Band 18 Threshold	-60	0	-24
+deq.b18Range	DynEQ Band 18 Range	-30	30	6
+deq.b18Attack	DynEQ Band 18 Attack	1	500	15
+deq.b18Release	DynEQ Band 18 Release	1	2000	150
+deq.b18Action	DynEQ Band 18 Action	0	1	0
+deq.b18Knee	DynEQ Band 18 Knee	0	24	0
+deq.b18Source	DynEQ Band 18 Detector Source	0	5	0
+deq.b18Relative	DynEQ Band 18 Relative	0	100	0
+deq.b18Lookahead	DynEQ Band 18 Lookahead	0	20	0
+deq.b18Transient	DynEQ Band 18 Transient	0	100	0
+deq.b18Auto	DynEQ Band 18 Auto	0	1	0
+deq.b18DetLink	DynEQ Band 18 Detector Link	0	1	1
+deq.b18DetFreq	DynEQ Band 18 Detector Frequency	20	20000	20000
+deq.b18DetQ	DynEQ Band 18 Detector Q	0.025	40	1
+deq.b18BelowOn	DynEQ Band 18 Below On	0	1	0
+deq.b18BelowRange	DynEQ Band 18 Below Range	-30	30	6
+deq.b18BelowRatio	DynEQ Band 18 Below Ratio	0	200	100
+deq.b18AboveOn	DynEQ Band 18 Above On	0	1	0
+deq.b18AboveRange	DynEQ Band 18 Above Range	-30	30	-6
+deq.b18AboveRatio	DynEQ Band 18 Above Ratio	0	200	100
+deq.b18RelFree	DynEQ Band 18 Relative Free	0	1	0
+deq.b18RelFreq	DynEQ Band 18 Relative Frequency	20	20000	20000
+deq.b18RelQ	DynEQ Band 18 Relative Q	0.025	40	1
+deq.b18RelSource	DynEQ Band 18 Relative Source	0	5	0
+deq.b19On	DynEQ Band 19 On	0	1	0
+deq.b19Type	DynEQ Band 19 Type	0	47	0
+deq.b19Freq	DynEQ Band 19 Frequency	20	20000	20000
+deq.b19Gain	DynEQ Band 19 Gain	-30	30	0
+deq.b19Q	DynEQ Band 19 Q	0.025	40	1
+deq.b19Slope	DynEQ Band 19 Slope	0	100	0
+deq.b19Placement	DynEQ Band 19 Placement	0	5	0
+deq.b19Pan	DynEQ Band 19 Pan	-100	100	0
+deq.b19Solo	DynEQ Band 19 Solo	0	1	0
+deq.b19Dyn	DynEQ Band 19 Dynamic	0	1	0
+deq.b19Thresh	DynEQ Band 19 Threshold	-60	0	-24
+deq.b19Range	DynEQ Band 19 Range	-30	30	6
+deq.b19Attack	DynEQ Band 19 Attack	1	500	15
+deq.b19Release	DynEQ Band 19 Release	1	2000	150
+deq.b19Action	DynEQ Band 19 Action	0	1	0
+deq.b19Knee	DynEQ Band 19 Knee	0	24	0
+deq.b19Source	DynEQ Band 19 Detector Source	0	5	0
+deq.b19Relative	DynEQ Band 19 Relative	0	100	0
+deq.b19Lookahead	DynEQ Band 19 Lookahead	0	20	0
+deq.b19Transient	DynEQ Band 19 Transient	0	100	0
+deq.b19Auto	DynEQ Band 19 Auto	0	1	0
+deq.b19DetLink	DynEQ Band 19 Detector Link	0	1	1
+deq.b19DetFreq	DynEQ Band 19 Detector Frequency	20	20000	20000
+deq.b19DetQ	DynEQ Band 19 Detector Q	0.025	40	1
+deq.b19BelowOn	DynEQ Band 19 Below On	0	1	0
+deq.b19BelowRange	DynEQ Band 19 Below Range	-30	30	6
+deq.b19BelowRatio	DynEQ Band 19 Below Ratio	0	200	100
+deq.b19AboveOn	DynEQ Band 19 Above On	0	1	0
+deq.b19AboveRange	DynEQ Band 19 Above Range	-30	30	-6
+deq.b19AboveRatio	DynEQ Band 19 Above Ratio	0	200	100
+deq.b19RelFree	DynEQ Band 19 Relative Free	0	1	0
+deq.b19RelFreq	DynEQ Band 19 Relative Frequency	20	20000	20000
+deq.b19RelQ	DynEQ Band 19 Relative Q	0.025	40	1
+deq.b19RelSource	DynEQ Band 19 Relative Source	0	5	0
+deq.b20On	DynEQ Band 20 On	0	1	0
+deq.b20Type	DynEQ Band 20 Type	0	47	0
+deq.b20Freq	DynEQ Band 20 Frequency	20	20000	20000
+deq.b20Gain	DynEQ Band 20 Gain	-30	30	0
+deq.b20Q	DynEQ Band 20 Q	0.025	40	1
+deq.b20Slope	DynEQ Band 20 Slope	0	100	0
+deq.b20Placement	DynEQ Band 20 Placement	0	5	0
+deq.b20Pan	DynEQ Band 20 Pan	-100	100	0
+deq.b20Solo	DynEQ Band 20 Solo	0	1	0
+deq.b20Dyn	DynEQ Band 20 Dynamic	0	1	0
+deq.b20Thresh	DynEQ Band 20 Threshold	-60	0	-24
+deq.b20Range	DynEQ Band 20 Range	-30	30	6
+deq.b20Attack	DynEQ Band 20 Attack	1	500	15
+deq.b20Release	DynEQ Band 20 Release	1	2000	150
+deq.b20Action	DynEQ Band 20 Action	0	1	0
+deq.b20Knee	DynEQ Band 20 Knee	0	24	0
+deq.b20Source	DynEQ Band 20 Detector Source	0	5	0
+deq.b20Relative	DynEQ Band 20 Relative	0	100	0
+deq.b20Lookahead	DynEQ Band 20 Lookahead	0	20	0
+deq.b20Transient	DynEQ Band 20 Transient	0	100	0
+deq.b20Auto	DynEQ Band 20 Auto	0	1	0
+deq.b20DetLink	DynEQ Band 20 Detector Link	0	1	1
+deq.b20DetFreq	DynEQ Band 20 Detector Frequency	20	20000	20000
+deq.b20DetQ	DynEQ Band 20 Detector Q	0.025	40	1
+deq.b20BelowOn	DynEQ Band 20 Below On	0	1	0
+deq.b20BelowRange	DynEQ Band 20 Below Range	-30	30	6
+deq.b20BelowRatio	DynEQ Band 20 Below Ratio	0	200	100
+deq.b20AboveOn	DynEQ Band 20 Above On	0	1	0
+deq.b20AboveRange	DynEQ Band 20 Above Range	-30	30	-6
+deq.b20AboveRatio	DynEQ Band 20 Above Ratio	0	200	100
+deq.b20RelFree	DynEQ Band 20 Relative Free	0	1	0
+deq.b20RelFreq	DynEQ Band 20 Relative Frequency	20	20000	20000
+deq.b20RelQ	DynEQ Band 20 Relative Q	0.025	40	1
+deq.b20RelSource	DynEQ Band 20 Relative Source	0	5	0
+deq.b21On	DynEQ Band 21 On	0	1	0
+deq.b21Type	DynEQ Band 21 Type	0	47	0
+deq.b21Freq	DynEQ Band 21 Frequency	20	20000	20000
+deq.b21Gain	DynEQ Band 21 Gain	-30	30	0
+deq.b21Q	DynEQ Band 21 Q	0.025	40	1
+deq.b21Slope	DynEQ Band 21 Slope	0	100	0
+deq.b21Placement	DynEQ Band 21 Placement	0	5	0
+deq.b21Pan	DynEQ Band 21 Pan	-100	100	0
+deq.b21Solo	DynEQ Band 21 Solo	0	1	0
+deq.b21Dyn	DynEQ Band 21 Dynamic	0	1	0
+deq.b21Thresh	DynEQ Band 21 Threshold	-60	0	-24
+deq.b21Range	DynEQ Band 21 Range	-30	30	6
+deq.b21Attack	DynEQ Band 21 Attack	1	500	15
+deq.b21Release	DynEQ Band 21 Release	1	2000	150
+deq.b21Action	DynEQ Band 21 Action	0	1	0
+deq.b21Knee	DynEQ Band 21 Knee	0	24	0
+deq.b21Source	DynEQ Band 21 Detector Source	0	5	0
+deq.b21Relative	DynEQ Band 21 Relative	0	100	0
+deq.b21Lookahead	DynEQ Band 21 Lookahead	0	20	0
+deq.b21Transient	DynEQ Band 21 Transient	0	100	0
+deq.b21Auto	DynEQ Band 21 Auto	0	1	0
+deq.b21DetLink	DynEQ Band 21 Detector Link	0	1	1
+deq.b21DetFreq	DynEQ Band 21 Detector Frequency	20	20000	20000
+deq.b21DetQ	DynEQ Band 21 Detector Q	0.025	40	1
+deq.b21BelowOn	DynEQ Band 21 Below On	0	1	0
+deq.b21BelowRange	DynEQ Band 21 Below Range	-30	30	6
+deq.b21BelowRatio	DynEQ Band 21 Below Ratio	0	200	100
+deq.b21AboveOn	DynEQ Band 21 Above On	0	1	0
+deq.b21AboveRange	DynEQ Band 21 Above Range	-30	30	-6
+deq.b21AboveRatio	DynEQ Band 21 Above Ratio	0	200	100
+deq.b21RelFree	DynEQ Band 21 Relative Free	0	1	0
+deq.b21RelFreq	DynEQ Band 21 Relative Frequency	20	20000	20000
+deq.b21RelQ	DynEQ Band 21 Relative Q	0.025	40	1
+deq.b21RelSource	DynEQ Band 21 Relative Source	0	5	0
+deq.b22On	DynEQ Band 22 On	0	1	0
+deq.b22Type	DynEQ Band 22 Type	0	47	0
+deq.b22Freq	DynEQ Band 22 Frequency	20	20000	20000
+deq.b22Gain	DynEQ Band 22 Gain	-30	30	0
+deq.b22Q	DynEQ Band 22 Q	0.025	40	1
+deq.b22Slope	DynEQ Band 22 Slope	0	100	0
+deq.b22Placement	DynEQ Band 22 Placement	0	5	0
+deq.b22Pan	DynEQ Band 22 Pan	-100	100	0
+deq.b22Solo	DynEQ Band 22 Solo	0	1	0
+deq.b22Dyn	DynEQ Band 22 Dynamic	0	1	0
+deq.b22Thresh	DynEQ Band 22 Threshold	-60	0	-24
+deq.b22Range	DynEQ Band 22 Range	-30	30	6
+deq.b22Attack	DynEQ Band 22 Attack	1	500	15
+deq.b22Release	DynEQ Band 22 Release	1	2000	150
+deq.b22Action	DynEQ Band 22 Action	0	1	0
+deq.b22Knee	DynEQ Band 22 Knee	0	24	0
+deq.b22Source	DynEQ Band 22 Detector Source	0	5	0
+deq.b22Relative	DynEQ Band 22 Relative	0	100	0
+deq.b22Lookahead	DynEQ Band 22 Lookahead	0	20	0
+deq.b22Transient	DynEQ Band 22 Transient	0	100	0
+deq.b22Auto	DynEQ Band 22 Auto	0	1	0
+deq.b22DetLink	DynEQ Band 22 Detector Link	0	1	1
+deq.b22DetFreq	DynEQ Band 22 Detector Frequency	20	20000	20000
+deq.b22DetQ	DynEQ Band 22 Detector Q	0.025	40	1
+deq.b22BelowOn	DynEQ Band 22 Below On	0	1	0
+deq.b22BelowRange	DynEQ Band 22 Below Range	-30	30	6
+deq.b22BelowRatio	DynEQ Band 22 Below Ratio	0	200	100
+deq.b22AboveOn	DynEQ Band 22 Above On	0	1	0
+deq.b22AboveRange	DynEQ Band 22 Above Range	-30	30	-6
+deq.b22AboveRatio	DynEQ Band 22 Above Ratio	0	200	100
+deq.b22RelFree	DynEQ Band 22 Relative Free	0	1	0
+deq.b22RelFreq	DynEQ Band 22 Relative Frequency	20	20000	20000
+deq.b22RelQ	DynEQ Band 22 Relative Q	0.025	40	1
+deq.b22RelSource	DynEQ Band 22 Relative Source	0	5	0
+deq.b23On	DynEQ Band 23 On	0	1	0
+deq.b23Type	DynEQ Band 23 Type	0	47	0
+deq.b23Freq	DynEQ Band 23 Frequency	20	20000	20000
+deq.b23Gain	DynEQ Band 23 Gain	-30	30	0
+deq.b23Q	DynEQ Band 23 Q	0.025	40	1
+deq.b23Slope	DynEQ Band 23 Slope	0	100	0
+deq.b23Placement	DynEQ Band 23 Placement	0	5	0
+deq.b23Pan	DynEQ Band 23 Pan	-100	100	0
+deq.b23Solo	DynEQ Band 23 Solo	0	1	0
+deq.b23Dyn	DynEQ Band 23 Dynamic	0	1	0
+deq.b23Thresh	DynEQ Band 23 Threshold	-60	0	-24
+deq.b23Range	DynEQ Band 23 Range	-30	30	6
+deq.b23Attack	DynEQ Band 23 Attack	1	500	15
+deq.b23Release	DynEQ Band 23 Release	1	2000	150
+deq.b23Action	DynEQ Band 23 Action	0	1	0
+deq.b23Knee	DynEQ Band 23 Knee	0	24	0
+deq.b23Source	DynEQ Band 23 Detector Source	0	5	0
+deq.b23Relative	DynEQ Band 23 Relative	0	100	0
+deq.b23Lookahead	DynEQ Band 23 Lookahead	0	20	0
+deq.b23Transient	DynEQ Band 23 Transient	0	100	0
+deq.b23Auto	DynEQ Band 23 Auto	0	1	0
+deq.b23DetLink	DynEQ Band 23 Detector Link	0	1	1
+deq.b23DetFreq	DynEQ Band 23 Detector Frequency	20	20000	20000
+deq.b23DetQ	DynEQ Band 23 Detector Q	0.025	40	1
+deq.b23BelowOn	DynEQ Band 23 Below On	0	1	0
+deq.b23BelowRange	DynEQ Band 23 Below Range	-30	30	6
+deq.b23BelowRatio	DynEQ Band 23 Below Ratio	0	200	100
+deq.b23AboveOn	DynEQ Band 23 Above On	0	1	0
+deq.b23AboveRange	DynEQ Band 23 Above Range	-30	30	-6
+deq.b23AboveRatio	DynEQ Band 23 Above Ratio	0	200	100
+deq.b23RelFree	DynEQ Band 23 Relative Free	0	1	0
+deq.b23RelFreq	DynEQ Band 23 Relative Frequency	20	20000	20000
+deq.b23RelQ	DynEQ Band 23 Relative Q	0.025	40	1
+deq.b23RelSource	DynEQ Band 23 Relative Source	0	5	0
+deq.b24On	DynEQ Band 24 On	0	1	0
+deq.b24Type	DynEQ Band 24 Type	0	47	0
+deq.b24Freq	DynEQ Band 24 Frequency	20	20000	20000
+deq.b24Gain	DynEQ Band 24 Gain	-30	30	0
+deq.b24Q	DynEQ Band 24 Q	0.025	40	1
+deq.b24Slope	DynEQ Band 24 Slope	0	100	0
+deq.b24Placement	DynEQ Band 24 Placement	0	5	0
+deq.b24Pan	DynEQ Band 24 Pan	-100	100	0
+deq.b24Solo	DynEQ Band 24 Solo	0	1	0
+deq.b24Dyn	DynEQ Band 24 Dynamic	0	1	0
+deq.b24Thresh	DynEQ Band 24 Threshold	-60	0	-24
+deq.b24Range	DynEQ Band 24 Range	-30	30	6
+deq.b24Attack	DynEQ Band 24 Attack	1	500	15
+deq.b24Release	DynEQ Band 24 Release	1	2000	150
+deq.b24Action	DynEQ Band 24 Action	0	1	0
+deq.b24Knee	DynEQ Band 24 Knee	0	24	0
+deq.b24Source	DynEQ Band 24 Detector Source	0	5	0
+deq.b24Relative	DynEQ Band 24 Relative	0	100	0
+deq.b24Lookahead	DynEQ Band 24 Lookahead	0	20	0
+deq.b24Transient	DynEQ Band 24 Transient	0	100	0
+deq.b24Auto	DynEQ Band 24 Auto	0	1	0
+deq.b24DetLink	DynEQ Band 24 Detector Link	0	1	1
+deq.b24DetFreq	DynEQ Band 24 Detector Frequency	20	20000	20000
+deq.b24DetQ	DynEQ Band 24 Detector Q	0.025	40	1
+deq.b24BelowOn	DynEQ Band 24 Below On	0	1	0
+deq.b24BelowRange	DynEQ Band 24 Below Range	-30	30	6
+deq.b24BelowRatio	DynEQ Band 24 Below Ratio	0	200	100
+deq.b24AboveOn	DynEQ Band 24 Above On	0	1	0
+deq.b24AboveRange	DynEQ Band 24 Above Range	-30	30	-6
+deq.b24AboveRatio	DynEQ Band 24 Above Ratio	0	200	100
+deq.b24RelFree	DynEQ Band 24 Relative Free	0	1	0
+deq.b24RelFreq	DynEQ Band 24 Relative Frequency	20	20000	20000
+deq.b24RelQ	DynEQ Band 24 Relative Q	0.025	40	1
+deq.b24RelSource	DynEQ Band 24 Relative Source	0	5	0
+deq.b25On	DynEQ Band 25 On	0	1	0
+deq.b25Type	DynEQ Band 25 Type	0	47	0
+deq.b25Freq	DynEQ Band 25 Frequency	20	20000	20000
+deq.b25Gain	DynEQ Band 25 Gain	-30	30	0
+deq.b25Q	DynEQ Band 25 Q	0.025	40	1
+deq.b25Slope	DynEQ Band 25 Slope	0	100	0
+deq.b25Placement	DynEQ Band 25 Placement	0	5	0
+deq.b25Pan	DynEQ Band 25 Pan	-100	100	0
+deq.b25Solo	DynEQ Band 25 Solo	0	1	0
+deq.b25Dyn	DynEQ Band 25 Dynamic	0	1	0
+deq.b25Thresh	DynEQ Band 25 Threshold	-60	0	-24
+deq.b25Range	DynEQ Band 25 Range	-30	30	6
+deq.b25Attack	DynEQ Band 25 Attack	1	500	15
+deq.b25Release	DynEQ Band 25 Release	1	2000	150
+deq.b25Action	DynEQ Band 25 Action	0	1	0
+deq.b25Knee	DynEQ Band 25 Knee	0	24	0
+deq.b25Source	DynEQ Band 25 Detector Source	0	5	0
+deq.b25Relative	DynEQ Band 25 Relative	0	100	0
+deq.b25Lookahead	DynEQ Band 25 Lookahead	0	20	0
+deq.b25Transient	DynEQ Band 25 Transient	0	100	0
+deq.b25Auto	DynEQ Band 25 Auto	0	1	0
+deq.b25DetLink	DynEQ Band 25 Detector Link	0	1	1
+deq.b25DetFreq	DynEQ Band 25 Detector Frequency	20	20000	20000
+deq.b25DetQ	DynEQ Band 25 Detector Q	0.025	40	1
+deq.b25BelowOn	DynEQ Band 25 Below On	0	1	0
+deq.b25BelowRange	DynEQ Band 25 Below Range	-30	30	6
+deq.b25BelowRatio	DynEQ Band 25 Below Ratio	0	200	100
+deq.b25AboveOn	DynEQ Band 25 Above On	0	1	0
+deq.b25AboveRange	DynEQ Band 25 Above Range	-30	30	-6
+deq.b25AboveRatio	DynEQ Band 25 Above Ratio	0	200	100
+deq.b25RelFree	DynEQ Band 25 Relative Free	0	1	0
+deq.b25RelFreq	DynEQ Band 25 Relative Frequency	20	20000	20000
+deq.b25RelQ	DynEQ Band 25 Relative Q	0.025	40	1
+deq.b25RelSource	DynEQ Band 25 Relative Source	0	5	0
+deq.b26On	DynEQ Band 26 On	0	1	0
+deq.b26Type	DynEQ Band 26 Type	0	47	0
+deq.b26Freq	DynEQ Band 26 Frequency	20	20000	20000
+deq.b26Gain	DynEQ Band 26 Gain	-30	30	0
+deq.b26Q	DynEQ Band 26 Q	0.025	40	1
+deq.b26Slope	DynEQ Band 26 Slope	0	100	0
+deq.b26Placement	DynEQ Band 26 Placement	0	5	0
+deq.b26Pan	DynEQ Band 26 Pan	-100	100	0
+deq.b26Solo	DynEQ Band 26 Solo	0	1	0
+deq.b26Dyn	DynEQ Band 26 Dynamic	0	1	0
+deq.b26Thresh	DynEQ Band 26 Threshold	-60	0	-24
+deq.b26Range	DynEQ Band 26 Range	-30	30	6
+deq.b26Attack	DynEQ Band 26 Attack	1	500	15
+deq.b26Release	DynEQ Band 26 Release	1	2000	150
+deq.b26Action	DynEQ Band 26 Action	0	1	0
+deq.b26Knee	DynEQ Band 26 Knee	0	24	0
+deq.b26Source	DynEQ Band 26 Detector Source	0	5	0
+deq.b26Relative	DynEQ Band 26 Relative	0	100	0
+deq.b26Lookahead	DynEQ Band 26 Lookahead	0	20	0
+deq.b26Transient	DynEQ Band 26 Transient	0	100	0
+deq.b26Auto	DynEQ Band 26 Auto	0	1	0
+deq.b26DetLink	DynEQ Band 26 Detector Link	0	1	1
+deq.b26DetFreq	DynEQ Band 26 Detector Frequency	20	20000	20000
+deq.b26DetQ	DynEQ Band 26 Detector Q	0.025	40	1
+deq.b26BelowOn	DynEQ Band 26 Below On	0	1	0
+deq.b26BelowRange	DynEQ Band 26 Below Range	-30	30	6
+deq.b26BelowRatio	DynEQ Band 26 Below Ratio	0	200	100
+deq.b26AboveOn	DynEQ Band 26 Above On	0	1	0
+deq.b26AboveRange	DynEQ Band 26 Above Range	-30	30	-6
+deq.b26AboveRatio	DynEQ Band 26 Above Ratio	0	200	100
+deq.b26RelFree	DynEQ Band 26 Relative Free	0	1	0
+deq.b26RelFreq	DynEQ Band 26 Relative Frequency	20	20000	20000
+deq.b26RelQ	DynEQ Band 26 Relative Q	0.025	40	1
+deq.b26RelSource	DynEQ Band 26 Relative Source	0	5	0
+deq.b27On	DynEQ Band 27 On	0	1	0
+deq.b27Type	DynEQ Band 27 Type	0	47	0
+deq.b27Freq	DynEQ Band 27 Frequency	20	20000	20000
+deq.b27Gain	DynEQ Band 27 Gain	-30	30	0
+deq.b27Q	DynEQ Band 27 Q	0.025	40	1
+deq.b27Slope	DynEQ Band 27 Slope	0	100	0
+deq.b27Placement	DynEQ Band 27 Placement	0	5	0
+deq.b27Pan	DynEQ Band 27 Pan	-100	100	0
+deq.b27Solo	DynEQ Band 27 Solo	0	1	0
+deq.b27Dyn	DynEQ Band 27 Dynamic	0	1	0
+deq.b27Thresh	DynEQ Band 27 Threshold	-60	0	-24
+deq.b27Range	DynEQ Band 27 Range	-30	30	6
+deq.b27Attack	DynEQ Band 27 Attack	1	500	15
+deq.b27Release	DynEQ Band 27 Release	1	2000	150
+deq.b27Action	DynEQ Band 27 Action	0	1	0
+deq.b27Knee	DynEQ Band 27 Knee	0	24	0
+deq.b27Source	DynEQ Band 27 Detector Source	0	5	0
+deq.b27Relative	DynEQ Band 27 Relative	0	100	0
+deq.b27Lookahead	DynEQ Band 27 Lookahead	0	20	0
+deq.b27Transient	DynEQ Band 27 Transient	0	100	0
+deq.b27Auto	DynEQ Band 27 Auto	0	1	0
+deq.b27DetLink	DynEQ Band 27 Detector Link	0	1	1
+deq.b27DetFreq	DynEQ Band 27 Detector Frequency	20	20000	20000
+deq.b27DetQ	DynEQ Band 27 Detector Q	0.025	40	1
+deq.b27BelowOn	DynEQ Band 27 Below On	0	1	0
+deq.b27BelowRange	DynEQ Band 27 Below Range	-30	30	6
+deq.b27BelowRatio	DynEQ Band 27 Below Ratio	0	200	100
+deq.b27AboveOn	DynEQ Band 27 Above On	0	1	0
+deq.b27AboveRange	DynEQ Band 27 Above Range	-30	30	-6
+deq.b27AboveRatio	DynEQ Band 27 Above Ratio	0	200	100
+deq.b27RelFree	DynEQ Band 27 Relative Free	0	1	0
+deq.b27RelFreq	DynEQ Band 27 Relative Frequency	20	20000	20000
+deq.b27RelQ	DynEQ Band 27 Relative Q	0.025	40	1
+deq.b27RelSource	DynEQ Band 27 Relative Source	0	5	0
+deq.b28On	DynEQ Band 28 On	0	1	0
+deq.b28Type	DynEQ Band 28 Type	0	47	0
+deq.b28Freq	DynEQ Band 28 Frequency	20	20000	20000
+deq.b28Gain	DynEQ Band 28 Gain	-30	30	0
+deq.b28Q	DynEQ Band 28 Q	0.025	40	1
+deq.b28Slope	DynEQ Band 28 Slope	0	100	0
+deq.b28Placement	DynEQ Band 28 Placement	0	5	0
+deq.b28Pan	DynEQ Band 28 Pan	-100	100	0
+deq.b28Solo	DynEQ Band 28 Solo	0	1	0
+deq.b28Dyn	DynEQ Band 28 Dynamic	0	1	0
+deq.b28Thresh	DynEQ Band 28 Threshold	-60	0	-24
+deq.b28Range	DynEQ Band 28 Range	-30	30	6
+deq.b28Attack	DynEQ Band 28 Attack	1	500	15
+deq.b28Release	DynEQ Band 28 Release	1	2000	150
+deq.b28Action	DynEQ Band 28 Action	0	1	0
+deq.b28Knee	DynEQ Band 28 Knee	0	24	0
+deq.b28Source	DynEQ Band 28 Detector Source	0	5	0
+deq.b28Relative	DynEQ Band 28 Relative	0	100	0
+deq.b28Lookahead	DynEQ Band 28 Lookahead	0	20	0
+deq.b28Transient	DynEQ Band 28 Transient	0	100	0
+deq.b28Auto	DynEQ Band 28 Auto	0	1	0
+deq.b28DetLink	DynEQ Band 28 Detector Link	0	1	1
+deq.b28DetFreq	DynEQ Band 28 Detector Frequency	20	20000	20000
+deq.b28DetQ	DynEQ Band 28 Detector Q	0.025	40	1
+deq.b28BelowOn	DynEQ Band 28 Below On	0	1	0
+deq.b28BelowRange	DynEQ Band 28 Below Range	-30	30	6
+deq.b28BelowRatio	DynEQ Band 28 Below Ratio	0	200	100
+deq.b28AboveOn	DynEQ Band 28 Above On	0	1	0
+deq.b28AboveRange	DynEQ Band 28 Above Range	-30	30	-6
+deq.b28AboveRatio	DynEQ Band 28 Above Ratio	0	200	100
+deq.b28RelFree	DynEQ Band 28 Relative Free	0	1	0
+deq.b28RelFreq	DynEQ Band 28 Relative Frequency	20	20000	20000
+deq.b28RelQ	DynEQ Band 28 Relative Q	0.025	40	1
+deq.b28RelSource	DynEQ Band 28 Relative Source	0	5	0
+deq.b29On	DynEQ Band 29 On	0	1	0
+deq.b29Type	DynEQ Band 29 Type	0	47	0
+deq.b29Freq	DynEQ Band 29 Frequency	20	20000	20000
+deq.b29Gain	DynEQ Band 29 Gain	-30	30	0
+deq.b29Q	DynEQ Band 29 Q	0.025	40	1
+deq.b29Slope	DynEQ Band 29 Slope	0	100	0
+deq.b29Placement	DynEQ Band 29 Placement	0	5	0
+deq.b29Pan	DynEQ Band 29 Pan	-100	100	0
+deq.b29Solo	DynEQ Band 29 Solo	0	1	0
+deq.b29Dyn	DynEQ Band 29 Dynamic	0	1	0
+deq.b29Thresh	DynEQ Band 29 Threshold	-60	0	-24
+deq.b29Range	DynEQ Band 29 Range	-30	30	6
+deq.b29Attack	DynEQ Band 29 Attack	1	500	15
+deq.b29Release	DynEQ Band 29 Release	1	2000	150
+deq.b29Action	DynEQ Band 29 Action	0	1	0
+deq.b29Knee	DynEQ Band 29 Knee	0	24	0
+deq.b29Source	DynEQ Band 29 Detector Source	0	5	0
+deq.b29Relative	DynEQ Band 29 Relative	0	100	0
+deq.b29Lookahead	DynEQ Band 29 Lookahead	0	20	0
+deq.b29Transient	DynEQ Band 29 Transient	0	100	0
+deq.b29Auto	DynEQ Band 29 Auto	0	1	0
+deq.b29DetLink	DynEQ Band 29 Detector Link	0	1	1
+deq.b29DetFreq	DynEQ Band 29 Detector Frequency	20	20000	20000
+deq.b29DetQ	DynEQ Band 29 Detector Q	0.025	40	1
+deq.b29BelowOn	DynEQ Band 29 Below On	0	1	0
+deq.b29BelowRange	DynEQ Band 29 Below Range	-30	30	6
+deq.b29BelowRatio	DynEQ Band 29 Below Ratio	0	200	100
+deq.b29AboveOn	DynEQ Band 29 Above On	0	1	0
+deq.b29AboveRange	DynEQ Band 29 Above Range	-30	30	-6
+deq.b29AboveRatio	DynEQ Band 29 Above Ratio	0	200	100
+deq.b29RelFree	DynEQ Band 29 Relative Free	0	1	0
+deq.b29RelFreq	DynEQ Band 29 Relative Frequency	20	20000	20000
+deq.b29RelQ	DynEQ Band 29 Relative Q	0.025	40	1
+deq.b29RelSource	DynEQ Band 29 Relative Source	0	5	0
+deq.b30On	DynEQ Band 30 On	0	1	0
+deq.b30Type	DynEQ Band 30 Type	0	47	0
+deq.b30Freq	DynEQ Band 30 Frequency	20	20000	20000
+deq.b30Gain	DynEQ Band 30 Gain	-30	30	0
+deq.b30Q	DynEQ Band 30 Q	0.025	40	1
+deq.b30Slope	DynEQ Band 30 Slope	0	100	0
+deq.b30Placement	DynEQ Band 30 Placement	0	5	0
+deq.b30Pan	DynEQ Band 30 Pan	-100	100	0
+deq.b30Solo	DynEQ Band 30 Solo	0	1	0
+deq.b30Dyn	DynEQ Band 30 Dynamic	0	1	0
+deq.b30Thresh	DynEQ Band 30 Threshold	-60	0	-24
+deq.b30Range	DynEQ Band 30 Range	-30	30	6
+deq.b30Attack	DynEQ Band 30 Attack	1	500	15
+deq.b30Release	DynEQ Band 30 Release	1	2000	150
+deq.b30Action	DynEQ Band 30 Action	0	1	0
+deq.b30Knee	DynEQ Band 30 Knee	0	24	0
+deq.b30Source	DynEQ Band 30 Detector Source	0	5	0
+deq.b30Relative	DynEQ Band 30 Relative	0	100	0
+deq.b30Lookahead	DynEQ Band 30 Lookahead	0	20	0
+deq.b30Transient	DynEQ Band 30 Transient	0	100	0
+deq.b30Auto	DynEQ Band 30 Auto	0	1	0
+deq.b30DetLink	DynEQ Band 30 Detector Link	0	1	1
+deq.b30DetFreq	DynEQ Band 30 Detector Frequency	20	20000	20000
+deq.b30DetQ	DynEQ Band 30 Detector Q	0.025	40	1
+deq.b30BelowOn	DynEQ Band 30 Below On	0	1	0
+deq.b30BelowRange	DynEQ Band 30 Below Range	-30	30	6
+deq.b30BelowRatio	DynEQ Band 30 Below Ratio	0	200	100
+deq.b30AboveOn	DynEQ Band 30 Above On	0	1	0
+deq.b30AboveRange	DynEQ Band 30 Above Range	-30	30	-6
+deq.b30AboveRatio	DynEQ Band 30 Above Ratio	0	200	100
+deq.b30RelFree	DynEQ Band 30 Relative Free	0	1	0
+deq.b30RelFreq	DynEQ Band 30 Relative Frequency	20	20000	20000
+deq.b30RelQ	DynEQ Band 30 Relative Q	0.025	40	1
+deq.b30RelSource	DynEQ Band 30 Relative Source	0	5	0
+deq.b31On	DynEQ Band 31 On	0	1	0
+deq.b31Type	DynEQ Band 31 Type	0	47	0
+deq.b31Freq	DynEQ Band 31 Frequency	20	20000	20000
+deq.b31Gain	DynEQ Band 31 Gain	-30	30	0
+deq.b31Q	DynEQ Band 31 Q	0.025	40	1
+deq.b31Slope	DynEQ Band 31 Slope	0	100	0
+deq.b31Placement	DynEQ Band 31 Placement	0	5	0
+deq.b31Pan	DynEQ Band 31 Pan	-100	100	0
+deq.b31Solo	DynEQ Band 31 Solo	0	1	0
+deq.b31Dyn	DynEQ Band 31 Dynamic	0	1	0
+deq.b31Thresh	DynEQ Band 31 Threshold	-60	0	-24
+deq.b31Range	DynEQ Band 31 Range	-30	30	6
+deq.b31Attack	DynEQ Band 31 Attack	1	500	15
+deq.b31Release	DynEQ Band 31 Release	1	2000	150
+deq.b31Action	DynEQ Band 31 Action	0	1	0
+deq.b31Knee	DynEQ Band 31 Knee	0	24	0
+deq.b31Source	DynEQ Band 31 Detector Source	0	5	0
+deq.b31Relative	DynEQ Band 31 Relative	0	100	0
+deq.b31Lookahead	DynEQ Band 31 Lookahead	0	20	0
+deq.b31Transient	DynEQ Band 31 Transient	0	100	0
+deq.b31Auto	DynEQ Band 31 Auto	0	1	0
+deq.b31DetLink	DynEQ Band 31 Detector Link	0	1	1
+deq.b31DetFreq	DynEQ Band 31 Detector Frequency	20	20000	20000
+deq.b31DetQ	DynEQ Band 31 Detector Q	0.025	40	1
+deq.b31BelowOn	DynEQ Band 31 Below On	0	1	0
+deq.b31BelowRange	DynEQ Band 31 Below Range	-30	30	6
+deq.b31BelowRatio	DynEQ Band 31 Below Ratio	0	200	100
+deq.b31AboveOn	DynEQ Band 31 Above On	0	1	0
+deq.b31AboveRange	DynEQ Band 31 Above Range	-30	30	-6
+deq.b31AboveRatio	DynEQ Band 31 Above Ratio	0	200	100
+deq.b31RelFree	DynEQ Band 31 Relative Free	0	1	0
+deq.b31RelFreq	DynEQ Band 31 Relative Frequency	20	20000	20000
+deq.b31RelQ	DynEQ Band 31 Relative Q	0.025	40	1
+deq.b31RelSource	DynEQ Band 31 Relative Source	0	5	0
+deq.b32On	DynEQ Band 32 On	0	1	0
+deq.b32Type	DynEQ Band 32 Type	0	47	0
+deq.b32Freq	DynEQ Band 32 Frequency	20	20000	20000
+deq.b32Gain	DynEQ Band 32 Gain	-30	30	0
+deq.b32Q	DynEQ Band 32 Q	0.025	40	1
+deq.b32Slope	DynEQ Band 32 Slope	0	100	0
+deq.b32Placement	DynEQ Band 32 Placement	0	5	0
+deq.b32Pan	DynEQ Band 32 Pan	-100	100	0
+deq.b32Solo	DynEQ Band 32 Solo	0	1	0
+deq.b32Dyn	DynEQ Band 32 Dynamic	0	1	0
+deq.b32Thresh	DynEQ Band 32 Threshold	-60	0	-24
+deq.b32Range	DynEQ Band 32 Range	-30	30	6
+deq.b32Attack	DynEQ Band 32 Attack	1	500	15
+deq.b32Release	DynEQ Band 32 Release	1	2000	150
+deq.b32Action	DynEQ Band 32 Action	0	1	0
+deq.b32Knee	DynEQ Band 32 Knee	0	24	0
+deq.b32Source	DynEQ Band 32 Detector Source	0	5	0
+deq.b32Relative	DynEQ Band 32 Relative	0	100	0
+deq.b32Lookahead	DynEQ Band 32 Lookahead	0	20	0
+deq.b32Transient	DynEQ Band 32 Transient	0	100	0
+deq.b32Auto	DynEQ Band 32 Auto	0	1	0
+deq.b32DetLink	DynEQ Band 32 Detector Link	0	1	1
+deq.b32DetFreq	DynEQ Band 32 Detector Frequency	20	20000	20000
+deq.b32DetQ	DynEQ Band 32 Detector Q	0.025	40	1
+deq.b32BelowOn	DynEQ Band 32 Below On	0	1	0
+deq.b32BelowRange	DynEQ Band 32 Below Range	-30	30	6
+deq.b32BelowRatio	DynEQ Band 32 Below Ratio	0	200	100
+deq.b32AboveOn	DynEQ Band 32 Above On	0	1	0
+deq.b32AboveRange	DynEQ Band 32 Above Range	-30	30	-6
+deq.b32AboveRatio	DynEQ Band 32 Above Ratio	0	200	100
+deq.b32RelFree	DynEQ Band 32 Relative Free	0	1	0
+deq.b32RelFreq	DynEQ Band 32 Relative Frequency	20	20000	20000
+deq.b32RelQ	DynEQ Band 32 Relative Q	0.025	40	1
+deq.b32RelSource	DynEQ Band 32 Relative Source	0	5	0
+deq.lookaheadOn	DynEQ Global Lookahead	0	1	0
+deq.lookaheadMs	DynEQ Global Lookahead Time	0	20	0
+deq.on	DynEQ On	0	1	0
+deq.position	DynEQ Position	1	17	11
+sup.depth	Suppressor Depth	0	100	0
+sup.sharpness	Suppressor Sharpness	0	100	50
+sup.selectivity	Suppressor Selectivity	0	100	35
+sup.attack	Suppressor Attack	1	500	3.4657
+sup.release	Suppressor Release	20	2000	79.621
+sup.floor	Suppressor Floor	-100	0	-80
+sup.centre	Suppressor Region Centre	20	20000	3000
+sup.width	Suppressor Region Width (octaves)	0.1	10	10
+sup.mix	Suppressor Mix	0	100	100
+sup.link	Suppressor Stereo Link	0	100	100
+sup.hard	Suppressor Hard Mode	0	1	0
+sup.delta	Suppressor Delta Listen	0	1	0
+sup.midSide	Suppressor Mid/Side	0	1	0
+sup.sidechain	Suppressor Sidechain	0	1	0
+sup.focus1Amount	Suppressor Focus 1 Amount	-100	100	0
+sup.focus1Freq	Suppressor Focus 1 Frequency	20	20000	250
+sup.focus1Q	Suppressor Focus 1 Q	0.025	40	1
+sup.focus2Amount	Suppressor Focus 2 Amount	-100	100	0
+sup.focus2Freq	Suppressor Focus 2 Frequency	20	20000	1000
+sup.focus2Q	Suppressor Focus 2 Q	0.025	40	1
+sup.focus3Amount	Suppressor Focus 3 Amount	-100	100	0
+sup.focus3Freq	Suppressor Focus 3 Frequency	20	20000	4000
+sup.focus3Q	Suppressor Focus 3 Q	0.025	40	1
+sup.focus4Amount	Suppressor Focus 4 Amount	-100	100	0
+sup.focus4Freq	Suppressor Focus 4 Frequency	20	20000	10000
+sup.focus4Q	Suppressor Focus 4 Q	0.025	40	1
+sup.on	Suppressor On	0	1	0
+sup.position	Suppressor Position	1	17	12
+hcomp.algorithmMode	Harmonic Comp Mode	0	6	0
+hcomp.threshold	Harmonic Comp Threshold	-60	0	-18
+hcomp.ratio	Harmonic Comp Ratio	-2	100	4
+hcomp.attack	Harmonic Comp Attack	0.1	300	10
+hcomp.release	Harmonic Comp Release	5	3000	100
+hcomp.knee	Harmonic Comp Knee	0	24	6
+hcomp.makeupGain	Harmonic Comp Makeup Gain	-12	24	0
+hcomp.mix	Harmonic Comp Mix	0	100	100
+hcomp.harmonic2	Harmonic Comp 2nd Harmonic	0	100	0
+hcomp.harmonic3	Harmonic Comp 3rd Harmonic	0	100	0
+hcomp.harmonic4	Harmonic Comp 4th Harmonic	0	100	0
+hcomp.harmonic5	Harmonic Comp 5th Harmonic	0	100	0
+hcomp.scEnabled	Harmonic Comp Sidechain Enable	0	1	0
+hcomp.scListen	Harmonic Comp Sidechain Listen	0	1	0
+hcomp.scHPFreq	Harmonic Comp Sidechain HP Freq	20	500	150
+hcomp.autoRelease	Harmonic Comp Auto Release	0	1	0
+hcomp.autoAttack	Harmonic Comp Auto Attack	0	1	0
+hcomp.inputGain	Harmonic Comp Input Gain	-24	24	0
+hcomp.outputGain	Harmonic Comp Output Gain	-24	24	0
+hcomp.oversampleMode	Harmonic Comp Oversample	0	3	1
+hcomp.oversampleFilter	Harmonic Comp Oversample Filter	0	1	0
+hcomp.transientEnabled	Harmonic Comp Transient Enable	0	1	0
+hcomp.transientAttack	Harmonic Comp Transient Attack	-100	100	0
+hcomp.transientSustain	Harmonic Comp Transient Sustain	-100	100	0
+hcomp.transientSpeed	Harmonic Comp Transient Speed	0.5	50	10
+hcomp.autoGain	Harmonic Comp Auto Gain	0	1	0
+hcomp.delta	Harmonic Comp Delta Monitor	0	1	0
+hcomp.keySource	Harmonic Comp Key Source	0	1	0
+hcomp.on	Harmonic Comp On	0	1	0
+hcomp.position	Harmonic Comp Position	1	17	13
+decomp.threshold	Dynamics Restore Threshold	-60	0	-18
+decomp.ratio	Dynamics Restore Ratio	0.25	1	0.6666667
+decomp.range	Dynamics Restore Range	0	24	6
+decomp.knee	Dynamics Restore Knee	0	24	6
+decomp.attack	Dynamics Restore Attack	0.01	100	1
+decomp.release	Dynamics Restore Release	1	2000	80
+decomp.detector	Dynamics Restore Detector	0	2	0
+decomp.detectorWindow	Dynamics Restore RMS Window	1	500	30
+decomp.transientCrest	Dynamics Restore Transient Crest	0	24	6
+decomp.lookahead	Dynamics Restore Look-Ahead	0	10	0
+decomp.stereoLink	Dynamics Restore Stereo Link	0	100	100
+decomp.keySource	Dynamics Restore Key Source	0	1	0
+decomp.keyHighPass	Dynamics Restore Key High-Pass	10	2000	10
+decomp.keyLowPass	Dynamics Restore Key Low-Pass	500	22000	22000
+decomp.mix	Dynamics Restore Mix	0	100	100
+decomp.ceilingOn	Dynamics Restore Ceiling	0	1	1
+decomp.ceiling	Dynamics Restore Ceiling Level	-24	0	-1
+decomp.ceilingType	Dynamics Restore Ceiling Type	0	1	1
+decomp.trim	Dynamics Restore Output Trim	-24	0	0
+decomp.match	Dynamics Restore Match	0	1	0
+decomp.matchTarget	Dynamics Restore Match Target Crest	6	24	12
+decomp.on	Dynamics Restore On	0	1	0
+decomp.position	Dynamics Restore Position	1	17	14
+deexp.threshold	Floor Lifter Threshold	-80	0	-40
+deexp.ratio	Floor Lifter Ratio	1	8	2
+deexp.range	Floor Lifter Range	0	36	12
+deexp.knee	Floor Lifter Knee	0	24	6
+deexp.floor	Floor Lifter Floor	-120	-20	-72
+deexp.attack	Floor Lifter Attack	0.01	100	0.5
+deexp.hold	Floor Lifter Hold	0	500	20
+deexp.release	Floor Lifter Release	1	5000	150
+deexp.detector	Floor Lifter Detector	0	1	1
+deexp.detectorWindow	Floor Lifter RMS Window	1	500	10
+deexp.lookahead	Floor Lifter Look-Ahead	0	10	2
+deexp.stereoLink	Floor Lifter Stereo Link	0	100	100
+deexp.keySource	Floor Lifter Key Source	0	1	0
+deexp.keyHighPass	Floor Lifter Key High-Pass	10	2000	10
+deexp.keyLowPass	Floor Lifter Key Low-Pass	500	22000	22000
+deexp.mix	Floor Lifter Mix	0	100	100
+deexp.on	Floor Lifter On	0	1	0
+deexp.position	Floor Lifter Position	1	17	15
+harm.family	Overtone Generator Curve	0	2	0
+harm.h2	Overtone Generator 2nd harmonic	-80	-12	-30
+harm.h3	Overtone Generator 3rd harmonic	-80	-12	-40
+harm.h4	Overtone Generator 4th harmonic	-80	-12	-80
+harm.h5	Overtone Generator 5th harmonic	-80	-12	-80
+harm.drive	Overtone Generator Drive	-24	24	0
+harm.bias	Overtone Generator Bias	-100	100	0
+harm.srcLow	Overtone Generator Source low cut	10	5000	10
+harm.srcHigh	Overtone Generator Source high cut	500	24000	24000
+harm.harmLow	Overtone Generator Harmonics low cut	10	5000	10
+harm.harmHigh	Overtone Generator Harmonics high cut	500	24000	24000
+harm.mix	Overtone Generator Mix	0	100	100
+harm.listen	Overtone Generator Harmonics only	0	1	0
+harm.autoGain	Overtone Generator Auto gain	0	1	1
+harm.trim	Overtone Generator Output trim	-24	0	0
+harm.channels	Overtone Generator Channels	0	3	0
+harm.antiAlias	Overtone Generator Anti-alias	0	4	0
+harm.on	Overtone Generator On	0	1	0
+harm.position	Overtone Generator Position	1	17	16
+smart.engine	Smart Limiter Engine	0	5	0
+smart.drive	Smart Limiter Drive	0	24	0
+smart.ceiling	Smart Limiter Ceiling	-20	0	-0.2
+smart.release	Smart Limiter Release	5	2000	100
+smart.lookahead	Smart Limiter Lookahead	0.5	15	1.5
+smart.knee	Smart Limiter Knee	0	10	0
+smart.channelMode	Smart Limiter Channel Mode	0	1	0
+smart.transientLink	Smart Limiter Transient Link	0	100	100
+smart.releaseLink	Smart Limiter Release Link	0	100	100
+smart.truePeak	Smart Limiter True Peak	0	1	1
+smart.autoRelease	Smart Limiter Auto Release	0	1	1
+smart.gainMatch	Smart Limiter Gain Match	0	1	0
+smart.delta	Smart Limiter Delta	0	1	0
+smart.bodyShare	Smart Limiter Body Share	0	100	50
+smart.clipHeadroom	Smart Limiter Clip Headroom	0	3	1
+smart.clipKnee	Smart Limiter Clip Knee	0.1	1	0.4
+smart.bandFocus	Smart Limiter Band Focus	0	100	100
+smart.crossoverMode	Smart Limiter Crossover Mode	0	1	0
+smart.slowMode	Smart Limiter Slow Mode	0	1	0
+smart.crestHeadroom	Smart Limiter Crest Headroom	4	18	10
+smart.slowWindow	Smart Limiter Slow Window	0	2	1
+smart.bassHoldMax	Smart Limiter Bass Hold Max	0	20	14
+smart.pauseHold	Smart Limiter Pause Hold	0	1	1
+smart.joinWidth	Smart Limiter Join Width	0	12	6
+smart.oversampling	Smart Limiter Oversampling	0	2	0
+smart.oversamplingOffline	Smart Limiter Oversampling Offline	0	3	3
+smart.kWeighting	Smart Limiter K-Weighting	0	1	1
+smart.split1	Smart Limiter Split 1	40	400	120
+smart.split2	Smart Limiter Split 2	250	2000	800
+smart.split3	Smart Limiter Split 3	1500	10000	4500
+smart.on	Smart Limiter On	0	1	0
+smart.position	Smart Limiter Position	1	17	17
+dither.wordLength	Requantise Word Length	0	7	0
+dither.ditherAmount	Requantise Dither Amount	0	125	100
+dither.shaping	Requantise Noise Shaping	0	13	0
+dither.shapingDepth	Requantise Shaping Depth	0	100	100
+dither.autoBlank	Requantise Auto-Blank	0	1	0
+dither.peakLimit	Requantise Noise Peak Limit (steps, 0 = off)	0	32	0
+dither.dcFilter	Requantise DC Filter	0	1	0
+dither.keepExact	Requantise Silence Stays Silent	0	1	0
+inputGainL	Input Gain L	-24	24	0
+inputGainR	Input Gain R	-24	24	0
+inputLink	Input Link	0	1	1
+rackShown	Rack Modules	0	16777215	1
+autogain	Autogain	0	1	0
+delta	Delta	0	1	0
