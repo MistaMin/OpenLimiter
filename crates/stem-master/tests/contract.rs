@@ -110,7 +110,7 @@ fn parameter_table_is_sound() {
     // Three Overtone Generators with all their parameters. They start gentle: the defaults are the
     // tool's own but for the source band of each and the amounts on the vocals.
     let own = harmonics::Harmonics::default().params();
-    assert_eq!(p.len(), clipper_ends + 3 * (1 + own.len()));
+    let overtones_end = clipper_ends + 3 * (1 + own.len());
     let gentle = [("bassOverSrcHigh", 500.0), ("drumOverSrcHigh", 500.0), ("voxOverSrcLow", 800.0), ("voxOverSrcHigh", 4000.0), ("voxOverH2", -36.0), ("voxOverH3", -46.0)];
     for (tool, prefix) in [(7, "bassOver"), (8, "drumOver"), (9, "voxOver")] {
         for (d, o) in p[m.tool_on(tool).unwrap() + 1..].iter().zip(own) {
@@ -119,6 +119,15 @@ fn parameter_table_is_sound() {
             assert_eq!((d.min, d.max, d.default, d.kind), (o.min, o.max, default, o.kind), "{}", d.id);
         }
     }
+    // The three first tools with a key input got their Ext Key choice after all of that: the
+    // plugin's sidechain, which is what a module of the chain has, or one of the stems.
+    assert_eq!([0, 3, 4].map(|tool| m.tool_key(tool)), [0, 1, 2].map(|k| Some(overtones_end + k)));
+    assert!([1, 2, 5, 6, 7, 8, 9].iter().all(|tool| m.tool_key(*tool).is_none()), "tools without a key input have none");
+    for (k, id, name) in [(0, "voxCompExtKey", "VComp Ext Key"), (1, "drumRestoreExtKey", "DRest Ext Key"), (2, "mbandExtKey", "MB Ext Key")] {
+        let d = p[overtones_end + k];
+        assert!((d.id, d.name, d.default) == (id, name, 0.0) && matches!(d.kind, Kind::Choice(labels) if labels == ["Sidechain", "Vocals", "Drums", "Bass", "Other"]));
+    }
+    assert_eq!(p.len(), overtones_end + 3);
     // In a host the names start with the plugin's prefix for this module ("Stems") and are cut at
     // 31 characters by Pro Tools: they must still differ.
     let mut seen = std::collections::BTreeSet::new();
@@ -274,10 +283,16 @@ fn no_allocation_on_the_audio_thread() {
     let (l, r) = music(24 * PAGE, 13);
     let (mut a, mut b) = (l.clone(), r.clone());
     let mut seen = [0.0; VIEW_LEN];
+    let side = vec![0.25f32; BLOCK];
     let pass = |m: &mut StemMaster, a: &mut [f32], b: &mut [f32], seen: &mut [f32; VIEW_LEN]| {
         for (k, (x, y)) in a.chunks_mut(BLOCK).zip(b.chunks_mut(BLOCK)).enumerate() {
             m.set_transport(true, (k * BLOCK) as i64);
-            m.process(x, y);
+            // Every other block with the plugin's sidechain.
+            if k % 2 == 0 {
+                m.process(x, y);
+            } else {
+                m.process_keyed(x, y, &side[..x.len()], &side[..y.len()]);
+            }
             let _ = (m.latency(), m.meters(), m.view(seen));
         }
     };
@@ -303,6 +318,8 @@ fn no_allocation_on_the_audio_thread() {
     }
     (0..tools).for_each(|tool| switch(&mut m, tool, true));
     m.set_param(m.tool_stem(4).unwrap(), BASS as f32);
+    // One tool keyed by a stem, the others by the sidechain.
+    m.set_param(m.tool_key(3).unwrap(), 1.0);
     m.set_param(stem_param(DRUMS, P_SOLO), 1.0);
     m.set_param(stem_param(BASS, P_MUTE), 1.0);
     m.set_param(stem_param(OTHER, P_LEVEL), -7.0);

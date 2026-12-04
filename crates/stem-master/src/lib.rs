@@ -103,6 +103,9 @@ struct Tool {
     stale: bool,
     /// Its state holds no audio: it was just made or reset.
     clean: bool,
+    /// It has a key input, and what its external key is: 0 the plugin's sidechain, then the stems.
+    keyed: bool,
+    key: usize,
     /// The tool itself, once it is switched on for the first time since `prepare`.
     module: Option<Box<dyn Module>>,
 }
@@ -124,6 +127,8 @@ enum Target {
     ToolOn(usize),
     /// The stem a movable tool works on.
     ToolStem(usize),
+    /// What a tool's external key is: the plugin's sidechain or a stem.
+    ToolKey(usize),
     Tool(usize, usize),
 }
 
@@ -151,11 +156,13 @@ struct ToolSpec {
     preset: &'static [(&'static str, f32)],
     /// Choices of the tool, by id, that a stem offers only up to this one.
     top: &'static [(&'static str, usize)],
+    /// The tool has a key input (`Module::process_keyed`): it gets an Ext Key choice.
+    keyed: bool,
 }
 
 impl ToolSpec {
     fn new(place: u8, stem: usize, id: &str, name: &str, make: Make) -> Self {
-        Self { stem, moves: &[], id: id.into(), name: name.into(), make: Some(make), whole: None, place, held: |_| false, preset: &[], top: &[] }
+        Self { stem, moves: &[], id: id.into(), name: name.into(), make: Some(make), whole: None, place, held: |_| false, preset: &[], top: &[], keyed: false }
     }
 }
 
@@ -185,6 +192,14 @@ const DRUM_OVERTONES: &[(&str, f32)] = &[("srcHigh", 500.0)];
 const VOCAL_OVERTONES: &[(&str, f32)] = &[("srcLow", 800.0), ("srcHigh", 4000.0), ("h2", -36.0), ("h3", -46.0)];
 
 const ANY_STEM: [usize; STEMS] = [VOCALS, DRUMS, BASS, OTHER];
+
+/// What a tool's external key can be. The tool's own Key Source still says whether its detector
+/// listens to its own stem (Internal) or to this (External).
+const KEY_LABELS: [&str; 1 + STEMS] = ["Sidechain", "Vocals", "Drums", "Bass", "Other"];
+/// The tools before this one had their place in the parameter table before keys came: their Ext
+/// Key choices follow the block of the tool before it. From this tool on, a keyed tool has its
+/// Ext Key choice in its own block.
+const FIRST_WITH_OWN_KEY: usize = 10;
 
 /// What the clipper does not offer on the drum stem: its input and output gain (the stem has a
 /// level; All Bands Drive and All Bands Gain stay), Zero Latency (the plugin's own zero-latency
@@ -217,11 +232,11 @@ fn fixed_tools() -> Vec<ToolSpec> {
     };
     let overtones: Make = || Box::<harmonics::Harmonics>::default();
     vec![
-        ToolSpec::new(DYNAMICS, VOCALS, "voxComp", "VComp", || Box::<comp_dual::CompDual>::default()),
+        ToolSpec { keyed: true, ..ToolSpec::new(DYNAMICS, VOCALS, "voxComp", "VComp", || Box::<comp_dual::CompDual>::default()) },
         ToolSpec::new(DYNAMICS, VOCALS, "voxSone", "VSone", || Box::<comp_sone::DualSone>::default()),
         ToolSpec::new(DYNAMICS, DRUMS, "drumSone", "DSone", || Box::<comp_sone::DualSone>::default()),
-        ToolSpec::new(DYNAMICS, DRUMS, "drumRestore", "DRest", || Box::<dyn_decompress::Decompressor>::default()),
-        ToolSpec { moves: &ANY_STEM, ..ToolSpec::new(DYNAMICS, DRUMS, "mband", "MB", multiband) },
+        ToolSpec { keyed: true, ..ToolSpec::new(DYNAMICS, DRUMS, "drumRestore", "DRest", || Box::<dyn_decompress::Decompressor>::default()) },
+        ToolSpec { keyed: true, moves: &ANY_STEM, ..ToolSpec::new(DYNAMICS, DRUMS, "mband", "MB", multiband) },
         ToolSpec::new(COLOUR + 1, DRUMS, "drumPunch", "DPunch", || Box::<shaper::Shaper>::default()),
         ToolSpec { held: clipper_held, preset: DRUM_CLIPPER, top: &[("oversampling", CLIPPER_TOP_OVERSAMPLING)], ..ToolSpec::new(PEAKS, DRUMS, "drumClip", "DClip", clipper) },
         ToolSpec { preset: BASS_OVERTONES, ..ToolSpec::new(COLOUR, BASS, "bassOver", "BOver", overtones) },
@@ -247,7 +262,20 @@ fn table(tools: &[ToolSpec]) -> Layout {
         descs.push(ParamDesc::toggle(leak(format!("{id}Mute")), leak(format!("{name} Mute")), false));
         targets.extend([Target::Level(stem), Target::Solo(stem), Target::Mute(stem)]);
     }
+    let ext_key = |descs: &mut Vec<ParamDesc>, targets: &mut Vec<Target>, tool: usize| {
+        let (id, name) = (&tools[tool].id, &tools[tool].name);
+        descs.push(ParamDesc::choice(leak(format!("{id}ExtKey")), leak(format!("{name} Ext Key")), &KEY_LABELS, 0));
+        targets.push(Target::ToolKey(tool));
+    };
+    let late_keys = |descs: &mut Vec<ParamDesc>, targets: &mut Vec<Target>| {
+        for tool in (0..tools.len().min(FIRST_WITH_OWN_KEY)).filter(|tool| tools[*tool].keyed) {
+            ext_key(descs, targets, tool);
+        }
+    };
     for (tool, spec) in tools.iter().enumerate() {
+        if tool == FIRST_WITH_OWN_KEY {
+            late_keys(&mut descs, &mut targets);
+        }
         let (id, name) = (&spec.id, &spec.name);
         descs.push(ParamDesc::toggle(leak(format!("{id}On")), leak(format!("{name} On")), false));
         targets.push(Target::ToolOn(tool));
@@ -256,6 +284,9 @@ fn table(tools: &[ToolSpec]) -> Layout {
             let start = spec.moves.iter().position(|stem| *stem == spec.stem).unwrap_or(0);
             descs.push(ParamDesc::choice(leak(format!("{id}Stem")), leak(format!("{name} Stem")), labels.leak(), start));
             targets.push(Target::ToolStem(tool));
+        }
+        if spec.keyed && tool >= FIRST_WITH_OWN_KEY {
+            ext_key(&mut descs, &mut targets, tool);
         }
         let own_params = match (&spec.whole, spec.make) {
             (Some(module), _) => module.params(),
@@ -277,6 +308,9 @@ fn table(tools: &[ToolSpec]) -> Layout {
             descs.push(desc);
             targets.push(Target::Tool(tool, index));
         }
+    }
+    if tools.len() <= FIRST_WITH_OWN_KEY {
+        late_keys(&mut descs, &mut targets);
     }
     Layout { descs, targets, params }
 }
@@ -338,6 +372,25 @@ impl Delay {
     }
 }
 
+/// One stem as the timeline has it, from position `from` on: zero where the timeline has none,
+/// before its start and while the host does not play.
+fn read_stem(pages: &[Option<Page>], stem: usize, from: Option<i64>, left: &mut [f32], right: &mut [f32]) {
+    left.fill(0.0);
+    right.fill(0.0);
+    let Some(from) = from else { return };
+    let n = left.len().min(right.len());
+    let mut done = usize::try_from(-from).unwrap_or(0).min(n);
+    while done < n {
+        let at = (from + done as i64) as usize;
+        let (offset, run) = (at % PAGE, (PAGE - at % PAGE).min(n - done));
+        if let Some(page) = pages.get(at / PAGE).and_then(|slot| slot.as_deref()) {
+            left[done..done + run].copy_from_slice(&page[stem * 2 * PAGE + offset..][..run]);
+            right[done..done + run].copy_from_slice(&page[(stem * 2 + 1) * PAGE + offset..][..run]);
+        }
+        done += run;
+    }
+}
+
 /// Moves `gain` towards `target` and applies it; at a settled gain of 1 it does nothing.
 fn fade(samples: &mut [f32], mut gain: f32, target: f32, step: f32) -> f32 {
     if gain == target && target == 1.0 {
@@ -393,6 +446,12 @@ pub struct StemMaster {
     /// Scratch, `max_block` each: the stems (stem, channel) and the residual (channel).
     stems: Vec<f32>,
     residual: Vec<f32>,
+    /// Scratch, `max_block` per channel: the key of the tool that is running.
+    key: Vec<f32>,
+    /// The plugin's sidechain as it came in, kept as long as the padding delays, so that a tool
+    /// further down a chain reads it as late as its stem; and where the next sample goes.
+    side: [Vec<f32>; 2],
+    side_at: usize,
     /// One per stem channel, then one per residual channel.
     delays: [Delay; STEMS * 2 + 2],
     /// Samples processed since the changing stems were shut, or since their chains were changed.
@@ -426,7 +485,7 @@ impl StemMaster {
         };
         let tool = |spec: ToolSpec| {
             let stem = spec.stem.min(STEMS - 1);
-            Tool { stem, want: stem, moves: spec.moves, on: false, live: false, ordered: false, stale: false, clean: true, module: spec.whole }
+            Tool { stem, want: stem, moves: spec.moves, on: false, live: false, ordered: false, stale: false, clean: true, keyed: spec.keyed, key: 0, module: spec.whole }
         };
         Self {
             table: &layout.descs,
@@ -458,6 +517,9 @@ impl StemMaster {
             chunk: None,
             stems: Vec::new(),
             residual: Vec::new(),
+            key: Vec::new(),
+            side: [Vec::new(), Vec::new()],
+            side_at: 0,
             delays: Default::default(),
             flushed: 0,
             crossing: false,
@@ -472,7 +534,7 @@ impl StemMaster {
     /// tests of the signal path. Its parameter table is made for this instance and never freed.
     #[doc(hidden)]
     pub fn with_tools(tools: Vec<(usize, Box<dyn Module>)>) -> Self {
-        let spec = |(n, (stem, module)): (usize, (usize, Box<dyn Module>))| ToolSpec { make: None, whole: Some(module), ..ToolSpec::new(0, stem, &format!("tool{n}"), &format!("Tool {n}"), || unreachable!()) };
+        let spec = |(n, (stem, module)): (usize, (usize, Box<dyn Module>))| ToolSpec { make: None, whole: Some(module), keyed: true, ..ToolSpec::new(0, stem, &format!("tool{n}"), &format!("Tool {n}"), || unreachable!()) };
         let tools: Vec<ToolSpec> = tools.into_iter().enumerate().map(spec).collect();
         let layout = Box::leak(Box::new(table(&tools)));
         Self::build(tools, layout)
@@ -493,6 +555,11 @@ impl StemMaster {
     #[doc(hidden)]
     pub fn tool_state(&self, tool: usize) -> (bool, bool) {
         self.tools.get(tool).map_or((false, false), |tool| (tool.module.is_some(), tool.live))
+    }
+
+    /// The index of the parameter that names a keyed tool's external key.
+    pub fn tool_key(&self, tool: usize) -> Option<usize> {
+        self.targets.iter().position(|target| matches!(target, Target::ToolKey(t) if *t == tool))
     }
 
     /// The index of the parameter that names a movable tool's stem.
@@ -663,6 +730,27 @@ impl StemMaster {
         (self.flushed, self.crossing) = (0, true);
     }
 
+    fn run(&mut self, left: &mut [f32], right: &mut [f32], side: Option<(&[f32], &[f32])>) {
+        // Before `prepare` there is nothing to work with: the input passes.
+        if self.max_block == 0 {
+            return;
+        }
+        self.take_tools();
+        self.order();
+        if self.offline {
+            self.await_tools();
+        }
+        self.poll();
+        let n = left.len().min(right.len());
+        let side = side.filter(|(l, r)| l.len() >= n && r.len() >= n);
+        let mut start = 0;
+        while start < n {
+            let end = (start + self.max_block).min(n);
+            self.block(&mut left[start..end], &mut right[start..end], side.map(|(l, r)| (&l[start..end], &r[start..end])));
+            start = end;
+        }
+    }
+
     /// The gains the level, solo and mute settings ask for: per stem, then the residual.
     fn gain_targets(&self) -> [f32; STEMS + 1] {
         let solo = self.solo.contains(&true);
@@ -726,9 +814,20 @@ impl StemMaster {
     }
 
     /// One block of at most `max_block` samples.
-    fn block(&mut self, left: &mut [f32], right: &mut [f32]) {
+    fn block(&mut self, left: &mut [f32], right: &mut [f32], side: Option<(&[f32], &[f32])>) {
         let n = left.len();
         let mb = self.max_block;
+        // The plugin's sidechain is kept, so that a tool further down a chain can read it as late
+        // as its stem is there. Without one, silence is kept.
+        let side_mask = self.side[0].len().wrapping_sub(1);
+        let sidechain = side.is_some() && !self.side[0].is_empty();
+        if !self.side[0].is_empty() {
+            for i in 0..n {
+                let at = self.side_at.wrapping_add(i) & side_mask;
+                (self.side[0][at], self.side[1][at]) = side.map_or((0.0, 0.0), |(l, r)| (l[i], r[i]));
+            }
+            self.side_at = self.side_at.wrapping_add(n);
+        }
         // shortcut: a block that starts before timeline position 0 (pre-roll) is not captured or
         // looked up as a whole; split it at 0 if hosts with pre-roll need its last samples.
         let position = self.playing.then(|| u64::try_from(self.position).ok()).flatten();
@@ -738,20 +837,10 @@ impl StemMaster {
         }
 
         // The stems at these timeline positions, zero where the timeline has none.
-        let mut done = 0;
-        while done < n {
-            let at = position.map(|p| p as usize + done);
-            let offset = at.map_or(0, |q| q % PAGE);
-            let run = (PAGE - offset).min(n - done);
-            let page = at.and_then(|q| self.pages.get(q / PAGE)).and_then(|slot| slot.as_deref());
-            for channel in 0..STEMS * 2 {
-                let out = &mut self.stems[channel * mb + done..][..run];
-                match page {
-                    Some(page) => out.copy_from_slice(&page[channel * PAGE + offset..][..run]),
-                    None => out.fill(0.0),
-                }
-            }
-            done += run;
+        let from = position.map(|position| position as i64);
+        for stem in 0..STEMS {
+            let (l, r) = self.stems[stem * 2 * mb..(stem * 2 + 2) * mb].split_at_mut(mb);
+            read_stem(&self.pages, stem, from, &mut l[..n], &mut r[..n]);
         }
 
         // A chain changes only while the stems it touches are shut.
@@ -810,13 +899,39 @@ impl StemMaster {
         for (stem, own) in latencies.into_iter().enumerate() {
             let (l, r) = self.stems[stem * 2 * mb..(stem * 2 + 2) * mb].split_at_mut(mb);
             let (l, r) = (&mut l[..n], &mut r[..n]);
+            // How late the stem is where the next tool runs: the latency of the tools before it.
+            let mut before = 0;
             for index in &self.chain {
-                if let Some(tool) = self.tools.get_mut(*index).filter(|tool| tool.live && tool.stem == stem) {
-                    if let Some(module) = &mut tool.module {
-                        module.process(l, r);
-                        tool.clean = false;
+                let Some(tool) = self.tools.get_mut(*index).filter(|tool| tool.live && tool.stem == stem) else { continue };
+                let Some(module) = &mut tool.module else { continue };
+                let (key_l, key_r) = self.key.split_at_mut(mb);
+                let (key_l, key_r) = (&mut key_l[..n], &mut key_r[..n]);
+                // A tool's external key is as late as its stem is at the tool, so the two are in step.
+                let key = match tool.key {
+                    _ if !tool.keyed => false,
+                    // The plugin's sidechain. Without one the tool is on its own, as a module of the chain is.
+                    0 if !sidechain || before + n > side_mask => false,
+                    0 => {
+                        let first = self.side_at.wrapping_sub(n + before);
+                        for i in 0..n {
+                            let at = first.wrapping_add(i) & side_mask;
+                            (key_l[i], key_r[i]) = (self.side[0][at], self.side[1][at]);
+                        }
+                        true
                     }
+                    // A stem as it was separated, before its own tools and level.
+                    other => {
+                        read_stem(&self.pages, (other - 1).min(STEMS - 1), from.map(|from| from - before as i64), key_l, key_r);
+                        true
+                    }
+                };
+                if key {
+                    module.process_keyed(l, r, key_l, key_r);
+                } else {
+                    module.process(l, r);
                 }
+                tool.clean = false;
+                before += module.latency();
             }
             self.delays[stem * 2].process(l, latency - own, step);
             self.delays[stem * 2 + 1].process(r, latency - own, step);
@@ -863,10 +978,12 @@ impl Module for StemMaster {
         self.max_block = max_block.max(1);
         self.stems = vec![0.0; STEMS * 2 * self.max_block];
         self.residual = vec![0.0; 2 * self.max_block];
+        self.key = vec![0.0; 2 * self.max_block];
         let delay = ((MAX_DELAY_S * rate) as usize).max(MIN_DELAY).next_power_of_two();
         for line in &mut self.delays {
             *line = Delay { buffer: vec![0.0; delay], ..Delay::default() };
         }
+        self.side = [vec![0.0; delay], vec![0.0; delay]];
         // The tools are made anew for this rate and block size: those that are switched on, here
         // and now, so they are in from the first sample. A tool the worker is still making for
         // an earlier `prepare` is not taken in.
@@ -889,6 +1006,7 @@ impl Module for StemMaster {
         for line in &mut self.delays {
             line.clear();
         }
+        self.side.iter_mut().for_each(|line| line.fill(0.0));
         (self.gate, self.active, self.err, self.reference) = (0.0, 0.0, 0.0, 0.0);
         // Nothing is heard now: every tool that is made takes its place at once.
         self.settle();
@@ -934,6 +1052,10 @@ impl Module for StemMaster {
                 self.tools[tool].want = self.tools[tool].moves.get(choice as usize).copied().unwrap_or(self.tools[tool].want);
                 choice
             }
+            Target::ToolKey(tool) => {
+                self.tools[tool].key = (value.round() as usize).min(STEMS);
+                value.round()
+            }
             Target::Tool(tool, own) => {
                 let tool = &mut self.tools[tool];
                 match &mut tool.module {
@@ -960,20 +1082,12 @@ impl Module for StemMaster {
     }
 
     fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
-        // Before `prepare` there is nothing to work with: the input passes.
-        if self.max_block == 0 {
-            return;
-        }
-        self.take_tools();
-        self.order();
-        if self.offline {
-            self.await_tools();
-        }
-        self.poll();
-        let n = left.len().min(right.len());
-        for (l, r) in left[..n].chunks_mut(self.max_block).zip(right[..n].chunks_mut(self.max_block)) {
-            self.block(l, r);
-        }
+        self.run(left, right, None);
+    }
+
+    /// With the plugin's sidechain: a tool whose Ext Key is Sidechain gets it, in step with its stem.
+    fn process_keyed(&mut self, left: &mut [f32], right: &mut [f32], key_left: &[f32], key_right: &[f32]) {
+        self.run(left, right, Some((key_left, key_right)));
     }
 
     fn set_transport(&mut self, playing: bool, sample_pos: i64) {

@@ -3,7 +3,7 @@
 //! copy of the mix), so the real engine runs in milliseconds.
 #![allow(dead_code)]
 
-use olm_api::{Module, ParamDesc};
+use olm_api::{Kind, Module, ParamDesc};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use stem_master::*;
@@ -94,6 +94,52 @@ impl Module for GainTool {
     }
 }
 
+/// A tool that puts its key in the place of its left channel, so a test sees which key it was
+/// given and when. Without a key it leaves its input alone.
+pub struct KeyProbe;
+
+impl Module for KeyProbe {
+    fn params(&self) -> &'static [ParamDesc] {
+        &[]
+    }
+    fn prepare(&mut self, _: f32, _: usize) {}
+    fn reset(&mut self) {}
+    fn set_param(&mut self, _: usize, _: f32) {}
+    fn latency(&self) -> usize {
+        0
+    }
+    fn process(&mut self, _: &mut [f32], _: &mut [f32]) {}
+    fn process_keyed(&mut self, left: &mut [f32], _: &mut [f32], key_left: &[f32], _: &[f32]) {
+        left.copy_from_slice(key_left);
+    }
+}
+
+/// A tool that halves its input at every sample at which its key is louder than its threshold.
+pub struct Ducker(pub f32);
+
+impl Module for Ducker {
+    fn params(&self) -> &'static [ParamDesc] {
+        const PARAMS: [ParamDesc; 1] = [ParamDesc::new("threshold", "Threshold", 0.0, 10.0, 10.0, Kind::Plain)];
+        &PARAMS
+    }
+    fn prepare(&mut self, _: f32, _: usize) {}
+    fn reset(&mut self) {}
+    fn set_param(&mut self, _: usize, value: f32) {
+        self.0 = value;
+    }
+    fn latency(&self) -> usize {
+        0
+    }
+    fn process(&mut self, _: &mut [f32], _: &mut [f32]) {}
+    fn process_keyed(&mut self, left: &mut [f32], right: &mut [f32], key_left: &[f32], key_right: &[f32]) {
+        for (i, (l, r)) in left.iter_mut().zip(right).enumerate() {
+            if key_left[i].abs().max(key_right[i].abs()) > self.0 {
+                (*l, *r) = (*l * 0.5, *r * 0.5);
+            }
+        }
+    }
+}
+
 pub fn view(m: &StemMaster) -> [f32; VIEW_LEN] {
     let mut out = [0.0; VIEW_LEN];
     assert_eq!(m.view(&mut out), VIEW_LEN);
@@ -151,6 +197,17 @@ pub fn play_blocks(m: &mut StemMaster, left: &[f32], right: &[f32], start: i64, 
         m.process(&mut l[i..i + n], &mut r[i..i + n]);
         i += n;
         k += 1;
+    }
+    (l, r)
+}
+
+/// The same with the plugin's sidechain: `key` is given with every block.
+pub fn play_keyed(m: &mut StemMaster, left: &[f32], right: &[f32], key: (&[f32], &[f32]), start: i64) -> (Vec<f32>, Vec<f32>) {
+    let (mut l, mut r) = (left.to_vec(), right.to_vec());
+    for (k, (x, y)) in l.chunks_mut(BLOCK).zip(r.chunks_mut(BLOCK)).enumerate() {
+        let at = k * BLOCK;
+        m.set_transport(true, start + at as i64);
+        m.process_keyed(x, y, &key.0[at..at + x.len()], &key.1[at..at + x.len()]);
     }
     (l, r)
 }

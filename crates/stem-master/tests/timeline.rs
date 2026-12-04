@@ -636,3 +636,141 @@ fn an_offline_render_waits_for_a_tool() {
     assert_eq!(m.tool_state(6), (true, true), "made within the block, and in at once: nothing was playing yet");
     assert!(m.latency() > 2000);
 }
+
+/// A tool's external key is the plugin's sidechain or any of the four stems, and it reaches the
+/// tool in step with the stem the tool works on: as late as the tools before it make that stem.
+/// A probe that puts its key in the place of its left channel sits on the bass behind a delay.
+#[test]
+fn a_key_reaches_a_tool_in_step_with_its_stem() {
+    let tools: Vec<(usize, Box<dyn Module>)> = vec![(BASS, DelayTool::boxed(250)), (BASS, Box::new(KeyProbe)), (VOCALS, DelayTool::boxed(700))];
+    let (mut m, l, r) = ready_with(StemMaster::with_tools(tools), 40, 20);
+    let (side_l, side_r) = music(l.len(), 99);
+    let solo = |m: &mut StemMaster, stem: usize, side: bool| {
+        (0..STEMS).for_each(|s| m.set_param(stem_param(s, P_SOLO), f32::from(u8::from(s == stem))));
+        m.reset();
+        if side { play_keyed(m, &l, &r, (&side_l, &side_r), 0) } else { play(m, &l, &r, 0) }
+    };
+    let plain: Vec<(Vec<f32>, Vec<f32>)> = (0..STEMS).map(|stem| solo(&mut m, stem, false)).collect();
+    let key = m.tool_key(1).expect("a test tool has a key choice");
+    assert_eq!((m.params()[key].id, m.params()[key].default), ("tool1ExtKey", 0.0));
+    let from = 4096;
+    switch(&mut m, 0, true);
+    switch(&mut m, 1, true);
+    // First with the bass the latest stem (its pad is 0), then with the vocals later still, so
+    // the bass and its key go through 450 samples of padding after the probe.
+    for late in [250, 700] {
+        switch(&mut m, 2, late == 700);
+        assert_eq!(m.latency(), late);
+        // Each stem as the key: the bass's left channel is that stem's, exactly as late as the bass.
+        for (choice, stem) in [(1.0, VOCALS), (2.0, DRUMS), (3.0, BASS), (4.0, OTHER)] {
+            m.set_param(key, choice);
+            let (out_l, out_r) = solo(&mut m, BASS, false);
+            assert!(out_l[from..] == plain[stem].0[from - late..l.len() - late], "key {}: not that stem, or not in step", STEM_NAMES[stem]);
+            assert!(out_r[from..] == plain[BASS].1[from - late..l.len() - late]);
+        }
+        // The plugin's sidechain: the same, with the key the host gives.
+        m.set_param(key, 0.0);
+        let (out_l, out_r) = solo(&mut m, BASS, true);
+        assert!(out_l[from..] == side_l[from - late..l.len() - late], "the sidechain is not in step");
+        assert!(out_r[from..] == plain[BASS].1[from - late..l.len() - late]);
+        // Without a sidechain the tool is on its own: it is not given a key.
+        let (out_l, _) = solo(&mut m, BASS, false);
+        assert!(out_l[from..] == plain[BASS].0[from - late..l.len() - late]);
+    }
+    // A stem key is the stem as it was separated: a level or a tool on that stem does not move it.
+    m.set_param(key, 2.0);
+    level(&mut m, DRUMS, -12.0);
+    let (out_l, _) = solo(&mut m, BASS, false);
+    assert!(out_l[from..] == plain[DRUMS].0[from - 700..l.len() - 700]);
+}
+
+/// A kick in the drum stem ducks the bass stem at the right sample: a tool on the bass, behind
+/// another tool with latency, halves the bass at exactly the samples at which the drum stem is
+/// loud, and nowhere else.
+#[test]
+fn a_kick_in_the_drum_stem_ducks_the_bass_stem_at_the_right_sample() {
+    let tools: Vec<(usize, Box<dyn Module>)> = vec![(BASS, DelayTool::boxed(180)), (BASS, Box::new(Ducker(10.0)))];
+    let mut m = start(StemMaster::with_tools(tools), RATE);
+    // Music with a kick every 3000 samples: 60 loud samples. Each stem of the toy model is a
+    // scaled copy of the mix, so the drum stem has the kicks.
+    let (mut l, mut r) = music(40 * PAGE, 21);
+    for at in (2000..l.len() - 100).step_by(3000) {
+        for j in 0..60 {
+            let kick = 0.9 * (std::f32::consts::TAU * j as f32 / 60.0).sin();
+            (l[at + j], r[at + j]) = (l[at + j] + kick, r[at + j] + kick);
+        }
+    }
+    play(&mut m, &l, &r, 0);
+    wait_ready(&mut m, RATE, 40);
+    let solo = |m: &mut StemMaster, stem: usize| {
+        (0..STEMS).for_each(|s| m.set_param(stem_param(s, P_SOLO), f32::from(u8::from(s == stem))));
+        m.reset();
+        play(m, &l, &r, 0)
+    };
+    let (drums, bass) = (solo(&mut m, DRUMS), solo(&mut m, BASS));
+    // Between the level of the music and that of the kicks in the drum stem.
+    let loudest = drums.0.iter().chain(&drums.1).fold(0.0f32, |a, v| a.max(v.abs()));
+    let threshold = 0.6 * loudest;
+    switch(&mut m, 0, true);
+    switch(&mut m, 1, true);
+    m.set_param(m.params().iter().position(|d| d.id == "tool1Threshold").unwrap(), threshold);
+    m.set_param(m.tool_key(1).unwrap(), 2.0);
+    let (out_l, out_r) = solo(&mut m, BASS);
+    let late = m.latency();
+    assert_eq!(late, 180);
+    let (mut ducked, mut wrong) = (0, 0);
+    for i in 4096..l.len() {
+        let at = i - late;
+        let kick = drums.0[at].abs().max(drums.1[at].abs()) > threshold;
+        let gain = if kick { 0.5 } else { 1.0 };
+        ducked += usize::from(kick);
+        wrong += usize::from(out_l[i] != bass.0[at] * gain || out_r[i] != bass.1[at] * gain);
+    }
+    println!("the bass keyed by the drums: {ducked} samples ducked in {} kicks, {wrong} samples not as the drum stem says", (l.len() - 4096) / 3000);
+    assert!(wrong == 0 && ducked > 100 && ducked < l.len() / 20, "{ducked} ducked, {wrong} wrong");
+    // Keyed by the plugin's sidechain with none there, nothing ducks.
+    m.set_param(m.tool_key(1).unwrap(), 0.0);
+    let (out_l, _) = solo(&mut m, BASS);
+    assert!(out_l[4096..] == bass.0[4096 - late..l.len() - late]);
+}
+
+/// The same through a real tool: the compressor on the vocals, its Key Source on External,
+/// reduces the vocals when the key it was given is loud. With the plugin's sidechain as its key
+/// that is where the sidechain is loud; with the drum stem as its key it is all along.
+#[test]
+fn a_real_compressor_follows_the_key_it_is_given() {
+    let (mut m, l, r) = ready(60, 22);
+    let set = |m: &mut StemMaster, id: &str, value: f32| {
+        let index = m.params().iter().position(|d| d.id == id).unwrap_or_else(|| panic!("no parameter {id}"));
+        m.set_param(index, value);
+    };
+    // A sidechain that is silent in the first half and loud in the second.
+    let half = l.len() / 2;
+    let side: Vec<f32> = (0..l.len()).map(|i| if i < half { 0.0 } else { 0.5 * (i as f32 * 0.05).sin() }).collect();
+    let vocals = |m: &mut StemMaster, sidechain: bool| {
+        (0..STEMS).for_each(|s| m.set_param(stem_param(s, P_SOLO), f32::from(u8::from(s == VOCALS))));
+        m.reset();
+        if sidechain { play_keyed(m, &l, &r, (&side, &side), 0).0 } else { play(m, &l, &r, 0).0 }
+    };
+    let plain = vocals(&mut m, false);
+    switch(&mut m, 0, true);
+    for (id, value) in [("voxCompKeySource", 1.0), ("voxCompThreshold1", -40.0), ("voxCompRatio1", 8.0)] {
+        set(&mut m, id, value);
+    }
+    let late = m.latency();
+    let rms = |x: &[f32]| (x.iter().map(|v| f64::from(*v).powi(2)).sum::<f64>() / x.len() as f64).sqrt();
+    // The level of the vocals against the vocals without the tool, in the two halves (the first
+    // 8192 samples of each left out: the fade-in, and the compressor coming in).
+    let halves = |out: &[f32]| [8192..half, half + 8192..l.len()].map(|part| 20.0 * (rms(&out[part.clone()]) / rms(&plain[part.start - late..part.end - late])).log10());
+    let by_sidechain = halves(&vocals(&mut m, true));
+    set(&mut m, "voxCompExtKey", 2.0);
+    let by_drums = halves(&vocals(&mut m, true));
+    set(&mut m, "voxCompExtKey", 0.0);
+    let alone = halves(&vocals(&mut m, false));
+    println!("vocals compressed by an external key, level in the first and second half: sidechain (silent, then loud) {by_sidechain:.1?} dB, the drum stem {by_drums:.1?} dB, no sidechain given {alone:.1?} dB");
+    assert!(by_sidechain[0] > -0.5 && by_sidechain[1] < -3.0, "{by_sidechain:?}");
+    assert!(by_drums[0] < -3.0 && by_drums[1] < -3.0 && (by_drums[0] - by_drums[1]).abs() < 1.0, "{by_drums:?}");
+    // Without a sidechain from the host the tool is run without a key, as a module of the chain
+    // is: this compressor then has nothing to follow on External, and leaves the vocals alone.
+    assert!(alone[0] > -0.5 && alone[1] > -0.5, "{alone:?}");
+}

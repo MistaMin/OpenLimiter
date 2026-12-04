@@ -816,3 +816,6 @@ voxOverAutoGain
 voxOverTrim
 voxOverChannels
 voxOverAntiAlias
+voxCompExtKey
+drumRestoreExtKey
+mbandExtKey
