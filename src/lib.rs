@@ -127,6 +127,17 @@ pub static LAYOUT: LazyLock<&'static Layout> = LazyLock::new(|| &TABLE.1);
 pub static INFO: LazyLock<PluginInfo> = LazyLock::new(|| PluginInfo::new("com.opengrid.openlimiter", "OpenLimiter", "OpenGrid", env!("CARGO_PKG_VERSION"), Category::Dynamics, &TABLE.0).with_editor(true));
 
 /// The movable modules, one slot each. Append only: the order fixes the host parameter indices.
+/// The Stem Mastering module with its model file, if one is named.
+// shortcut: the model path comes from the environment variable OPENLIMITER_STEM_MODEL until the
+// first-run screen installs a model and sets it; without it the module captures and reports "no model".
+fn stem_module() -> stem_master::StemMaster {
+    let mut module = stem_master::StemMaster::default();
+    if let Some(path) = std::env::var_os("OPENLIMITER_STEM_MODEL") {
+        module.set_model(std::path::Path::new(&path));
+    }
+    module
+}
+
 fn modules(shared: Option<Arc<Shared>>) -> Vec<(&'static str, &'static str, Box<dyn Module>)> {
     vec![
         ("", "Classic Limiter", Box::new(Classic::new(shared))),
@@ -149,6 +160,7 @@ fn modules(shared: Option<Arc<Shared>>) -> Vec<(&'static str, &'static str, Box<
         ("mband", "OpenMultiband", Box::new(multiband::Multiband::default())),
         ("clip", "OpenClip", Box::new(clip_bands::ClipBands::default())),
         ("codec", "Codec Preview", Box::new(codec_preview::CodecPreview::default())),
+        ("stems", "Stem Mastering", Box::new(stem_module())),
     ]
 }
 
@@ -940,7 +952,7 @@ mod tests {
         let mut plugin = OpenLimiter::default();
         plugin.prepare(SR, 256, 2);
         let slots: Vec<(usize, &str)> = plugin.chain.slots().iter().map(|s| (s.on_index(), s.label)).collect();
-        assert_eq!(slots.len(), 20);
+        assert_eq!(slots.len(), 21);
         let mut total = 0;
         for (on, label) in &slots {
             assert!(plugin.set_param_index(*on, 1.0));

@@ -2,6 +2,7 @@
 
 mod clip;
 mod codec;
+mod stems;
 mod generic;
 
 mod decomp;
@@ -56,6 +57,7 @@ pub fn page_for(slot: Option<usize>) -> Box<dyn Page> {
         "mband" => mband::page(n),
         "clip" => clip::page(n),
         "codec" => codec::page(n),
+        "stems" => stems::page(n),
         _ => Box::new(Generic::new(n, &[])),
     }
 }
@@ -85,6 +87,7 @@ pub fn chip_flags(slot: usize, values: &[f32]) -> (bool, bool) {
         "mband" => mband::chip_flags(own),
         "clip" => clip::chip_flags(own),
         "codec" => codec::chip_flags(own),
+        "stems" => stems::chip_flags(own),
         _ => (false, false),
     }
 }

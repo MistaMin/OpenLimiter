@@ -75,6 +75,7 @@ fn host_prefix(label: &'static str) -> &'static str {
         "Compressor / De-esser" => "Comp De-ess",
         "Harmonic Compressor" => "Harmonic Comp",
         "OpenMultiband" => "OMB",
+        "Stem Mastering" => "Stems",
         other => other,
     }
 }

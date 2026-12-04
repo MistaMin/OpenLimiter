@@ -211,6 +211,7 @@ pub(crate) fn module_names(key: &str) -> (&'static str, &'static str) {
         "mband" => ("OPENMULTIBAND", "Up to six bands, four dynamics sections each"),
         "clip" => ("OPENCLIP", "Multiband clipper, six algorithms"),
         "codec" => ("CODEC", "Hear the master after streaming encoding"),
+        "stems" => ("STEMS", "Vocals, drums, bass, other: tools per stem"),
         _ => ("MODULE", ""),
     }
 }
