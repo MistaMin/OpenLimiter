@@ -1,0 +1,288 @@
+use codec_preview::*;
+use olm_api::Module;
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+
+thread_local! {
+    static ALLOCATIONS: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+struct Counting;
+
+fn note_allocation() {
+    let _ = ALLOCATIONS.try_with(|count| {
+        if let Some(value) = count.get() {
+            count.set(Some(value + 1));
+        }
+    });
+}
+
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        note_allocation();
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        note_allocation();
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+#[test]
+fn realtime_calls_do_not_allocate_or_free() {
+    let mut module = CodecPreview::default();
+    module.prepare(48_000.0, 256);
+    let mut left = [0.2; 256];
+    let mut right = [0.1; 256];
+    let mut view = [0.0; VIEW_LEN];
+    ALLOCATIONS.with(|count| count.set(Some(0)));
+    for _ in 0..40 {
+        module.process(&mut left, &mut right);
+        module.view(&mut view);
+    }
+    module.set_param(P_CODEC, 3.0);
+    module.set_param(P_BITRATE, 2.0);
+    module.set_param(P_MONITOR, 1.0);
+    module.set_offline(true);
+    module.set_zero_latency(true);
+    module.reset();
+    assert_eq!(ALLOCATIONS.with(|count| count.replace(None)), Some(0));
+}
+
+#[test]
+fn parameters_and_lifecycle() {
+    let mut module = CodecPreview::default();
+    for (index, desc) in module.params().iter().enumerate() {
+        assert_eq!(module.param(index), Some(desc.default));
+    }
+    module.set_param(P_BITRATE, 99.0);
+    module.set_param(P_BITRATE, f32::NAN);
+    module.set_param(usize::MAX, 1.0);
+    assert_eq!(module.param(P_BITRATE), Some(3.0));
+    module.process(&mut [f32::NAN], &mut []);
+    let mut left = [f32::INFINITY];
+    module.process(&mut left, &mut [0.0]);
+    assert_eq!(left, [0.0]);
+    for rate in [
+        22_050.0_f32,
+        44_100.0,
+        48_000.0,
+        96_000.0,
+        192_000.0,
+        384_000.0,
+    ] {
+        module.prepare(rate, 31);
+        let latency = (rate * 0.120).round() as usize;
+        assert_eq!(module.latency(), latency);
+        for codec in 0..CODECS.len() {
+            module.set_param(P_CODEC, codec as f32);
+            assert_eq!(module.latency(), latency);
+        }
+        module.reset();
+        module.set_zero_latency(true);
+        assert_eq!(module.latency(), 0);
+        module.set_zero_latency(false);
+        assert_eq!(module.latency(), latency);
+        assert_eq!(module.param(P_BITRATE), Some(3.0));
+    }
+}
+
+pub fn render(module: &mut CodecPreview, left: &mut [f32], right: &mut [f32]) {
+    let mut view = [0.0; VIEW_LEN];
+    for (l, r) in left.chunks_mut(257).zip(right.chunks_mut(257)) {
+        module.process(l, r);
+        assert_eq!(module.view(&mut view), VIEW_LEN);
+        assert_eq!(view[VIEW_WORKER_LATE], 0.0);
+    }
+}
+
+fn fixture(index: usize, rate: f32, channel: usize) -> f32 {
+    let t = index as f32 / rate;
+    let frequencies = if channel == 0 {
+        [251.0, 743.0, 1327.0, 3109.0, 5693.0]
+    } else {
+        [191.0, 599.0, 2003.0, 3907.0, 6121.0]
+    };
+    let mut noise = (index as u32)
+        .wrapping_mul(0x9e37_79b9)
+        .wrapping_add(1 + channel as u32);
+    noise ^= noise >> 16;
+    noise = noise.wrapping_mul(0x85eb_ca6b);
+    noise ^= noise >> 13;
+    let broadband = ((noise >> 16) as f32 / 32_768.0 - 1.0) * 0.04;
+    broadband
+        + frequencies
+            .into_iter()
+            .zip([0.25, 0.21, 0.17, 0.12, 0.08])
+            .map(|(f, a)| a * (t * f * std::f32::consts::TAU).sin())
+            .sum::<f32>()
+}
+
+fn best_lag(dry: &[f32], decoded: &[f32], latency: usize, rate: f32) -> (i32, f64) {
+    let skip = (0.03 * rate) as usize;
+    (-24..=24)
+        .map(|lag| {
+            let start = (latency as i32 + lag) as usize;
+            let (dot, dry_energy, wet_energy) = dry[skip..dry.len() - 24]
+                .iter()
+                .zip(&decoded[start + skip..])
+                .fold((0.0, 0.0, 0.0), |(dot, de, we), (&d, &w)| {
+                    let (d, w) = (f64::from(d), f64::from(w));
+                    (dot + d * w, de + d * d, we + w * w)
+                });
+            (lag, dot / (dry_energy * wet_energy).sqrt())
+        })
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .unwrap()
+}
+
+fn offline_codec(
+    codec: usize,
+    rate: f32,
+    bitrate: usize,
+    difference: bool,
+) -> (Vec<f32>, Vec<f32>) {
+    let mut module = CodecPreview::default();
+    module.set_param(P_CODEC, codec as f32);
+    module.set_param(P_BITRATE, bitrate as f32);
+    module.set_param(P_MONITOR, usize::from(difference) as f32);
+    module.set_offline(true);
+    module.prepare(rate, 257);
+    let latency = module.latency();
+    let mut left: Vec<_> = (0..rate as usize / 5 + latency)
+        .map(|i| fixture(i, rate, 0))
+        .collect();
+    let mut right: Vec<_> = (0..left.len()).map(|i| fixture(i, rate, 1)).collect();
+    left[7] = f32::NAN;
+    right[9] = f32::INFINITY;
+    render(&mut module, &mut left, &mut right);
+    let mut view = [0.0; VIEW_LEN];
+    module.view(&mut view);
+    assert_eq!(view[VIEW_AVAILABILITY + codec], 1.0);
+    assert!(view[VIEW_TRUE_PEAK_DB] > -12.0, "{view:?}");
+    assert!(left.iter().chain(&right).all(|s| s.is_finite()));
+    assert!(left[..latency]
+        .iter()
+        .chain(&right[..latency])
+        .all(|&s| s == 0.0));
+    (left, right)
+}
+
+fn assert_aligned(codec: usize, rate: f32, bitrate: usize) {
+    let (left, right) = offline_codec(codec, rate, bitrate, false);
+    let latency = (rate * 0.12).round() as usize;
+    for (channel, decoded) in [left, right].into_iter().enumerate() {
+        let dry: Vec<_> = (0..decoded.len() - latency)
+            .map(|i| fixture(i, rate, channel))
+            .collect();
+        let (lag, corr) = best_lag(&dry, &decoded, latency, rate);
+        assert!(
+            corr > 0.9 && lag == 0,
+            "codec={codec} rate={rate} bitrate={bitrate} channel={channel} lag={lag} corr={corr}"
+        );
+        assert!(dry[1000..]
+            .iter()
+            .zip(&decoded[latency + 1000..])
+            .any(|(&d, &w)| (w - d).abs() > 0.002));
+    }
+}
+
+#[test]
+fn opus_is_aligned_to_the_sample_across_rates_and_bitrates() {
+    for rate in [22_050.0, 44_100.0, 48_000.0, 96_000.0, 192_000.0, 384_000.0] {
+        assert_aligned(0, rate, 1);
+    }
+    for bitrate in [0, 2, 3] {
+        assert_aligned(0, 48_000.0, bitrate);
+    }
+}
+
+#[test]
+fn difference_is_decoded_minus_aligned_dry() {
+    let rate = 48_000.0;
+    let latency = 5760;
+    let (codec, _) = offline_codec(0, rate, 1, false);
+    let (difference, _) = offline_codec(0, rate, 1, true);
+    for i in latency + 32..codec.len() {
+        let dry = fixture(i - latency, rate, 0);
+        assert!((difference[i] - (codec[i] - dry)).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn vorbis_is_aligned_to_the_sample_across_rates_and_bitrates() {
+    for rate in [22_050.0, 44_100.0, 48_000.0, 96_000.0, 192_000.0, 384_000.0] {
+        assert_aligned(1, rate, 1);
+    }
+    for bitrate in [0, 2, 3] {
+        assert_aligned(1, 48_000.0, bitrate);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn aac_is_aligned_to_the_sample_across_rates_and_bitrates() {
+    for rate in [22_050.0, 44_100.0, 48_000.0, 96_000.0, 192_000.0, 384_000.0] {
+        assert_aligned(3, rate, 1);
+    }
+    for bitrate in [0, 2, 3] {
+        assert_aligned(3, 48_000.0, bitrate);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn unavailable_codec_uses_delayed_dry_without_reporting_late() {
+    let mut module = CodecPreview::default();
+    let unavailable = 3;
+    module.set_param(P_CODEC, unavailable as f32);
+    module.set_param(P_MONITOR, 1.0);
+    module.set_offline(true);
+    module.prepare(44_100.0, 257);
+    let latency = module.latency();
+    let mut left = vec![0.0; latency + 384];
+    let mut right = left.clone();
+    left[22] = 0.3;
+    right[263] = -0.5;
+    render(&mut module, &mut left, &mut right);
+    let mut view = [0.0; VIEW_LEN];
+    module.view(&mut view);
+    assert_eq!(view[VIEW_AVAILABILITY + unavailable], 0.0);
+    assert_eq!(left[latency + 22], 0.3);
+    assert_eq!(right[latency + 263], -0.5);
+    assert_eq!(view[VIEW_TRUE_PEAK_DB], -120.0);
+}
+
+#[test]
+fn offline_opus_is_independent_of_host_block_size() {
+    let run = |block| {
+        let rate = 44_100.0;
+        let mut module = CodecPreview::default();
+        module.prepare(rate, block);
+        module.set_offline(true);
+        let mut l: Vec<_> = (0..12_345).map(|i| fixture(i, rate, 0)).collect();
+        let mut r: Vec<_> = (0..l.len()).map(|i| fixture(i, rate, 1)).collect();
+        let mut view = [0.0; VIEW_LEN];
+        for (l, r) in l.chunks_mut(block).zip(r.chunks_mut(block)) {
+            module.process(l, r);
+            module.view(&mut view);
+            assert_eq!(view[VIEW_WORKER_LATE], 0.0);
+        }
+        (l, r, view[VIEW_OVER_ZERO], view[VIEW_OVER_MINUS_ONE])
+    };
+    assert_eq!(run(31), run(1024));
+}
+
+#[test]
+fn mp3_is_aligned_to_the_sample_across_rates_and_bitrates() {
+    for rate in [22_050.0, 44_100.0, 48_000.0, 96_000.0, 192_000.0, 384_000.0] {
+        assert_aligned(2, rate, 1);
+    }
+    for bitrate in [0, 2, 3] {
+        assert_aligned(2, 48_000.0, bitrate);
+    }
+}

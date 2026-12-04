@@ -1,0 +1,593 @@
+# OpenMultiband main 40f58a5
+input	Input Gain	1	0	49		3250585600	1103101952	0
+output	Output Gain	1	0	49		3250585600	1103101952	0
+zeroLatency	Zero Latency	6	0	0		0	1065353216	0
+autoGain	Auto Gain	6	0	0		0	1065353216	0
+delta	Delta	6	0	0		0	1065353216	0
+bandCount	Bands	7	0	6	1|2|3|4|5|6	0	1084227584	1077936128
+xoverSlope	Crossover Slope	7	0	3	12 dB|24 dB|48 dB	0	1073741824	1065353216
+xover1	Crossover 1	2	1	0		1101004800	1184645120	1123024896
+xover2	Crossover 2	2	1	0		1101004800	1184645120	1144750080
+xover3	Crossover 3	2	1	0		1101004800	1184645120	1161527296
+xover4	Crossover 4	2	1	0		1101004800	1184645120	1174011904
+xover5	Crossover 5	2	1	0		1101004800	1184645120	1180352512
+limit.on	Limiter On	6	0	0		0	1065353216	1065353216
+limit.threshold	Limiter Threshold	1	0	25		3250585600	0	0
+limit.ceiling	Limiter Ceiling	1	0	25		3250585600	0	3212836864
+limit.attack	Limiter Attack	3	0	0		0	1092616192	0
+limit.release	Limiter Release	3	1	0		1065353216	1157234688	1120403456
+limit.stereoLink	Limiter Stereo Link	4	0	0		0	1120403456	1120403456
+limit.clean	Limiter Clean	6	0	2		0	1065353216	1065353216
+limit.bassHold	Limiter Bass Hold	3	0	0		0	1101004800	1096810496
+limit.autoAttack	Limiter Auto Attack	6	0	2		0	1065353216	0
+limit.autoRelease	Limiter Auto Release	6	0	2		0	1065353216	0
+b1.gain	Band 1 Gain	1	0	49		3250585600	1103101952	0
+b1.solo	Band 1 Solo	6	0	0		0	1065353216	0
+b1.mute	Band 1 Mute	6	0	0		0	1065353216	0
+b1.bypass	Band 1 Bypass	6	0	0		0	1065353216	0
+b1.gate.on	B1 Gate On	6	0	0		0	1065353216	0
+b1.gate.mode	B1 Gate Mode	7	0	2	Gate|Expander	0	1065353216	0
+b1.gate.threshold	B1 Gate Threshold	1	0	91		3266576384	0	3259498496
+b1.gate.ratio	B1 Gate Ratio	5	1	20		1065353216	1101004800	1073741824
+b1.gate.range	B1 Gate Range	1	0	91		0	1119092736	1109393408
+b1.gate.knee	B1 Gate Knee	1	0	25		0	1103101952	1086324736
+b1.gate.hysteresis	B1 Gate Hysteresis	1	0	13		0	1094713344	1077936128
+b1.gate.attack	B1 Gate Attack	3	1	0		1008981770	1120403456	1056964608
+b1.gate.hold	B1 Gate Hold	3	0	0		0	1140457472	1101004800
+b1.gate.release	B1 Gate Release	3	1	0		1084227584	1167867904	1125515264
+b1.gate.detector	B1 Gate Detector	7	0	2	Peak|RMS	0	1065353216	0
+b1.gate.rmsWindow	B1 Gate RMS Window	3	1	0		1065353216	1133903872	1092616192
+b1.gate.lookahead	B1 Gate Look-Ahead	3	0	0		0	1092616192	1073741824
+b1.gate.stereoLink	B1 Gate Stereo Link	4	0	0		0	1120403456	1120403456
+b1.gate.keySource	B1 Gate Key Source	7	0	2	Internal|External	0	1065353216	0
+b1.gate.keyHighPass	B1 Gate Key High-Pass	2	1	0		1092616192	1157234688	1092616192
+b1.gate.keyLowPass	B1 Gate Key Low-Pass	2	1	0		1140457472	1185669120	1185669120
+b1.gate.autoAttack	B1 Gate Auto Attack	6	0	2		0	1065353216	0
+b1.gate.autoRelease	B1 Gate Auto Release	6	0	2		0	1065353216	0
+b1.gate.keyBoostFreq	B1 Gate Key Boost Freq	2	1	0		1101004800	1184645120	1148846080
+b1.gate.keyBoost	B1 Gate Key Boost	1	0	49		3250585600	1103101952	0
+b1.gate.keyBoostQ	B1 Gate Key Boost Q	0	1	0		1050253722	1092616192	1065353216
+b1.comp.on	B1 Comp On	6	0	0		0	1065353216	1065353216
+b1.comp.threshold	B1 Comp Threshold	1	0	61		3262119936	0	3247439872
+b1.comp.ratio	B1 Comp Ratio	5	1	30		1065353216	1106247680	1082130432
+b1.comp.knee	B1 Comp Knee	1	0	25		0	1103101952	1086324736
+b1.comp.attack	B1 Comp Attack	3	1	0		1008981770	1133903872	1092616192
+b1.comp.release	B1 Comp Release	3	1	0		1084227584	1167867904	1123024896
+b1.comp.detector	B1 Comp Detector	7	0	2	Peak|RMS	0	1065353216	0
+b1.comp.rmsWindow	B1 Comp RMS Window	3	1	0		1065353216	1133903872	1092616192
+b1.comp.lookahead	B1 Comp Look-Ahead	3	0	0		0	1092616192	1073741824
+b1.comp.stereoLink	B1 Comp Stereo Link	4	0	0		0	1120403456	1120403456
+b1.comp.keySource	B1 Comp Key Source	7	0	2	Internal|External	0	1065353216	0
+b1.comp.keyHighPass	B1 Comp Key High-Pass	2	1	0		1092616192	1157234688	1092616192
+b1.comp.keyLowPass	B1 Comp Key Low-Pass	2	1	0		1140457472	1185669120	1185669120
+b1.comp.makeup	B1 Comp Make-Up	1	0	37		3242196992	1103101952	0
+b1.comp.mix	B1 Comp Mix	4	0	0		0	1120403456	1120403456
+b1.comp.autoAttack	B1 Comp Auto Attack	6	0	2		0	1065353216	0
+b1.comp.autoRelease	B1 Comp Auto Release	6	0	2		0	1065353216	0
+b1.comp.keyBoostFreq	B1 Comp Key Boost Freq	2	1	0		1101004800	1184645120	1148846080
+b1.comp.keyBoost	B1 Comp Key Boost	1	0	49		3250585600	1103101952	0
+b1.comp.keyBoostQ	B1 Comp Key Boost Q	0	1	0		1050253722	1092616192	1065353216
+b1.deexp.on	B1 DeExp On	6	0	0		0	1065353216	0
+b1.deexp.threshold	B1 DeExp Threshold	1	0	81		3265265664	0	3256877056
+b1.deexp.ratio	B1 DeExp Ratio	5	1	8		1065353216	1090519040	1073741824
+b1.deexp.range	B1 DeExp Range	1	0	37		0	1108344832	1094713344
+b1.deexp.knee	B1 DeExp Knee	1	0	25		0	1103101952	1086324736
+b1.deexp.floor	B1 DeExp Floor	1	0	101		3270508544	3248488448	3264217088
+b1.deexp.attack	B1 DeExp Attack	3	1	0		1008981770	1120403456	1056964608
+b1.deexp.hold	B1 DeExp Hold	3	0	0		0	1140457472	1101004800
+b1.deexp.release	B1 DeExp Release	3	1	0		1065353216	1167867904	1125515264
+b1.deexp.detector	B1 DeExp Detector	7	0	2	Peak|RMS	0	1065353216	1065353216
+b1.deexp.detectorWindow	B1 DeExp RMS Window	3	1	0		1065353216	1140457472	1092616192
+b1.deexp.lookahead	B1 DeExp Look-Ahead	3	0	0		0	1092616192	1073741824
+b1.deexp.stereoLink	B1 DeExp Stereo Link	4	0	0		0	1120403456	1120403456
+b1.deexp.keySource	B1 DeExp Key Source	7	0	2	Internal|External	0	1065353216	0
+b1.deexp.keyHighPass	B1 DeExp Key High-Pass	2	1	0		1092616192	1157234688	1092616192
+b1.deexp.keyLowPass	B1 DeExp Key Low-Pass	2	1	0		1140457472	1185669120	1185669120
+b1.deexp.mix	B1 DeExp Mix	4	0	0		0	1120403456	1120403456
+b1.deexp.autoAttack	B1 DeExp Auto Attack	6	0	2		0	1065353216	0
+b1.deexp.autoRelease	B1 DeExp Auto Release	6	0	2		0	1065353216	0
+b1.deexp.keyBoostFreq	B1 DeExp Key Boost Freq	2	1	0		1101004800	1184645120	1148846080
+b1.deexp.keyBoost	B1 DeExp Key Boost	1	0	49		3250585600	1103101952	0
+b1.deexp.keyBoostQ	B1 DeExp Key Boost Q	0	1	0		1050253722	1092616192	1065353216
+b1.decomp.on	B1 DeComp On	6	0	0		0	1065353216	0
+b1.decomp.threshold	B1 DeComp Threshold	1	0	61		3262119936	0	3247439872
+b1.decomp.ratio	B1 DeComp Ratio	5	0	4		1065353216	1082130432	1073741824
+b1.decomp.range	B1 DeComp Range	1	0	25		0	1103101952	1086324736
+b1.decomp.knee	B1 DeComp Knee	1	0	25		0	1103101952	1086324736
+b1.decomp.attack	B1 DeComp Attack	3	1	0		1008981770	1120403456	1065353216
+b1.decomp.release	B1 DeComp Release	3	1	0		1065353216	1157234688	1117782016
+b1.decomp.detector	B1 DeComp Detector	7	0	3	Peak|RMS|Transient	0	1073741824	0
+b1.decomp.detectorWindow	B1 DeComp RMS Window	3	1	0		1065353216	1140457472	1106247680
+b1.decomp.transientCrest	B1 DeComp Transient Crest	1	0	25		0	1103101952	1086324736
+b1.decomp.lookahead	B1 DeComp Look-Ahead	3	0	0		0	1092616192	1073741824
+b1.decomp.stereoLink	B1 DeComp Stereo Link	4	0	0		0	1120403456	1120403456
+b1.decomp.keySource	B1 DeComp Key Source	7	0	2	Internal|External	0	1065353216	0
+b1.decomp.keyHighPass	B1 DeComp Key High-Pass	2	1	0		1092616192	1157234688	1092616192
+b1.decomp.keyLowPass	B1 DeComp Key Low-Pass	2	1	0		1140457472	1185669120	1185669120
+b1.decomp.mix	B1 DeComp Mix	4	0	0		0	1120403456	1120403456
+b1.decomp.ceilingOn	B1 DeComp Ceiling	6	0	2		0	1065353216	0
+b1.decomp.ceiling	B1 DeComp Ceiling Level	1	0	25		3250585600	0	3212836864
+b1.decomp.ceilingType	B1 DeComp Ceiling Type	7	0	2	Sample peak|True peak	0	1065353216	1065353216
+b1.decomp.trim	B1 DeComp Output Trim	1	0	25		3250585600	0	0
+b1.decomp.match	B1 DeComp Match	6	0	2		0	1065353216	0
+b1.decomp.matchTarget	B1 DeComp Match Target Crest	1	0	19		1086324736	1103101952	1094713344
+b1.decomp.autoAttack	B1 DeComp Auto Attack	6	0	2		0	1065353216	0
+b1.decomp.autoRelease	B1 DeComp Auto Release	6	0	2		0	1065353216	0
+b1.decomp.keyBoostFreq	B1 DeComp Key Boost Freq	2	1	0		1101004800	1184645120	1148846080
+b1.decomp.keyBoost	B1 DeComp Key Boost	1	0	49		3250585600	1103101952	0
+b1.decomp.keyBoostQ	B1 DeComp Key Boost Q	0	1	0		1050253722	1092616192	1065353216
+b2.gain	Band 2 Gain	1	0	49		3250585600	1103101952	0
+b2.solo	Band 2 Solo	6	0	0		0	1065353216	0
+b2.mute	Band 2 Mute	6	0	0		0	1065353216	0
+b2.bypass	Band 2 Bypass	6	0	0		0	1065353216	0
+b2.gate.on	B2 Gate On	6	0	0		0	1065353216	0
+b2.gate.mode	B2 Gate Mode	7	0	2	Gate|Expander	0	1065353216	0
+b2.gate.threshold	B2 Gate Threshold	1	0	91		3266576384	0	3259498496
+b2.gate.ratio	B2 Gate Ratio	5	1	20		1065353216	1101004800	1073741824
+b2.gate.range	B2 Gate Range	1	0	91		0	1119092736	1109393408
+b2.gate.knee	B2 Gate Knee	1	0	25		0	1103101952	1086324736
+b2.gate.hysteresis	B2 Gate Hysteresis	1	0	13		0	1094713344	1077936128
+b2.gate.attack	B2 Gate Attack	3	1	0		1008981770	1120403456	1056964608
+b2.gate.hold	B2 Gate Hold	3	0	0		0	1140457472	1101004800
+b2.gate.release	B2 Gate Release	3	1	0		1084227584	1167867904	1125515264
+b2.gate.detector	B2 Gate Detector	7	0	2	Peak|RMS	0	1065353216	0
+b2.gate.rmsWindow	B2 Gate RMS Window	3	1	0		1065353216	1133903872	1092616192
+b2.gate.lookahead	B2 Gate Look-Ahead	3	0	0		0	1092616192	1073741824
+b2.gate.stereoLink	B2 Gate Stereo Link	4	0	0		0	1120403456	1120403456
+b2.gate.keySource	B2 Gate Key Source	7	0	2	Internal|External	0	1065353216	0
+b2.gate.keyHighPass	B2 Gate Key High-Pass	2	1	0		1092616192	1157234688	1092616192
+b2.gate.keyLowPass	B2 Gate Key Low-Pass	2	1	0		1140457472	1185669120	1185669120
+b2.gate.autoAttack	B2 Gate Auto Attack	6	0	2		0	1065353216	0
+b2.gate.autoRelease	B2 Gate Auto Release	6	0	2		0	1065353216	0
+b2.gate.keyBoostFreq	B2 Gate Key Boost Freq	2	1	0		1101004800	1184645120	1148846080
+b2.gate.keyBoost	B2 Gate Key Boost	1	0	49		3250585600	1103101952	0
+b2.gate.keyBoostQ	B2 Gate Key Boost Q	0	1	0		1050253722	1092616192	1065353216
+b2.comp.on	B2 Comp On	6	0	0		0	1065353216	1065353216
+b2.comp.threshold	B2 Comp Threshold	1	0	61		3262119936	0	3247439872
+b2.comp.ratio	B2 Comp Ratio	5	1	30		1065353216	1106247680	1082130432
+b2.comp.knee	B2 Comp Knee	1	0	25		0	1103101952	1086324736
+b2.comp.attack	B2 Comp Attack	3	1	0		1008981770	1133903872	1092616192
+b2.comp.release	B2 Comp Release	3	1	0		1084227584	1167867904	1123024896
+b2.comp.detector	B2 Comp Detector	7	0	2	Peak|RMS	0	1065353216	0
+b2.comp.rmsWindow	B2 Comp RMS Window	3	1	0		1065353216	1133903872	1092616192
+b2.comp.lookahead	B2 Comp Look-Ahead	3	0	0		0	1092616192	1073741824
+b2.comp.stereoLink	B2 Comp Stereo Link	4	0	0		0	1120403456	1120403456
+b2.comp.keySource	B2 Comp Key Source	7	0	2	Internal|External	0	1065353216	0
+b2.comp.keyHighPass	B2 Comp Key High-Pass	2	1	0		1092616192	1157234688	1092616192
+b2.comp.keyLowPass	B2 Comp Key Low-Pass	2	1	0		1140457472	1185669120	1185669120
+b2.comp.makeup	B2 Comp Make-Up	1	0	37		3242196992	1103101952	0
+b2.comp.mix	B2 Comp Mix	4	0	0		0	1120403456	1120403456
+b2.comp.autoAttack	B2 Comp Auto Attack	6	0	2		0	1065353216	0
+b2.comp.autoRelease	B2 Comp Auto Release	6	0	2		0	1065353216	0
+b2.comp.keyBoostFreq	B2 Comp Key Boost Freq	2	1	0		1101004800	1184645120	1148846080
+b2.comp.keyBoost	B2 Comp Key Boost	1	0	49		3250585600	1103101952	0
+b2.comp.keyBoostQ	B2 Comp Key Boost Q	0	1	0		1050253722	1092616192	1065353216
+b2.deexp.on	B2 DeExp On	6	0	0		0	1065353216	0
+b2.deexp.threshold	B2 DeExp Threshold	1	0	81		3265265664	0	3256877056
+b2.deexp.ratio	B2 DeExp Ratio	5	1	8		1065353216	1090519040	1073741824
+b2.deexp.range	B2 DeExp Range	1	0	37		0	1108344832	1094713344
+b2.deexp.knee	B2 DeExp Knee	1	0	25		0	1103101952	1086324736
+b2.deexp.floor	B2 DeExp Floor	1	0	101		3270508544	3248488448	3264217088
+b2.deexp.attack	B2 DeExp Attack	3	1	0		1008981770	1120403456	1056964608
+b2.deexp.hold	B2 DeExp Hold	3	0	0		0	1140457472	1101004800
+b2.deexp.release	B2 DeExp Release	3	1	0		1065353216	1167867904	1125515264
+b2.deexp.detector	B2 DeExp Detector	7	0	2	Peak|RMS	0	1065353216	1065353216
+b2.deexp.detectorWindow	B2 DeExp RMS Window	3	1	0		1065353216	1140457472	1092616192
+b2.deexp.lookahead	B2 DeExp Look-Ahead	3	0	0		0	1092616192	1073741824
+b2.deexp.stereoLink	B2 DeExp Stereo Link	4	0	0		0	1120403456	1120403456
+b2.deexp.keySource	B2 DeExp Key Source	7	0	2	Internal|External	0	1065353216	0
+b2.deexp.keyHighPass	B2 DeExp Key High-Pass	2	1	0		1092616192	1157234688	1092616192
+b2.deexp.keyLowPass	B2 DeExp Key Low-Pass	2	1	0		1140457472	1185669120	1185669120
+b2.deexp.mix	B2 DeExp Mix	4	0	0		0	1120403456	1120403456
+b2.deexp.autoAttack	B2 DeExp Auto Attack	6	0	2		0	1065353216	0
+b2.deexp.autoRelease	B2 DeExp Auto Release	6	0	2		0	1065353216	0
+b2.deexp.keyBoostFreq	B2 DeExp Key Boost Freq	2	1	0		1101004800	1184645120	1148846080
+b2.deexp.keyBoost	B2 DeExp Key Boost	1	0	49		3250585600	1103101952	0
+b2.deexp.keyBoostQ	B2 DeExp Key Boost Q	0	1	0		1050253722	1092616192	1065353216
+b2.decomp.on	B2 DeComp On	6	0	0		0	1065353216	0
+b2.decomp.threshold	B2 DeComp Threshold	1	0	61		3262119936	0	3247439872
+b2.decomp.ratio	B2 DeComp Ratio	5	0	4		1065353216	1082130432	1073741824
+b2.decomp.range	B2 DeComp Range	1	0	25		0	1103101952	1086324736
+b2.decomp.knee	B2 DeComp Knee	1	0	25		0	1103101952	1086324736
+b2.decomp.attack	B2 DeComp Attack	3	1	0		1008981770	1120403456	1065353216
+b2.decomp.release	B2 DeComp Release	3	1	0		1065353216	1157234688	1117782016
+b2.decomp.detector	B2 DeComp Detector	7	0	3	Peak|RMS|Transient	0	1073741824	0
+b2.decomp.detectorWindow	B2 DeComp RMS Window	3	1	0		1065353216	1140457472	1106247680
+b2.decomp.transientCrest	B2 DeComp Transient Crest	1	0	25		0	1103101952	1086324736
+b2.decomp.lookahead	B2 DeComp Look-Ahead	3	0	0		0	1092616192	1073741824
+b2.decomp.stereoLink	B2 DeComp Stereo Link	4	0	0		0	1120403456	1120403456
+b2.decomp.keySource	B2 DeComp Key Source	7	0	2	Internal|External	0	1065353216	0
+b2.decomp.keyHighPass	B2 DeComp Key High-Pass	2	1	0		1092616192	1157234688	1092616192
+b2.decomp.keyLowPass	B2 DeComp Key Low-Pass	2	1	0		1140457472	1185669120	1185669120
+b2.decomp.mix	B2 DeComp Mix	4	0	0		0	1120403456	1120403456
+b2.decomp.ceilingOn	B2 DeComp Ceiling	6	0	2		0	1065353216	0
+b2.decomp.ceiling	B2 DeComp Ceiling Level	1	0	25		3250585600	0	3212836864
+b2.decomp.ceilingType	B2 DeComp Ceiling Type	7	0	2	Sample peak|True peak	0	1065353216	1065353216
+b2.decomp.trim	B2 DeComp Output Trim	1	0	25		3250585600	0	0
+b2.decomp.match	B2 DeComp Match	6	0	2		0	1065353216	0
+b2.decomp.matchTarget	B2 DeComp Match Target Crest	1	0	19		1086324736	1103101952	1094713344
+b2.decomp.autoAttack	B2 DeComp Auto Attack	6	0	2		0	1065353216	0
+b2.decomp.autoRelease	B2 DeComp Auto Release	6	0	2		0	1065353216	0
+b2.decomp.keyBoostFreq	B2 DeComp Key Boost Freq	2	1	0		1101004800	1184645120	1148846080
+b2.decomp.keyBoost	B2 DeComp Key Boost	1	0	49		3250585600	1103101952	0
+b2.decomp.keyBoostQ	B2 DeComp Key Boost Q	0	1	0		1050253722	1092616192	1065353216
+b3.gain	Band 3 Gain	1	0	49		3250585600	1103101952	0
+b3.solo	Band 3 Solo	6	0	0		0	1065353216	0
+b3.mute	Band 3 Mute	6	0	0		0	1065353216	0
+b3.bypass	Band 3 Bypass	6	0	0		0	1065353216	0
+b3.gate.on	B3 Gate On	6	0	0		0	1065353216	0
+b3.gate.mode	B3 Gate Mode	7	0	2	Gate|Expander	0	1065353216	0
+b3.gate.threshold	B3 Gate Threshold	1	0	91		3266576384	0	3259498496
+b3.gate.ratio	B3 Gate Ratio	5	1	20		1065353216	1101004800	1073741824
+b3.gate.range	B3 Gate Range	1	0	91		0	1119092736	1109393408
+b3.gate.knee	B3 Gate Knee	1	0	25		0	1103101952	1086324736
+b3.gate.hysteresis	B3 Gate Hysteresis	1	0	13		0	1094713344	1077936128
+b3.gate.attack	B3 Gate Attack	3	1	0		1008981770	1120403456	1056964608
+b3.gate.hold	B3 Gate Hold	3	0	0		0	1140457472	1101004800
+b3.gate.release	B3 Gate Release	3	1	0		1084227584	1167867904	1125515264
+b3.gate.detector	B3 Gate Detector	7	0	2	Peak|RMS	0	1065353216	0
+b3.gate.rmsWindow	B3 Gate RMS Window	3	1	0		1065353216	1133903872	1092616192
+b3.gate.lookahead	B3 Gate Look-Ahead	3	0	0		0	1092616192	1073741824
+b3.gate.stereoLink	B3 Gate Stereo Link	4	0	0		0	1120403456	1120403456
+b3.gate.keySource	B3 Gate Key Source	7	0	2	Internal|External	0	1065353216	0
+b3.gate.keyHighPass	B3 Gate Key High-Pass	2	1	0		1092616192	1157234688	1092616192
+b3.gate.keyLowPass	B3 Gate Key Low-Pass	2	1	0		1140457472	1185669120	1185669120
+b3.gate.autoAttack	B3 Gate Auto Attack	6	0	2		0	1065353216	0
+b3.gate.autoRelease	B3 Gate Auto Release	6	0	2		0	1065353216	0
+b3.gate.keyBoostFreq	B3 Gate Key Boost Freq	2	1	0		1101004800	1184645120	1148846080
+b3.gate.keyBoost	B3 Gate Key Boost	1	0	49		3250585600	1103101952	0
+b3.gate.keyBoostQ	B3 Gate Key Boost Q	0	1	0		1050253722	1092616192	1065353216
+b3.comp.on	B3 Comp On	6	0	0		0	1065353216	1065353216
+b3.comp.threshold	B3 Comp Threshold	1	0	61		3262119936	0	3247439872
+b3.comp.ratio	B3 Comp Ratio	5	1	30		1065353216	1106247680	1082130432
+b3.comp.knee	B3 Comp Knee	1	0	25		0	1103101952	1086324736
+b3.comp.attack	B3 Comp Attack	3	1	0		1008981770	1133903872	1092616192
+b3.comp.release	B3 Comp Release	3	1	0		1084227584	1167867904	1123024896
+b3.comp.detector	B3 Comp Detector	7	0	2	Peak|RMS	0	1065353216	0
+b3.comp.rmsWindow	B3 Comp RMS Window	3	1	0		1065353216	1133903872	1092616192
+b3.comp.lookahead	B3 Comp Look-Ahead	3	0	0		0	1092616192	1073741824
+b3.comp.stereoLink	B3 Comp Stereo Link	4	0	0		0	1120403456	1120403456
+b3.comp.keySource	B3 Comp Key Source	7	0	2	Internal|External	0	1065353216	0
+b3.comp.keyHighPass	B3 Comp Key High-Pass	2	1	0		1092616192	1157234688	1092616192
+b3.comp.keyLowPass	B3 Comp Key Low-Pass	2	1	0		1140457472	1185669120	1185669120
+b3.comp.makeup	B3 Comp Make-Up	1	0	37		3242196992	1103101952	0
+b3.comp.mix	B3 Comp Mix	4	0	0		0	1120403456	1120403456
+b3.comp.autoAttack	B3 Comp Auto Attack	6	0	2		0	1065353216	0
+b3.comp.autoRelease	B3 Comp Auto Release	6	0	2		0	1065353216	0
+b3.comp.keyBoostFreq	B3 Comp Key Boost Freq	2	1	0		1101004800	1184645120	1148846080
+b3.comp.keyBoost	B3 Comp Key Boost	1	0	49		3250585600	1103101952	0
+b3.comp.keyBoostQ	B3 Comp Key Boost Q	0	1	0		1050253722	1092616192	1065353216
+b3.deexp.on	B3 DeExp On	6	0	0		0	1065353216	0
+b3.deexp.threshold	B3 DeExp Threshold	1	0	81		3265265664	0	3256877056
+b3.deexp.ratio	B3 DeExp Ratio	5	1	8		1065353216	1090519040	1073741824
+b3.deexp.range	B3 DeExp Range	1	0	37		0	1108344832	1094713344
+b3.deexp.knee	B3 DeExp Knee	1	0	25		0	1103101952	1086324736
+b3.deexp.floor	B3 DeExp Floor	1	0	101		3270508544	3248488448	3264217088
+b3.deexp.attack	B3 DeExp Attack	3	1	0		1008981770	1120403456	1056964608
+b3.deexp.hold	B3 DeExp Hold	3	0	0		0	1140457472	1101004800
+b3.deexp.release	B3 DeExp Release	3	1	0		1065353216	1167867904	1125515264
+b3.deexp.detector	B3 DeExp Detector	7	0	2	Peak|RMS	0	1065353216	1065353216
+b3.deexp.detectorWindow	B3 DeExp RMS Window	3	1	0		1065353216	1140457472	1092616192
+b3.deexp.lookahead	B3 DeExp Look-Ahead	3	0	0		0	1092616192	1073741824
+b3.deexp.stereoLink	B3 DeExp Stereo Link	4	0	0		0	1120403456	1120403456
+b3.deexp.keySource	B3 DeExp Key Source	7	0	2	Internal|External	0	1065353216	0
+b3.deexp.keyHighPass	B3 DeExp Key High-Pass	2	1	0		1092616192	1157234688	1092616192
+b3.deexp.keyLowPass	B3 DeExp Key Low-Pass	2	1	0		1140457472	1185669120	1185669120
+b3.deexp.mix	B3 DeExp Mix	4	0	0		0	1120403456	1120403456
+b3.deexp.autoAttack	B3 DeExp Auto Attack	6	0	2		0	1065353216	0
+b3.deexp.autoRelease	B3 DeExp Auto Release	6	0	2		0	1065353216	0
+b3.deexp.keyBoostFreq	B3 DeExp Key Boost Freq	2	1	0		1101004800	1184645120	1148846080
+b3.deexp.keyBoost	B3 DeExp Key Boost	1	0	49		3250585600	1103101952	0
+b3.deexp.keyBoostQ	B3 DeExp Key Boost Q	0	1	0		1050253722	1092616192	1065353216
+b3.decomp.on	B3 DeComp On	6	0	0		0	1065353216	0
+b3.decomp.threshold	B3 DeComp Threshold	1	0	61		3262119936	0	3247439872
+b3.decomp.ratio	B3 DeComp Ratio	5	0	4		1065353216	1082130432	1073741824
+b3.decomp.range	B3 DeComp Range	1	0	25		0	1103101952	1086324736
+b3.decomp.knee	B3 DeComp Knee	1	0	25		0	1103101952	1086324736
+b3.decomp.attack	B3 DeComp Attack	3	1	0		1008981770	1120403456	1065353216
+b3.decomp.release	B3 DeComp Release	3	1	0		1065353216	1157234688	1117782016
+b3.decomp.detector	B3 DeComp Detector	7	0	3	Peak|RMS|Transient	0	1073741824	0
+b3.decomp.detectorWindow	B3 DeComp RMS Window	3	1	0		1065353216	1140457472	1106247680
+b3.decomp.transientCrest	B3 DeComp Transient Crest	1	0	25		0	1103101952	1086324736
+b3.decomp.lookahead	B3 DeComp Look-Ahead	3	0	0		0	1092616192	1073741824
+b3.decomp.stereoLink	B3 DeComp Stereo Link	4	0	0		0	1120403456	1120403456
+b3.decomp.keySource	B3 DeComp Key Source	7	0	2	Internal|External	0	1065353216	0
+b3.decomp.keyHighPass	B3 DeComp Key High-Pass	2	1	0		1092616192	1157234688	1092616192
+b3.decomp.keyLowPass	B3 DeComp Key Low-Pass	2	1	0		1140457472	1185669120	1185669120
+b3.decomp.mix	B3 DeComp Mix	4	0	0		0	1120403456	1120403456
+b3.decomp.ceilingOn	B3 DeComp Ceiling	6	0	2		0	1065353216	0
+b3.decomp.ceiling	B3 DeComp Ceiling Level	1	0	25		3250585600	0	3212836864
+b3.decomp.ceilingType	B3 DeComp Ceiling Type	7	0	2	Sample peak|True peak	0	1065353216	1065353216
+b3.decomp.trim	B3 DeComp Output Trim	1	0	25		3250585600	0	0
+b3.decomp.match	B3 DeComp Match	6	0	2		0	1065353216	0
+b3.decomp.matchTarget	B3 DeComp Match Target Crest	1	0	19		1086324736	1103101952	1094713344
+b3.decomp.autoAttack	B3 DeComp Auto Attack	6	0	2		0	1065353216	0
+b3.decomp.autoRelease	B3 DeComp Auto Release	6	0	2		0	1065353216	0
+b3.decomp.keyBoostFreq	B3 DeComp Key Boost Freq	2	1	0		1101004800	1184645120	1148846080
+b3.decomp.keyBoost	B3 DeComp Key Boost	1	0	49		3250585600	1103101952	0
+b3.decomp.keyBoostQ	B3 DeComp Key Boost Q	0	1	0		1050253722	1092616192	1065353216
+b4.gain	Band 4 Gain	1	0	49		3250585600	1103101952	0
+b4.solo	Band 4 Solo	6	0	0		0	1065353216	0
+b4.mute	Band 4 Mute	6	0	0		0	1065353216	0
+b4.bypass	Band 4 Bypass	6	0	0		0	1065353216	0
+b4.gate.on	B4 Gate On	6	0	0		0	1065353216	0
+b4.gate.mode	B4 Gate Mode	7	0	2	Gate|Expander	0	1065353216	0
+b4.gate.threshold	B4 Gate Threshold	1	0	91		3266576384	0	3259498496
+b4.gate.ratio	B4 Gate Ratio	5	1	20		1065353216	1101004800	1073741824
+b4.gate.range	B4 Gate Range	1	0	91		0	1119092736	1109393408
+b4.gate.knee	B4 Gate Knee	1	0	25		0	1103101952	1086324736
+b4.gate.hysteresis	B4 Gate Hysteresis	1	0	13		0	1094713344	1077936128
+b4.gate.attack	B4 Gate Attack	3	1	0		1008981770	1120403456	1056964608
+b4.gate.hold	B4 Gate Hold	3	0	0		0	1140457472	1101004800
+b4.gate.release	B4 Gate Release	3	1	0		1084227584	1167867904	1125515264
+b4.gate.detector	B4 Gate Detector	7	0	2	Peak|RMS	0	1065353216	0
+b4.gate.rmsWindow	B4 Gate RMS Window	3	1	0		1065353216	1133903872	1092616192
+b4.gate.lookahead	B4 Gate Look-Ahead	3	0	0		0	1092616192	1073741824
+b4.gate.stereoLink	B4 Gate Stereo Link	4	0	0		0	1120403456	1120403456
+b4.gate.keySource	B4 Gate Key Source	7	0	2	Internal|External	0	1065353216	0
+b4.gate.keyHighPass	B4 Gate Key High-Pass	2	1	0		1092616192	1157234688	1092616192
+b4.gate.keyLowPass	B4 Gate Key Low-Pass	2	1	0		1140457472	1185669120	1185669120
+b4.gate.autoAttack	B4 Gate Auto Attack	6	0	2		0	1065353216	0
+b4.gate.autoRelease	B4 Gate Auto Release	6	0	2		0	1065353216	0
+b4.gate.keyBoostFreq	B4 Gate Key Boost Freq	2	1	0		1101004800	1184645120	1148846080
+b4.gate.keyBoost	B4 Gate Key Boost	1	0	49		3250585600	1103101952	0
+b4.gate.keyBoostQ	B4 Gate Key Boost Q	0	1	0		1050253722	1092616192	1065353216
+b4.comp.on	B4 Comp On	6	0	0		0	1065353216	1065353216
+b4.comp.threshold	B4 Comp Threshold	1	0	61		3262119936	0	3247439872
+b4.comp.ratio	B4 Comp Ratio	5	1	30		1065353216	1106247680	1082130432
+b4.comp.knee	B4 Comp Knee	1	0	25		0	1103101952	1086324736
+b4.comp.attack	B4 Comp Attack	3	1	0		1008981770	1133903872	1092616192
+b4.comp.release	B4 Comp Release	3	1	0		1084227584	1167867904	1123024896
+b4.comp.detector	B4 Comp Detector	7	0	2	Peak|RMS	0	1065353216	0
+b4.comp.rmsWindow	B4 Comp RMS Window	3	1	0		1065353216	1133903872	1092616192
+b4.comp.lookahead	B4 Comp Look-Ahead	3	0	0		0	1092616192	1073741824
+b4.comp.stereoLink	B4 Comp Stereo Link	4	0	0		0	1120403456	1120403456
+b4.comp.keySource	B4 Comp Key Source	7	0	2	Internal|External	0	1065353216	0
+b4.comp.keyHighPass	B4 Comp Key High-Pass	2	1	0		1092616192	1157234688	1092616192
+b4.comp.keyLowPass	B4 Comp Key Low-Pass	2	1	0		1140457472	1185669120	1185669120
+b4.comp.makeup	B4 Comp Make-Up	1	0	37		3242196992	1103101952	0
+b4.comp.mix	B4 Comp Mix	4	0	0		0	1120403456	1120403456
+b4.comp.autoAttack	B4 Comp Auto Attack	6	0	2		0	1065353216	0
+b4.comp.autoRelease	B4 Comp Auto Release	6	0	2		0	1065353216	0
+b4.comp.keyBoostFreq	B4 Comp Key Boost Freq	2	1	0		1101004800	1184645120	1148846080
+b4.comp.keyBoost	B4 Comp Key Boost	1	0	49		3250585600	1103101952	0
+b4.comp.keyBoostQ	B4 Comp Key Boost Q	0	1	0		1050253722	1092616192	1065353216
+b4.deexp.on	B4 DeExp On	6	0	0		0	1065353216	0
+b4.deexp.threshold	B4 DeExp Threshold	1	0	81		3265265664	0	3256877056
+b4.deexp.ratio	B4 DeExp Ratio	5	1	8		1065353216	1090519040	1073741824
+b4.deexp.range	B4 DeExp Range	1	0	37		0	1108344832	1094713344
+b4.deexp.knee	B4 DeExp Knee	1	0	25		0	1103101952	1086324736
+b4.deexp.floor	B4 DeExp Floor	1	0	101		3270508544	3248488448	3264217088
+b4.deexp.attack	B4 DeExp Attack	3	1	0		1008981770	1120403456	1056964608
+b4.deexp.hold	B4 DeExp Hold	3	0	0		0	1140457472	1101004800
+b4.deexp.release	B4 DeExp Release	3	1	0		1065353216	1167867904	1125515264
+b4.deexp.detector	B4 DeExp Detector	7	0	2	Peak|RMS	0	1065353216	1065353216
+b4.deexp.detectorWindow	B4 DeExp RMS Window	3	1	0		1065353216	1140457472	1092616192
+b4.deexp.lookahead	B4 DeExp Look-Ahead	3	0	0		0	1092616192	1073741824
+b4.deexp.stereoLink	B4 DeExp Stereo Link	4	0	0		0	1120403456	1120403456
+b4.deexp.keySource	B4 DeExp Key Source	7	0	2	Internal|External	0	1065353216	0
+b4.deexp.keyHighPass	B4 DeExp Key High-Pass	2	1	0		1092616192	1157234688	1092616192
+b4.deexp.keyLowPass	B4 DeExp Key Low-Pass	2	1	0		1140457472	1185669120	1185669120
+b4.deexp.mix	B4 DeExp Mix	4	0	0		0	1120403456	1120403456
+b4.deexp.autoAttack	B4 DeExp Auto Attack	6	0	2		0	1065353216	0
+b4.deexp.autoRelease	B4 DeExp Auto Release	6	0	2		0	1065353216	0
+b4.deexp.keyBoostFreq	B4 DeExp Key Boost Freq	2	1	0		1101004800	1184645120	1148846080
+b4.deexp.keyBoost	B4 DeExp Key Boost	1	0	49		3250585600	1103101952	0
+b4.deexp.keyBoostQ	B4 DeExp Key Boost Q	0	1	0		1050253722	1092616192	1065353216
+b4.decomp.on	B4 DeComp On	6	0	0		0	1065353216	0
+b4.decomp.threshold	B4 DeComp Threshold	1	0	61		3262119936	0	3247439872
+b4.decomp.ratio	B4 DeComp Ratio	5	0	4		1065353216	1082130432	1073741824
+b4.decomp.range	B4 DeComp Range	1	0	25		0	1103101952	1086324736
+b4.decomp.knee	B4 DeComp Knee	1	0	25		0	1103101952	1086324736
+b4.decomp.attack	B4 DeComp Attack	3	1	0		1008981770	1120403456	1065353216
+b4.decomp.release	B4 DeComp Release	3	1	0		1065353216	1157234688	1117782016
+b4.decomp.detector	B4 DeComp Detector	7	0	3	Peak|RMS|Transient	0	1073741824	0
+b4.decomp.detectorWindow	B4 DeComp RMS Window	3	1	0		1065353216	1140457472	1106247680
+b4.decomp.transientCrest	B4 DeComp Transient Crest	1	0	25		0	1103101952	1086324736
+b4.decomp.lookahead	B4 DeComp Look-Ahead	3	0	0		0	1092616192	1073741824
+b4.decomp.stereoLink	B4 DeComp Stereo Link	4	0	0		0	1120403456	1120403456
+b4.decomp.keySource	B4 DeComp Key Source	7	0	2	Internal|External	0	1065353216	0
+b4.decomp.keyHighPass	B4 DeComp Key High-Pass	2	1	0		1092616192	1157234688	1092616192
+b4.decomp.keyLowPass	B4 DeComp Key Low-Pass	2	1	0		1140457472	1185669120	1185669120
+b4.decomp.mix	B4 DeComp Mix	4	0	0		0	1120403456	1120403456
+b4.decomp.ceilingOn	B4 DeComp Ceiling	6	0	2		0	1065353216	0
+b4.decomp.ceiling	B4 DeComp Ceiling Level	1	0	25		3250585600	0	3212836864
+b4.decomp.ceilingType	B4 DeComp Ceiling Type	7	0	2	Sample peak|True peak	0	1065353216	1065353216
+b4.decomp.trim	B4 DeComp Output Trim	1	0	25		3250585600	0	0
+b4.decomp.match	B4 DeComp Match	6	0	2		0	1065353216	0
+b4.decomp.matchTarget	B4 DeComp Match Target Crest	1	0	19		1086324736	1103101952	1094713344
+b4.decomp.autoAttack	B4 DeComp Auto Attack	6	0	2		0	1065353216	0
+b4.decomp.autoRelease	B4 DeComp Auto Release	6	0	2		0	1065353216	0
+b4.decomp.keyBoostFreq	B4 DeComp Key Boost Freq	2	1	0		1101004800	1184645120	1148846080
+b4.decomp.keyBoost	B4 DeComp Key Boost	1	0	49		3250585600	1103101952	0
+b4.decomp.keyBoostQ	B4 DeComp Key Boost Q	0	1	0		1050253722	1092616192	1065353216
+b5.gain	Band 5 Gain	1	0	49		3250585600	1103101952	0
+b5.solo	Band 5 Solo	6	0	0		0	1065353216	0
+b5.mute	Band 5 Mute	6	0	0		0	1065353216	0
+b5.bypass	Band 5 Bypass	6	0	0		0	1065353216	0
+b5.gate.on	B5 Gate On	6	0	0		0	1065353216	0
+b5.gate.mode	B5 Gate Mode	7	0	2	Gate|Expander	0	1065353216	0
+b5.gate.threshold	B5 Gate Threshold	1	0	91		3266576384	0	3259498496
+b5.gate.ratio	B5 Gate Ratio	5	1	20		1065353216	1101004800	1073741824
+b5.gate.range	B5 Gate Range	1	0	91		0	1119092736	1109393408
+b5.gate.knee	B5 Gate Knee	1	0	25		0	1103101952	1086324736
+b5.gate.hysteresis	B5 Gate Hysteresis	1	0	13		0	1094713344	1077936128
+b5.gate.attack	B5 Gate Attack	3	1	0		1008981770	1120403456	1056964608
+b5.gate.hold	B5 Gate Hold	3	0	0		0	1140457472	1101004800
+b5.gate.release	B5 Gate Release	3	1	0		1084227584	1167867904	1125515264
+b5.gate.detector	B5 Gate Detector	7	0	2	Peak|RMS	0	1065353216	0
+b5.gate.rmsWindow	B5 Gate RMS Window	3	1	0		1065353216	1133903872	1092616192
+b5.gate.lookahead	B5 Gate Look-Ahead	3	0	0		0	1092616192	1073741824
+b5.gate.stereoLink	B5 Gate Stereo Link	4	0	0		0	1120403456	1120403456
+b5.gate.keySource	B5 Gate Key Source	7	0	2	Internal|External	0	1065353216	0
+b5.gate.keyHighPass	B5 Gate Key High-Pass	2	1	0		1092616192	1157234688	1092616192
+b5.gate.keyLowPass	B5 Gate Key Low-Pass	2	1	0		1140457472	1185669120	1185669120
+b5.gate.autoAttack	B5 Gate Auto Attack	6	0	2		0	1065353216	0
+b5.gate.autoRelease	B5 Gate Auto Release	6	0	2		0	1065353216	0
+b5.gate.keyBoostFreq	B5 Gate Key Boost Freq	2	1	0		1101004800	1184645120	1148846080
+b5.gate.keyBoost	B5 Gate Key Boost	1	0	49		3250585600	1103101952	0
+b5.gate.keyBoostQ	B5 Gate Key Boost Q	0	1	0		1050253722	1092616192	1065353216
+b5.comp.on	B5 Comp On	6	0	0		0	1065353216	1065353216
+b5.comp.threshold	B5 Comp Threshold	1	0	61		3262119936	0	3247439872
+b5.comp.ratio	B5 Comp Ratio	5	1	30		1065353216	1106247680	1082130432
+b5.comp.knee	B5 Comp Knee	1	0	25		0	1103101952	1086324736
+b5.comp.attack	B5 Comp Attack	3	1	0		1008981770	1133903872	1092616192
+b5.comp.release	B5 Comp Release	3	1	0		1084227584	1167867904	1123024896
+b5.comp.detector	B5 Comp Detector	7	0	2	Peak|RMS	0	1065353216	0
+b5.comp.rmsWindow	B5 Comp RMS Window	3	1	0		1065353216	1133903872	1092616192
+b5.comp.lookahead	B5 Comp Look-Ahead	3	0	0		0	1092616192	1073741824
+b5.comp.stereoLink	B5 Comp Stereo Link	4	0	0		0	1120403456	1120403456
+b5.comp.keySource	B5 Comp Key Source	7	0	2	Internal|External	0	1065353216	0
+b5.comp.keyHighPass	B5 Comp Key High-Pass	2	1	0		1092616192	1157234688	1092616192
+b5.comp.keyLowPass	B5 Comp Key Low-Pass	2	1	0		1140457472	1185669120	1185669120
+b5.comp.makeup	B5 Comp Make-Up	1	0	37		3242196992	1103101952	0
+b5.comp.mix	B5 Comp Mix	4	0	0		0	1120403456	1120403456
+b5.comp.autoAttack	B5 Comp Auto Attack	6	0	2		0	1065353216	0
+b5.comp.autoRelease	B5 Comp Auto Release	6	0	2		0	1065353216	0
+b5.comp.keyBoostFreq	B5 Comp Key Boost Freq	2	1	0		1101004800	1184645120	1148846080
+b5.comp.keyBoost	B5 Comp Key Boost	1	0	49		3250585600	1103101952	0
+b5.comp.keyBoostQ	B5 Comp Key Boost Q	0	1	0		1050253722	1092616192	1065353216
+b5.deexp.on	B5 DeExp On	6	0	0		0	1065353216	0
+b5.deexp.threshold	B5 DeExp Threshold	1	0	81		3265265664	0	3256877056
+b5.deexp.ratio	B5 DeExp Ratio	5	1	8		1065353216	1090519040	1073741824
+b5.deexp.range	B5 DeExp Range	1	0	37		0	1108344832	1094713344
+b5.deexp.knee	B5 DeExp Knee	1	0	25		0	1103101952	1086324736
+b5.deexp.floor	B5 DeExp Floor	1	0	101		3270508544	3248488448	3264217088
+b5.deexp.attack	B5 DeExp Attack	3	1	0		1008981770	1120403456	1056964608
+b5.deexp.hold	B5 DeExp Hold	3	0	0		0	1140457472	1101004800
+b5.deexp.release	B5 DeExp Release	3	1	0		1065353216	1167867904	1125515264
+b5.deexp.detector	B5 DeExp Detector	7	0	2	Peak|RMS	0	1065353216	1065353216
+b5.deexp.detectorWindow	B5 DeExp RMS Window	3	1	0		1065353216	1140457472	1092616192
+b5.deexp.lookahead	B5 DeExp Look-Ahead	3	0	0		0	1092616192	1073741824
+b5.deexp.stereoLink	B5 DeExp Stereo Link	4	0	0		0	1120403456	1120403456
+b5.deexp.keySource	B5 DeExp Key Source	7	0	2	Internal|External	0	1065353216	0
+b5.deexp.keyHighPass	B5 DeExp Key High-Pass	2	1	0		1092616192	1157234688	1092616192
+b5.deexp.keyLowPass	B5 DeExp Key Low-Pass	2	1	0		1140457472	1185669120	1185669120
+b5.deexp.mix	B5 DeExp Mix	4	0	0		0	1120403456	1120403456
+b5.deexp.autoAttack	B5 DeExp Auto Attack	6	0	2		0	1065353216	0
+b5.deexp.autoRelease	B5 DeExp Auto Release	6	0	2		0	1065353216	0
+b5.deexp.keyBoostFreq	B5 DeExp Key Boost Freq	2	1	0		1101004800	1184645120	1148846080
+b5.deexp.keyBoost	B5 DeExp Key Boost	1	0	49		3250585600	1103101952	0
+b5.deexp.keyBoostQ	B5 DeExp Key Boost Q	0	1	0		1050253722	1092616192	1065353216
+b5.decomp.on	B5 DeComp On	6	0	0		0	1065353216	0
+b5.decomp.threshold	B5 DeComp Threshold	1	0	61		3262119936	0	3247439872
+b5.decomp.ratio	B5 DeComp Ratio	5	0	4		1065353216	1082130432	1073741824
+b5.decomp.range	B5 DeComp Range	1	0	25		0	1103101952	1086324736
+b5.decomp.knee	B5 DeComp Knee	1	0	25		0	1103101952	1086324736
+b5.decomp.attack	B5 DeComp Attack	3	1	0		1008981770	1120403456	1065353216
+b5.decomp.release	B5 DeComp Release	3	1	0		1065353216	1157234688	1117782016
+b5.decomp.detector	B5 DeComp Detector	7	0	3	Peak|RMS|Transient	0	1073741824	0
+b5.decomp.detectorWindow	B5 DeComp RMS Window	3	1	0		1065353216	1140457472	1106247680
+b5.decomp.transientCrest	B5 DeComp Transient Crest	1	0	25		0	1103101952	1086324736
+b5.decomp.lookahead	B5 DeComp Look-Ahead	3	0	0		0	1092616192	1073741824
+b5.decomp.stereoLink	B5 DeComp Stereo Link	4	0	0		0	1120403456	1120403456
+b5.decomp.keySource	B5 DeComp Key Source	7	0	2	Internal|External	0	1065353216	0
+b5.decomp.keyHighPass	B5 DeComp Key High-Pass	2	1	0		1092616192	1157234688	1092616192
+b5.decomp.keyLowPass	B5 DeComp Key Low-Pass	2	1	0		1140457472	1185669120	1185669120
+b5.decomp.mix	B5 DeComp Mix	4	0	0		0	1120403456	1120403456
+b5.decomp.ceilingOn	B5 DeComp Ceiling	6	0	2		0	1065353216	0
+b5.decomp.ceiling	B5 DeComp Ceiling Level	1	0	25		3250585600	0	3212836864
+b5.decomp.ceilingType	B5 DeComp Ceiling Type	7	0	2	Sample peak|True peak	0	1065353216	1065353216
+b5.decomp.trim	B5 DeComp Output Trim	1	0	25		3250585600	0	0
+b5.decomp.match	B5 DeComp Match	6	0	2		0	1065353216	0
+b5.decomp.matchTarget	B5 DeComp Match Target Crest	1	0	19		1086324736	1103101952	1094713344
+b5.decomp.autoAttack	B5 DeComp Auto Attack	6	0	2		0	1065353216	0
+b5.decomp.autoRelease	B5 DeComp Auto Release	6	0	2		0	1065353216	0
+b5.decomp.keyBoostFreq	B5 DeComp Key Boost Freq	2	1	0		1101004800	1184645120	1148846080
+b5.decomp.keyBoost	B5 DeComp Key Boost	1	0	49		3250585600	1103101952	0
+b5.decomp.keyBoostQ	B5 DeComp Key Boost Q	0	1	0		1050253722	1092616192	1065353216
+b6.gain	Band 6 Gain	1	0	49		3250585600	1103101952	0
+b6.solo	Band 6 Solo	6	0	0		0	1065353216	0
+b6.mute	Band 6 Mute	6	0	0		0	1065353216	0
+b6.bypass	Band 6 Bypass	6	0	0		0	1065353216	0
+b6.gate.on	B6 Gate On	6	0	0		0	1065353216	0
+b6.gate.mode	B6 Gate Mode	7	0	2	Gate|Expander	0	1065353216	0
+b6.gate.threshold	B6 Gate Threshold	1	0	91		3266576384	0	3259498496
+b6.gate.ratio	B6 Gate Ratio	5	1	20		1065353216	1101004800	1073741824
+b6.gate.range	B6 Gate Range	1	0	91		0	1119092736	1109393408
+b6.gate.knee	B6 Gate Knee	1	0	25		0	1103101952	1086324736
+b6.gate.hysteresis	B6 Gate Hysteresis	1	0	13		0	1094713344	1077936128
+b6.gate.attack	B6 Gate Attack	3	1	0		1008981770	1120403456	1056964608
+b6.gate.hold	B6 Gate Hold	3	0	0		0	1140457472	1101004800
+b6.gate.release	B6 Gate Release	3	1	0		1084227584	1167867904	1125515264
+b6.gate.detector	B6 Gate Detector	7	0	2	Peak|RMS	0	1065353216	0
+b6.gate.rmsWindow	B6 Gate RMS Window	3	1	0		1065353216	1133903872	1092616192
+b6.gate.lookahead	B6 Gate Look-Ahead	3	0	0		0	1092616192	1073741824
+b6.gate.stereoLink	B6 Gate Stereo Link	4	0	0		0	1120403456	1120403456
+b6.gate.keySource	B6 Gate Key Source	7	0	2	Internal|External	0	1065353216	0
+b6.gate.keyHighPass	B6 Gate Key High-Pass	2	1	0		1092616192	1157234688	1092616192
+b6.gate.keyLowPass	B6 Gate Key Low-Pass	2	1	0		1140457472	1185669120	1185669120
+b6.gate.autoAttack	B6 Gate Auto Attack	6	0	2		0	1065353216	0
+b6.gate.autoRelease	B6 Gate Auto Release	6	0	2		0	1065353216	0
+b6.gate.keyBoostFreq	B6 Gate Key Boost Freq	2	1	0		1101004800	1184645120	1148846080
+b6.gate.keyBoost	B6 Gate Key Boost	1	0	49		3250585600	1103101952	0
+b6.gate.keyBoostQ	B6 Gate Key Boost Q	0	1	0		1050253722	1092616192	1065353216
+b6.comp.on	B6 Comp On	6	0	0		0	1065353216	1065353216
+b6.comp.threshold	B6 Comp Threshold	1	0	61		3262119936	0	3247439872
+b6.comp.ratio	B6 Comp Ratio	5	1	30		1065353216	1106247680	1082130432
+b6.comp.knee	B6 Comp Knee	1	0	25		0	1103101952	1086324736
+b6.comp.attack	B6 Comp Attack	3	1	0		1008981770	1133903872	1092616192
+b6.comp.release	B6 Comp Release	3	1	0		1084227584	1167867904	1123024896
+b6.comp.detector	B6 Comp Detector	7	0	2	Peak|RMS	0	1065353216	0
+b6.comp.rmsWindow	B6 Comp RMS Window	3	1	0		1065353216	1133903872	1092616192
+b6.comp.lookahead	B6 Comp Look-Ahead	3	0	0		0	1092616192	1073741824
+b6.comp.stereoLink	B6 Comp Stereo Link	4	0	0		0	1120403456	1120403456
+b6.comp.keySource	B6 Comp Key Source	7	0	2	Internal|External	0	1065353216	0
+b6.comp.keyHighPass	B6 Comp Key High-Pass	2	1	0		1092616192	1157234688	1092616192
+b6.comp.keyLowPass	B6 Comp Key Low-Pass	2	1	0		1140457472	1185669120	1185669120
+b6.comp.makeup	B6 Comp Make-Up	1	0	37		3242196992	1103101952	0
+b6.comp.mix	B6 Comp Mix	4	0	0		0	1120403456	1120403456
+b6.comp.autoAttack	B6 Comp Auto Attack	6	0	2		0	1065353216	0
+b6.comp.autoRelease	B6 Comp Auto Release	6	0	2		0	1065353216	0
+b6.comp.keyBoostFreq	B6 Comp Key Boost Freq	2	1	0		1101004800	1184645120	1148846080
+b6.comp.keyBoost	B6 Comp Key Boost	1	0	49		3250585600	1103101952	0
+b6.comp.keyBoostQ	B6 Comp Key Boost Q	0	1	0		1050253722	1092616192	1065353216
+b6.deexp.on	B6 DeExp On	6	0	0		0	1065353216	0
+b6.deexp.threshold	B6 DeExp Threshold	1	0	81		3265265664	0	3256877056
+b6.deexp.ratio	B6 DeExp Ratio	5	1	8		1065353216	1090519040	1073741824
+b6.deexp.range	B6 DeExp Range	1	0	37		0	1108344832	1094713344
+b6.deexp.knee	B6 DeExp Knee	1	0	25		0	1103101952	1086324736
+b6.deexp.floor	B6 DeExp Floor	1	0	101		3270508544	3248488448	3264217088
+b6.deexp.attack	B6 DeExp Attack	3	1	0		1008981770	1120403456	1056964608
+b6.deexp.hold	B6 DeExp Hold	3	0	0		0	1140457472	1101004800
+b6.deexp.release	B6 DeExp Release	3	1	0		1065353216	1167867904	1125515264
+b6.deexp.detector	B6 DeExp Detector	7	0	2	Peak|RMS	0	1065353216	1065353216
+b6.deexp.detectorWindow	B6 DeExp RMS Window	3	1	0		1065353216	1140457472	1092616192
+b6.deexp.lookahead	B6 DeExp Look-Ahead	3	0	0		0	1092616192	1073741824
+b6.deexp.stereoLink	B6 DeExp Stereo Link	4	0	0		0	1120403456	1120403456
+b6.deexp.keySource	B6 DeExp Key Source	7	0	2	Internal|External	0	1065353216	0
+b6.deexp.keyHighPass	B6 DeExp Key High-Pass	2	1	0		1092616192	1157234688	1092616192
+b6.deexp.keyLowPass	B6 DeExp Key Low-Pass	2	1	0		1140457472	1185669120	1185669120
+b6.deexp.mix	B6 DeExp Mix	4	0	0		0	1120403456	1120403456
+b6.deexp.autoAttack	B6 DeExp Auto Attack	6	0	2		0	1065353216	0
+b6.deexp.autoRelease	B6 DeExp Auto Release	6	0	2		0	1065353216	0
+b6.deexp.keyBoostFreq	B6 DeExp Key Boost Freq	2	1	0		1101004800	1184645120	1148846080
+b6.deexp.keyBoost	B6 DeExp Key Boost	1	0	49		3250585600	1103101952	0
+b6.deexp.keyBoostQ	B6 DeExp Key Boost Q	0	1	0		1050253722	1092616192	1065353216
+b6.decomp.on	B6 DeComp On	6	0	0		0	1065353216	0
+b6.decomp.threshold	B6 DeComp Threshold	1	0	61		3262119936	0	3247439872
+b6.decomp.ratio	B6 DeComp Ratio	5	0	4		1065353216	1082130432	1073741824
+b6.decomp.range	B6 DeComp Range	1	0	25		0	1103101952	1086324736
+b6.decomp.knee	B6 DeComp Knee	1	0	25		0	1103101952	1086324736
+b6.decomp.attack	B6 DeComp Attack	3	1	0		1008981770	1120403456	1065353216
+b6.decomp.release	B6 DeComp Release	3	1	0		1065353216	1157234688	1117782016
+b6.decomp.detector	B6 DeComp Detector	7	0	3	Peak|RMS|Transient	0	1073741824	0
+b6.decomp.detectorWindow	B6 DeComp RMS Window	3	1	0		1065353216	1140457472	1106247680
+b6.decomp.transientCrest	B6 DeComp Transient Crest	1	0	25		0	1103101952	1086324736
+b6.decomp.lookahead	B6 DeComp Look-Ahead	3	0	0		0	1092616192	1073741824
+b6.decomp.stereoLink	B6 DeComp Stereo Link	4	0	0		0	1120403456	1120403456
+b6.decomp.keySource	B6 DeComp Key Source	7	0	2	Internal|External	0	1065353216	0
+b6.decomp.keyHighPass	B6 DeComp Key High-Pass	2	1	0		1092616192	1157234688	1092616192
+b6.decomp.keyLowPass	B6 DeComp Key Low-Pass	2	1	0		1140457472	1185669120	1185669120
+b6.decomp.mix	B6 DeComp Mix	4	0	0		0	1120403456	1120403456
+b6.decomp.ceilingOn	B6 DeComp Ceiling	6	0	2		0	1065353216	0
+b6.decomp.ceiling	B6 DeComp Ceiling Level	1	0	25		3250585600	0	3212836864
+b6.decomp.ceilingType	B6 DeComp Ceiling Type	7	0	2	Sample peak|True peak	0	1065353216	1065353216
+b6.decomp.trim	B6 DeComp Output Trim	1	0	25		3250585600	0	0
+b6.decomp.match	B6 DeComp Match	6	0	2		0	1065353216	0
+b6.decomp.matchTarget	B6 DeComp Match Target Crest	1	0	19		1086324736	1103101952	1094713344
+b6.decomp.autoAttack	B6 DeComp Auto Attack	6	0	2		0	1065353216	0
+b6.decomp.autoRelease	B6 DeComp Auto Release	6	0	2		0	1065353216	0
+b6.decomp.keyBoostFreq	B6 DeComp Key Boost Freq	2	1	0		1101004800	1184645120	1148846080
+b6.decomp.keyBoost	B6 DeComp Key Boost	1	0	49		3250585600	1103101952	0
+b6.decomp.keyBoostQ	B6 DeComp Key Boost Q	0	1	0		1050253722	1092616192	1065353216

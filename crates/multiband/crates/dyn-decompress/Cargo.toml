@@ -1,0 +1,9 @@
+[package]
+name = "multiband-dyn-decompress"
+version = "0.1.0"
+edition = "2021"
+description = "Decompressor for the multiband module"
+
+[dependencies]
+olm-api = { path = "../../../api" }
+dynamics = { package = "multiband-dynamics", path = "../dynamics" }

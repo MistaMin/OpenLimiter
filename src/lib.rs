@@ -146,6 +146,8 @@ fn modules(shared: Option<Arc<Shared>>) -> Vec<(&'static str, &'static str, Box<
         ("deexp", "Floor Lifter", Box::new(dyn_deexpand::DeExpander::default())),
         ("harm", "Overtone Generator", Box::new(harmonics::Harmonics::default())),
         ("smart", "Smart Limiter", Box::new(limiter_smart::SmartLimiter::default())),
+        ("mband", "OpenMultiband", Box::new(multiband::Multiband::default())),
+        ("clip", "OpenClip", Box::new(clip_bands::ClipBands::default())),
     ]
 }
 
@@ -933,7 +935,7 @@ mod tests {
         let mut plugin = OpenLimiter::default();
         plugin.prepare(SR, 256, 2);
         let slots: Vec<(usize, &str)> = plugin.chain.slots().iter().map(|s| (s.on_index(), s.label)).collect();
-        assert_eq!(slots.len(), 17);
+        assert_eq!(slots.len(), 19);
         let mut total = 0;
         for (on, label) in &slots {
             assert!(plugin.set_param_index(*on, 1.0));

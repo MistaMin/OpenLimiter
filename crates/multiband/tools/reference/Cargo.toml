@@ -1,0 +1,11 @@
+[package]
+name = "multiband-reference"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+openmultiband = { path = "../../../../../OpenMultiband" }
+openplugin = { path = "../../../../../../Dependencies/OpenPluginSDK/crates/openplugin" }

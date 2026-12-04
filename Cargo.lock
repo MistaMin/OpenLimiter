@@ -39,6 +39,34 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
+name = "clip"
+version = "0.1.0"
+dependencies = [
+ "clip-api",
+ "clip-master",
+ "olm-api",
+]
+
+[[package]]
+name = "clip-api"
+version = "0.1.0"
+
+[[package]]
+name = "clip-bands"
+version = "0.1.0"
+dependencies = [
+ "clip",
+ "olm-api",
+]
+
+[[package]]
+name = "clip-master"
+version = "0.1.0"
+dependencies = [
+ "clip-api",
+]
+
+[[package]]
 name = "comp-bands"
 version = "0.1.0"
 dependencies = [
@@ -218,6 +246,39 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
+name = "multiband"
+version = "0.1.0"
+dependencies = [
+ "multiband-dyn-decompress",
+ "multiband-dyn-deexpand",
+ "multiband-dynamics",
+ "olm-api",
+]
+
+[[package]]
+name = "multiband-dyn-decompress"
+version = "0.1.0"
+dependencies = [
+ "multiband-dynamics",
+ "olm-api",
+]
+
+[[package]]
+name = "multiband-dyn-deexpand"
+version = "0.1.0"
+dependencies = [
+ "multiband-dynamics",
+ "olm-api",
+]
+
+[[package]]
+name = "multiband-dynamics"
+version = "0.1.0"
+dependencies = [
+ "olm-api",
+]
+
+[[package]]
 name = "num-complex"
 version = "0.4.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -258,6 +319,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 name = "openlimiter"
 version = "1.0.4-beta"
 dependencies = [
+ "clip-bands",
  "comp-bands",
  "comp-dual",
  "comp-harmonic",
@@ -272,6 +334,7 @@ dependencies = [
  "limiter-modes",
  "limiter-smart",
  "limiter-wall",
+ "multiband",
  "olm-api",
  "openplugin",
  "requantiser",

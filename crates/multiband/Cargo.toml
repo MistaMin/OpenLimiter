@@ -1,0 +1,19 @@
+[package]
+name = "multiband"
+version = "0.1.0"
+edition = "2021"
+description = "One-to-six-band dynamics engine for OpenLimiter"
+
+[workspace]
+
+[dependencies]
+olm-api = { path = "../api" }
+dynamics = { package = "multiband-dynamics", path = "crates/dynamics" }
+dyn-decompress = { package = "multiband-dyn-decompress", path = "crates/dyn-decompress" }
+dyn-deexpand = { package = "multiband-dyn-deexpand", path = "crates/dyn-deexpand" }
+
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

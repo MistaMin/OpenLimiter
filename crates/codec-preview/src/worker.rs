@@ -1,0 +1,370 @@
+use crate::{
+    codec::{self, Pipeline},
+    finite, ring,
+    true_peak::{TruePeak, TP_DELAY},
+    Stereo, CODECS,
+};
+use std::sync::atomic::Ordering::{Acquire, Release};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8};
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+pub(crate) const CHUNK: usize = 128;
+const POLL: Duration = Duration::from_micros(100);
+const IDLE_POLL: Duration = Duration::from_micros(500);
+const PROBED: u8 = 0x80;
+
+#[derive(Clone, Copy)]
+pub(crate) struct Input {
+    pub(crate) generation: u64,
+    pub(crate) position: u64,
+    pub(crate) codec: usize,
+    pub(crate) bitrate: u32,
+    pub(crate) frames: [Stereo; CHUNK],
+}
+
+impl Default for Input {
+    fn default() -> Self {
+        Self {
+            generation: 0,
+            position: 0,
+            codec: 0,
+            bitrate: 0,
+            frames: [[0.0; 2]; CHUNK],
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Decoded {
+    pub(crate) frame: Stereo,
+    pub(crate) peak: f32,
+}
+
+struct Output {
+    generation: u64,
+    position: u64,
+    frames: [Decoded; CHUNK],
+}
+
+pub(crate) struct Shared {
+    pub(crate) generation: AtomicU64,
+    available: AtomicU8,
+    failed: AtomicU64,
+    stop: AtomicBool,
+}
+
+pub(crate) struct Worker {
+    pub(crate) shared: Arc<Shared>,
+    pub(crate) capacity: usize,
+    input: ring::Producer<Input>,
+    output: ring::Consumer<Output>,
+    pending: Option<Output>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Worker {
+    pub(crate) fn start(rate: f64, latency: usize, generation: u64) -> Option<Self> {
+        let capacity = 2 * latency.div_ceil(CHUNK) + 8;
+        let (input, rx) = ring::channel(capacity);
+        let (tx, output) = ring::channel(capacity);
+        let shared = Arc::new(Shared {
+            generation: AtomicU64::new(generation),
+            available: AtomicU8::new(0),
+            failed: AtomicU64::new(0),
+            stop: AtomicBool::new(false),
+        });
+        let state = Arc::clone(&shared);
+        let thread = thread::Builder::new()
+            .name("codec-preview".into())
+            .spawn(move || run(rate, &state, rx, tx))
+            .ok()?;
+        Some(Self {
+            shared,
+            capacity,
+            input,
+            output,
+            pending: None,
+            thread: Some(thread),
+        })
+    }
+
+    // True means the input ring was full through the deadline (if any).
+    pub(crate) fn send(&mut self, mut input: Input, deadline: Option<Instant>) -> bool {
+        while let Err(retry) = self.input.push(input) {
+            if !wait(deadline) {
+                return true;
+            }
+            input = retry;
+        }
+        false
+    }
+
+    pub(crate) fn availability(&self, codec: usize, generation: u64) -> u8 {
+        let flags = self.shared.available.load(Acquire);
+        if self.shared.failed.load(Acquire) == generation {
+            flags & !(1 << codec)
+        } else {
+            flags
+        }
+    }
+
+    pub(crate) fn expects_output(&self, codec: usize, generation: u64) -> bool {
+        let available = self.shared.available.load(Acquire);
+        codec::supported(codec)
+            && self.shared.failed.load(Acquire) != generation
+            && (available & PROBED == 0 || available & (1 << codec) != 0)
+    }
+
+    pub(crate) fn read(
+        &mut self,
+        generation: u64,
+        position: u64,
+        codec: usize,
+        deadline: Option<Instant>,
+        budget: &mut usize,
+    ) -> Option<Decoded> {
+        loop {
+            if let Some(packet) = &self.pending {
+                if packet.generation == generation {
+                    if position < packet.position {
+                        return None;
+                    }
+                    let offset = position - packet.position;
+                    if offset < CHUNK as u64 {
+                        return packet.frames.get(offset as usize).copied();
+                    }
+                }
+                self.pending = None;
+            }
+            if *budget == 0 {
+                return None;
+            }
+            if let Some(packet) = self.output.pop() {
+                *budget -= 1;
+                self.pending = Some(packet);
+            } else if !self.expects_output(codec, generation) || !wait(deadline) {
+                return None;
+            }
+        }
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.shared.stop.store(true, Release);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn wait(deadline: Option<Instant>) -> bool {
+    if let Some(deadline) = deadline {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if !remaining.is_zero() {
+            thread::sleep(POLL.min(remaining));
+            return true;
+        }
+    }
+    false
+}
+
+struct Session {
+    pipeline: Pipeline,
+    next_input: u64,
+    peaks: [TruePeak; 2],
+    peak_delay: [Stereo; TP_DELAY],
+    measured: usize,
+    packet: Output,
+    used: usize,
+}
+
+impl Session {
+    fn new(rate: f64, packet: &Input) -> Option<Self> {
+        Some(Self {
+            pipeline: Pipeline::new(codec::open(packet.codec, packet.bitrate)?, rate),
+            next_input: packet.position,
+            peaks: [TruePeak::new(), TruePeak::new()],
+            peak_delay: [[0.0; 2]; TP_DELAY],
+            measured: 0,
+            packet: Output {
+                generation: packet.generation,
+                position: packet.position,
+                frames: [Decoded::default(); CHUNK],
+            },
+            used: 0,
+        })
+    }
+
+    fn push(&mut self, frame: Stereo) -> Option<Output> {
+        let frame = frame.map(finite);
+        let slot = self.measured % TP_DELAY;
+        let delayed = std::mem::replace(&mut self.peak_delay[slot], frame);
+        let (_, left) = self.peaks[0].push(frame[0]);
+        let (_, right) = self.peaks[1].push(frame[1]);
+        self.measured += 1;
+        if self.measured <= TP_DELAY {
+            return None;
+        }
+        let peak = left.into_iter().chain(right).fold(0.0_f32, f32::max);
+        self.packet.frames[self.used] = Decoded {
+            frame: delayed,
+            peak,
+        };
+        self.used += 1;
+        if self.used != CHUNK {
+            return None;
+        }
+        self.used = 0;
+        Some(Output {
+            position: {
+                let position = self.packet.position;
+                self.packet.position += CHUNK as u64;
+                position
+            },
+            ..self.packet
+        })
+    }
+}
+
+fn run(
+    rate: f64,
+    shared: &Shared,
+    mut input: ring::Consumer<Input>,
+    mut output: ring::Producer<Output>,
+) {
+    let available = (0..CODECS.len()).fold(PROBED, |bits, id| {
+        bits | (u8::from(codec::available(id)) << id)
+    });
+    shared.available.store(available, Release);
+    let mut session: Option<Session> = None;
+    let mut frames = Vec::new();
+    while !shared.stop.load(Acquire) {
+        let Some(packet) = input.pop() else {
+            thread::sleep(IDLE_POLL);
+            continue;
+        };
+        if packet.generation != shared.generation.load(Acquire)
+            || shared.failed.load(Acquire) == packet.generation
+            || available & (1 << packet.codec) == 0
+        {
+            continue;
+        }
+        if !session.as_ref().is_some_and(|s| {
+            s.packet.generation == packet.generation && s.next_input == packet.position
+        }) {
+            session = Session::new(rate, &packet);
+        }
+        let Some(session) = &mut session else {
+            shared.failed.store(packet.generation, Release);
+            continue;
+        };
+        frames.clear();
+        if session.pipeline.feed(&packet.frames, &mut frames).is_none() {
+            shared.failed.store(packet.generation, Release);
+            continue;
+        }
+        session.next_input += CHUNK as u64;
+        for &frame in &frames {
+            if let Some(packet) = session.push(frame) {
+                publish(shared, &mut output, packet);
+            }
+        }
+    }
+}
+
+fn publish(shared: &Shared, output: &mut ring::Producer<Output>, mut packet: Output) {
+    while !shared.stop.load(Acquire) && packet.generation == shared.generation.load(Acquire) {
+        match output.push(packet) {
+            Ok(()) => return,
+            Err(returned) => packet = returned,
+        }
+        thread::sleep(POLL);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{CodecPreview, VIEW_LEN, VIEW_WORKER_LATE};
+    use olm_api::Module;
+
+    #[test]
+    fn true_peak_magnitudes_follow_their_decoded_intervals() {
+        let mut session = Session::new(
+            48_000.0,
+            &Input {
+                bitrate: 128,
+                ..Input::default()
+            },
+        )
+        .unwrap();
+        let burst = [0.777_817_4_f32, 0.777_817_4, -0.777_817_4, -0.777_817_4];
+        let mut output = None;
+        for i in 0..CHUNK + TP_DELAY {
+            let frame = [burst[i % 4], 0.0];
+            if let Some(packet) = session.push(frame) {
+                output = Some(packet);
+            }
+        }
+        let output = output.unwrap();
+        for (i, decoded) in output.frames.iter().enumerate() {
+            assert_eq!(decoded.frame, [burst[i % 4], 0.0]);
+        }
+        let peak = output.frames[32..96]
+            .iter()
+            .map(|sample| sample.peak)
+            .fold(0.0_f32, f32::max);
+        assert!((peak - 1.1).abs() < 0.015, "{peak}");
+    }
+
+    #[test]
+    fn late_or_unavailable_workers_use_delayed_dry_in_difference_mode() {
+        let capacity = 24;
+        let (input, _unread) = ring::channel(capacity);
+        let (_empty, output) = ring::channel(capacity);
+        let mut module = CodecPreview {
+            dry: vec![[0.0; 2]; 1024],
+            worker: Some(Worker {
+                shared: Arc::new(Shared {
+                    generation: AtomicU64::new(1),
+                    available: AtomicU8::new(PROBED | 1),
+                    failed: AtomicU64::new(0),
+                    stop: AtomicBool::new(false),
+                }),
+                capacity,
+                input,
+                output,
+                pending: None,
+                thread: None,
+            }),
+            ..CodecPreview::default()
+        };
+        module.set_param(crate::P_MONITOR, 1.0);
+        for (available, late) in [(PROBED | 1, 1.0), (PROBED, 0.0)] {
+            module
+                .worker
+                .as_ref()
+                .unwrap()
+                .shared
+                .available
+                .store(available, Release);
+            module.reset();
+            let mut left = [0.0; 1300];
+            let mut right = left;
+            left[18] = 0.3;
+            right[151] = -0.5;
+            module.process(&mut left, &mut right);
+            assert_eq!(left[1042], 0.3);
+            assert_eq!(right[1175], -0.5);
+            let mut view = [0.0; VIEW_LEN];
+            module.view(&mut view);
+            assert_eq!(view[VIEW_WORKER_LATE], late);
+            assert_eq!(view[crate::VIEW_TRUE_PEAK_DB], -120.0);
+            assert_eq!(view[crate::VIEW_OVER_ZERO], 0.0);
+            assert_eq!(view[crate::VIEW_OVER_MINUS_ONE], 0.0);
+        }
+    }
+}

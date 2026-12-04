@@ -1,0 +1,77 @@
+input	Input Gain	-24.0	24.0	0.0	49
+output	Output Gain	-24.0	24.0	0.0	49
+zeroLatency	Zero Latency	0.0	1.0	0.0	0
+bandCount	Bands	0.0	5.0	3.0	6
+xoverSlope	Crossover Slope	0.0	2.0	1.0	3
+xover1	Crossover 1	20.0	20000.0	120.0	0
+xover2	Crossover 2	20.0	20000.0	750.0	0
+xover3	Crossover 3	20.0	20000.0	3000.0	0
+xover4	Crossover 4	20.0	20000.0	8000.0	0
+xover5	Crossover 5	20.0	20000.0	14000.0	0
+algorithm	Algorithm	0.0	5.0	0.0	6
+shape	Shape	0.0	100.0	80.0	101
+character	Character	0.0	100.0	0.0	101
+blend	Single/Multi Blend	0.0	100.0	100.0	101
+mix	Dry/Wet Mix	0.0	100.0	100.0	101
+singleDrive	Single Drive	0.0	24.0	0.0	25
+singleCeiling	Single Ceiling	-24.0	0.0	0.0	241
+outCeilingOn	Output Ceiling On	0.0	1.0	1.0	0
+outCeiling	Output Ceiling	-24.0	0.0	-1.0	241
+aa	Anti-Alias	0.0	2.0	0.0	3
+oversampling	Oversampling	0.0	5.0	0.0	6
+curveDraw	Drawn Curve	0.0	1.0	0.0	0
+curve1	Curve Point 1	0.0	100.0	13.0	101
+curve2	Curve Point 2	0.0	100.0	25.0	101
+curve3	Curve Point 3	0.0	100.0	38.0	101
+curve4	Curve Point 4	0.0	100.0	50.0	101
+curve5	Curve Point 5	0.0	100.0	63.0	101
+curve6	Curve Point 6	0.0	100.0	75.0	101
+curve7	Curve Point 7	0.0	100.0	88.0	101
+curve8	Curve Point 8	0.0	100.0	100.0	101
+curve9	Curve Point 9	0.0	100.0	100.0	101
+curve10	Curve Point 10	0.0	100.0	100.0	101
+curve11	Curve Point 11	0.0	100.0	100.0	101
+curve12	Curve Point 12	0.0	100.0	100.0	101
+curve13	Curve Point 13	0.0	100.0	100.0	101
+curve14	Curve Point 14	0.0	100.0	100.0	101
+curve15	Curve Point 15	0.0	100.0	100.0	101
+curve16	Curve Point 16	0.0	100.0	100.0	101
+allDrive	All Bands Drive	0.0	24.0	0.0	25
+allCeiling	All Bands Ceiling	-24.0	0.0	0.0	241
+allGain	All Bands Gain	-24.0	24.0	0.0	49
+b1.drive	Band 1 Drive	-24.0	24.0	0.0	49
+b1.ceiling	Band 1 Ceiling	-24.0	24.0	0.0	481
+b1.gain	Band 1 Gain	-24.0	24.0	0.0	49
+b1.solo	Band 1 Solo	0.0	1.0	0.0	0
+b1.mute	Band 1 Mute	0.0	1.0	0.0	0
+b1.bypass	Band 1 Bypass	0.0	1.0	0.0	0
+b2.drive	Band 2 Drive	-24.0	24.0	0.0	49
+b2.ceiling	Band 2 Ceiling	-24.0	24.0	0.0	481
+b2.gain	Band 2 Gain	-24.0	24.0	0.0	49
+b2.solo	Band 2 Solo	0.0	1.0	0.0	0
+b2.mute	Band 2 Mute	0.0	1.0	0.0	0
+b2.bypass	Band 2 Bypass	0.0	1.0	0.0	0
+b3.drive	Band 3 Drive	-24.0	24.0	0.0	49
+b3.ceiling	Band 3 Ceiling	-24.0	24.0	0.0	481
+b3.gain	Band 3 Gain	-24.0	24.0	0.0	49
+b3.solo	Band 3 Solo	0.0	1.0	0.0	0
+b3.mute	Band 3 Mute	0.0	1.0	0.0	0
+b3.bypass	Band 3 Bypass	0.0	1.0	0.0	0
+b4.drive	Band 4 Drive	-24.0	24.0	0.0	49
+b4.ceiling	Band 4 Ceiling	-24.0	24.0	0.0	481
+b4.gain	Band 4 Gain	-24.0	24.0	0.0	49
+b4.solo	Band 4 Solo	0.0	1.0	0.0	0
+b4.mute	Band 4 Mute	0.0	1.0	0.0	0
+b4.bypass	Band 4 Bypass	0.0	1.0	0.0	0
+b5.drive	Band 5 Drive	-24.0	24.0	0.0	49
+b5.ceiling	Band 5 Ceiling	-24.0	24.0	0.0	481
+b5.gain	Band 5 Gain	-24.0	24.0	0.0	49
+b5.solo	Band 5 Solo	0.0	1.0	0.0	0
+b5.mute	Band 5 Mute	0.0	1.0	0.0	0
+b5.bypass	Band 5 Bypass	0.0	1.0	0.0	0
+b6.drive	Band 6 Drive	-24.0	24.0	0.0	49
+b6.ceiling	Band 6 Ceiling	-24.0	24.0	0.0	481
+b6.gain	Band 6 Gain	-24.0	24.0	0.0	49
+b6.solo	Band 6 Solo	0.0	1.0	0.0	0
+b6.mute	Band 6 Mute	0.0	1.0	0.0	0
+b6.bypass	Band 6 Bypass	0.0	1.0	0.0	0

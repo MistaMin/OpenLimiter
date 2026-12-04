@@ -39,3 +39,8 @@ qa/2026-11-24-qa-editor-sdk/sdk-34420a4/og9/*
 !qa/2026-11-24-qa-editor-sdk/sdk-34420a4/og9/run.log
 !qa/2026-11-24-qa-editor-sdk/sdk-34420a4/og9/vst3-load-rerun.log
 
+# Stem separation work files: venv, exported models, downloaded weights
+crates/stems/build/
+# Agent hand-off notes stay local
+crates/*/HANDOFF.md
+crates/*/qa/

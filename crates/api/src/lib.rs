@@ -112,6 +112,11 @@ pub trait Module: Send {
     /// allocates. The default ignores it.
     fn set_offline(&mut self, _offline: bool) {}
 
+    /// Zero-latency mode: drop every look-ahead so `latency()` returns 0. The module keeps
+    /// its curve; transients then meet the attack without warning. Never allocates. The
+    /// default ignores it (for modules that never add latency).
+    fn set_zero_latency(&mut self, _on: bool) {}
+
     /// The largest gain the module ADDED in the block just processed, dB, positive (upward
     /// expanders and compressors). 0 for modules that only turn gain down.
     fn lift_db(&self) -> f32 {

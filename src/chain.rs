@@ -71,6 +71,7 @@ fn host_prefix(label: &'static str) -> &'static str {
     match label {
         "Compressor / De-esser" => "Comp De-ess",
         "Harmonic Compressor" => "Harmonic Comp",
+        "OpenMultiband" => "OMB",
         other => other,
     }
 }

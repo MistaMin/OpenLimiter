@@ -1,0 +1,8 @@
+[package]
+name = "multiband-dynamics"
+version = "0.1.0"
+edition = "2021"
+description = "Gate, compressor, and limiter for the multiband module"
+
+[dependencies]
+olm-api = { path = "../../../api" }

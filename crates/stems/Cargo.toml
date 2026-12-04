@@ -1,0 +1,21 @@
+[package]
+name = "stems"
+version = "0.1.0"
+edition = "2021"
+description = "Offline stem separation for OpenLimiter: analyse a stereo mix into time-aligned stems that sum back to the mix"
+license = "MIT"
+
+[workspace]
+
+[dependencies]
+tract-onnx = "0.23"
+realfft = "3.5"
+
+[dev-dependencies]
+hound = "3.5"
+
+[profile.release]
+opt-level = 3
+
+[profile.test]
+opt-level = 3

@@ -1,0 +1,15 @@
+[package]
+name = "clip-bands"
+version = "0.1.0"
+edition = "2021"
+description = "One-to-six-band Linkwitz-Riley multiband clipper with single-band blend, phase-aligned dry mix and output ceiling (OpenLimiter module)"
+
+[workspace]
+members = ["crates/*"]
+
+[dependencies]
+olm-api = { path = "../api" }
+clip = { path = "crates/clip" }
+
+[profile.release]
+opt-level = 3

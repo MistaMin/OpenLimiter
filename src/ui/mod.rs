@@ -208,6 +208,8 @@ pub(crate) fn module_names(key: &str) -> (&'static str, &'static str) {
         "deexp" => ("FLOOR LIFT", "Lifts quiet parts and tails"),
         "harm" => ("OVERTONES", "2nd–5th, alias-free"),
         "smart" => ("SMART", "Six switchable limiter engines"),
+        "mband" => ("OPENMULTIBAND", "Up to six bands, four dynamics sections each"),
+        "clip" => ("OPENCLIP", "Multiband clipper, six algorithms"),
         _ => ("MODULE", ""),
     }
 }
@@ -215,8 +217,8 @@ pub(crate) fn module_names(key: &str) -> (&'static str, &'static str) {
 /// The group a module is listed under when adding one.
 fn module_group(key: &str) -> &'static str {
     match key {
-        "" | "clear" | "modes" | "wall" | "smart" => "LIMITERS",
-        "bands" | "dual" | "sone" | "hcomp" => "COMPRESSORS",
+        "" | "clear" | "modes" | "wall" | "smart" | "clip" => "LIMITERS",
+        "bands" | "mband" | "dual" | "sone" | "hcomp" => "COMPRESSORS",
         "decomp" | "deexp" => "EXPANDERS",
         "eq" | "peq" | "deq" | "sup" => "EQ / SPECTRAL",
         _ => "COLOUR",

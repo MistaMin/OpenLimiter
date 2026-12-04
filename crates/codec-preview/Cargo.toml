@@ -1,0 +1,14 @@
+[package]
+name = "codec-preview"
+version = "0.1.0"
+edition = "2021"
+description = "Stereo streaming codec preview for OpenLimiter"
+
+[workspace]
+
+[dependencies]
+olm-api = { path = "../api" }
+libopus_sys = { version = "0.4.0", features = ["bundled", "static"] }
+aotuv_lancer_vorbis_sys = "0.1.6"
+ogg_next_sys = "0.1.5"
+rusty_mp3 = "=1.2.3"
