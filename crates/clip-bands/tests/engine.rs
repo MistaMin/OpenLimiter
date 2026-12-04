@@ -247,11 +247,11 @@ fn zero_latency_reports_and_is_zero() {
     }
     assert_eq!(m.latency(), 0);
     m.set_param(P_ZERO_LATENCY, 0.0);
-    assert_eq!(m.latency(), normal);
-    for _ in 0..4 {
-        m.process(&mut [0.0; 256], &mut [0.0; 256]);
-    }
-    assert_eq!(m.latency(), normal);
+    assert_eq!(m.latency(), 0);
+    m.process(&mut [0.0; 256], &mut [0.0; 256]);
+    assert_eq!(m.latency(), 0, "the fade-out call still uses the zero-latency path");
+    m.process(&mut [0.0; 256], &mut [0.0; 256]);
+    assert_eq!(m.latency(), normal, "the next call commits the buffered path");
 }
 
 #[test]

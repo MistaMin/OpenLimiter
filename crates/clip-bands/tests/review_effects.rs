@@ -14,25 +14,63 @@ fn make(algo: f32, aa: f32, mix: f32, bands: f32, bypass: bool) -> ClipBands {
 }
 
 #[test]
-#[ignore = "records inherited behavior for an owner decision"]
 fn review_reported_latency_during_transition() {
-    for id in [P_OVERSAMPLING, P_ZERO_LATENCY] {
-        let mut m = make(1.0, 2.0, 0.0, 0.0, false);
-        let before = m.latency();
-        m.process(&mut [0.0; 64], &mut [0.0; 64]);
-        m.set_param(id, 1.0);
-        let declared = m.latency();
-        let mut left = vec![0.0; 768];
-        left[0] = 0.01;
-        let mut right = left.clone();
-        for (l, r) in left.chunks_mut(64).zip(right.chunks_mut(64)) {
-            m.process(l, r);
+    for (id, value, expected) in [
+        (P_OVERSAMPLING, 1.0, 151),
+        (P_AA, 0.0, 126),
+        (P_ZERO_LATENCY, 1.0, 0),
+    ] {
+        for block in [64, 512] {
+            let mut m = make(1.0, 2.0, 0.0, 0.0, false);
+            m.process(&mut [0.0; 64], &mut [0.0; 64]);
+            assert_eq!(m.latency(), 125);
+            m.set_param(id, value);
+            assert_eq!(m.latency(), 125);
+
+            let mut old = [0.0; 512];
+            old[0] = 0.01;
+            let mut right = old;
+            for (l, r) in old
+                .chunks_mut(block)
+                .zip(right.chunks_mut(block))
+                .take(256_usize.div_ceil(block))
+            {
+                m.process(l, r);
+                assert_eq!(
+                    m.latency(),
+                    125,
+                    "parameter {id}, block {block}, fading out"
+                );
+            }
+            let peak = |signal: &[f32]| {
+                signal
+                    .iter()
+                    .enumerate()
+                    .max_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
+                    .unwrap()
+                    .0
+            };
+            assert_eq!(peak(&old), 125);
+
+            let mut new = [0.0; 512];
+            new[0] = 0.01;
+            let mut right = new;
+            for (l, r) in new.chunks_mut(block).zip(right.chunks_mut(block)) {
+                m.process(l, r);
+                assert_eq!(
+                    m.latency(),
+                    expected,
+                    "parameter {id}, block {block}, committed"
+                );
+            }
+            if expected == 0 {
+                // The causal adaptive path starts at zero and peaks one sample later.
+                assert!(new[0] > 0.0);
+            } else {
+                assert_eq!(peak(&new), expected);
+            }
         }
-        let first = left.iter().position(|v| v.abs() > 0.001);
-        println!(
-            "id={id}, before={before}, declared={declared}, first={first:?}, old arrival={}",
-            left[before]
-        );
+        println!("parameter {id}: old delay and arrival 125, committed delay {expected}");
     }
 }
 

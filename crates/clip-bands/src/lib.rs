@@ -414,6 +414,7 @@ pub struct ClipBands {
     // Topology state (dips 5 ms when changed live).
     zero_want: bool,
     zero: bool,
+    quality: [f32; 2],
     bands_want: usize,
     bands_active: usize,
     slope_want: Slope,
@@ -466,6 +467,7 @@ impl Default for ClipBands {
             view_data: view::silent(),
             zero_want: false,
             zero: false,
+            quality: [0.0, 0.0],
             bands_want: 4,
             bands_active: 4,
             slope_want: Slope::Db24,
@@ -503,17 +505,29 @@ impl ClipBands {
         self.bands.iter_mut().map(|b| &mut b.clip).chain([&mut self.single, &mut self.twin])
     }
 
+    fn requested_quality(&self) -> [f32; 2] {
+        [self.values[P_AA], self.values[P_OVERSAMPLING]]
+    }
+
+    fn latency_transition_pending(&self) -> bool {
+        self.zero != self.zero_want || (!self.zero && self.quality != self.requested_quality())
+    }
+
     fn topology_pending(&self) -> bool {
-        self.zero != self.zero_want || self.bands_active != self.bands_want || self.slope_active != self.slope_want
+        self.latency_transition_pending() || self.bands_active != self.bands_want || self.slope_active != self.slope_want
     }
 
     fn apply_topology(&mut self) {
         self.zero = self.zero_want;
+        self.quality = self.requested_quality();
         self.bands_active = self.bands_want;
         self.slope_active = self.slope_want;
         self.crossover.set_topology(self.bands_active, self.slope_active);
         let zero = self.zero;
+        let [aa, os] = self.quality;
         for c in self.clippers() {
+            c.set_param(clip::index::AA, aa);
+            c.set_param(clip::index::OS, os);
             c.set_zero_latency(zero);
             c.reset();
         }
@@ -528,9 +542,8 @@ impl ClipBands {
         }
     }
 
-    /// The latency after any pending dip: hosts must hear of a change in the block of the write.
     fn total_latency(&self) -> usize {
-        self.twin.latency_at(self.zero_want) + self.out_clip.latency_at(self.zero_want)
+        self.twin.latency() + self.out_clip.latency()
     }
 
     fn apply_band(&mut self, b: usize) {
@@ -640,7 +653,7 @@ impl ClipBands {
 
     fn run(&mut self, left: &mut [f32], right: &mut [f32], first: bool) {
         let n = left.len();
-        if self.dip <= 0.0 && self.topology_pending() {
+        if self.dip <= 0.0 && self.topology_pending() && !self.latency_transition_pending() {
             self.apply_topology();
         }
 
@@ -929,7 +942,9 @@ impl Module for ClipBands {
             P_OUTPUT => self.out_gain_target = db_to_gain(value),
             P_ZERO_LATENCY => {
                 self.zero_want = value >= 0.5;
-                topology(self);
+                if !self.streaming && self.topology_pending() {
+                    self.apply_topology();
+                }
             }
             P_BAND_COUNT => {
                 self.bands_want = (value.round() as usize + 1).clamp(1, MAX_BANDS);
@@ -940,13 +955,16 @@ impl Module for ClipBands {
                 topology(self);
             }
             i if (P_XOVER_BASE..P_XOVER_BASE + MAX_SPLITS).contains(&i) => self.crossover.set_freq(i - P_XOVER_BASE, value),
-            P_ALGORITHM | P_SHAPE | P_CHARACTER | P_AA | P_OVERSAMPLING => {
+            P_AA | P_OVERSAMPLING => {
+                if !self.streaming && self.topology_pending() {
+                    self.apply_topology();
+                }
+            }
+            P_ALGORITHM | P_SHAPE | P_CHARACTER => {
                 let local = match index {
                     P_ALGORITHM => clip::index::ALGORITHM,
                     P_SHAPE => clip::index::SHAPE,
-                    P_CHARACTER => clip::index::CHARACTER,
-                    P_AA => clip::index::AA,
-                    _ => clip::index::OS,
+                    _ => clip::index::CHARACTER,
                 };
                 for c in self.clippers() {
                     c.set_param(local, value);
@@ -989,6 +1007,10 @@ impl Module for ClipBands {
         let frames = left.len().min(right.len());
         if frames == 0 || self.max_block == 0 {
             return;
+        }
+        // The chain uses one delay for downstream keys throughout this call.
+        if self.dip <= 0.0 && self.latency_transition_pending() {
+            self.apply_topology();
         }
         self.streaming = true;
         let mut start = 0;
