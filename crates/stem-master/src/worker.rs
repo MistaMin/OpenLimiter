@@ -53,7 +53,14 @@ pub(crate) struct ToolPlan {
     pub(crate) preset: &'static [(&'static str, f32)],
     /// The tool's parameters the module offers: the module's index, the tool's own index.
     pub(crate) params: Vec<(usize, usize)>,
+    /// The tool designs filters on a thread of its own and is silent until they are there: it is
+    /// run on silence when it is made, with time for that thread, so that it arrives ready.
+    pub(crate) warm: bool,
 }
+
+/// How long a tool that needs it is run on silence when it is made, in audio time: longer than
+/// the half second the PrecisionEQ waits for its filter before it gives up waiting.
+const WARM_S: f32 = 0.75;
 
 /// What it takes to make any tool as the parameters have it now, on the main thread or here.
 pub(crate) struct Plan {
@@ -83,7 +90,17 @@ impl Plan {
         }
         module.set_offline(self.offline.load(Acquire));
         module.set_zero_latency(self.zero_latency.load(Acquire));
-        module.prepare(rate, self.block.load(Acquire).max(1));
+        let block = self.block.load(Acquire).max(1);
+        module.prepare(rate, block);
+        if plan.warm {
+            let (mut left, mut right) = (vec![0.0f32; block], vec![0.0f32; block]);
+            for _ in 0..(WARM_S * rate) as usize / block + 1 {
+                module.process(&mut left, &mut right);
+                left.fill(0.0);
+                right.fill(0.0);
+                thread::sleep(Duration::from_micros(500));
+            }
+        }
         Some(module)
     }
 }

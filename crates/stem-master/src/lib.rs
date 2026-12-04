@@ -158,16 +158,20 @@ struct ToolSpec {
     top: &'static [(&'static str, usize)],
     /// The tool has a key input (`Module::process_keyed`): it gets an Ext Key choice.
     keyed: bool,
+    /// The tool is silent until a thread of its own has designed its filters: it is run on
+    /// silence when it is made, so that it arrives ready and its stem does not drop out.
+    warm: bool,
 }
 
 impl ToolSpec {
     fn new(place: u8, stem: usize, id: &str, name: &str, make: Make) -> Self {
-        Self { stem, moves: &[], id: id.into(), name: name.into(), make: Some(make), whole: None, place, held: |_| false, preset: &[], top: &[], keyed: false }
+        Self { stem, moves: &[], id: id.into(), name: name.into(), make: Some(make), whole: None, place, held: |_| false, preset: &[], top: &[], keyed: false, warm: false }
     }
 }
 
-/// The places of a stem's chain: the dynamics tools, then the tools that add colour, then the
-/// clipper, which has the last word on the stem's peaks.
+/// The places of a stem's chain: the tools that correct the spectrum, then the dynamics tools,
+/// then the tools that add colour, then the clipper, which has the last word on the stem's peaks.
+const CORRECTION: u8 = 10;
 const DYNAMICS: u8 = 20;
 const COLOUR: u8 = 30;
 const PEAKS: u8 = 40;
@@ -176,6 +180,38 @@ const PEAKS: u8 = 40;
 /// each band's ceiling still clips, and the ceiling stage oversamples whatever passes, so with it
 /// on a clipper that clips nothing would not return its input.
 const DRUM_CLIPPER: &[(&str, f32)] = &[("outCeilingOn", 0.0)];
+
+/// The bands the DynEQ and the PrecisionEQ offer on a stem, of the 32 they have: the main DynEQ
+/// and PrecisionEQ of the chain keep all of them for the whole mix. A released parameter cannot be
+/// taken back and a missing one can be appended, so this starts small.
+const EQ_BANDS: usize = 8;
+
+/// The band an EQ parameter belongs to ("b12Freq" is of band 12), if it is a band's.
+fn band(id: &str) -> Option<usize> {
+    let digits: String = id.strip_prefix('b')?.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
+/// What the DynEQ does not offer on a stem: the bands above `EQ_BANDS`.
+fn dyn_eq_held(id: &str) -> bool {
+    band(id).is_some_and(|band| band > EQ_BANDS)
+}
+
+/// The PrecisionEQ on a stem is the linear-phase one. Held: the bands above `EQ_BANDS`; the
+/// processing mode, at Linear Phase; what only its other modes use (the transient / tonal split,
+/// which runs in Zero Latency mode alone, the mix crossover, the phase steps, the 117-bit
+/// recursion, the 2x oversampling); and what a stem has otherwise or does not need (input trim,
+/// width, side level, balance, drive, polarity, bypass: the stem has a level and the tool a switch).
+fn precision_eq_held(id: &str) -> bool {
+    band(id).is_some_and(|band| band > EQ_BANDS)
+        || id.contains("Split")
+        || id.starts_with("split")
+        || matches!(id, "processingMode" | "mixCrossover" | "digitalPlus" | "ultraPrecision" | "oversample2x" | "inputGain" | "stereoWidth" | "sideGain" | "outputPan" | "drive" | "polarity" | "bypass")
+}
+const PRECISION_EQ: &[(&str, f32)] = &[("processingMode", 1.0)];
+
+/// The Suppressor works on the vocals or on the rest, never on the drums: it smears transients.
+const SUPPRESSOR_STEMS: [usize; 2] = [VOCALS, OTHER];
 
 /// The highest oversampling the stem clipper offers: 8x, the third of 1x, 4x, 8x, 16x, 32x, 64x.
 /// The clipper holds memory for the highest oversampling it can be asked for, and that is most
@@ -213,8 +249,10 @@ fn clipper_held(id: &str) -> bool {
 /// Vocals get the compressor / de-esser, then DualSone; drums get DualSone, then Dynamics
 /// Restore. Then the one multiband, with the linear-phase crossover, on the stem its parameter
 /// names (drums at first), after that stem's other dynamics tools. On the drums only, Punch &
-/// Energy and the multiband clipper. An Overtone Generator each for bass, drums and vocals.
-/// A stem's chain runs by `place`: dynamics, overtones, Punch & Energy, the clipper.
+/// Energy and the multiband clipper. An Overtone Generator each for bass, drums and vocals. One
+/// Suppressor for the vocals or the rest, one DynEQ and one linear-phase PrecisionEQ for any stem.
+/// A stem's chain runs by `place`: Suppressor, DynEQ, PrecisionEQ, dynamics, overtones, Punch &
+/// Energy, the clipper.
 /// The multiband and the clipper split their bands with the linear-phase crossover: a stem has
 /// to add up with the others and the residual, which a turned phase would spoil.
 /// Nothing is made here: each entry says how its tool is made when it is switched on.
@@ -242,6 +280,10 @@ fn fixed_tools() -> Vec<ToolSpec> {
         ToolSpec { preset: BASS_OVERTONES, ..ToolSpec::new(COLOUR, BASS, "bassOver", "BOver", overtones) },
         ToolSpec { preset: DRUM_OVERTONES, ..ToolSpec::new(COLOUR, DRUMS, "drumOver", "DOver", overtones) },
         ToolSpec { preset: VOCAL_OVERTONES, ..ToolSpec::new(COLOUR, VOCALS, "voxOver", "VOver", overtones) },
+        // One each, on the stem its parameter names; in a chain they come first, in this order.
+        ToolSpec { keyed: true, moves: &SUPPRESSOR_STEMS, ..ToolSpec::new(CORRECTION, VOCALS, "supp", "Supp", || Box::<reso_suppress::ResonanceSuppressor>::default()) },
+        ToolSpec { keyed: true, moves: &ANY_STEM, held: dyn_eq_held, ..ToolSpec::new(CORRECTION + 1, BASS, "deq", "DEQ", || Box::<eq_dynamic::DynamicEq>::default()) },
+        ToolSpec { warm: true, moves: &ANY_STEM, held: precision_eq_held, preset: PRECISION_EQ, ..ToolSpec::new(CORRECTION + 2, VOCALS, "peq", "PEQ", || Box::<eq_parametric::ParametricEq>::default()) },
     ]
 }
 
@@ -477,7 +519,7 @@ impl StemMaster {
         let mut chain: Vec<usize> = (0..tools.len()).collect();
         chain.sort_by_key(|tool| tools[*tool].place);
         let plan = Plan {
-            tools: tools.iter().zip(&layout.params).map(|(spec, params)| ToolPlan { make: spec.make, preset: spec.preset, params: params.clone() }).collect(),
+            tools: tools.iter().zip(&layout.params).map(|(spec, params)| ToolPlan { make: spec.make, preset: spec.preset, params: params.clone(), warm: spec.warm }).collect(),
             values: layout.descs.iter().map(|desc| AtomicU32::new(desc.default.to_bits())).collect(),
             block: AtomicUsize::new(0),
             offline: AtomicBool::new(false),

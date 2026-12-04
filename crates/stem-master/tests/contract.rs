@@ -56,7 +56,7 @@ fn parameter_table_is_sound() {
     assert_eq!(ids, ["vocalsLevel", "vocalsSolo", "vocalsMute", "drumsLevel", "drumsSolo", "drumsMute"]);
     assert_eq!((p[stem_param(OTHER, P_LEVEL)].id, p[stem_param(OTHER, P_LEVEL)].kind), ("otherLevel", Kind::Db));
     let on: Vec<&str> = (0..tool_count(&m)).map(|tool| p[m.tool_on(tool).unwrap()]).inspect(|d| assert!(d.kind == Kind::Toggle && d.default == 0.0)).map(|d| d.id).collect();
-    assert_eq!(on, ["voxCompOn", "voxSoneOn", "drumSoneOn", "drumRestoreOn", "mbandOn", "drumPunchOn", "drumClipOn", "bassOverOn", "drumOverOn", "voxOverOn"]);
+    assert_eq!(on, ["voxCompOn", "voxSoneOn", "drumSoneOn", "drumRestoreOn", "mbandOn", "drumPunchOn", "drumClipOn", "bassOverOn", "drumOverOn", "voxOverOn", "suppOn", "deqOn", "peqOn"]);
     // Only the multiband can move; its stem follows its switch and starts on the drums. The
     // parameters before it keep their places: it is appended.
     assert_eq!((m.tool_on(4), m.tool_stem(4), m.tool_stem(0)), (Some(120), Some(121), None));
@@ -122,12 +122,38 @@ fn parameter_table_is_sound() {
     // The three first tools with a key input got their Ext Key choice after all of that: the
     // plugin's sidechain, which is what a module of the chain has, or one of the stems.
     assert_eq!([0, 3, 4].map(|tool| m.tool_key(tool)), [0, 1, 2].map(|k| Some(overtones_end + k)));
-    assert!([1, 2, 5, 6, 7, 8, 9].iter().all(|tool| m.tool_key(*tool).is_none()), "tools without a key input have none");
+    assert!([1, 2, 5, 6, 7, 8, 9, 12].iter().all(|tool| m.tool_key(*tool).is_none()), "tools without a key input have none");
     for (k, id, name) in [(0, "voxCompExtKey", "VComp Ext Key"), (1, "drumRestoreExtKey", "DRest Ext Key"), (2, "mbandExtKey", "MB Ext Key")] {
         let d = p[overtones_end + k];
         assert!((d.id, d.name, d.default) == (id, name, 0.0) && matches!(d.kind, Kind::Choice(labels) if labels == ["Sidechain", "Vocals", "Drums", "Bass", "Other"]));
     }
-    assert_eq!(p.len(), overtones_end + 3);
+    // Then the Suppressor (vocals or the rest, never the drums), the DynEQ and the PrecisionEQ, one
+    // each, on the stem its choice names, a keyed one with its Ext Key in its own block.
+    let keys_end = overtones_end + 3;
+    let suppressor = reso_suppress::ResonanceSuppressor::default().params().len();
+    let (dyn_eq, precision_eq) = (8 * 34 + 2, 8 * 10 + 6);
+    assert_eq!((m.tool_on(10), m.tool_stem(10), m.tool_key(10)), (Some(keys_end), Some(keys_end + 1), Some(keys_end + 2)));
+    let deq = keys_end + 3 + suppressor;
+    assert_eq!((m.tool_on(11), m.tool_stem(11), m.tool_key(11)), (Some(deq), Some(deq + 1), Some(deq + 2)));
+    let peq = deq + 3 + dyn_eq;
+    assert_eq!((m.tool_on(12), m.tool_stem(12), m.tool_key(12)), (Some(peq), Some(peq + 1), None));
+    assert_eq!(p.len(), peq + 2 + precision_eq);
+    let stems = |index: usize| match p[index].kind {
+        Kind::Choice(labels) => (labels.to_vec(), labels[p[index].default as usize]),
+        _ => panic!("{} is not a choice", p[index].id),
+    };
+    assert_eq!(stems(keys_end + 1), (vec!["Vocals", "Other"], "Vocals"));
+    assert_eq!(stems(deq + 1), (vec!["Vocals", "Drums", "Bass", "Other"], "Bass"));
+    assert_eq!(stems(peq + 1), (vec!["Vocals", "Drums", "Bass", "Other"], "Vocals"));
+    assert_eq!((p[keys_end + 2].id, p[deq + 2].id, p[peq + 2].id), ("suppExtKey", "deqExtKey", "peqB1On"));
+    // The two EQs carry 8 of their 32 bands, the DynEQ whole, the PrecisionEQ what its linear-phase
+    // mode uses: the mode itself is held there and not offered.
+    for id in ["deqB9On", "deqB32RelSource", "peqB9On", "peqProcessingMode", "peqB1Split", "peqB1SplitTail", "peqSplitSource", "peqMixCrossover", "peqDigitalPlus", "peqUltraPrecision", "peqOversample2x", "peqInputGain", "peqStereoWidth", "peqSideGain", "peqOutputPan", "peqDrive", "peqPolarity", "peqBypass"] {
+        assert!(!ids.contains(&id), "{id} is not offered on a stem");
+    }
+    for id in ["suppDepth", "suppSidechain", "suppFocus4Q", "deqB1On", "deqB8RelSource", "deqB1Source", "deqLookaheadOn", "deqLookaheadMs", "peqB8Phase", "peqB1Placement", "peqLinearPhaseQuality", "peqWindowShape", "peqWindowParameter", "peqOutputGain", "peqGainScale", "peqAutoGain"] {
+        assert!(ids.contains(&id), "{id} is missing");
+    }
     // In a host the names start with the plugin's prefix for this module ("Stems") and are cut at
     // 31 characters by Pro Tools: they must still differ.
     let mut seen = std::collections::BTreeSet::new();
@@ -175,10 +201,22 @@ fn the_defaults_in_the_table_are_the_values_in_the_tools() {
             }
         }
         (0..tool_count(&m)).for_each(|tool| switch(&mut m, tool, true));
-        m.reset();
-        play(&mut m, &l, &r, 0);
-        m.reset();
-        play(&mut m, &l, &r, 0)
+        // The PrecisionEQ designs its linear-phase filter on a thread of its own and comes in when
+        // that is done, whenever that is. Once it is in, a pass from a cleared state is the same
+        // every time: the pass is played until it has come out the same three times in a row.
+        let (mut last, mut same) = ((Vec::new(), Vec::new()), 0);
+        for _ in 0..60 {
+            m.reset();
+            let out = play(&mut m, &l, &r, 0);
+            same = if out == last { same + 1 } else { 0 };
+            last = out;
+            if same == 2 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert_eq!(same, 2, "the tools did not settle");
+        last
     };
     let (left_alone, set) = (render(false), render(true));
     assert!(left_alone.0.iter().any(|v| *v != 0.0));

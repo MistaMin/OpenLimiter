@@ -505,12 +505,13 @@ fn the_overtone_generators_are_gentle_and_stay_on_their_stems() {
         set(&mut m, &format!("{id}Drive"), 0.0);
     }
 
-    // The order each chain runs in, whatever the order of the parameters: dynamics, overtones,
+    // The order each chain runs in, whatever the order of the parameters: the corrective tools
+    // (Suppressor, DynEQ, PrecisionEQ, where their stem choice has them), dynamics, overtones,
     // Punch & Energy, and the clipper last, so that it has the last word on the drum stem's peaks.
     let names = |m: &StemMaster, stem: usize| -> Vec<&str> { m.chain(stem).into_iter().map(|tool| m.params()[m.tool_on(tool).unwrap()].id.trim_end_matches("On")).collect() };
     assert_eq!(names(&m, DRUMS), ["drumSone", "drumRestore", "mband", "drumOver", "drumPunch", "drumClip"]);
-    assert_eq!(names(&m, VOCALS), ["voxComp", "voxSone", "voxOver"]);
-    assert_eq!((names(&m, BASS), names(&m, OTHER).len()), (vec!["bassOver"], 0));
+    assert_eq!(names(&m, VOCALS), ["supp", "peq", "voxComp", "voxSone", "voxOver"]);
+    assert_eq!((names(&m, BASS), names(&m, OTHER).len()), (vec!["deq", "bassOver"], 0));
 }
 
 /// Checks a run in which the latency moved: every sample is the input, later by the latency the
@@ -773,4 +774,122 @@ fn a_real_compressor_follows_the_key_it_is_given() {
     // Without a sidechain from the host the tool is run without a key, as a module of the chain
     // is: this compressor then has nothing to follow on External, and leaves the vocals alone.
     assert!(alone[0] > -0.5 && alone[1] > -0.5, "{alone:?}");
+}
+
+/// The Suppressor, the DynEQ and the linear-phase PrecisionEQ, one of each. Switched on and left
+/// alone each returns its stem, as late as its latency, with the other stems and the residual as
+/// late. Each works on the stem its choice names and on no other.
+#[test]
+fn the_suppressor_and_the_two_eqs_work_on_the_stem_they_are_given() {
+    let (mut m, l, r) = ready(60, 23);
+    let (supp, deq, peq) = (10, 11, 12);
+    let set = |m: &mut StemMaster, id: &str, value: f32| {
+        let index = m.params().iter().position(|d| d.id == id).unwrap_or_else(|| panic!("no parameter {id}"));
+        m.set_param(index, value);
+    };
+    let solo = |m: &mut StemMaster, on: Option<usize>| {
+        (0..STEMS).for_each(|s| m.set_param(stem_param(s, P_SOLO), f32::from(u8::from(Some(s) == on))));
+        m.reset();
+        play(m, &l, &r, 0).0
+    };
+    let plain: Vec<Vec<f32>> = (0..STEMS).map(|stem| solo(&mut m, Some(stem))).collect();
+    let from = 32 * 1024;
+    let mut all = 0;
+    for (name, tool, want) in [("Suppressor (depth 0)", supp, 2047), ("DynEQ (flat)", deq, 0), ("PrecisionEQ (linear phase, flat)", peq, 2048)] {
+        switch(&mut m, tool, true);
+        solo(&mut m, None);
+        let (out, lat) = (solo(&mut m, None), m.latency());
+        let level = db(&out[from..], &l[from - lat..l.len() - lat]);
+        println!("{name} on, untouched: latency {lat}, {level:.1} dB from the delayed input");
+        assert_eq!(lat, want, "{name}");
+        assert!(level < -100.0, "{name}: {level:.1} dB");
+        switch(&mut m, tool, false);
+        all += lat;
+    }
+    // All three, the two that can on the vocals: their latencies add up there, and the rest is as late.
+    set(&mut m, "deqStem", VOCALS as f32);
+    [supp, deq, peq].iter().for_each(|tool| switch(&mut m, *tool, true));
+    solo(&mut m, None);
+    let (out, lat) = (solo(&mut m, None), m.latency());
+    println!("all three on the vocals, untouched: latency {lat}, {:.1} dB from the delayed input", db(&out[from..], &l[from - lat..l.len() - lat]));
+    assert_eq!(lat, all);
+    assert!(db(&out[from..], &l[from - lat..l.len() - lat]) < -100.0);
+    assert_eq!(m.chain(VOCALS).iter().take(3).copied().collect::<Vec<_>>(), [supp, deq, peq], "they run first, in this order");
+
+    // A cut in the PrecisionEQ, a cut in the DynEQ, depth in the Suppressor: heard on the stem each
+    // is on, and on no other. Then each on another stem.
+    for (id, value) in [("peqB3Gain", -12.0), ("deqB2Gain", -12.0), ("suppDepth", 100.0)] {
+        set(&mut m, id, value);
+    }
+    let changed = |m: &mut StemMaster, late: usize| -> Vec<bool> { (0..STEMS).map(|stem| db(&solo(m, Some(stem))[from..], &plain[stem][from - late..l.len() - late]) > -60.0).collect() };
+    solo(&mut m, None);
+    assert_eq!(changed(&mut m, lat), [true, false, false, false], "all three are on the vocals");
+    set(&mut m, "suppStem", 1.0);
+    set(&mut m, "deqStem", BASS as f32);
+    set(&mut m, "peqStem", DRUMS as f32);
+    solo(&mut m, None);
+    let lat = m.latency();
+    assert_eq!(changed(&mut m, lat), [false, true, true, true], "the Suppressor on the rest, the DynEQ on the bass, the PrecisionEQ on the drums");
+}
+
+/// The DynEQ on the bass keyed by another signal: a band on its External detector cuts when the
+/// key is loud. With the plugin's sidechain as the key that is where the sidechain is loud; with
+/// the drum stem as the key it is all along.
+#[test]
+fn the_dyn_eq_on_the_bass_is_keyed_by_the_sidechain_or_the_drums() {
+    let (mut m, l, r) = ready(60, 24);
+    let set = |m: &mut StemMaster, id: &str, value: f32| {
+        let index = m.params().iter().position(|d| d.id == id).unwrap_or_else(|| panic!("no parameter {id}"));
+        m.set_param(index, value);
+    };
+    let half = l.len() / 2;
+    let side: Vec<f32> = (0..l.len()).map(|i| if i < half { 0.0 } else { 0.5 * (i as f32 * 0.03).sin() }).collect();
+    let bass = |m: &mut StemMaster, sidechain: bool| {
+        (0..STEMS).for_each(|s| m.set_param(stem_param(s, P_SOLO), f32::from(u8::from(s == BASS))));
+        m.reset();
+        if sidechain { play_keyed(m, &l, &r, (&side, &side), 0).0 } else { play(m, &l, &r, 0).0 }
+    };
+    let plain = bass(&mut m, false);
+    switch(&mut m, 11, true);
+    // Band 1 at the 220 Hz of the test signal, dynamic, down by up to 18 dB when its External
+    // detector is over -50 dB.
+    for (id, value) in [("deqB1Freq", 220.0), ("deqB1Dyn", 1.0), ("deqB1Source", 5.0), ("deqB1Thresh", -50.0), ("deqB1Range", -18.0)] {
+        set(&mut m, id, value);
+    }
+    let rms = |x: &[f32]| (x.iter().map(|v| f64::from(*v).powi(2)).sum::<f64>() / x.len() as f64).sqrt();
+    let halves = |out: &[f32]| [8192..half, half + 8192..l.len()].map(|part| 20.0 * (rms(&out[part.clone()]) / rms(&plain[part])).log10());
+    let by_sidechain = halves(&bass(&mut m, true));
+    set(&mut m, "deqExtKey", 2.0);
+    let by_drums = halves(&bass(&mut m, true));
+    println!("bass with a keyed DynEQ band, level in the first and second half: sidechain (silent, then loud) {by_sidechain:.1?} dB, the drum stem {by_drums:.1?} dB");
+    assert!(by_sidechain[0] > -0.3 && by_sidechain[1] < -1.5, "{by_sidechain:?}");
+    assert!(by_drums[0] < -1.5 && (by_drums[0] - by_drums[1]).abs() < 0.5, "{by_drums:?}");
+}
+
+/// The PrecisionEQ designs its linear-phase filter on a thread of its own and is silent until it
+/// has it. On a stem that would be a hole in the stem, so the tool is run on silence when it is
+/// made and arrives ready: switched on while the host plays, flat, the output is the input all
+/// the way, at latency 0 and then at the EQ's, with only the short mixture where the latency moves.
+#[test]
+fn the_precision_eq_arrives_ready() {
+    let (mut m, l, r) = ready(120, 25);
+    m.set_offline(false);
+    let (mut out_l, mut out_r) = (l.clone(), r.clone());
+    let mut latencies = Vec::new();
+    for (k, (x, y)) in out_l.chunks_mut(BLOCK).zip(out_r.chunks_mut(BLOCK)).enumerate() {
+        if k == 40 {
+            m.set_param(m.tool_on(12).unwrap(), 1.0);
+        }
+        m.set_transport(true, (k * BLOCK) as i64);
+        m.process(x, y);
+        latencies.push(m.latency());
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let live = latencies.iter().position(|late| *late > 0).expect("the PrecisionEQ came into its chain");
+    println!("PrecisionEQ switched on at block 40: in its chain at block {live}, latency {}", latencies[live]);
+    assert_eq!((latencies[live], *latencies.last().unwrap()), (2048, 2048));
+    let (mixed, worst) = null_through_latency_changes(&out_l, &l, &latencies);
+    let (_, worst_r) = null_through_latency_changes(&out_r, &r, &latencies);
+    println!("  {mixed} samples a mixture of two latencies, all others the delayed input; largest error {:.1e}", worst.max(worst_r));
+    assert!(mixed > 0 && mixed <= 256);
 }
