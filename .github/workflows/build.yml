@@ -25,6 +25,8 @@ jobs:
       # The C runtime is linked statically, as the SDK's shells do (cargo reads no
       # .cargo/config.toml here, since it runs outside the repository folder).
       CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+      # Only Cargo's CMake builds need the Opus runtime setting.
+      CMAKE_TOOLCHAIN_FILE_x86_64_pc_windows_msvc: ${{ github.workspace }}/w/openlimiter/scripts/windows-opus-toolchain.cmake
     steps:
       # Cargo.toml finds the SDK (with GoodLookin DRI inside it) in deps/ (links locally, checkouts here).
       - uses: actions/checkout@v4
