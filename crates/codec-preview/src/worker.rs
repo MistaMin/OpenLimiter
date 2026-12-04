@@ -135,6 +135,16 @@ impl Worker {
             && (available & PROBED == 0 || available & (1 << codec) != 0)
     }
 
+    /// The codec is known to be on this machine and this stream has not failed: a frame that
+    /// does not come is late. While the worker is still finding out what the machine has,
+    /// nothing is late yet.
+    pub(crate) fn owes_output(&self, codec: usize, generation: u64) -> bool {
+        let available = self.shared.available.load(Acquire);
+        available & PROBED != 0
+            && available & (1 << codec) != 0
+            && self.shared.failed.load(Acquire) != generation
+    }
+
     pub(crate) fn discard_stale(&mut self, generation: u64) {
         if self.output_generation == generation {
             return;
@@ -388,7 +398,8 @@ mod tests {
     fn late_or_unavailable_workers_use_delayed_dry_in_difference_mode() {
         let (mut module, _unread, _producer) = stalled_module(24);
         module.set_param(crate::P_MONITOR, 1.0);
-        for (available, late) in [(PROBED | 1, 1.0), (PROBED, 0.0)] {
+        // Known and there: late. Known and not there: not late. Not known yet: not late either.
+        for (available, late) in [(PROBED | 1, 1.0), (PROBED, 0.0), (0, 0.0)] {
             module
                 .worker
                 .as_ref()

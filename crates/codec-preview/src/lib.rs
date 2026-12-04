@@ -202,7 +202,11 @@ impl CodecPreview {
                     let expected = worker
                         .as_ref()
                         .is_some_and(|w| w.expects_output(codec, generation));
-                    if expected && target >= self.generation_start {
+                    if target >= self.generation_start
+                        && worker
+                            .as_ref()
+                            .is_some_and(|w| w.owes_output(codec, generation))
+                    {
                         self.readout.late = true;
                     }
                     if self.offline && expected {
