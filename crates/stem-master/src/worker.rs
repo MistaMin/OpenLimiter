@@ -65,6 +65,9 @@ pub(crate) struct Shared {
     /// Main thread and worker only; the audio thread never touches it.
     pub(crate) model: Mutex<Option<PathBuf>>,
     pub(crate) model_version: AtomicU32,
+    /// Stretches of the song handed over whole (`StemMaster::supply`), with their timeline
+    /// position. Main thread and worker only.
+    pub(crate) supplied: Mutex<Vec<(u64, Vec<[f32; 2]>)>>,
 }
 
 pub(crate) struct Worker {
@@ -90,6 +93,7 @@ impl Worker {
             captured: AtomicU64::new(0),
             model: Mutex::new(model),
             model_version: AtomicU32::new(0),
+            supplied: Mutex::new(Vec::new()),
         });
         let state = Arc::clone(&shared);
         let thread = thread::Builder::new()
@@ -162,9 +166,10 @@ impl Store {
         self.stale |= self.job.contains(&index);
     }
 
-    fn write(&mut self, chunk: &Chunk) {
-        let frames = &chunk.frames[..chunk.len.min(CHUNK)];
-        let at = |i: usize| ((chunk.position as usize + i) / PAGE, (chunk.position as usize + i) % PAGE);
+    /// The one way audio enters the timeline, whether the module captured it from its input or
+    /// was handed it whole: `frames` belong at timeline `position`.
+    fn write(&mut self, position: u64, frames: &[[f32; 2]]) {
+        let at = |i: usize| ((position as usize + i) / PAGE, (position as usize + i) % PAGE);
         // Is this the audio already stored for these positions? Not sample for sample: a chain with
         // a little noise in front of the module repeats only approximately.
         let (mut err, mut reference) = (0.0f32, 0.0f32);
@@ -279,9 +284,17 @@ fn run(
     while !shared.stop.load(Acquire) {
         let mut busy = false;
         while let Some(chunk) = capture.pop() {
-            store.write(&chunk);
+            store.write(chunk.position, &chunk.frames[..chunk.len.min(CHUNK)]);
             last_capture = Instant::now();
             busy = true;
+        }
+        let supplied = shared.supplied.lock().map(|mut inbox| std::mem::take(&mut *inbox)).unwrap_or_default();
+        for (position, frames) in supplied {
+            // In pieces, so a change is judged over a short stretch, as with captured input.
+            for (k, piece) in frames.chunks(CHUNK).enumerate() {
+                store.write(position + (k * CHUNK) as u64, piece);
+            }
+            last_capture = Instant::now();
         }
         while trash.pop().is_some() {}
         while let Some(update) = store.outbox.pop_front() {

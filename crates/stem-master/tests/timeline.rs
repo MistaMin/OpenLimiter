@@ -164,3 +164,34 @@ fn nan_in_the_input_does_not_stay() {
     play(&mut m, &l, &r, 0);
     wait_ready(&mut m, RATE, 24);
 }
+
+/// The song handed over whole (as an ARA host does): no capture pass, the same store, the same
+/// safety when the input is something else.
+#[test]
+fn a_supplied_song_needs_no_capture_pass() {
+    let mut m = StemMaster::default();
+    let (l, r) = music(30 * PAGE, 8);
+    let region = 6 * PAGE..30 * PAGE;
+    assert!(!m.supply(0, &l, &r), "not prepared yet");
+    m.set_model(&model());
+    m.set_param(P_ENABLE, 1.0);
+    m.prepare(RATE, BLOCK);
+    assert!(m.supply(region.start as u64, &l[region.clone()], &r[region.clone()]));
+    wait_ready(&mut m, RATE, 24);
+    m.reset();
+    let (out_l, out_r) = play(&mut m, &l, &r, 0);
+    assert_eq!(view(&m)[VIEW_ACTIVE], 1.0);
+    assert!(db(&out_l, &l) < -120.0 && db(&out_r, &r) < -120.0);
+    m.set_tool(VOCALS, 0, GainTool::boxed(0.5));
+    m.reset();
+    let (out_l, _) = play(&mut m, &l, &r, 0);
+    assert!(out_l[..region.start] == l[..region.start], "before the region nothing is covered");
+    assert!(db(&out_l[region.clone()], &l[region.clone()]) > -40.0, "stems in use in the region");
+    // The module's input is not the supplied audio (another module in front, a moved region):
+    // the output is the input.
+    m.reset();
+    let (other_l, other_r) = music(30 * PAGE, 9);
+    let (out_l, out_r) = play(&mut m, &other_l, &other_r, 0);
+    let settled = region.start + (0.010 * RATE) as usize;
+    assert!(out_l[settled..] == other_l[settled..] && out_r[settled..] == other_r[settled..]);
+}

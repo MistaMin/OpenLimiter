@@ -2,9 +2,10 @@
 //! through its own tool slots, and the residual (input minus the sum of the stems) is added back,
 //! so untouched tools give the input.
 //!
-//! Separation is not live. While the host plays, the module records its input by timeline
-//! position; a worker thread analyses what was recorded with the stem engine; on the next pass the
-//! module looks the stems up by position. Where there are no stems, or the input is no longer what
+//! Separation is not live. The song reaches the timeline store in one of two ways: while the
+//! host plays, the module records its input by timeline position, or the host side hands it over
+//! whole with [`StemMaster::supply`]. A worker thread analyses what is stored with the stem
+//! engine; on the next pass the module looks the stems up by position. Where there are no stems, or the input is no longer what
 //! was recorded, the stems count as zero and the output is the input.
 //!
 //! `Module` has no transport call yet: the host side calls [`StemMaster::set_transport`] before
@@ -130,6 +131,16 @@ impl StemMaster {
             }
             worker.shared.model_version.fetch_add(1, Release);
         }
+    }
+
+    /// Hands the module a stretch of the song whole, as its input will be at timeline `position`
+    /// and at the prepared sample rate: the same store the capture fills, with no playback pass
+    /// (an ARA audio source, mapped through its playback region). Main thread only, after
+    /// `prepare`; false when the module is not prepared. A new sample rate drops it like the rest.
+    pub fn supply(&mut self, position: u64, left: &[f32], right: &[f32]) -> bool {
+        let Some(worker) = &self.worker else { return false };
+        let frames = left.iter().zip(right).map(|(l, r)| [*l, *r]).collect();
+        worker.shared.supplied.lock().map(|mut inbox| inbox.push((position, frames))).is_ok()
     }
 
     /// Where the host is: `sample_pos` is the timeline position of the first sample of the next
