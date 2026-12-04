@@ -1,7 +1,9 @@
 pub mod crossover;
+pub mod linear;
 mod params;
 
 use crossover::{Crossover, Slope};
+use linear::LinearCrossover;
 use olm_api::{Kind, Meters, Module, ParamDesc};
 
 pub use crossover::{MAX_BANDS, MAX_SPLITS};
@@ -135,6 +137,8 @@ impl BandState {
 pub struct Multiband {
     values: [f32; PARAM_COUNT],
     crossover: Crossover,
+    /// The linear-phase crossover, when it takes the place of `crossover` (`set_linear_phase`).
+    linear: Option<Box<LinearCrossover>>,
     bands: [BandState; MAX_BANDS],
     limiter: Section,
     in_gain: f32,
@@ -179,6 +183,7 @@ impl Default for Multiband {
         let mut module = Self {
             values,
             crossover: Crossover::default(),
+            linear: None,
             bands,
             limiter: Section::new(Box::new(dynamics::Limiter::default())),
             in_gain: 1.0,
@@ -223,6 +228,27 @@ impl Default for Multiband {
 }
 
 impl Multiband {
+    /// Splits the bands with the linear-phase crossover (`linear::LinearCrossover`) instead of the
+    /// Linkwitz-Riley one: the bands then add up to the input, `latency()` grows by the
+    /// crossover's delay, and no parameter changes. Not a parameter itself: a host of this module
+    /// chooses it once. Main thread only (it allocates); off by default.
+    pub fn set_linear_phase(&mut self, on: bool) {
+        if on == self.linear.is_some() {
+            return;
+        }
+        self.linear = on.then(|| {
+            let mut linear = Box::new(LinearCrossover::default());
+            for (split, value) in self.values[P_XOVER_BASE..P_XOVER_BASE + MAX_SPLITS].iter().enumerate() {
+                linear.set_freq(split, *value);
+            }
+            if self.max_block > 0 {
+                linear.prepare(self.sample_rate);
+            }
+            linear.set_topology(self.bands_active, self.slope_active);
+            linear
+        });
+    }
+
     pub fn param(&self, index: usize) -> Option<f32> {
         self.values.get(index).copied()
     }
@@ -255,6 +281,9 @@ impl Multiband {
         self.bands_active = self.bands_want;
         self.slope_active = self.slope_want;
         self.crossover.set_topology(self.bands_active, self.slope_active);
+        if let Some(linear) = &mut self.linear {
+            linear.set_topology(self.bands_active, self.slope_active);
+        }
         for band in &mut self.bands {
             for section in &mut band.sections {
                 section.module.set_zero_latency(self.zero);
@@ -280,7 +309,7 @@ impl Multiband {
     }
 
     fn total_latency(&self) -> usize {
-        self.max_band_latency() + self.limiter.module.latency()
+        self.linear.as_ref().map_or(0, |linear| linear.latency()) + self.max_band_latency() + self.limiter.module.latency()
     }
 
     fn band_section_view(data: &mut [f32; view::LEN], band: usize, section: usize, gain: [f32; 2], level: [f32; 2], active: bool) {
@@ -326,7 +355,10 @@ impl Multiband {
             peak_in[1] = peak_in[1].max(right[i].abs());
         }
 
-        self.crossover.split_block_no_ref(left, right, &mut self.band_l, &mut self.band_r);
+        match &mut self.linear {
+            Some(linear) => linear.split_block(left, right, &mut self.band_l, &mut self.band_r),
+            None => self.crossover.split_block_no_ref(left, right, &mut self.band_l, &mut self.band_r),
+        }
 
         let max_band_lat = self.max_band_latency();
         self.sum[0][..n].fill(0.0);
@@ -562,6 +594,10 @@ impl Module for Multiband {
         self.max_block = max_block.max(1);
         let dry_len = max_latency_samples(self.sample_rate) + 2;
         self.crossover.prepare(self.sample_rate);
+        if let Some(linear) = &mut self.linear {
+            linear.prepare(self.sample_rate);
+            linear.set_topology(self.bands_active, self.slope_active);
+        }
         for band in &mut self.bands {
             for section in &mut band.sections {
                 section.module.prepare(self.sample_rate, self.max_block);
@@ -602,6 +638,9 @@ impl Module for Multiband {
 
     fn reset(&mut self) {
         self.crossover.reset();
+        if let Some(linear) = &mut self.linear {
+            linear.reset();
+        }
         for band in &mut self.bands {
             for section in &mut band.sections {
                 section.module.reset();
@@ -665,6 +704,9 @@ impl Module for Multiband {
             }
             i if (P_XOVER_BASE..P_XOVER_BASE + MAX_SPLITS).contains(&i) => {
                 self.crossover.set_freq(i - P_XOVER_BASE, value);
+                if let Some(linear) = &mut self.linear {
+                    linear.set_freq(i - P_XOVER_BASE, value);
+                }
                 return;
             }
             _ => {}

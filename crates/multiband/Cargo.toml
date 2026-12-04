@@ -10,6 +10,7 @@ default-members = [".", "crates/dynamics", "crates/dyn-decompress", "crates/dyn-
 
 [dependencies]
 olm-api = { path = "../api" }
+eq-core = { path = "../eq-core" }
 dynamics = { package = "multiband-dynamics", path = "crates/dynamics" }
 dyn-decompress = { package = "multiband-dyn-decompress", path = "crates/dyn-decompress" }
 dyn-deexpand = { package = "multiband-dyn-deexpand", path = "crates/dyn-deexpand" }

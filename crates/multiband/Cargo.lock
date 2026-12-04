@@ -3,9 +3,14 @@
 version = 4
 
 [[package]]
+name = "eq-core"
+version = "0.1.0"
+
+[[package]]
 name = "multiband"
 version = "0.1.0"
 dependencies = [
+ "eq-core",
  "multiband-dyn-decompress",
  "multiband-dyn-deexpand",
  "multiband-dynamics",
