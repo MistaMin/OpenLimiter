@@ -1,9 +1,10 @@
 use super::{Backend, RATE};
 use crate::Stereo;
 use std::cell::UnsafeCell;
-use std::ffi::c_void;
+use std::ffi::{c_char, c_int, c_void, CStr};
 use std::mem::{self, size_of};
 use std::ptr::{self, NonNull};
+use std::sync::OnceLock;
 
 const FRAME: usize = 1024;
 // A nonzero callback status means the current input is exhausted, with the stream still open.
@@ -74,39 +75,67 @@ type Callback = unsafe extern "C" fn(
     *mut c_void,
 ) -> i32;
 
-#[link(name = "AudioToolbox", kind = "framework")]
+const FRAMEWORK: &CStr = c"/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox";
+const RTLD_NOW: c_int = 2;
+const RTLD_LOCAL: c_int = 4;
+
+// From libSystem, which every macOS binary links.
 unsafe extern "C" {
-    fn AudioConverterNew(from: *const Format, to: *const Format, out: *mut *mut c_void) -> i32;
-    fn AudioConverterDispose(converter: *mut c_void) -> i32;
-    fn AudioConverterGetPropertyInfo(
-        converter: *mut c_void,
-        property: u32,
-        size: *mut u32,
-        writable: *mut u8,
-    ) -> i32;
-    fn AudioConverterGetProperty(
-        converter: *mut c_void,
-        property: u32,
-        size: *mut u32,
-        data: *mut c_void,
-    ) -> i32;
-    fn AudioConverterSetProperty(
-        converter: *mut c_void,
-        property: u32,
-        size: u32,
-        data: *const c_void,
-    ) -> i32;
-    fn AudioConverterFillComplexBuffer(
-        converter: *mut c_void,
-        input_callback: Callback,
-        context: *mut c_void,
-        packets: *mut u32,
-        buffer: *mut BufferList,
-        descriptions: *mut PacketDescription,
-    ) -> i32;
+    fn dlopen(path: *const c_char, mode: c_int) -> *mut c_void;
+    fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
+}
+
+/// The AudioToolbox functions used here, looked up at run time. Nothing may import them at link
+/// time: the plugin is a static library that the format shells link with a framework list that
+/// does not name AudioToolbox.
+struct AudioToolbox {
+    new: unsafe extern "C" fn(*const Format, *const Format, *mut *mut c_void) -> i32,
+    dispose: unsafe extern "C" fn(*mut c_void) -> i32,
+    get_property_info: unsafe extern "C" fn(*mut c_void, u32, *mut u32, *mut u8) -> i32,
+    get_property: unsafe extern "C" fn(*mut c_void, u32, *mut u32, *mut c_void) -> i32,
+    set_property: unsafe extern "C" fn(*mut c_void, u32, u32, *const c_void) -> i32,
+    fill_complex_buffer: unsafe extern "C" fn(
+        *mut c_void,
+        Callback,
+        *mut c_void,
+        *mut u32,
+        *mut BufferList,
+        *mut PacketDescription,
+    ) -> i32,
+}
+
+impl AudioToolbox {
+    /// Loaded on first use, which is on the worker thread, and kept for the life of the process.
+    /// `None` when the framework or one of the functions is missing: AAC is then not available.
+    fn get() -> Option<&'static Self> {
+        static LOADED: OnceLock<Option<AudioToolbox>> = OnceLock::new();
+        LOADED.get_or_init(|| Self::load(FRAMEWORK)).as_ref()
+    }
+
+    fn load(path: &CStr) -> Option<Self> {
+        let library = NonNull::new(unsafe { dlopen(path.as_ptr(), RTLD_NOW | RTLD_LOCAL) })?;
+        // Each field's type is the C signature of the function named for it.
+        unsafe {
+            Some(Self {
+                new: symbol(library, c"AudioConverterNew")?,
+                dispose: symbol(library, c"AudioConverterDispose")?,
+                get_property_info: symbol(library, c"AudioConverterGetPropertyInfo")?,
+                get_property: symbol(library, c"AudioConverterGetProperty")?,
+                set_property: symbol(library, c"AudioConverterSetProperty")?,
+                fill_complex_buffer: symbol(library, c"AudioConverterFillComplexBuffer")?,
+            })
+        }
+    }
+}
+
+/// The function `name` of `library`. `F` must be a function pointer type matching it.
+unsafe fn symbol<F: Copy>(library: NonNull<c_void>, name: &CStr) -> Option<F> {
+    let address = NonNull::new(unsafe { dlsym(library.as_ptr(), name.as_ptr()) })?;
+    Some(unsafe { mem::transmute_copy(&address) })
 }
 
 struct Converter {
+    api: &'static AudioToolbox,
     handle: NonNull<c_void>,
     callback: Box<UnsafeCell<CallbackBuffer>>,
 }
@@ -119,9 +148,11 @@ struct CallbackBuffer {
 
 impl Converter {
     fn new(from: &Format, to: &Format) -> Option<Self> {
+        let api = AudioToolbox::get()?;
         let mut converter = ptr::null_mut();
-        success(unsafe { AudioConverterNew(from, to, &mut converter) })?;
+        success(unsafe { (api.new)(from, to, &mut converter) })?;
         Some(Self {
+            api,
             handle: NonNull::new(converter)?,
             callback: Box::default(),
         })
@@ -129,7 +160,7 @@ impl Converter {
 
     fn set(&self, property: [u8; 4], bytes: &[u8]) -> Option<()> {
         success(unsafe {
-            AudioConverterSetProperty(
+            (self.api.set_property)(
                 self.handle.as_ptr(),
                 u32::from_be_bytes(property),
                 bytes.len() as u32,
@@ -142,14 +173,14 @@ impl Converter {
         let property = u32::from_be_bytes(property);
         let mut size = 0;
         unsafe {
-            success(AudioConverterGetPropertyInfo(
+            success((self.api.get_property_info)(
                 self.handle.as_ptr(),
                 property,
                 &mut size,
                 ptr::null_mut(),
             ))?;
             let mut data = vec![0_u8; size as usize];
-            success(AudioConverterGetProperty(
+            success((self.api.get_property)(
                 self.handle.as_ptr(),
                 property,
                 &mut size,
@@ -180,7 +211,7 @@ impl Converter {
             buffer: self.callback.get(),
         };
         let status = unsafe {
-            AudioConverterFillComplexBuffer(
+            (self.api.fill_complex_buffer)(
                 self.handle.as_ptr(),
                 supply,
                 ptr::from_mut(&mut context).cast(),
@@ -195,7 +226,7 @@ impl Converter {
 
 impl Drop for Converter {
     fn drop(&mut self) {
-        unsafe { AudioConverterDispose(self.handle.as_ptr()) };
+        unsafe { (self.api.dispose)(self.handle.as_ptr()) };
     }
 }
 
@@ -340,4 +371,17 @@ impl Backend for Aac {
 
 fn success(status: i32) -> Option<()> {
     (status == 0).then_some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_framework_or_function_means_no_aac() {
+        assert!(AudioToolbox::load(c"/nonexistent/AudioToolbox").is_none());
+        // A library that is there, without the converter functions.
+        assert!(AudioToolbox::load(c"/usr/lib/libSystem.B.dylib").is_none());
+        assert!(AudioToolbox::get().is_some());
+    }
 }
