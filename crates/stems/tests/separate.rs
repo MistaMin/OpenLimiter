@@ -197,3 +197,103 @@ fn real_model_stems_sum_and_align() {
         assert_eq!(best_lag(&l, &s[0], 64), 0);
     }
 }
+
+#[test]
+fn htdemucs_fixture_sums_and_aligns_across_rates() {
+    let model = Model::load(&fixture("toy_demucs.onnx")).unwrap();
+    assert_eq!(model.stem_names(), ["drums", "bass", "other", "vocals"]);
+    for rate in [8_000.0, 22_050.0, 44_100.0, 48_000.0, 96_000.0, 384_000.0] {
+        // Multiple overlapping 8193-frame segments and a short, odd-sized tail.
+        let (l, r) = test_mix(rate, 0.731);
+        let stems = run(&model, &l, &r, rate);
+        assert_eq!(stems.audio.len(), 4);
+        for (index, stem) in stems.audio.iter().enumerate() {
+            for (channel, (mix, samples)) in [&l, &r].into_iter().zip(stem).enumerate() {
+                assert_eq!(samples.len(), mix.len());
+                assert!(samples.iter().all(|sample| sample.is_finite()));
+                assert!(samples.iter().any(|sample| sample.abs() > 0.01));
+                assert_eq!(best_lag(mix, samples, 32), 0, "{rate} Hz, stem {index}, channel {channel}");
+            }
+        }
+        let error = sum_error(&stems, &l, &r);
+        assert!(error < SUM_TOLERANCE, "{rate} Hz: sum error {error}");
+    }
+
+    let stems = run(&model, &[0.2], &[-0.1], 44_100.0);
+    assert!(sum_error(&stems, &[0.2], &[-0.1]) < SUM_TOLERANCE);
+}
+
+#[test]
+fn htdemucs_can_cancel_after_first_segment() {
+    use std::sync::atomic::Ordering;
+    let model = Model::load(&fixture("toy_demucs.onnx")).unwrap();
+    let (left, right) = test_mix(48_000.0, 0.75);
+    let cancel = AtomicBool::new(false);
+    let progress = |value| {
+        assert!(value > 0.0 && value < 1.0);
+        cancel.store(true, Ordering::Relaxed);
+    };
+    assert!(matches!(separate(&model, &left, &right, 48_000.0, &progress, &cancel), Err(Error::Cancelled)));
+    assert!(cancel.load(Ordering::Relaxed));
+}
+
+#[test]
+fn htdemucs_requires_the_external_weight_size_and_digest() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("external-weights-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let full = dir.join("toy_demucs_sha.onnx");
+    let prefix = dir.join("toy_demucs_prefix.onnx");
+    let sidecar = dir.join("toy_demucs.weights");
+    std::fs::copy(fixture("toy_demucs_sha.onnx"), &full).unwrap();
+    std::fs::copy(fixture("toy_demucs_prefix.onnx"), &prefix).unwrap();
+    if sidecar.exists() {
+        std::fs::remove_file(&sidecar).unwrap();
+    }
+    let expect_error = |path: &Path, expected: &str| match Model::load(path) {
+        Err(Error::Model(message)) => {
+            assert!(message.contains("toy_demucs.weights"), "{message}");
+            assert!(message.contains(expected), "{message}");
+        }
+        _ => panic!("expected a model error containing {expected}"),
+    };
+    expect_error(&full, "missing weights file");
+    let bytes = include_bytes!("fixtures/toy_demucs.weights");
+    std::fs::write(&sidecar, &bytes[..bytes.len() - 1]).unwrap();
+    expect_error(&full, "expected 24 bytes");
+    let mut corrupted = *bytes;
+    corrupted[0] ^= 0x80;
+    std::fs::write(&sidecar, corrupted).unwrap();
+    expect_error(&full, "SHA-256 mismatch");
+    expect_error(&prefix, "SHA-256 prefix mismatch");
+    std::fs::write(&sidecar, bytes).unwrap();
+    let (left, right) = test_mix(44_100.0, 0.12);
+    let full = run(&Model::load(&full).unwrap(), &left, &right, 44_100.0);
+    let prefix = run(&Model::load(&prefix).unwrap(), &left, &right, 44_100.0);
+    let inline = run(&Model::load(&fixture("toy_demucs.onnx")).unwrap(), &left, &right, 44_100.0);
+    assert_eq!(full.audio, inline.audio);
+    assert_eq!(prefix.audio, inline.audio);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn local_htdemucs_stand_in_separates_end_to_end() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("build/demucs");
+    if !dir.is_dir() {
+        eprintln!("skipped: stand-in graph directory is absent");
+        return;
+    }
+    let model = Model::load(&dir.join("htdemucs_graph.onnx")).unwrap();
+    assert_eq!(model.stem_names(), ["drums", "bass", "other", "vocals"]);
+    let (left, right) = test_mix(48_000.0, 0.2);
+    let stems = run(&model, &left, &right, 48_000.0);
+    assert_eq!(stems.audio.len(), 4);
+    for stem in &stems.audio {
+        assert!(stem.iter().all(|channel| channel.len() == left.len() && channel.iter().all(|x| x.is_finite())));
+        assert!(stem.iter().flatten().any(|x| x.abs() > 1e-6));
+    }
+    assert!(sum_error(&stems, &left, &right) < SUM_TOLERANCE);
+    for (c, mix) in [left, right].into_iter().enumerate() {
+        let sum: Vec<f32> = (0..mix.len()).map(|i| stems.audio.iter().map(|s| s[c][i]).sum()).collect();
+        assert_eq!(best_lag(&mix, &sum, 32), 0);
+    }
+}

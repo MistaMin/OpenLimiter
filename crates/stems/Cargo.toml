@@ -10,6 +10,8 @@ license = "MIT"
 [dependencies]
 tract-onnx = "0.23"
 realfft = "3.5"
+sha2 = "0.10"
+rubato = "0.16"
 
 [dev-dependencies]
 hound = "3.5"
