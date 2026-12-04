@@ -39,8 +39,8 @@ pub struct DelayTool {
 }
 
 impl DelayTool {
-    pub fn boxed(samples: usize) -> Option<Box<dyn Module>> {
-        Some(Box::new(Self { samples, lines: [vec![0.0; samples.max(1)], vec![0.0; samples.max(1)]], at: 0 }))
+    pub fn boxed(samples: usize) -> Box<dyn Module> {
+        Box::new(Self { samples, lines: [vec![0.0; samples.max(1)], vec![0.0; samples.max(1)]], at: 0 })
     }
 }
 
@@ -74,8 +74,8 @@ impl Module for DelayTool {
 pub struct GainTool(pub f32);
 
 impl GainTool {
-    pub fn boxed(gain: f32) -> Option<Box<dyn Module>> {
-        Some(Box::new(Self(gain)))
+    pub fn boxed(gain: f32) -> Box<dyn Module> {
+        Box::new(Self(gain))
     }
 }
 
@@ -100,15 +100,29 @@ pub fn view(m: &StemMaster) -> [f32; VIEW_LEN] {
     out
 }
 
-/// A prepared, enabled module with the toy model. Offline, so a test that plays faster than real
-/// time still captures every sample.
-pub fn module(rate: f32) -> StemMaster {
-    let mut m = StemMaster::default();
+/// Prepares a module with the toy model. Offline, so a test that plays faster than real time
+/// still captures every sample.
+pub fn start(mut m: StemMaster, rate: f32) -> StemMaster {
     m.set_model(&model());
-    m.set_param(P_ENABLE, 1.0);
     m.prepare(rate, BLOCK);
     m.set_offline(true);
     m
+}
+
+/// The module as the plugin has it: the fixed tools, all off.
+pub fn module(rate: f32) -> StemMaster {
+    start(StemMaster::default(), rate)
+}
+
+/// Switches a tool on or off (tools count in chain order).
+pub fn switch(m: &mut StemMaster, tool: usize, on: bool) {
+    let index = m.tool_on(tool).expect("no such tool");
+    m.set_param(index, f32::from(u8::from(on)));
+}
+
+/// Sets a stem's level in dB. After `reset` the new level applies from the first sample.
+pub fn level(m: &mut StemMaster, stem: usize, db: f32) {
+    m.set_param(stem_param(stem, P_LEVEL), db);
 }
 
 /// Plays `left`/`right` from timeline position `start` in blocks of the given sizes (cycled).
@@ -148,7 +162,12 @@ pub fn wait_ready(m: &mut StemMaster, rate: f32, pages: usize) {
 
 /// A module whose timeline holds analysed stems for `pages` pages of `music(.., seed)` from position 0.
 pub fn ready(pages: usize, seed: u64) -> (StemMaster, Vec<f32>, Vec<f32>) {
-    let mut m = module(RATE);
+    ready_with(StemMaster::default(), pages, seed)
+}
+
+/// The same with test tools: `StemMaster::with_tools(..)`, every tool off.
+pub fn ready_with(m: StemMaster, pages: usize, seed: u64) -> (StemMaster, Vec<f32>, Vec<f32>) {
+    let mut m = start(m, RATE);
     let (l, r) = music(pages * PAGE, seed);
     play(&mut m, &l, &r, 0);
     wait_ready(&mut m, RATE, pages);

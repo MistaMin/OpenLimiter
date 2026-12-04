@@ -5,11 +5,7 @@ use common::*;
 use olm_api::Module;
 use stem_master::*;
 
-const VOCALS: usize = 0;
-const DRUMS: usize = 1;
-const BASS: usize = 2;
-
-/// Untouched tool slots: the output is the input, with the stems really in the signal path.
+/// Every tool off, every level at 0 dB: the output is the input, with the stems really in the signal path.
 #[test]
 fn untouched_setting_nulls_with_the_input() {
     let (mut m, l, r) = ready(24, 1);
@@ -28,12 +24,15 @@ fn untouched_setting_nulls_with_the_input() {
 /// and the output is still the input, that much later.
 #[test]
 fn stem_paths_have_equal_latency() {
-    let (mut m, l, r) = ready(24, 2);
-    m.set_tool(VOCALS, 0, DelayTool::boxed(100));
-    m.set_tool(VOCALS, 2, DelayTool::boxed(23));
-    m.set_tool(DRUMS, 1, DelayTool::boxed(37));
-    m.set_tool(BASS, 0, DelayTool::boxed(0));
-    assert_eq!(m.latency(), 123);
+    let tools = vec![(VOCALS, DelayTool::boxed(100)), (VOCALS, DelayTool::boxed(23)), (DRUMS, DelayTool::boxed(37)), (BASS, DelayTool::boxed(0)), (BASS, GainTool::boxed(0.5))];
+    let (mut m, l, r) = ready_with(StemMaster::with_tools(tools), 24, 2);
+    // Tools that are off add no latency; `latency()` follows every switch.
+    assert_eq!(m.latency(), 0);
+    for (tool, want) in [(2, 37), (0, 100), (3, 100), (1, 123)] {
+        switch(&mut m, tool, true);
+        assert_eq!(m.latency(), want);
+    }
+    m.reset();
     let (out_l, out_r) = play(&mut m, &l, &r, 0);
     assert_eq!(view(&m)[VIEW_ACTIVE], 1.0);
     let lat = m.latency();
@@ -42,7 +41,7 @@ fn stem_paths_have_equal_latency() {
     assert!(out_l[..lat].iter().all(|v| *v == 0.0));
     assert!(db(&out_l[lat..], &l[..n]) < -120.0 && db(&out_r[lat..], &r[..n]) < -120.0);
     // A tool that changes a stem is heard, so the null above is not a bypass.
-    m.set_tool(BASS, 0, GainTool::boxed(0.5));
+    switch(&mut m, 4, true);
     m.reset();
     let (out_l, _) = play(&mut m, &l, &r, 0);
     assert!(db(&out_l[lat..], &l[..n]) > -40.0);
@@ -58,7 +57,7 @@ fn uncovered_timeline_gives_the_input() {
     play(&mut m, &l[a.clone()], &r[a.clone()], a.start as i64);
     play(&mut m, &l[b.clone()], &r[b.clone()], b.start as i64);
     wait_ready(&mut m, RATE, 26);
-    m.set_tool(VOCALS, 0, GainTool::boxed(0.5));
+    level(&mut m, VOCALS, -6.0);
     m.reset();
     let (out_l, out_r) = play(&mut m, &l, &r, 0);
     assert!(out_l[hole.clone()] == l[hole.clone()] && out_r[hole.clone()] == r[hole.clone()]);
@@ -83,7 +82,8 @@ fn uncovered_timeline_gives_the_input() {
 #[test]
 fn jumps_and_loops_follow_the_timeline() {
     let (mut m, l, r) = ready(24, 4);
-    m.set_tool(DRUMS, 0, GainTool::boxed(2.0));
+    level(&mut m, DRUMS, 6.0);
+    m.reset();
     let (want_l, want_r) = play(&mut m, &l, &r, 0);
     assert!(db(&want_l, &l) > -40.0);
     m.reset();
@@ -110,7 +110,8 @@ fn jumps_and_loops_follow_the_timeline() {
 #[test]
 fn changed_input_gives_the_input() {
     let (mut m, l, r) = ready(40, 5);
-    m.set_tool(VOCALS, 0, GainTool::boxed(0.5));
+    level(&mut m, VOCALS, -6.0);
+    m.reset();
     let (other_l, other_r) = music(40 * PAGE, 6);
     let changed = 10 * PAGE..20 * PAGE;
     let (mut in_l, mut in_r) = (l.clone(), r.clone());
@@ -134,9 +135,10 @@ fn changed_input_gives_the_input() {
 /// NaN and infinity in the input pass through while they last and leave nothing behind.
 #[test]
 fn nan_in_the_input_does_not_stay() {
-    let (mut m, l, r) = ready(24, 7);
-    m.set_tool(VOCALS, 0, GainTool::boxed(0.5));
-    m.set_tool(DRUMS, 0, DelayTool::boxed(64));
+    let (mut m, l, r) = ready_with(StemMaster::with_tools(vec![(DRUMS, DelayTool::boxed(64))]), 24, 7);
+    level(&mut m, VOCALS, -6.0);
+    switch(&mut m, 0, true);
+    m.reset();
     let lat = m.latency();
     let (want_l, want_r) = play(&mut m, &l, &r, 0);
     m.reset();
@@ -174,7 +176,6 @@ fn a_supplied_song_needs_no_capture_pass() {
     let region = 6 * PAGE..30 * PAGE;
     assert!(!m.supply(0, &l, &r), "not prepared yet");
     m.set_model(&model());
-    m.set_param(P_ENABLE, 1.0);
     m.prepare(RATE, BLOCK);
     assert!(m.supply(region.start as u64, &l[region.clone()], &r[region.clone()]));
     wait_ready(&mut m, RATE, 24);
@@ -182,7 +183,7 @@ fn a_supplied_song_needs_no_capture_pass() {
     let (out_l, out_r) = play(&mut m, &l, &r, 0);
     assert_eq!(view(&m)[VIEW_ACTIVE], 1.0);
     assert!(db(&out_l, &l) < -120.0 && db(&out_r, &r) < -120.0);
-    m.set_tool(VOCALS, 0, GainTool::boxed(0.5));
+    level(&mut m, VOCALS, -6.0);
     m.reset();
     let (out_l, _) = play(&mut m, &l, &r, 0);
     assert!(out_l[..region.start] == l[..region.start], "before the region nothing is covered");
@@ -194,4 +195,82 @@ fn a_supplied_song_needs_no_capture_pass() {
     let (out_l, out_r) = play(&mut m, &other_l, &other_r, 0);
     let settled = region.start + (0.010 * RATE) as usize;
     assert!(out_l[settled..] == other_l[settled..] && out_r[settled..] == other_r[settled..]);
+}
+
+/// Level, mute and solo act on the stems. Solo also silences the residual, so soloing each stem
+/// in turn gives four signals that add up to the input, and nothing where the timeline is empty.
+#[test]
+fn level_mute_and_solo() {
+    let (mut m, l, r) = ready(24, 10);
+    let render = |m: &mut StemMaster, set: &[(usize, f32)]| {
+        for stem in 0..STEMS {
+            for which in [P_LEVEL, P_SOLO, P_MUTE] {
+                m.set_param(stem_param(stem, which), 0.0);
+            }
+        }
+        set.iter().for_each(|&(index, value)| m.set_param(index, value));
+        m.reset();
+        play(m, &l, &r, 0).0
+    };
+    // The 5 ms in which the stems fade in are left out.
+    let from = 1024;
+    let solos: Vec<Vec<f32>> = (0..STEMS).map(|stem| render(&mut m, &[(stem_param(stem, P_SOLO), 1.0)])).collect();
+    let sum: Vec<f32> = (0..l.len()).map(|i| solos.iter().map(|s| s[i]).sum()).collect();
+    println!("the four solos add up to the input within {:.1} dB", db(&sum[from..], &l[from..]));
+    assert!(db(&sum[from..], &l[from..]) < -120.0);
+    assert!(solos.iter().all(|s| db(&s[from..], &l[from..]) > -40.0), "every stem carries signal");
+    // Two solos together are the sum of the two.
+    let both = render(&mut m, &[(stem_param(VOCALS, P_SOLO), 1.0), (stem_param(BASS, P_SOLO), 1.0)]);
+    let want: Vec<f32> = solos[VOCALS].iter().zip(&solos[BASS]).map(|(a, b)| a + b).collect();
+    assert!(db(&both[from..], &want[from..]) < -120.0);
+    // Mute takes the stem out of the master: the input minus the solo.
+    let muted = render(&mut m, &[(stem_param(DRUMS, P_MUTE), 1.0)]);
+    let want: Vec<f32> = l.iter().zip(&solos[DRUMS]).map(|(x, s)| x - s).collect();
+    assert!(db(&muted[from..], &want[from..]) < -120.0);
+    // A muted stem stays silent when it is soloed too.
+    let silent = render(&mut m, &[(stem_param(DRUMS, P_MUTE), 1.0), (stem_param(DRUMS, P_SOLO), 1.0)]);
+    assert!(silent[from..].iter().all(|v| v.abs() < 1e-6));
+    // Level: +6 dB on a stem adds the stem once more (10^(6/20) - 1 = 0.995).
+    let louder = render(&mut m, &[(stem_param(OTHER, P_LEVEL), 6.0)]);
+    let want: Vec<f32> = l.iter().zip(&solos[OTHER]).map(|(x, s)| x + (10f32.powf(0.3) - 1.0) * s).collect();
+    assert!(db(&louder[from..], &want[from..]) < -100.0);
+    // Where the timeline has no stems a solo is silence, and a mute changes nothing.
+    m.set_param(stem_param(VOCALS, P_SOLO), 1.0);
+    m.reset();
+    let (out, _) = play(&mut m, &l[..4 * PAGE], &r[..4 * PAGE], 100 * PAGE as i64);
+    assert!(out.iter().all(|v| *v == 0.0));
+    m.set_param(stem_param(VOCALS, P_SOLO), 0.0);
+    m.set_param(stem_param(VOCALS, P_MUTE), 1.0);
+    m.reset();
+    let (out, _) = play(&mut m, &l[..4 * PAGE], &r[..4 * PAGE], 100 * PAGE as i64);
+    assert!(out[..] == l[..4 * PAGE]);
+}
+
+/// The real tools switched on: the stems are processed, the residual is still added back and is
+/// as late as the longest chain, so where the timeline has no stems the output is the input,
+/// `latency()` samples later.
+#[test]
+fn the_fixed_tools_keep_the_residual_aligned() {
+    let (mut m, l, r) = ready(24, 11);
+    let tools = [0, 1, 2, 3];
+    tools.iter().for_each(|&tool| switch(&mut m, tool, true));
+    let lat = m.latency();
+    assert!(lat > 0, "the tools have look-ahead");
+    m.reset();
+    let (out_l, out_r) = play(&mut m, &l, &r, 0);
+    assert!(out_l.iter().chain(&out_r).all(|v| v.is_finite()));
+    let n = l.len() - lat;
+    println!("fixed tools on: latency {lat}, output {:.1} dB from the delayed input", db(&out_l[lat..], &l[..n]));
+    assert!(db(&out_l[lat..], &l[..n]) > -60.0, "the tools change the stems");
+    // An empty stretch of timeline: stems are zero, the tools run on silence.
+    m.reset();
+    let (out_l, out_r) = play(&mut m, &l, &r, 200 * PAGE as i64);
+    assert!(out_l[lat..] == l[..n] && out_r[lat..] == r[..n]);
+    assert!(out_l[..lat].iter().all(|v| *v == 0.0));
+    // All off again: no latency, and the exact null is back.
+    tools.iter().for_each(|&tool| switch(&mut m, tool, false));
+    assert_eq!(m.latency(), 0);
+    m.reset();
+    let (out_l, out_r) = play(&mut m, &l, &r, 0);
+    assert!(out_l[1024..] == l[1024..] && out_r[1024..] == r[1024..]);
 }

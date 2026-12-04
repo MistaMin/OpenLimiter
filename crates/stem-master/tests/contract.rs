@@ -41,51 +41,77 @@ static ALLOCATOR: Counting = Counting;
 fn parameter_table_is_sound() {
     let m = StemMaster::default();
     let p = m.params();
-    assert_eq!(p.len(), PARAM_COUNT);
+    println!("{} parameters", p.len());
     for (i, d) in p.iter().enumerate() {
         assert!(d.min < d.max && d.default >= d.min && d.default <= d.max, "{}", d.id);
         assert!(d.id.chars().next().unwrap().is_ascii_lowercase() && d.id.chars().all(|c| c.is_ascii_alphanumeric()), "{}", d.id);
         assert!(p.iter().skip(i + 1).all(|o| o.id != d.id), "duplicate id {}", d.id);
         assert_eq!(m.param(i), d.default);
+        if d.log {
+            assert!(d.min > 0.0);
+        }
     }
-    assert!(p[P_ENABLE].kind == Kind::Toggle && p[P_ENABLE].default == 0.0);
+    // Level, solo and mute per stem come first, in stem order; then each tool with its On switch, off.
+    let ids: Vec<&str> = p.iter().take(2 * STEM_PARAMS).map(|d| d.id).collect();
+    assert_eq!(ids, ["vocalsLevel", "vocalsSolo", "vocalsMute", "drumsLevel", "drumsSolo", "drumsMute"]);
+    assert_eq!((p[stem_param(OTHER, P_LEVEL)].id, p[stem_param(OTHER, P_LEVEL)].kind), ("otherLevel", Kind::Db));
+    let on: Vec<&str> = (0..4).map(|tool| p[m.tool_on(tool).unwrap()]).inspect(|d| assert!(d.kind == Kind::Toggle && d.default == 0.0)).map(|d| d.id).collect();
+    assert_eq!(on, ["voxCompOn", "voxSoneOn", "drumSoneOn", "drumRestoreOn"]);
+    assert!(m.tool_on(4).is_none());
+    // A tool's own parameters follow its switch, unchanged but for the prefixes.
+    let own = comp_sone::DualSone::default().params();
+    let first = m.tool_on(1).unwrap() + 1;
+    assert_eq!(m.tool_on(2).unwrap() - first, own.len());
+    for (d, o) in p[first..].iter().zip(own) {
+        assert_eq!((d.min, d.max, d.default, d.kind, d.log, d.steps), (o.min, o.max, o.default, o.kind, o.log, o.steps));
+        assert!(d.id.starts_with("voxSone") && d.id[7..].eq_ignore_ascii_case(o.id) && d.name == format!("VSone {}", o.name));
+    }
+    // In a host the names start with the plugin's prefix for this module ("Stems") and are cut at
+    // 31 characters by Pro Tools: they must still differ.
+    let mut seen = std::collections::BTreeSet::new();
+    for d in p {
+        let cut: String = format!("Stems {}", d.name).chars().take(31).collect();
+        assert!(seen.insert(cut), "{:?} is not unique in 31 characters", d.name);
+    }
 }
 
 #[test]
 fn set_param_clamps_and_ignores_unknown() {
     let mut m = StemMaster::default();
-    m.set_param(P_ENABLE, 99.0);
-    assert_eq!(m.param(P_ENABLE), 1.0);
-    m.set_param(P_ENABLE, f32::NAN);
-    assert_eq!(m.param(P_ENABLE), 1.0);
-    m.set_param(P_ENABLE, -3.0);
-    assert_eq!(m.param(P_ENABLE), 0.0);
-    m.set_param(PARAM_COUNT, 1.0);
+    let vocals = stem_param(VOCALS, P_LEVEL);
+    m.set_param(vocals, 99.0);
+    assert_eq!(m.param(vocals), 12.0);
+    m.set_param(vocals, f32::NAN);
+    assert_eq!(m.param(vocals), 12.0);
+    m.set_param(vocals, -300.0);
+    assert_eq!(m.param(vocals), -24.0);
+    m.set_param(stem_param(BASS, P_SOLO), 0.7);
+    assert_eq!(m.param(stem_param(BASS, P_SOLO)), 1.0);
+    let count = m.params().len();
+    m.set_param(count, 1.0);
     m.set_param(usize::MAX, 1.0);
-    assert_eq!(m.param(P_ENABLE), 0.0);
+    assert_eq!(m.param(count), 0.0);
+    // A tool's parameter is clamped to the tool's range and reaches the tool.
+    let threshold = m.params().iter().position(|d| d.id == "voxSoneThreshold").unwrap();
+    m.set_param(threshold, -999.0);
+    assert_eq!(m.param(threshold), m.params()[threshold].min);
     // Parameters survive prepare and reset.
-    m.set_param(P_ENABLE, 1.0);
     m.prepare(96_000.0, 64);
     m.reset();
-    assert_eq!(m.param(P_ENABLE), 1.0);
+    assert_eq!((m.param(vocals), m.param(threshold), m.param(stem_param(BASS, P_SOLO))), (-24.0, m.params()[threshold].min, 1.0));
 }
 
-/// The latency is the longest tool chain, whether the module is on or off, playing or stopped,
-/// and an impulse comes out exactly that much later.
+/// The latency is the longest chain of switched-on tools, playing or stopped, and an impulse
+/// comes out exactly that much later. It follows a tool's own look-ahead setting.
 #[test]
 fn latency_is_the_longest_tool_chain() {
-    let mut m = StemMaster::default();
+    let tools = vec![(OTHER, DelayTool::boxed(300)), (OTHER, DelayTool::boxed(41)), (VOCALS, DelayTool::boxed(340))];
+    let mut m = StemMaster::with_tools(tools);
     m.prepare(RATE, BLOCK);
     assert_eq!(m.latency(), 0);
-    m.set_tool(3, 0, DelayTool::boxed(300));
-    m.set_tool(3, 1, DelayTool::boxed(41));
-    m.set_tool(0, 2, DelayTool::boxed(340));
+    (0..3).for_each(|tool| switch(&mut m, tool, true));
     assert_eq!(m.latency(), 341);
-    // Slots that do not exist are refused.
-    assert!(m.set_tool(STEMS, 0, DelayTool::boxed(5)).is_none() && m.set_tool(0, SLOTS, DelayTool::boxed(5)).is_none());
-    assert_eq!(m.latency(), 341);
-    for (enable, playing) in [(0.0, false), (1.0, false), (1.0, true)] {
-        m.set_param(P_ENABLE, enable);
+    for playing in [false, true] {
         m.reset();
         let mut l = vec![0.0f32; 2048];
         l[100] = 0.5;
@@ -95,19 +121,40 @@ fn latency_is_the_longest_tool_chain() {
         let at = (0..l.len()).max_by(|a, b| l[*a].abs().partial_cmp(&l[*b].abs()).unwrap()).unwrap();
         assert_eq!((at, l[at], r[at]), (100 + m.latency(), 0.5, 0.5));
     }
-    // Taking a tool out gives it back and shortens the latency.
-    assert_eq!(m.set_tool(0, 2, None).map(|tool| tool.latency()), Some(340));
-    assert_eq!(m.latency(), 341);
-    assert_eq!(m.set_tool(3, 0, None).map(|tool| tool.latency()), Some(300));
+    switch(&mut m, 0, false);
+    assert_eq!(m.latency(), 340);
+    switch(&mut m, 2, false);
     assert_eq!(m.latency(), 41);
-    assert!(m.tool_mut(3, 1).is_some() && m.tool_mut(3, 0).is_none());
+
+    // The real compressor on the vocals: the module's latency is the tool's own, before and after
+    // its look-ahead moves, and without look-ahead in zero-latency mode.
+    let mut m = StemMaster::default();
+    m.prepare(48_000.0, BLOCK);
+    let mut alone = comp_dual::CompDual::default();
+    alone.prepare(48_000.0, BLOCK);
+    switch(&mut m, 0, true);
+    assert_eq!((m.latency(), alone.latency()), (87, 87));
+    let lookahead = m.params().iter().position(|d| d.id == "voxCompLookahead").unwrap();
+    let own = alone.params().iter().position(|d| d.id == "lookahead").unwrap();
+    m.set_param(lookahead, 10.0);
+    alone.set_param(own, 10.0);
+    m.process(&mut [0.0; 64], &mut [0.0; 64]);
+    alone.process(&mut [0.0; 64], &mut [0.0; 64]);
+    assert!(m.latency() == alone.latency() && m.latency() > 87 + 400, "{} against {}", m.latency(), alone.latency());
+    m.set_zero_latency(true);
+    alone.set_zero_latency(true);
+    m.process(&mut [0.0; 64], &mut [0.0; 64]);
+    alone.process(&mut [0.0; 64], &mut [0.0; 64]);
+    assert_eq!(m.latency(), alone.latency());
 }
 
 #[test]
 fn block_size_does_not_change_the_result() {
-    let (mut m, l, r) = ready(24, 11);
-    m.set_tool(0, 0, GainTool::boxed(0.5));
-    m.set_tool(1, 0, DelayTool::boxed(77));
+    let (mut m, l, r) = ready_with(StemMaster::with_tools(vec![(VOCALS, GainTool::boxed(0.5)), (DRUMS, DelayTool::boxed(77))]), 24, 11);
+    switch(&mut m, 0, true);
+    switch(&mut m, 1, true);
+    level(&mut m, BASS, 3.0);
+    m.reset();
     let one = play_blocks(&mut m, &l, &r, 0, &[512]);
     m.reset();
     // Blocks longer than `max_block` are split inside.
@@ -124,14 +171,14 @@ fn block_size_does_not_change_the_result() {
 fn reset_clears_state_and_default_is_usable_without_prepare() {
     let (l, r) = music(4 * PAGE, 12);
     let mut m = StemMaster::default(); // no prepare call
-    m.set_param(P_ENABLE, 1.0);
     let out = play(&mut m, &l, &r, 0);
     assert!(out.0 == l && out.1 == r);
     assert_eq!(view(&m), [0.0; VIEW_LEN]);
 
     let (mut m, l, r) = ready(8, 12);
-    m.set_tool(2, 1, DelayTool::boxed(50));
-    m.set_tool(0, 0, GainTool::boxed(0.25));
+    (0..4).for_each(|tool| switch(&mut m, tool, true));
+    level(&mut m, VOCALS, -12.0);
+    m.reset();
     let first = play(&mut m, &l, &r, 0);
     m.reset();
     let second = play(&mut m, &l, &r, 0);
@@ -147,8 +194,7 @@ fn reset_clears_state_and_default_is_usable_without_prepare() {
 #[test]
 fn no_allocation_on_the_audio_thread() {
     let mut m = module(RATE);
-    m.set_tool(0, 0, GainTool::boxed(0.5));
-    m.set_tool(1, 2, DelayTool::boxed(64));
+    (0..4).for_each(|tool| switch(&mut m, tool, true));
     let (l, r) = music(24 * PAGE, 13);
     let (mut a, mut b) = (l.clone(), r.clone());
     let mut seen = [0.0; VIEW_LEN];
@@ -173,8 +219,16 @@ fn no_allocation_on_the_audio_thread() {
     b.copy_from_slice(&r);
     pass(&mut m, &mut a, &mut b, &mut seen);
     let active = seen[VIEW_ACTIVE];
-    m.set_param(P_ENABLE, 0.0);
-    m.set_param(P_ENABLE, 1.0);
+    for index in 0..m.params().len() {
+        let d = m.params()[index];
+        m.set_param(index, d.max);
+        m.set_param(index, d.min);
+        m.set_param(index, d.default);
+    }
+    (0..4).for_each(|tool| switch(&mut m, tool, true));
+    m.set_param(stem_param(DRUMS, P_SOLO), 1.0);
+    m.set_param(stem_param(BASS, P_MUTE), 1.0);
+    m.set_param(stem_param(OTHER, P_LEVEL), -7.0);
     m.set_offline(false);
     m.set_zero_latency(true);
     m.reset();
@@ -204,7 +258,8 @@ fn sample_rate_changes() {
     m.prepare(RATE, 128);
     m.set_offline(true);
     assert_eq!(view(&m)[VIEW_READY_S], (12 * PAGE) as f32 / RATE);
-    m.set_tool(0, 0, GainTool::boxed(0.5));
+    level(&mut m, VOCALS, -6.0);
+    m.reset();
     let (out, _) = play_blocks(&mut m, &l, &r, 0, &[128]);
     assert!(db(&out, &l) > -40.0, "the stems survived a prepare at the same rate");
 
@@ -218,12 +273,12 @@ fn sample_rate_changes() {
         m.reset();
         let (out_l, _) = play(&mut m, &l, &r, 0);
         assert!(db(&out_l, &l) > -40.0, "{rate} Hz: stems in use");
-        m.set_tool(0, 0, None);
+        level(&mut m, VOCALS, 0.0);
         m.reset();
         let (out_l, out_r) = play(&mut m, &l, &r, 0);
         println!("{rate} Hz untouched: {:.1} dB", db(&out_l, &l).max(db(&out_r, &r)));
         assert!(db(&out_l, &l) < -120.0 && db(&out_r, &r) < -120.0);
-        m.set_tool(0, 0, GainTool::boxed(0.5));
+        level(&mut m, VOCALS, -6.0);
     }
 }
 
@@ -240,16 +295,11 @@ fn view_reports_state_and_errors() {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
     };
-    // Off: nothing is captured.
+    // Prepared, nothing played: empty. With no model: captured, then an error that names the cause.
     let mut m = StemMaster::default();
+    assert_eq!(view(&m)[VIEW_STATE], 0.0);
     m.prepare(RATE, BLOCK);
     m.set_offline(true);
-    let out = play(&mut m, &l, &r, 0);
-    assert!(out.0 == l && out.1 == r);
-    wait_for(&mut m, STATE_OFF);
-    assert_eq!(view(&m)[VIEW_CAPTURED_S], 0.0);
-    // On, with no model: captured, then an error that names the cause.
-    m.set_param(P_ENABLE, 1.0);
     wait_for(&mut m, STATE_EMPTY);
     play(&mut m, &l, &r, 0);
     wait_for(&mut m, STATE_ERROR);
@@ -267,11 +317,12 @@ fn view_reports_state_and_errors() {
     m.set_model(&model());
     wait_ready(&mut m, RATE, 8);
     assert_eq!((view(&m)[VIEW_ERROR], view(&m)[VIEW_PROGRESS]), (ERROR_NONE as f32, 1.0));
-    // Off again: the stems stay, but they are not used.
-    m.set_param(P_ENABLE, 0.0);
-    m.set_tool(0, 0, GainTool::boxed(0.5));
+    // A stopped host: the stems stay, but they are not used.
+    level(&mut m, VOCALS, -6.0);
     m.reset();
-    let out = play(&mut m, &l, &r, 0);
-    assert!(out.0 == l && out.1 == r);
+    let (mut x, mut y) = (l.clone(), r.clone());
+    m.set_transport(false, 0);
+    m.process(&mut x, &mut y);
+    assert!(x == l && y == r);
     assert_eq!(view(&m)[VIEW_ACTIVE], 0.0);
 }

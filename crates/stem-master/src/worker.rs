@@ -15,6 +15,8 @@ use std::time::{Duration, Instant};
 pub(crate) const CHUNK: usize = 256;
 /// Analysis starts when no input has been captured for this long (playback stopped or moved on).
 const IDLE: Duration = Duration::from_millis(300);
+/// Without input for this long, and with nothing to analyse or hand over, the worker slows down.
+const RESTING: Duration = Duration::from_secs(2);
 /// In an offline render the audio thread may wait this long for room in the capture ring.
 const OFFLINE_BUDGET: Duration = Duration::from_secs(2);
 /// Input counts as the captured input while the difference stays 60 dB under it ...
@@ -22,7 +24,7 @@ pub(crate) const MATCH: f32 = 1.0e-6;
 /// ... or under -100 dBFS (mean square per sample).
 pub(crate) const FLOOR: f32 = 1.0e-10;
 
-pub const STATE_OFF: u32 = 0;
+/// 0 is a module that was never prepared.
 pub const STATE_EMPTY: u32 = 1;
 /// Audio is captured and waits for the analysis.
 pub const STATE_CAPTURED: u32 = 2;
@@ -55,7 +57,6 @@ pub(crate) enum Update {
 
 pub(crate) struct Shared {
     stop: AtomicBool,
-    pub(crate) enabled: AtomicBool,
     pub(crate) state: AtomicU32,
     pub(crate) error: AtomicU32,
     /// f32 bits, 0..=1, of the running analysis.
@@ -79,15 +80,14 @@ pub(crate) struct Worker {
 }
 
 impl Worker {
-    pub(crate) fn start(rate: f64, max_pages: usize, enabled: bool, model: Option<PathBuf>) -> Option<Self> {
+    pub(crate) fn start(rate: f64, max_pages: usize, model: Option<PathBuf>) -> Option<Self> {
         // Two seconds of input may wait for the worker; a page update is two words.
         let (capture, capture_rx) = ring::channel((2.0 * rate) as usize / CHUNK + 8);
         let (updates_tx, updates) = ring::channel(1024);
         let (trash, trash_rx) = ring::channel(1024);
         let shared = Arc::new(Shared {
             stop: AtomicBool::new(false),
-            enabled: AtomicBool::new(enabled),
-            state: AtomicU32::new(STATE_OFF),
+            state: AtomicU32::new(STATE_EMPTY),
             error: AtomicU32::new(ERROR_NONE),
             progress: AtomicU32::new(0),
             captured: AtomicU64::new(0),
@@ -304,14 +304,13 @@ fn run(
             }
         }
 
-        let enabled = shared.enabled.load(Acquire);
         let version = shared.model_version.load(Acquire);
         if store.fresh || version != model_version {
             (store.fresh, model_version, error) = (false, version, ERROR_NONE);
         }
         if let Some(running) = &job {
             shared.progress.store(running.progress().to_bits(), Release);
-            if store.stale || !enabled {
+            if store.stale {
                 // The engine stops at its next check; its thread ends on its own.
                 running.cancel();
                 job = None;
@@ -324,7 +323,7 @@ fn run(
                     Some(Err(_)) => error = ERROR_ENGINE,
                 }
             }
-        } else if enabled && error == ERROR_NONE && last_capture.elapsed() >= IDLE {
+        } else if error == ERROR_NONE && last_capture.elapsed() >= IDLE {
             if let Some(range) = store.next_run() {
                 // The lock is never held while the audio thread could want it: it never does.
                 let model = shared.model.lock().map(|m| m.clone()).unwrap_or(None);
@@ -345,7 +344,6 @@ fn run(
         shared.captured.store(store.full * PAGE as u64, Release);
         shared.error.store(error, Release);
         let state = match () {
-            () if !enabled => STATE_OFF,
             () if job.is_some() => STATE_ANALYSING,
             () if error != ERROR_NONE => STATE_ERROR,
             () if store.full == 0 => STATE_EMPTY,
@@ -353,7 +351,10 @@ fn run(
             () => STATE_CAPTURED,
         };
         shared.state.store(state, Release);
-        thread::sleep(Duration::from_millis(if busy { 1 } else { 10 }));
+        // Nothing arriving and nothing to do (the module is switched off, or the song is analysed):
+        // look ten times a second. The capture ring holds two seconds.
+        let resting = job.is_none() && store.outbox.is_empty() && last_capture.elapsed() >= RESTING;
+        thread::sleep(Duration::from_millis(if busy { 1 } else if resting { 100 } else { 10 }));
     }
     if let Some(running) = job {
         running.cancel();

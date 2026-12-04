@@ -1,39 +1,48 @@
-//! Stem Mastering core: the master is split into vocals, drums, bass and other, each stem runs
-//! through its own tool slots, and the residual (input minus the sum of the stems) is added back,
-//! so untouched tools give the input.
+//! Stem Mastering: the master is split into vocals, drums, bass and other, each stem runs through
+//! its own tools and level, and the residual (input minus the sum of the stems) is added back, so
+//! with every tool off and every level at 0 dB the output is the input.
 //!
 //! Separation is not live. The song reaches the timeline store in one of two ways: while the
 //! host plays, the module records its input by timeline position, or the host side hands it over
 //! whole with [`StemMaster::supply`]. A worker thread analyses what is stored with the stem
-//! engine; on the next pass the module looks the stems up by position. Where there are no stems, or the input is no longer what
-//! was recorded, the stems count as zero and the output is the input.
+//! engine; on the next pass the module looks the stems up by position. Where there are no stems,
+//! or the input is no longer what was recorded, the stems count as zero and the output is the input.
 //!
-//! `Module` has no transport call yet: the host side calls [`StemMaster::set_transport`] before
-//! each `process`. Without it the module passes its input through.
+//! The module follows the host through `Module::set_transport`, called before each `process`.
+//! Without it the module passes its input through. It has no switch of its own: it works while
+//! it is processed, so the chain slot's On switch is the module's.
 
 mod ring;
 mod worker;
 
-use olm_api::{Module, ParamDesc};
+use olm_api::{Kind, Module, ParamDesc};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::{Acquire, Release};
+use std::sync::LazyLock;
 use worker::{Chunk, Update, Worker, CHUNK, FLOOR, MATCH};
-pub use worker::{
-    ERROR_ENGINE, ERROR_NONE, ERROR_NO_MODEL, ERROR_STEM_NAMES, STATE_ANALYSING, STATE_CAPTURED, STATE_EMPTY, STATE_ERROR, STATE_OFF,
-    STATE_READY,
-};
+pub use worker::{ERROR_ENGINE, ERROR_NONE, ERROR_NO_MODEL, ERROR_STEM_NAMES, STATE_ANALYSING, STATE_CAPTURED, STATE_EMPTY, STATE_ERROR, STATE_READY};
 
 pub const STEMS: usize = 4;
 /// The order of the stems everywhere in this module, whatever order the model uses.
 pub const STEM_NAMES: [&str; STEMS] = ["vocals", "drums", "bass", "other"];
-/// Tool slots per stem, run in order.
-pub const SLOTS: usize = 3;
+pub const VOCALS: usize = 0;
+pub const DRUMS: usize = 1;
+pub const BASS: usize = 2;
+pub const OTHER: usize = 3;
 
-pub const P_ENABLE: usize = 0;
-pub const PARAM_COUNT: usize = 1;
-pub const PARAMS: [ParamDesc; PARAM_COUNT] = [ParamDesc::toggle("enable", "Stem Mastering", false)];
+/// The parameters start with three per stem, in stem order: `stem_param(stem, P_LEVEL)`.
+pub const P_LEVEL: usize = 0;
+/// Only the soloed stems are heard, after their tools; the residual is silent meanwhile.
+pub const P_SOLO: usize = 1;
+/// The stem is left out of the sum. The residual stays.
+pub const P_MUTE: usize = 2;
+pub const STEM_PARAMS: usize = 3;
 
-/// `view` slots. One of the `STATE_*` values.
+pub const fn stem_param(stem: usize, which: usize) -> usize {
+    stem * STEM_PARAMS + which
+}
+
+/// `view` slots. One of the `STATE_*` values, 0 before `prepare`.
 pub const VIEW_STATE: usize = 0;
 /// 0..=1 while `STATE_ANALYSING`.
 pub const VIEW_PROGRESS: usize = 1;
@@ -56,12 +65,75 @@ type Page = Box<[f32; STEMS * 2 * PAGE]>;
 const MAX_TIMELINE_S: f64 = 2.0 * 3600.0;
 /// Page updates taken per block, so a block's cost stays bounded.
 const MAX_UPDATES: usize = 64;
-/// The stems fade in and out over this time when they start or stop matching the input.
+/// The stems fade in and out over this time when they start or stop matching the input; a level,
+/// solo or mute change moves at the same speed.
 const GATE_S: f32 = 0.005;
 /// Averaging time of the comparison between the input and the sum of the stems.
 const DETECTOR_S: f32 = 0.010;
-/// Longest tool chain latency that is still aligned.
-const MAX_DELAY_S: f32 = 1.0;
+/// Longest tool chain latency that is still aligned (the fixed tools stay under 0.15 s).
+const MAX_DELAY_S: f32 = 0.25;
+
+/// One tool of a stem's chain. Tools of a stem run in the order of the list.
+struct Tool {
+    stem: usize,
+    on: bool,
+    module: Box<dyn Module>,
+}
+
+/// What a parameter of the table sets.
+#[derive(Clone, Copy)]
+enum Target {
+    Level(usize),
+    Solo(usize),
+    Mute(usize),
+    ToolOn(usize),
+    Tool(usize, usize),
+}
+
+/// `(stem, id prefix, name prefix, tool)`. The name prefixes are short because Pro Tools cuts a
+/// parameter name at 31 characters, the plugin's prefix included.
+type ToolSpec = (usize, String, String, Box<dyn Module>);
+
+/// The fixed tools: vocals get the compressor / de-esser, then DualSone; drums get DualSone, then
+/// Dynamics Restore; bass and other have none yet. New tools are appended, never inserted.
+fn fixed_tools() -> Vec<ToolSpec> {
+    vec![
+        (VOCALS, "voxComp".into(), "VComp".into(), Box::new(comp_dual::CompDual::default())),
+        (VOCALS, "voxSone".into(), "VSone".into(), Box::new(comp_sone::DualSone::default())),
+        (DRUMS, "drumSone".into(), "DSone".into(), Box::new(comp_sone::DualSone::default())),
+        (DRUMS, "drumRestore".into(), "DRest".into(), Box::new(dyn_decompress::Decompressor::default())),
+    ]
+}
+
+fn leak(s: String) -> &'static str {
+    Box::leak(s.into_boxed_str())
+}
+
+/// The parameter table for a list of tools: level, solo and mute per stem, then per tool its On
+/// switch and its own parameters under the tool's prefixes.
+fn table(tools: &[ToolSpec]) -> (Vec<ParamDesc>, Vec<Target>) {
+    let (mut descs, mut targets) = (Vec::new(), Vec::new());
+    for (stem, (id, name)) in STEM_NAMES.into_iter().zip(["Vocals", "Drums", "Bass", "Other"]).enumerate() {
+        descs.push(ParamDesc::new(leak(format!("{id}Level")), leak(format!("{name} Level")), -24.0, 12.0, 0.0, Kind::Db));
+        descs.push(ParamDesc::toggle(leak(format!("{id}Solo")), leak(format!("{name} Solo")), false));
+        descs.push(ParamDesc::toggle(leak(format!("{id}Mute")), leak(format!("{name} Mute")), false));
+        targets.extend([Target::Level(stem), Target::Solo(stem), Target::Mute(stem)]);
+    }
+    for (tool, (_, id, name, module)) in tools.iter().enumerate() {
+        descs.push(ParamDesc::toggle(leak(format!("{id}On")), leak(format!("{name} On")), false));
+        targets.push(Target::ToolOn(tool));
+        for (index, desc) in module.params().iter().enumerate() {
+            let mut own = desc.id.chars();
+            let own: String = own.next().map(|c| c.to_ascii_uppercase()).into_iter().chain(own).collect();
+            descs.push(ParamDesc { id: leak(format!("{id}{own}")), name: leak(format!("{name} {}", desc.name)), ..*desc });
+            targets.push(Target::Tool(tool, index));
+        }
+    }
+    (descs, targets)
+}
+
+/// The fixed tools' table, made once for the process.
+static FIXED: LazyLock<(Vec<ParamDesc>, Vec<Target>)> = LazyLock::new(|| table(&fixed_tools()));
 
 /// A plain delay; with 0 samples it returns its input bit for bit.
 #[derive(Default)]
@@ -84,9 +156,29 @@ impl Delay {
     }
 }
 
-#[derive(Default)]
+/// Moves `gain` towards `target` and applies it; at a settled gain of 1 it does nothing.
+fn fade(samples: &mut [f32], mut gain: f32, target: f32, step: f32) -> f32 {
+    if gain == target && target == 1.0 {
+        return gain;
+    }
+    for sample in samples {
+        gain += (target - gain).clamp(-step, step);
+        *sample *= gain;
+    }
+    gain
+}
+
 pub struct StemMaster {
-    enable: bool,
+    table: &'static [ParamDesc],
+    targets: &'static [Target],
+    values: Vec<f32>,
+    tools: Vec<Tool>,
+    /// Per stem: the level as a factor, solo, mute.
+    level: [f32; STEMS],
+    solo: [bool; STEMS],
+    mute: [bool; STEMS],
+    /// The gain in use now, per stem and then for the residual.
+    gains: [f32; STEMS + 1],
     rate: f32,
     max_block: usize,
     model: Option<PathBuf>,
@@ -100,7 +192,6 @@ pub struct StemMaster {
     position: i64,
     offline: bool,
     chunk: Option<Chunk>,
-    tools: [[Option<Box<dyn Module>>; SLOTS]; STEMS],
     /// Scratch, `max_block` each: the stems (stem, channel) and the residual (channel).
     stems: Vec<f32>,
     residual: Vec<f32>,
@@ -113,13 +204,60 @@ pub struct StemMaster {
     reference: f32,
 }
 
+impl Default for StemMaster {
+    fn default() -> Self {
+        Self::build(fixed_tools(), &FIXED.0, &FIXED.1)
+    }
+}
+
 impl StemMaster {
-    pub fn param(&self, index: usize) -> f32 {
-        if index == P_ENABLE && self.enable {
-            1.0
-        } else {
-            0.0
+    fn build(tools: Vec<ToolSpec>, table: &'static [ParamDesc], targets: &'static [Target]) -> Self {
+        Self {
+            table,
+            targets,
+            values: table.iter().map(|desc| desc.default).collect(),
+            tools: tools.into_iter().map(|(stem, _, _, module)| Tool { stem: stem.min(STEMS - 1), on: false, module }).collect(),
+            level: [1.0; STEMS],
+            solo: [false; STEMS],
+            mute: [false; STEMS],
+            gains: [1.0; STEMS + 1],
+            rate: 0.0,
+            max_block: 0,
+            model: None,
+            worker: None,
+            pages: Vec::new(),
+            ready_pages: 0,
+            trash: None,
+            playing: false,
+            position: 0,
+            offline: false,
+            chunk: None,
+            stems: Vec::new(),
+            residual: Vec::new(),
+            delays: Default::default(),
+            gate: 0.0,
+            active: 0.0,
+            err: 0.0,
+            reference: 0.0,
         }
+    }
+
+    /// The module with other tools than the fixed ones, as `(stem, tool)` in chain order, for
+    /// tests of the signal path. Its parameter table is made for this instance and never freed.
+    #[doc(hidden)]
+    pub fn with_tools(tools: Vec<(usize, Box<dyn Module>)>) -> Self {
+        let tools: Vec<ToolSpec> = tools.into_iter().enumerate().map(|(n, (stem, module))| (stem, format!("tool{n}"), format!("Tool {n}"), module)).collect();
+        let (descs, targets) = table(&tools);
+        Self::build(tools, descs.leak(), targets.leak())
+    }
+
+    /// The index of a tool's On switch (tools count in chain order across the stems).
+    pub fn tool_on(&self, tool: usize) -> Option<usize> {
+        self.targets.iter().position(|target| matches!(target, Target::ToolOn(t) if *t == tool))
+    }
+
+    pub fn param(&self, index: usize) -> f32 {
+        self.values.get(index).copied().unwrap_or(0.0)
     }
 
     /// The model file the stem engine loads (a graph of `crates/stems`). Main thread only.
@@ -143,29 +281,18 @@ impl StemMaster {
         worker.shared.supplied.lock().map(|mut inbox| inbox.push((position, frames))).is_ok()
     }
 
-    /// Where the host is: `sample_pos` is the timeline position of the first sample of the next
-    /// `process` call. Call it before every `process`; never allocates.
-    pub fn set_transport(&mut self, playing: bool, sample_pos: i64) {
-        self.playing = playing;
-        self.position = sample_pos;
-    }
-
-    /// Puts a tool into a slot of a stem and returns the one that was there. Main thread only,
-    /// not while `process` runs.
-    pub fn set_tool(&mut self, stem: usize, slot: usize, mut tool: Option<Box<dyn Module>>) -> Option<Box<dyn Module>> {
-        let place = self.tools.get_mut(stem)?.get_mut(slot)?;
-        if let (Some(tool), true) = (&mut tool, self.max_block > 0) {
-            tool.prepare(self.rate, self.max_block);
-        }
-        std::mem::replace(place, tool)
-    }
-
-    pub fn tool_mut(&mut self, stem: usize, slot: usize) -> Option<&mut (dyn Module + 'static)> {
-        self.tools.get_mut(stem)?.get_mut(slot)?.as_deref_mut()
-    }
-
     fn chain_latency(&self, stem: usize) -> usize {
-        self.tools[stem].iter().flatten().map(|tool| tool.latency()).sum()
+        self.tools.iter().filter(|tool| tool.on && tool.stem == stem).map(|tool| tool.module.latency()).sum()
+    }
+
+    /// The gains the level, solo and mute settings ask for: per stem, then the residual.
+    fn gain_targets(&self) -> [f32; STEMS + 1] {
+        let solo = self.solo.contains(&true);
+        std::array::from_fn(|k| match k {
+            STEMS => f32::from(u8::from(!solo)),
+            stem if self.mute[stem] || (solo && !self.solo[stem]) => 0.0,
+            stem => self.level[stem],
+        })
     }
 
     /// Takes finished pages from the worker and gives replaced ones back.
@@ -226,7 +353,7 @@ impl StemMaster {
         let mb = self.max_block;
         // shortcut: a block that starts before timeline position 0 (pre-roll) is not captured or
         // looked up as a whole; split it at 0 if hosts with pre-roll need its last samples.
-        let position = (self.enable && self.playing).then(|| u64::try_from(self.position).ok()).flatten();
+        let position = self.playing.then(|| u64::try_from(self.position).ok()).flatten();
         match position {
             Some(position) => self.capture(left, right, position),
             None => self.send_chunk(),
@@ -289,21 +416,27 @@ impl StemMaster {
             self.reference = 0.0;
         }
 
-        // Each stem through its tools, then padded to the longest chain.
+        // Each stem through the tools that are on, padded to the longest chain, then its level.
         let latencies: [usize; STEMS] = std::array::from_fn(|stem| self.chain_latency(stem));
         let latency = latencies.iter().copied().max().unwrap_or(0);
-        for (stem, (tools, own)) in self.tools.iter_mut().zip(latencies).enumerate() {
+        let targets = self.gain_targets();
+        for (stem, own) in latencies.into_iter().enumerate() {
             let (l, r) = self.stems[stem * 2 * mb..(stem * 2 + 2) * mb].split_at_mut(mb);
             let (l, r) = (&mut l[..n], &mut r[..n]);
-            for tool in tools.iter_mut().flatten() {
-                tool.process(l, r);
+            for tool in self.tools.iter_mut().filter(|tool| tool.on && tool.stem == stem) {
+                tool.module.process(l, r);
             }
             self.delays[stem * 2].process(l, latency - own);
             self.delays[stem * 2 + 1].process(r, latency - own);
+            fade(l, self.gains[stem], targets[stem], step);
+            self.gains[stem] = fade(r, self.gains[stem], targets[stem], step);
         }
         let (residual_l, residual_r) = self.residual.split_at_mut(mb);
-        self.delays[STEMS * 2].process(&mut residual_l[..n], latency);
-        self.delays[STEMS * 2 + 1].process(&mut residual_r[..n], latency);
+        let (residual_l, residual_r) = (&mut residual_l[..n], &mut residual_r[..n]);
+        self.delays[STEMS * 2].process(residual_l, latency);
+        self.delays[STEMS * 2 + 1].process(residual_r, latency);
+        fade(residual_l, self.gains[STEMS], targets[STEMS], step);
+        self.gains[STEMS] = fade(residual_r, self.gains[STEMS], targets[STEMS], step);
 
         // The same order of additions as in the residual, so untouched stems cancel exactly.
         for (c, out) in [left, right].into_iter().enumerate() {
@@ -320,7 +453,7 @@ impl StemMaster {
 
 impl Module for StemMaster {
     fn params(&self) -> &'static [ParamDesc] {
-        &PARAMS
+        self.table
     }
 
     fn prepare(&mut self, sample_rate: f32, max_block: usize) {
@@ -331,7 +464,7 @@ impl Module for StemMaster {
             self.pages = (0..(MAX_TIMELINE_S * f64::from(rate)) as usize / PAGE).map(|_| None).collect();
             (self.ready_pages, self.trash) = (0, None);
             self.chunk = Some(Chunk { position: 0, len: 0, frames: [[0.0; 2]; CHUNK] });
-            self.worker = Worker::start(f64::from(rate), self.pages.len(), self.enable, self.model.clone());
+            self.worker = Worker::start(f64::from(rate), self.pages.len(), self.model.clone());
         }
         self.rate = rate;
         self.max_block = max_block.max(1);
@@ -341,8 +474,8 @@ impl Module for StemMaster {
         for line in &mut self.delays {
             *line = Delay { buffer: vec![0.0; delay], write: 0 };
         }
-        for tool in self.tools.iter_mut().flatten().flatten() {
-            tool.prepare(rate, self.max_block);
+        for tool in &mut self.tools {
+            tool.module.prepare(rate, self.max_block);
         }
         self.reset();
     }
@@ -353,20 +486,44 @@ impl Module for StemMaster {
             line.buffer.fill(0.0);
         }
         (self.gate, self.active, self.err, self.reference) = (0.0, 0.0, 0.0, 0.0);
-        for tool in self.tools.iter_mut().flatten().flatten() {
-            tool.reset();
+        self.gains = self.gain_targets();
+        for tool in &mut self.tools {
+            tool.module.reset();
         }
     }
 
     fn set_param(&mut self, index: usize, value: f32) {
-        if index == P_ENABLE && !value.is_nan() {
-            self.enable = value >= 0.5;
-            if let Some(worker) = &self.worker {
-                worker.shared.enabled.store(self.enable, Release);
-            }
+        let (Some(desc), Some(target)) = (self.table.get(index), self.targets.get(index)) else { return };
+        if value.is_nan() {
+            return;
         }
+        let value = value.clamp(desc.min, desc.max);
+        let on = value >= 0.5;
+        self.values[index] = match *target {
+            Target::Level(stem) => {
+                self.level[stem] = 10.0f32.powf(value / 20.0);
+                value
+            }
+            Target::Solo(stem) => {
+                self.solo[stem] = on;
+                f32::from(u8::from(on))
+            }
+            Target::Mute(stem) => {
+                self.mute[stem] = on;
+                f32::from(u8::from(on))
+            }
+            Target::ToolOn(tool) => {
+                self.tools[tool].on = on;
+                f32::from(u8::from(on))
+            }
+            Target::Tool(tool, own) => {
+                self.tools[tool].module.set_param(own, value);
+                value
+            }
+        };
     }
 
+    /// The longest chain of switched-on tools; every stem and the residual are padded to it.
     fn latency(&self) -> usize {
         (0..STEMS).map(|stem| self.chain_latency(stem)).max().unwrap_or(0)
     }
@@ -383,16 +540,21 @@ impl Module for StemMaster {
         }
     }
 
+    fn set_transport(&mut self, playing: bool, sample_pos: i64) {
+        self.playing = playing;
+        self.position = sample_pos;
+    }
+
     fn set_offline(&mut self, offline: bool) {
         self.offline = offline;
-        for tool in self.tools.iter_mut().flatten().flatten() {
-            tool.set_offline(offline);
+        for tool in &mut self.tools {
+            tool.module.set_offline(offline);
         }
     }
 
     fn set_zero_latency(&mut self, on: bool) {
-        for tool in self.tools.iter_mut().flatten().flatten() {
-            tool.set_zero_latency(on);
+        for tool in &mut self.tools {
+            tool.module.set_zero_latency(on);
         }
     }
 

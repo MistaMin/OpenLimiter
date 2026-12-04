@@ -2,13 +2,16 @@
 name = "stem-master"
 version = "0.1.0"
 edition = "2021"
-description = "Stem Mastering core for OpenLimiter: capture along the host timeline, analysed stems, per-stem tool slots, residual added back"
+description = "Stem Mastering for OpenLimiter: capture along the host timeline, analysed stems, tools per stem, residual added back"
 
 [workspace]
 
 [dependencies]
 olm-api = { path = "../api" }
 stems = { path = "../stems" }
+comp-dual = { path = "../comp-dual" }
+comp-sone = { path = "../comp-sone" }
+dyn-decompress = { path = "../dyn-decompress" }
 
 [profile.release]
 opt-level = 3
