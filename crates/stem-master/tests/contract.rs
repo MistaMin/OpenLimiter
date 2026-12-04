@@ -104,6 +104,9 @@ fn parameter_table_is_sound() {
     // The stem clipper starts with its output ceiling off; the tool's own default is on.
     let ceiling = p.iter().find(|d| d.id == "drumClipOutCeilingOn").unwrap();
     assert_eq!((ceiling.default, clip_bands::ClipBands::default().params()[clip_bands::P_OUT_CEILING_ON].default), (0.0, 1.0));
+    // And it offers oversampling up to 8x, so that it need not hold what 64x takes.
+    let oversampling = p.iter().find(|d| d.id == "drumClipOversampling").unwrap();
+    assert!(matches!(oversampling.kind, Kind::Choice(labels) if labels == ["1x", "4x", "8x"]) && (oversampling.max, oversampling.steps, oversampling.default) == (2.0, 3, 0.0));
     // Three Overtone Generators with all their parameters. They start gentle: the defaults are the
     // tool's own but for the source band of each and the amounts on the vocals.
     let own = harmonics::Harmonics::default().params();

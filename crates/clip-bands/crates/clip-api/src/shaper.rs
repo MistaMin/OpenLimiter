@@ -439,6 +439,9 @@ pub struct Shaped<S: Shaper> {
     s: S,
     aa: Aa,
     stages: usize,
+    /// The highest oversampling choice it is sized for (`set_top_oversampling`): all of them,
+    /// unless told otherwise.
+    top: usize,
     /// The dry path's twin: same stages and filters, straight-line curve.
     twin: bool,
     /// A drawn curve in place of the shaper's own.
@@ -463,6 +466,7 @@ impl<S: Shaper> Shaped<S> {
             s,
             aa: Aa::HannB1,
             stages: 0,
+            top: OS_STAGES.len() - 1,
             twin: false,
             drawn: None,
             fs: 48_000.0,
@@ -548,7 +552,7 @@ impl<S: Shaper> ClipEngine for Shaped<S> {
         self.stage_delay = branches.iter().map(|b| b.len() - 1).collect();
         self.up = std::array::from_fn(|_| branches.iter().map(|b| Up::new(b)).collect());
         self.down = std::array::from_fn(|_| branches.iter().map(|b| Down::new(b)).collect());
-        let max_rate = self.fs * MAX_FACTOR as f64;
+        let max_rate = self.fs * (1u64 << OS_STAGES[self.top]) as f64;
         let cap = (max_rate * 2e-3).round() as usize + 1;
         self.ach = [AaChan::new(cap), AaChan::new(cap)];
         self.s.alloc(max_rate);
@@ -566,11 +570,15 @@ impl<S: Shaper> ClipEngine for Shaped<S> {
     }
 
     fn set_quality(&mut self, aa: usize, os: usize) {
-        let (aa, stages) = (Aa::from_index(aa), OS_STAGES[os.min(OS_STAGES.len() - 1)]);
+        let (aa, stages) = (Aa::from_index(aa), OS_STAGES[os.min(self.top)]);
         if (aa, stages) != (self.aa, self.stages) {
             (self.aa, self.stages) = (aa, stages);
             self.configure();
         }
+    }
+
+    fn set_top_oversampling(&mut self, os: usize) {
+        self.top = os.min(OS_STAGES.len() - 1);
     }
 
     fn set_twin(&mut self, on: bool) {

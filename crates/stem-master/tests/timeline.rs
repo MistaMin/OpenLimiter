@@ -308,9 +308,9 @@ fn the_multiband_on_a_stem_nulls_with_its_sections_off() {
     assert!(minimum > -40.0, "the minimum-phase crossover cannot null: {minimum:.1} dB");
 }
 
-/// The multiband moves from the drums to the vocals while the host plays: the stems fade out,
-/// the paths run empty, it moves, the stems fade back in. With its sections off the output is the
-/// delayed input all the way through, so there is no click and nothing is out of line; a hard
+/// The multiband moves from the drums to the vocals while the host plays: the two stems fade
+/// out, their paths run empty, it moves, they fade back in. With its sections off the output is
+/// the delayed input all the way through, so there is no click and nothing is out of line; a hard
 /// move would repeat or drop a latency's worth of a stem.
 #[test]
 fn the_multiband_moves_between_stems_without_a_click() {
@@ -340,8 +340,10 @@ fn the_multiband_moves_between_stems_without_a_click() {
     let level = db(&out_l[lat..], &l[..n]).max(db(&out_r[lat..], &r[..n]));
     println!("moved twice while playing: output against the delayed input {level:.1} dB");
     assert!(level < -120.0);
-    // The stems did go out and come back, each time.
-    assert!(active[95] == 1.0 && active[108] == 0.0 && active[200] == 1.0 && active[308] == 0.0 && *active.last().unwrap() == 1.0);
+    // The stems it touches did go out and come back, each time: for one latency (3009 samples,
+    // six blocks) and the fades; the first move, redirected after a block, took two rounds.
+    assert!(active[95] == 1.0 && active[104] == 0.0 && active[112] == 0.0 && active[120] == 1.0, "{:?}", &active[95..125]);
+    assert!(active[200] == 1.0 && active[303] == 0.0 && active[310] == 1.0 && *active.last().unwrap() == 1.0, "{:?}", &active[298..312]);
     // And the multiband does work on the stem it is on: a band gain on it is heard only there.
     let gain = m.params().iter().position(|d| d.id == "mbandB1Gain").unwrap();
     m.set_param(gain, -12.0);
@@ -509,4 +511,128 @@ fn the_overtone_generators_are_gentle_and_stay_on_their_stems() {
     assert_eq!(names(&m, DRUMS), ["drumSone", "drumRestore", "mband", "drumOver", "drumPunch", "drumClip"]);
     assert_eq!(names(&m, VOCALS), ["voxComp", "voxSone", "voxOver"]);
     assert_eq!((names(&m, BASS), names(&m, OTHER).len()), (vec!["bassOver"], 0));
+}
+
+/// Checks a run in which the latency moved: every sample is the input, later by the latency the
+/// module reported for its block, or, within one block of a change of that latency, lies between
+/// the input at the latency before and at the latency after. So the reported latency moves in
+/// the block in which the audio does. Returns how many samples were such a mixture and the
+/// largest error of the others.
+fn null_through_latency_changes(out: &[f32], input: &[f32], latencies: &[usize]) -> (usize, f32) {
+    let delayed = |late: usize, i: usize| if i >= late { input[i - late] } else { 0.0 };
+    let (mut worst, mut mixed, mut before, mut since) = (0.0f32, 0, 0, usize::MAX);
+    for (k, block) in out.chunks(BLOCK).enumerate() {
+        if k > 0 && latencies[k] != latencies[k - 1] {
+            (before, since) = (latencies[k - 1], 0);
+        }
+        for (j, out) in block.iter().enumerate() {
+            let i = k * BLOCK + j;
+            let (a, b) = (delayed(before, i), delayed(latencies[k], i));
+            let crossing = since < BLOCK;
+            let off = if crossing && *out >= a.min(b) - 1e-6 && *out <= a.max(b) + 1e-6 { 0.0 } else { (out - b).abs() };
+            mixed += usize::from(crossing && (out - b).abs() > 1e-6);
+            assert!(off <= 1e-5, "sample {i} (block {k}): {out}, the input at latency {} is {b}, at {before} {a}", latencies[k]);
+            worst = worst.max(off);
+            since = since.saturating_add(1);
+        }
+    }
+    (mixed, worst)
+}
+
+/// A tool comes into its chain, and leaves it, while the host plays. The module's latency changes
+/// with it, once, and nothing steps: the stem the tool is on is in the residual while its chain
+/// changes, and every other path crosses over from its old delay to its new one. So with tools
+/// that only delay, the output is the input at the old latency, then for a moment a mixture of
+/// the input at the old and at the new latency, then the input at the new one.
+#[test]
+fn a_tool_comes_and_goes_without_a_step() {
+    let tools = vec![(VOCALS, DelayTool::boxed(700)), (DRUMS, DelayTool::boxed(300)), (DRUMS, DelayTool::boxed(1000))];
+    let (mut m, l, r) = ready_with(StemMaster::with_tools(tools), 80, 17);
+    let (mut out_l, mut out_r) = (l.clone(), r.clone());
+    let mut latencies = Vec::new();
+    // On: drums 300 (latency 300), vocals 700 (700), drums 1000 (1300). Off: vocals (1300 still),
+    // drums 1000 (300), drums 300 (0). Each while the one before is long through.
+    let script = [(60, 1, 1.0), (140, 0, 1.0), (220, 2, 1.0), (300, 0, 0.0), (380, 2, 0.0), (460, 1, 0.0)];
+    for (k, (x, y)) in out_l.chunks_mut(BLOCK).zip(out_r.chunks_mut(BLOCK)).enumerate() {
+        if let Some((_, tool, on)) = script.iter().find(|(block, ..)| *block == k) {
+            m.set_param(m.tool_on(*tool).unwrap(), *on);
+        }
+        m.set_transport(true, (k * BLOCK) as i64);
+        m.process(x, y);
+        latencies.push(m.latency());
+    }
+    assert_eq!(view(&m)[VIEW_ACTIVE], 1.0);
+    // The latency moved once per switch, to the longest chain of the tools that are on.
+    let mut steps = latencies.clone();
+    steps.dedup();
+    assert_eq!(steps, [0, 300, 700, 1300, 300, 0], "the vocals' tool leaving changes nothing: the drums are longer");
+    let (mixed, worst) = null_through_latency_changes(&out_l, &l, &latencies);
+    println!("six tools switched while playing, five changes of latency: {mixed} samples are a mixture of two latencies ({:.1} ms a change), all others the delayed input; largest error {worst:.1e}", mixed as f32 / 5.0 / RATE * 1000.0);
+    assert!(worst <= 1e-6 && mixed > 0 && mixed <= 5 * 256, "{mixed} mixed samples");
+}
+
+/// A tool of the module itself is made only when it is switched on: the worker makes it, the
+/// audio thread takes it in, and its stem is let back in with it. A module with every tool off
+/// holds none. `prepare` makes the tools that are on at once, and drops the others.
+#[test]
+fn a_tool_exists_only_once_it_is_switched_on() {
+    let (mut m, l, r) = ready(160, 18);
+    let made = |m: &StemMaster| (0..tool_count(m)).filter(|tool| m.tool_state(*tool).0).count();
+    assert_eq!(made(&m), 0, "nothing is made while everything is off");
+    // The clipper on the drums, switched on and off again while the host plays in real time, so
+    // the audio thread does not wait for the worker.
+    m.set_offline(false);
+    let clip = 6;
+    let (mut out_l, mut out_r) = (l.clone(), r.clone());
+    let (mut seen, mut latencies) = (Vec::new(), Vec::new());
+    for (k, (x, y)) in out_l.chunks_mut(BLOCK).zip(out_r.chunks_mut(BLOCK)).enumerate() {
+        match k {
+            40 => m.set_param(m.tool_on(clip).unwrap(), 1.0),
+            240 => m.set_param(m.tool_on(clip).unwrap(), 0.0),
+            _ => {}
+        }
+        m.set_transport(true, (k * BLOCK) as i64);
+        m.process(x, y);
+        seen.push((m.tool_state(clip), view(&m)[VIEW_ACTIVE]));
+        latencies.push(m.latency());
+        // The worker needs wall-clock time; a host gives it 11 ms a block.
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let arrived = seen.iter().position(|(state, _)| state.0).expect("the tool was made");
+    let live = seen.iter().position(|(state, _)| state.1).expect("the tool came into its chain");
+    let left = live + seen[live..].iter().position(|(state, _)| !state.1).expect("the tool left its chain");
+    let lat = latencies[live];
+    println!("clipper switched on at block 40: made at block {arrived}, in its chain at block {live}, latency {lat}; switched off at block 240: out of its chain at block {left}");
+    assert!(arrived >= 40 && live > arrived && left > 240 && lat > 2000);
+    // The latency moved twice, in the blocks in which the tool came and went.
+    assert!(latencies[..live].iter().all(|late| *late == 0) && latencies[live..left].iter().all(|late| *late == lat) && latencies[left..].iter().all(|late| *late == 0));
+    assert!(seen[live - 1].1 == 0.0 && seen[200].1 == 1.0 && seen[left - 1].1 == 0.0 && seen.last().unwrap().1 == 1.0, "the drums were shut while their chain changed, and only then");
+    assert_eq!((made(&m), m.tool_state(clip)), (1, (true, false)), "it stays made");
+    // The clipper clips nothing here, so the output is the input all the way: at latency 0, at
+    // the clipper's latency while it is in, at 0 again, with a short mixture at each change.
+    let (mixed, worst) = null_through_latency_changes(&out_l, &l, &latencies);
+    let (mixed_r, worst_r) = null_through_latency_changes(&out_r, &r, &latencies);
+    println!("  through both changes: {mixed} samples a mixture of two latencies, all others the delayed input; largest error {:.1e}", worst.max(worst_r));
+    assert!(worst.max(worst_r) <= 1e-5 && mixed > 0 && mixed <= 2 * 256 && mixed_r <= 2 * 256);
+
+    // It stays made until the next `prepare`, which drops it. A tool that is on at `prepare` is
+    // made there and then.
+    m.set_param(m.tool_on(7).unwrap(), 1.0);
+    m.prepare(RATE, BLOCK);
+    assert_eq!((m.tool_state(clip), m.tool_state(7), made(&m)), ((false, false), (true, true), 1));
+    assert_eq!(m.latency(), 1);
+}
+
+/// An offline render does not depend on how fast the worker is: the block in which a tool is
+/// switched on waits for it.
+#[test]
+fn an_offline_render_waits_for_a_tool() {
+    let (mut m, l, r) = ready(40, 19);
+    assert!(!m.tool_state(6).0);
+    m.set_param(m.tool_on(6).unwrap(), 1.0);
+    m.set_transport(true, 0);
+    let (mut x, mut y) = (l[..BLOCK].to_vec(), r[..BLOCK].to_vec());
+    m.process(&mut x, &mut y);
+    assert_eq!(m.tool_state(6), (true, true), "made within the block, and in at once: nothing was playing yet");
+    assert!(m.latency() > 2000);
 }

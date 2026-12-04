@@ -580,6 +580,19 @@ impl ClipBands {
         }
     }
 
+    /// The highest oversampling this instance offers, as an index into `OS_LABELS`; a higher
+    /// choice then counts as it. Not a parameter: the host of the module says it once, on the main
+    /// thread, and it allocates. The clippers size their anti-aliasing for the highest oversampling
+    /// they can be asked for, which is most of what the module holds (64x unless said otherwise),
+    /// so an instance that offers less holds less. Up to that choice the audio is the same.
+    pub fn set_top_oversampling(&mut self, os: usize) {
+        for c in self.clippers() {
+            c.set_top_oversampling(os);
+        }
+        self.out_clip.set_top_oversampling(os);
+        self.prepare_buffers(self.sample_rate, self.max_block, self.prepared);
+    }
+
     /// The linear-phase crossover takes a new band count or slope: the dry signal, which is the
     /// input as late as the bands, is faded in first; then the crossover changes, which empties
     /// it; the bands come back when they are made of whole history again.

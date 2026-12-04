@@ -223,6 +223,15 @@ impl Clipper {
         c
     }
 
+    /// The highest oversampling choice this clipper will be asked for (an index into
+    /// `OS_LABELS`); a higher one then counts as it. Said before `prepare`, which then allocates
+    /// for that choice instead of the highest there is.
+    pub fn set_top_oversampling(&mut self, os: usize) {
+        for e in &mut self.engines {
+            e.set_top_oversampling(os);
+        }
+    }
+
     /// The dry path's twin: every engine with a straight-line curve.
     pub fn set_twin(&mut self, on: bool) {
         for e in &mut self.engines {

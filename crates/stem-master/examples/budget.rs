@@ -2,7 +2,9 @@
 //! `cargo run --release --example budget` measures the tools one by one. With an argument:
 //! a tool name (clipper, shaper, overtones, deq, peq, suppressor, wall) or `all` lists that tool's
 //! parameters; `ids` lists the module's parameter ids in order (`tests/fixtures/parameters.txt`);
-//! `memory [minutes]` measures what one instance of the module holds at 48 kHz.
+//! `memory [minutes]` measures what one instance of the module holds at 48 kHz, with its tools
+//! off, each tool on alone and all of them on; `switch` measures how long a tool takes from its
+//! switch to its chain while the host plays in real time.
 use olm_api::Module;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -135,11 +137,89 @@ fn memory(minutes: f64) {
     println!("{minutes} min analysed after {:.1} s ({:.1} s of stems): {:.1} MB, {:.1} MB at the most while analysing", start.elapsed().as_secs_f64(), view[VIEW_READY_S], mb(held()), mb(peak));
 }
 
+/// The module prepared at 48 kHz with the given tools switched on and made; returns it with the
+/// names of all its tools.
+fn with_tools_on(on: &[usize]) -> (stem_master::StemMaster, Vec<String>) {
+    let mut m = stem_master::StemMaster::default();
+    m.prepare(48_000.0, 512);
+    let names: Vec<String> = (0..).map_while(|tool| m.tool_on(tool)).map(|index| m.params()[index].id.trim_end_matches("On").to_string()).collect();
+    for tool in on {
+        m.set_param(m.tool_on(*tool).unwrap(), 1.0);
+    }
+    let start = Instant::now();
+    while on.iter().any(|tool| !m.tool_state(*tool).0) && start.elapsed().as_secs() < 30 {
+        m.set_transport(false, 0);
+        m.process(&mut [0.0; 16], &mut [0.0; 16]);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    (m, names)
+}
+
+/// What an instance holds with its tools off, with each tool on alone and with all of them on.
+fn tool_memory() {
+    let mb = |bytes: usize| bytes as f64 / (1024.0 * 1024.0);
+    let held = |on: &[usize]| {
+        let before = LIVE.load(Relaxed);
+        let (m, names) = with_tools_on(on);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let bytes = LIVE.load(Relaxed).saturating_sub(before);
+        drop(m);
+        (bytes, names)
+    };
+    // The first instance of a process also makes the parameter table, which is not an instance's.
+    held(&[]);
+    let (off, names) = held(&[]);
+    println!("every tool off: {:.2} MB", mb(off));
+    for (tool, name) in names.iter().enumerate() {
+        println!("  {name:12} on alone: {:6.2} MB, the tool {:6.2} MB", mb(held(&[tool]).0), mb(held(&[tool]).0.saturating_sub(off)));
+    }
+    let all: Vec<usize> = (0..names.len()).collect();
+    println!("every tool on: {:.2} MB", mb(held(&all).0));
+}
+
+/// A tool switched on while the host plays in real time (512 samples every 10.7 ms): when it is
+/// made, when it is in its chain, and when it is heard (the crossover, its latency, the fade).
+fn switch_times() {
+    const BLOCK: usize = 512;
+    let period = std::time::Duration::from_secs_f64(BLOCK as f64 / 48_000.0);
+    let (_, names) = with_tools_on(&[]);
+    println!("{:12} {:>10} {:>10} {:>10} {:>9}", "tool", "made ms", "in ms", "heard ms", "latency");
+    for (tool, name) in names.iter().enumerate() {
+        let (mut m, _) = with_tools_on(&[]);
+        let (mut made, mut live) = (None, None);
+        let mut switched = Instant::now();
+        for k in 0..400 {
+            let block = Instant::now();
+            if k == 40 {
+                m.set_param(m.tool_on(tool).unwrap(), 1.0);
+                switched = Instant::now();
+            }
+            let (mut l, mut r) = (noise(BLOCK, k as u32 * 2 + 3), noise(BLOCK, k as u32 * 2 + 4));
+            m.set_transport(true, (k * BLOCK) as i64);
+            m.process(&mut l, &mut r);
+            let state = m.tool_state(tool);
+            made = made.or(state.0.then(|| switched.elapsed()));
+            live = live.or(state.1.then(|| switched.elapsed()));
+            if live.is_some() {
+                break;
+            }
+            std::thread::sleep(period.saturating_sub(block.elapsed()));
+        }
+        let ms = |t: Option<std::time::Duration>| t.map_or(f64::NAN, |t| t.as_secs_f64() * 1000.0);
+        let heard = ms(live) + 10.0 + m.latency() as f64 / 48.0;
+        println!("{name:12} {:10.1} {:10.1} {heard:10.1} {:9}", ms(made), ms(live), m.latency());
+    }
+}
+
 fn main() {
     let list = std::env::args().nth(1);
     match list.as_deref() {
+        Some("switch") => return switch_times(),
         Some("ids") => return stem_master::StemMaster::default().params().iter().for_each(|d| println!("{}", d.id)),
-        Some("memory") => return memory(std::env::args().nth(2).and_then(|a| a.parse().ok()).unwrap_or(4.0)),
+        Some("memory") => {
+            tool_memory();
+            return memory(std::env::args().nth(2).and_then(|a| a.parse().ok()).unwrap_or(4.0));
+        }
         _ => {}
     }
     let clip: Make = || Box::<clip_bands::ClipBands>::default();

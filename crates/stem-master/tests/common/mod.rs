@@ -119,10 +119,21 @@ pub fn tool_count(m: &StemMaster) -> usize {
     (0..).take_while(|tool| m.tool_on(*tool).is_some()).count()
 }
 
-/// Switches a tool on or off (tools count in chain order).
+/// Switches a tool on or off (tools count in the order of the parameters) and has it take
+/// effect at once: a tool that is switched on for the first time is waited for (the worker makes
+/// it), and the audio state is cleared, which is when a chain changes without a fade.
 pub fn switch(m: &mut StemMaster, tool: usize, on: bool) {
     let index = m.tool_on(tool).expect("no such tool");
     m.set_param(index, f32::from(u8::from(on)));
+    let start = Instant::now();
+    while on && !m.tool_state(tool).0 {
+        m.set_transport(false, 0);
+        m.process(&mut [0.0; 16], &mut [0.0; 16]);
+        assert!(start.elapsed() < Duration::from_secs(30), "tool {tool} was not made");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    m.reset();
+    assert_eq!(m.tool_state(tool).1, on);
 }
 
 /// Sets a stem's level in dB. After `reset` the new level applies from the first sample.

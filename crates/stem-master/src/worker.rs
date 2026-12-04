@@ -1,12 +1,14 @@
 //! The thread behind the module: it keeps the captured input by timeline position, runs the
-//! stem engine on what was captured and hands finished pages of stems to the audio thread.
+//! stem engine on what was captured and hands finished pages of stems to the audio thread. It
+//! also makes the tools: a tool exists only once it is switched on, and making one allocates.
 //! Everything here may allocate and wait; the audio thread only pushes and pops on the rings.
 
 use crate::{ring, Page, PAGE, STEMS, STEM_NAMES};
+use olm_api::Module;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering::{Acquire, Release};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -40,6 +42,58 @@ pub const ERROR_NO_MODEL: u32 = 1;
 pub const ERROR_ENGINE: u32 = 2;
 /// The model does not give vocals, drums, bass and other.
 pub const ERROR_STEM_NAMES: u32 = 3;
+
+pub(crate) type Make = fn() -> Box<dyn Module>;
+
+/// How one tool is made.
+pub(crate) struct ToolPlan {
+    /// `None` for a tool that was given whole and is never made again.
+    pub(crate) make: Option<Make>,
+    /// Values other than the tool's own defaults, by the tool's parameter id.
+    pub(crate) preset: &'static [(&'static str, f32)],
+    /// The tool's parameters the module offers: the module's index, the tool's own index.
+    pub(crate) params: Vec<(usize, usize)>,
+}
+
+/// What it takes to make any tool as the parameters have it now, on the main thread or here.
+pub(crate) struct Plan {
+    pub(crate) tools: Vec<ToolPlan>,
+    /// The module's parameter values as f32 bits, kept up to date by `set_param`.
+    pub(crate) values: Vec<AtomicU32>,
+    pub(crate) block: AtomicUsize,
+    pub(crate) offline: AtomicBool,
+    pub(crate) zero_latency: AtomicBool,
+}
+
+impl Plan {
+    /// A tool ready to run: its preset, then the values its parameters have now, prepared for
+    /// this rate. Allocates.
+    pub(crate) fn make(&self, tool: usize, rate: f32) -> Option<Box<dyn Module>> {
+        let plan = self.tools.get(tool)?;
+        let mut module = (plan.make?)();
+        for (id, value) in plan.preset {
+            if let Some(index) = module.params().iter().position(|desc| desc.id == *id) {
+                module.set_param(index, *value);
+            }
+        }
+        for (index, own) in &plan.params {
+            if let Some(value) = self.values.get(*index) {
+                module.set_param(*own, f32::from_bits(value.load(Acquire)));
+            }
+        }
+        module.set_offline(self.offline.load(Acquire));
+        module.set_zero_latency(self.zero_latency.load(Acquire));
+        module.prepare(rate, self.block.load(Acquire).max(1));
+        Some(module)
+    }
+}
+
+/// A tool the worker made, for the `prepare` that was the last one when it was asked for.
+pub(crate) struct Arrival {
+    pub(crate) tool: usize,
+    pub(crate) generation: u32,
+    pub(crate) module: Box<dyn Module>,
+}
 
 /// Input frames from the audio thread, with the timeline position of the first one.
 #[derive(Clone, Copy)]
@@ -76,15 +130,35 @@ pub(crate) struct Worker {
     capture: ring::Producer<Chunk>,
     pub(crate) updates: ring::Consumer<Update>,
     pub(crate) trash: ring::Producer<Page>,
+    /// Tools to make: the tool and the count of `prepare`s it is asked for.
+    pub(crate) orders: ring::Producer<(usize, u32)>,
+    pub(crate) arrivals: ring::Consumer<Arrival>,
+    /// Tools the audio thread cannot use, back to where they can be freed.
+    pub(crate) scrap: ring::Producer<Box<dyn Module>>,
     thread: Option<JoinHandle<()>>,
 }
 
+/// The worker's ends of the rings.
+struct Ends {
+    capture: ring::Consumer<Chunk>,
+    updates: ring::Producer<Update>,
+    trash: ring::Consumer<Page>,
+    orders: ring::Consumer<(usize, u32)>,
+    arrivals: ring::Producer<Arrival>,
+    scrap: ring::Consumer<Box<dyn Module>>,
+}
+
 impl Worker {
-    pub(crate) fn start(rate: f64, max_pages: usize, model: Option<PathBuf>) -> Option<Self> {
+    pub(crate) fn start(rate: f64, max_pages: usize, model: Option<PathBuf>, plan: Arc<Plan>) -> Option<Self> {
         // Two seconds of input may wait for the worker; a page update is two words.
         let (capture, capture_rx) = ring::channel((2.0 * rate) as usize / CHUNK + 8);
         let (updates_tx, updates) = ring::channel(1024);
         let (trash, trash_rx) = ring::channel(1024);
+        let tools = plan.tools.len() + 8;
+        let (orders, orders_rx) = ring::channel(tools);
+        let (arrivals_tx, arrivals) = ring::channel(tools);
+        let (scrap, scrap_rx) = ring::channel(tools);
+        let ends = Ends { capture: capture_rx, updates: updates_tx, trash: trash_rx, orders: orders_rx, arrivals: arrivals_tx, scrap: scrap_rx };
         let shared = Arc::new(Shared {
             stop: AtomicBool::new(false),
             state: AtomicU32::new(STATE_EMPTY),
@@ -98,9 +172,9 @@ impl Worker {
         let state = Arc::clone(&shared);
         let thread = thread::Builder::new()
             .name("stem-master".into())
-            .spawn(move || run(rate, max_pages, &state, capture_rx, updates_tx, trash_rx))
+            .spawn(move || run(rate, max_pages, &state, &plan, ends))
             .ok()?;
-        Some(Self { shared, capture, updates, trash, thread: Some(thread) })
+        Some(Self { shared, capture, updates, trash, orders, arrivals, scrap, thread: Some(thread) })
     }
 
     /// Hands captured input to the worker. A full ring loses the chunk (that stretch is not
@@ -268,14 +342,9 @@ impl Store {
     }
 }
 
-fn run(
-    rate: f64,
-    max_pages: usize,
-    shared: &Shared,
-    mut capture: ring::Consumer<Chunk>,
-    mut updates: ring::Producer<Update>,
-    mut trash: ring::Consumer<Page>,
-) {
+fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends) {
+    let Ends { mut capture, mut updates, mut trash, mut orders, mut arrivals, mut scrap } = ends;
+    let mut made: VecDeque<Arrival> = VecDeque::new();
     let mut store = Store { pages: BTreeMap::new(), max_pages, outbox: VecDeque::new(), full: 0, analysed: 0, job: 0..0, stale: false, fresh: false };
     let mut job: Option<stems::Job> = None;
     let mut last_capture = Instant::now();
@@ -297,6 +366,20 @@ fn run(
             last_capture = Instant::now();
         }
         while trash.pop().is_some() {}
+        // Tools that were switched on: made here, where allocating is allowed.
+        while let Some((tool, generation)) = orders.pop() {
+            if let Some(module) = plan.make(tool, rate as f32) {
+                made.push_back(Arrival { tool, generation, module });
+            }
+            busy = true;
+        }
+        while let Some(arrival) = made.pop_front() {
+            if let Err(back) = arrivals.push(arrival) {
+                made.push_front(back);
+                break;
+            }
+        }
+        while scrap.pop().is_some() {}
         while let Some(update) = store.outbox.pop_front() {
             if let Err(back) = updates.push(update) {
                 store.outbox.push_front(back);
@@ -353,7 +436,7 @@ fn run(
         shared.state.store(state, Release);
         // Nothing arriving and nothing to do (the module is switched off, or the song is analysed):
         // look ten times a second. The capture ring holds two seconds.
-        let resting = job.is_none() && store.outbox.is_empty() && last_capture.elapsed() >= RESTING;
+        let resting = job.is_none() && store.outbox.is_empty() && made.is_empty() && last_capture.elapsed() >= RESTING;
         thread::sleep(Duration::from_millis(if busy { 1 } else if resting { 100 } else { 10 }));
     }
     if let Some(running) = job {

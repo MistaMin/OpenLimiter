@@ -42,6 +42,12 @@ pub trait ClipEngine: Send {
     /// their own fixed anti-aliasing ignore it.
     fn set_quality(&mut self, _aa: usize, _os: usize) {}
 
+    /// The highest oversampling choice (an index into `shaper::OS_LABELS`) this engine will be
+    /// asked for; a higher one then counts as it. Said before `prepare`, which sizes what depends
+    /// on the top rate for that choice instead of the highest there is. Engines whose size does
+    /// not depend on the oversampling ignore it.
+    fn set_top_oversampling(&mut self, _os: usize) {}
+
     /// Twin mode: the same filters and stages with a straight-line curve, so the dry path carries
     /// exactly the engine's linear response. Engines that cannot do this ignore it.
     fn set_twin(&mut self, _on: bool) {}
