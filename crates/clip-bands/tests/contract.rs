@@ -314,7 +314,11 @@ fn no_allocation_in_process_set_param_or_reset() {
         m.set_param(P_CURVE_ON, (round % 2) as f32);
         m.set_param(P_CURVE_BASE + 3, 45.0 + round as f32);
         m.set_param(band.drive, 3.0 * round as f32);
-        for (a, b) in l.chunks_mut(256).zip(r.chunks_mut(256)) {
+        for (k, (a, b)) in l.chunks_mut(256).zip(r.chunks_mut(256)).enumerate() {
+            // Band Bypass on and off live: its twin starts warm on the band's history.
+            if k == 3 || k == 10 {
+                m.set_param(BANDS[0].bypass, if k == 3 { 1.0 } else { 0.0 });
+            }
             m.process(a, b);
         }
         m.process_keyed(&mut l[..512], &mut r[..512], &kl, &kr);

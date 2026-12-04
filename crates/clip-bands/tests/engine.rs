@@ -87,19 +87,24 @@ fn matches_openclip_multiband_reference_bit_for_bit() {
 
     let (arm, intel) = references();
     let actual = cases::render_cases(run_case);
+    // Intended differences (REPORT.md): a bypassed band runs the clipper's linear twin instead of
+    // an integer delay. Case 1 has band 3 bypassed from the start (Adaptive 4x): it first differs
+    // at frame 77, when that band's filtered signal reaches the output. Case 5 bypasses band 1 at
+    // frame 512 (No ADAA 4x): exact before the change. Measured worst inside: 3.8e-3 and 9.7e-3.
+    const BYPASS_TWIN: &[verify::Window] = &[(1, 77, 0.02), (5, 512, 0.02)];
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        compare(&actual, &arm, true);
+        compare(&actual, &arm, true, BYPASS_TWIN);
     } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
-        compare(&actual, &intel, true);
+        compare(&actual, &intel, true, BYPASS_TWIN);
     } else {
-        compare(&actual, &arm, false);
+        compare(&actual, &arm, false, BYPASS_TWIN);
     }
 }
 
 #[test]
 fn references_agree_across_architectures_within_tolerance() {
     let (arm, intel) = references();
-    compare(&arm, &intel, false);
+    compare(&arm, &intel, false, &[]);
 }
 
 /// Ported from OpenClip Multiband: below the ceiling, Single, Multi and Dry are the same signal,
@@ -384,3 +389,4 @@ fn view_publishes_band_levels_peaks_and_history_lanes() {
     assert_eq!(v[view::BAND_GR_DB], 0.0);
     assert_eq!(v[view::PEAK_IN], 0.0);
 }
+

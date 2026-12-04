@@ -127,6 +127,21 @@ impl Delay {
         self.pos = (self.pos + 1) % n;
         y
     }
+
+    /// How many past samples the line keeps.
+    pub fn capacity(&self) -> usize {
+        self.buf.len()
+    }
+
+    /// The sample pushed `ago` pushes back (1 = the last one); zero past the line's length.
+    #[inline]
+    pub fn past(&self, ago: usize) -> f32 {
+        let n = self.buf.len();
+        if ago == 0 || ago > n {
+            return 0.0;
+        }
+        self.buf[(self.pos + n - ago) % n]
+    }
 }
 
 pub struct Clipper {
@@ -155,6 +170,9 @@ pub struct Clipper {
     set_to: [f32; 3],
     smooth: f32,
     chunk_smooth: f32,
+    /// Samples left in the current `CHUNK`-sample settings step; 0: a step starts at the next
+    /// sample. Kept across calls, so a glide steps at the same samples for every host block size.
+    step_left: usize,
     scratch: [Vec<f32>; 2],
     meters: Meters,
     view: [f32; 4],
@@ -194,6 +212,7 @@ impl Clipper {
             set_to: [1.0, 0.5, 0.5],
             smooth: 1.0,
             chunk_smooth: 1.0,
+            step_left: 0,
             scratch: Default::default(),
             meters: Meters::default(),
             view: [0.0, 0.0, -200.0, -200.0],
@@ -262,7 +281,8 @@ impl Clipper {
         self.engines[e].set(c, s, k);
     }
 
-    /// Runs engine `e` and its latency pad over the buffers, gliding settings in chunks.
+    /// Runs engine `e` and its latency pad over the buffers, gliding settings in `CHUNK`-sample
+    /// steps on the grid `step_left` carries across calls.
     fn run_engine(&mut self, e: usize, l: &mut [f32], r: &mut [f32], glide: bool) {
         let pad = self.pad_to().saturating_sub(self.lat[e]);
         if !glide {
@@ -270,15 +290,19 @@ impl Clipper {
             self.engines[e].process(l, r);
         } else {
             let saved = self.set_now;
-            let mut at = 0;
+            let (mut at, mut left) = (0, self.step_left);
             while at < l.len() {
-                let n = CHUNK.min(l.len() - at);
-                for k in 0..3 {
-                    self.set_now[k] += (self.set_to[k] - self.set_now[k]) * self.chunk_smooth;
+                if left == 0 {
+                    for k in 0..3 {
+                        self.set_now[k] += (self.set_to[k] - self.set_now[k]) * self.chunk_smooth;
+                    }
+                    left = CHUNK;
                 }
+                let n = left.min(l.len() - at);
                 self.apply_settings(e);
                 self.engines[e].process(&mut l[at..at + n], &mut r[at..at + n]);
                 at += n;
+                left -= n;
             }
             // The caller advances the glide once per block, for every engine alike.
             self.set_now = saved;
@@ -331,6 +355,7 @@ impl Module for Clipper {
         self.dip = 1.0;
         self.drive = self.drive_target;
         self.set_now = self.set_to;
+        self.step_left = 0;
     }
 
     fn reset(&mut self) {
@@ -345,6 +370,7 @@ impl Module for Clipper {
         self.dip = 1.0;
         self.drive = self.drive_target;
         self.set_now = self.set_to;
+        self.step_left = 0;
     }
 
     fn set_param(&mut self, index: usize, value: f32) {
@@ -409,9 +435,11 @@ impl Module for Clipper {
         } else {
             self.run_engine(self.active, left, right, glide);
         }
+        // Steps that started in this call: one at each grid point in it.
+        let steps = if n > self.step_left { (n - 1 - self.step_left) / CHUNK + 1 } else { 0 };
+        self.step_left = self.step_left + steps * CHUNK - n;
         if glide {
-            let steps = n.div_ceil(CHUNK) as i32;
-            let keep = (1.0 - self.chunk_smooth).powi(steps);
+            let keep = (1.0 - self.chunk_smooth).powi(steps as i32);
             for k in 0..3 {
                 self.set_now[k] = self.set_to[k] + (self.set_now[k] - self.set_to[k]) * keep;
             }

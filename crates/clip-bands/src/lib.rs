@@ -354,8 +354,13 @@ struct BandState {
     bypass_fade: f32,
     /// Smoothed audibility (0 = muted/non-soloed, 1 = audible).
     aud: f32,
-    /// Clean crossover band delayed by the clipper latency for click-free Band Bypass.
+    /// Clean crossover band delayed by the clipper latency (the band's history read-out).
     dry_band: [Delay; 2],
+    /// Band Bypass: the band through the clipper's linear twin, so a bypassed band keeps the
+    /// phase of Dry and Single (Adaptive ADAA's all-pass, the oversampling filters, an
+    /// algorithm's own pre and post filters). Runs only while bypassed or fading.
+    twin: Clipper,
+    twin_on: bool,
 }
 
 impl BandState {
@@ -370,6 +375,12 @@ impl BandState {
             bypass_fade: 0.0,
             aud: 1.0,
             dry_band: Default::default(),
+            twin: {
+                let mut t = Clipper::default();
+                t.set_twin(true);
+                t
+            },
+            twin_on: false,
         }
     }
 }
@@ -403,6 +414,7 @@ pub struct ClipBands {
     band_l: [Vec<f32>; MAX_BANDS],
     band_r: [Vec<f32>; MAX_BANDS],
     band_dry: [Vec<f32>; 2],
+    twin_buf: [Vec<f32>; 2],
     ref_raw: [Vec<f32>; 2],
     single_buf: [Vec<f32>; 2],
     dry_buf: [Vec<f32>; 2],
@@ -457,6 +469,7 @@ impl Default for ClipBands {
             band_l: std::array::from_fn(|_| Vec::new()),
             band_r: std::array::from_fn(|_| Vec::new()),
             band_dry: Default::default(),
+            twin_buf: Default::default(),
             ref_raw: Default::default(),
             single_buf: Default::default(),
             dry_buf: Default::default(),
@@ -502,7 +515,7 @@ impl ClipBands {
 
     /// Every clipper that runs the selected algorithm.
     fn clippers(&mut self) -> impl Iterator<Item = &mut Clipper> {
-        self.bands.iter_mut().map(|b| &mut b.clip).chain([&mut self.single, &mut self.twin])
+        self.bands.iter_mut().flat_map(|b| [&mut b.clip, &mut b.twin]).chain([&mut self.single, &mut self.twin])
     }
 
     fn requested_quality(&self) -> [f32; 2] {
@@ -595,6 +608,7 @@ impl ClipBands {
         for b in &mut self.bands {
             b.dry_band[0].alloc(dry_len);
             b.dry_band[1].alloc(dry_len);
+            b.twin_on = false;
             b.gain = b.gain_target;
             b.bypass_fade = if b.bypass { 1.0 } else { 0.0 };
         }
@@ -605,7 +619,7 @@ impl ClipBands {
         let buf = || vec![0.0f32; block];
         self.band_l = std::array::from_fn(|_| buf());
         self.band_r = std::array::from_fn(|_| buf());
-        for v in [&mut self.band_dry, &mut self.ref_raw, &mut self.single_buf, &mut self.dry_buf, &mut self.sum] {
+        for v in [&mut self.band_dry, &mut self.twin_buf, &mut self.ref_raw, &mut self.single_buf, &mut self.dry_buf, &mut self.sum] {
             *v = [buf(), buf()];
         }
 
@@ -734,6 +748,38 @@ impl ClipBands {
                 1.0
             };
             let skip = band.bypass && band.bypass_fade >= 1.0;
+            let twin_run = band.bypass || band.bypass_fade > 0.0;
+            if twin_run {
+                let [tl, tr] = &mut self.twin_buf;
+                if !band.twin_on {
+                    // Bypass engaged: warm the twin on the band's recent past, which the history
+                    // line holds (at least the twin's latency), so it is in step from the first sample.
+                    band.twin.reset();
+                    let mut ago = band.dry_band[0].capacity();
+                    while ago > 0 {
+                        let k = ago.min(n);
+                        for j in 0..k {
+                            tl[j] = band.dry_band[0].past(ago - j) * TWIN_SCALE;
+                            tr[j] = band.dry_band[1].past(ago - j) * TWIN_SCALE;
+                        }
+                        band.twin.process(&mut tl[..k], &mut tr[..k]);
+                        ago -= k;
+                    }
+                    band.twin_on = true;
+                }
+                for (t, x) in tl[..n].iter_mut().zip(&self.band_dry[0][..n]) {
+                    *t = x * TWIN_SCALE;
+                }
+                for (t, x) in tr[..n].iter_mut().zip(&self.band_dry[1][..n]) {
+                    *t = x * TWIN_SCALE;
+                }
+                band.twin.process(&mut tl[..n], &mut tr[..n]);
+                for v in tl[..n].iter_mut().chain(tr[..n].iter_mut()) {
+                    *v /= TWIN_SCALE;
+                }
+            } else {
+                band.twin_on = false;
+            }
             let (cg, cd, in_db, clipped_db, gr_db) = if skip {
                 let mut dl_pk = 0.0f32;
                 let mut dr_pk = 0.0f32;
@@ -774,11 +820,12 @@ impl ClipBands {
                 if band.bypass_fade != byp_target {
                     band.bypass_fade = if band.bypass_fade < byp_target { (band.bypass_fade + step).min(1.0) } else { (band.bypass_fade - step).max(0.0) };
                 }
+                let (byp_l, byp_r) = if twin_run { (self.twin_buf[0][i], self.twin_buf[1][i]) } else { (dry_l, dry_r) };
                 let (wl, wr) = if skip {
-                    (dry_l, dry_r)
+                    (byp_l, byp_r)
                 } else {
                     let (al, ar) = (bl[i] * band.gain, br[i] * band.gain);
-                    (al + (dry_l - al) * band.bypass_fade, ar + (dry_r - ar) * band.bypass_fade)
+                    (al + (byp_l - al) * band.bypass_fade, ar + (byp_r - ar) * band.bypass_fade)
                 };
                 let (ol, or) = (wl * band.aud, wr * band.aud);
                 band_peak = band_peak.max(ol.abs()).max(or.abs());
@@ -907,6 +954,7 @@ impl Module for ClipBands {
         for b in &mut self.bands {
             b.dry_band[0].clear();
             b.dry_band[1].clear();
+            b.twin_on = false;
             b.gain = b.gain_target;
             b.bypass_fade = if b.bypass { 1.0 } else { 0.0 };
         }

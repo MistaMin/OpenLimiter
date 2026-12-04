@@ -55,7 +55,11 @@ fn read_fixture(mut bytes: &[u8], target: &str) -> Vec<Render> {
     cases
 }
 
-pub fn compare(actual: &[Render], expected: &[Render], exact: bool) {
+/// A deliberate difference from the original engine: in `case`, from `frame` on, every sample is
+/// within `limit` of the reference instead of equal to it.
+pub type Window = (usize, usize, f32);
+
+pub fn compare(actual: &[Render], expected: &[Render], exact: bool, windows: &[Window]) {
     assert_eq!(actual.len(), expected.len());
     for (case, ((actual_delay, left, right), (expected_delay, ref_left, ref_right))) in
         actual.iter().zip(expected).enumerate()
@@ -71,7 +75,12 @@ pub fn compare(actual: &[Render], expected: &[Render], exact: bool) {
                 "case {case}, channel {channel}"
             );
             for (frame, (&actual, &expected)) in actual.iter().zip(expected).enumerate() {
-                if exact {
+                if let Some(&(_, _, limit)) = windows.iter().find(|w| w.0 == case && frame >= w.1) {
+                    assert!(
+                        (actual - expected).abs() <= limit,
+                        "case {case} channel {channel} frame {frame}: {actual} vs {expected}, inside the window"
+                    );
+                } else if exact {
                     assert_eq!(
                         actual.to_bits(),
                         expected.to_bits(),
