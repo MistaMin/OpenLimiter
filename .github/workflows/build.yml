@@ -1,6 +1,8 @@
 # Windows and Linux builds of OpenLimiter. macOS is built, signed and notarized
 # on the owner's Mac (scripts/build.sh). Each job builds the same commit, runs
 # the tests, packages the formats and keeps the installer as an artifact.
+# Runs on every push to main and on version tags; on any other branch it is
+# started by hand (Actions tab, or `gh workflow run build.yml --ref <branch>`).
 name: Windows and Linux builds
 
 on:
