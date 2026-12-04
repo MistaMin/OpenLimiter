@@ -51,12 +51,35 @@ jobs:
         shell: pwsh
         run: |
           $root = "$env:GITHUB_WORKSPACE"
+          $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+          # cl.exe reads CL for both cc and the Opus CMake build.
+          $trim = foreach ($folder in $env:USERPROFILE, $root, $cargoHome) {
+            $prefix = [IO.Path]::GetFullPath($folder).TrimEnd('\', '/')
+            '/d1trimfile:"{0}\\"' -f $prefix
+          }
+          $env:CL = (@($env:CL) + $trim) -join ' '
           $version = (Select-String -Path w\openlimiter\Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
           powershell -NoProfile -ExecutionPolicy Bypass -File w\openlimiter\deps\OpenPluginSDK\scripts\windows\build_plugin.ps1 `
             -ManifestPath w\openlimiter\Cargo.toml -Name OpenLimiter -Version $version -Manufacturer OpenGrid `
             -BundleId com.opengrid.openlimiter -Editor -AllowLib UIAutomationCore.DLL -Formats clap,vst3 -Vst3Sdk "$root\Dependencies\vst3sdk" `
             -Out "$root\dist-windows" -WorkDir "$root\build-windows"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The SDK scans the checkout's parent and runner home. Also scan the
+          # runner workspace above the checkout and any separate Cargo home.
+          $prefixes = $root, $cargoHome | ForEach-Object { [IO.Path]::GetFullPath($_).Replace('\', '/') }
+          foreach ($file in "$root\dist-windows\OpenLimiter.clap", "$root\dist-windows\OpenLimiter.vst3\Contents\x86_64-win\OpenLimiter.vst3") {
+            $bytes = [IO.File]::ReadAllBytes($file)
+            $texts = [Text.Encoding]::Latin1.GetString($bytes), [Text.Encoding]::Unicode.GetString($bytes), [Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1)
+            foreach ($text in $texts) {
+              $normalized = $text.Replace('\', '/')
+              foreach ($prefix in $prefixes) {
+                if ($normalized.IndexOf($prefix, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                  throw "path leak: $file contains $prefix"
+                }
+              }
+            }
+          }
+          Write-Host 'No runner workspace or Cargo home path found in either binary.'
       - name: Installer
         shell: pwsh
         run: |
@@ -92,6 +115,8 @@ jobs:
         run: cargo test --release --locked
       - name: Build CLAP and LV2
         run: |
+          # cc passes CFLAGS to both its own compiler calls and the Opus CMake build.
+          export CFLAGS="${CFLAGS:+$CFLAGS }-ffile-prefix-map=$HOME=home -ffile-prefix-map=${CARGO_HOME:-$HOME/.cargo}=cargo -ffile-prefix-map=$GITHUB_WORKSPACE=workspace"
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' w/openlimiter/Cargo.toml | head -1)
           w/openlimiter/deps/OpenPluginSDK/scripts/build_plugin_linux.sh --manifest-path w/openlimiter/Cargo.toml \
             --name OpenLimiter --version "$version" --ttl-bin lv2_ttl --formats clap,lv2 --strip \

@@ -47,6 +47,11 @@ VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -1)"
 # Bundle versions are numbers only; the plugin itself reports the full version.
 VERSION="${VERSION%%-*}"
 
+# The bundled C libraries get these flags through cc, including Opus via CMake.
+CFLAGS="${CFLAGS:+$CFLAGS }-ffile-prefix-map=$HOME=home -ffile-prefix-map=${CARGO_HOME:-$HOME/.cargo}=cargo -ffile-prefix-map=$ROOT=plugin"
+# Opus already uses bundled sources and tracks this setting, so cached builds recompile.
+export CFLAGS LIBOPUS_BUNDLED=1
+
 "$SDK/scripts/build_plugin.sh" --manifest-path "$ROOT/Cargo.toml" --name OpenLimiter --version "$VERSION" \
   --bundle-id com.opengrid.openlimiter --manufacturer OpenGrid --au-subtype OLim --au-manufacturer Ogrd \
   --au-version release --ttl-bin lv2_ttl --editor --aax-pages --formats "$FORMATS" --archs universal \
