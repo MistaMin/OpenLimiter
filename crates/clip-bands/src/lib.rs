@@ -296,6 +296,17 @@ const TWIN_SCALE: f32 = 1e-3;
 const DEFAULT_SAMPLE_RATE: f32 = 48_000.0;
 const DEFAULT_MAX_BLOCK: usize = 512;
 
+// Keep finite outliers within the headroom of the downstream f32 filters and gains.
+fn safe_driven_sample(sample: f32, gain: f32) -> f32 {
+    const MAX_DRIVEN_SAMPLE: f32 = 1.0e6;
+    let driven = sample * gain;
+    if driven.abs() <= MAX_DRIVEN_SAMPLE {
+        driven
+    } else {
+        0.0
+    }
+}
+
 fn db_to_gain(db: f32) -> f32 {
     10f32.powf(db / 20.0)
 }
@@ -629,11 +640,6 @@ impl ClipBands {
 
     fn run(&mut self, left: &mut [f32], right: &mut [f32], first: bool) {
         let n = left.len();
-        for v in left.iter_mut().chain(right.iter_mut()) {
-            if !v.is_finite() {
-                *v = 0.0;
-            }
-        }
         if self.dip <= 0.0 && self.topology_pending() {
             self.apply_topology();
         }
@@ -641,8 +647,8 @@ impl ClipBands {
         let mut peak_in = [0.0f32; 2];
         for i in 0..n {
             self.in_gain += (self.in_gain_target - self.in_gain) * self.smooth;
-            left[i] *= self.in_gain;
-            right[i] *= self.in_gain;
+            left[i] = safe_driven_sample(left[i], self.in_gain);
+            right[i] = safe_driven_sample(right[i], self.in_gain);
             peak_in[0] = peak_in[0].max(left[i].abs());
             peak_in[1] = peak_in[1].max(right[i].abs());
         }

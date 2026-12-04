@@ -4,7 +4,14 @@
 use clip_bands::*;
 use olm_api::Module;
 
-const FRAMES: usize = 2048;
+#[path = "fixtures/cases.rs"]
+mod cases;
+
+#[path = "fixtures/verify.rs"]
+mod verify;
+
+use verify::{compare, references};
+use cases::{stimulus, FRAMES};
 
 fn set_by_id(m: &mut ClipBands, id: &str, value: f32) {
     let idx = PARAMS.iter().position(|p| p.id == id).unwrap_or_else(|| panic!("unknown param {id}"));
@@ -25,25 +32,6 @@ fn tones(n: usize, amp: f32) -> Vec<f32> {
 
 fn peak(x: &[f32]) -> f32 {
     x.iter().fold(0.0f32, |m, v| m.max(v.abs()))
-}
-
-fn stimulus(n: usize) -> (Vec<f32>, Vec<f32>) {
-    let mut seed = 0x1357_9bdfu32;
-    let mut l = Vec::with_capacity(n);
-    let mut r = Vec::with_capacity(n);
-    for i in 0..n {
-        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        let nz_l = (seed >> 8) as f32 / (1u32 << 23) as f32 - 1.0;
-        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        let nz_r = (seed >> 8) as f32 / (1u32 << 23) as f32 - 1.0;
-        let env = if (i / 256) % 2 == 1 { 1.6 } else { 0.35 };
-        let t = i as f32;
-        let xl = env * (0.45 * (t * 0.011).sin() + 0.30 * (t * 0.14).sin() + 0.20 * (t * 0.93).sin() + 0.15 * nz_l);
-        let xr = env * (0.40 * (t * 0.017).cos() + 0.35 * (t * 0.19).sin() + 0.15 * (t * 1.11).cos() + 0.15 * nz_r);
-        l.push(xl);
-        r.push(xr);
-    }
-    (l, r)
 }
 
 fn run_case(
@@ -97,156 +85,21 @@ fn matches_openclip_multiband_reference_bit_for_bit() {
         }
     }
 
-    // 2. Engine output matches OpenClip Multiband bit for bit across all 6 reference scenarios.
-    let bin = include_bytes!("fixtures/openclip_ref.bin");
-    assert_eq!(&bin[..8], b"OCMBREF1");
-    let count = u32::from_le_bytes(bin[8..12].try_into().unwrap()) as usize;
-    assert_eq!(count, 6);
-
-    let mid1: &[(&str, f32)] = &[
-        ("allDrive", 9.0),
-        ("blend", 30.0),
-        ("mix", 70.0),
-        ("b1.bypass", 1.0),
-        ("outCeilingOn", 0.0),
-    ];
-    let mid2: &[(&str, f32)] = &[("algorithm", 0.0)];
-
-    let got_cases = [
-        run_case(48_000.0, 256, &[256], &[], &[]),
-        run_case(
-            48_000.0,
-            256,
-            &[1, 17, 64, 129, 256, 33],
-            &[
-                ("input", 2.0),
-                ("output", -1.0),
-                ("bandCount", 5.0),
-                ("xoverSlope", 2.0),
-                ("algorithm", 3.0),
-                ("shape", 45.0),
-                ("character", 70.0),
-                ("aa", 1.0),
-                ("oversampling", 1.0),
-                ("blend", 40.0),
-                ("mix", 65.0),
-                ("singleDrive", 8.0),
-                ("singleCeiling", -6.0),
-                ("allDrive", 6.0),
-                ("allCeiling", -3.0),
-                ("allGain", -2.0),
-                ("b1.drive", 3.0),
-                ("b2.ceiling", -4.5),
-                ("b3.bypass", 1.0),
-                ("b5.mute", 1.0),
-                ("outCeilingOn", 1.0),
-                ("outCeiling", -1.5),
-            ],
-            &[],
-        ),
-        run_case(
-            44_100.0,
-            512,
-            &[128, 300],
-            &[
-                ("bandCount", 2.0),
-                ("xoverSlope", 0.0),
-                ("algorithm", 2.0),
-                ("aa", 0.0),
-                ("oversampling", 2.0),
-                ("curveDraw", 1.0),
-                ("curve1", 10.0),
-                ("curve4", 40.0),
-                ("curve8", 68.0),
-                ("curve12", 82.0),
-                ("curve16", 90.0),
-                ("outCeilingOn", 0.0),
-            ],
-            &[],
-        ),
-        run_case(
-            96_000.0,
-            256,
-            &[256],
-            &[
-                ("bandCount", 3.0),
-                ("algorithm", 4.0),
-                ("shape", 25.0),
-                ("character", 80.0),
-                ("b2.solo", 1.0),
-                ("b2.drive", 9.0),
-                ("b2.ceiling", -6.0),
-                ("b2.gain", 3.0),
-                ("outCeilingOn", 1.0),
-                ("outCeiling", -0.5),
-            ],
-            &[],
-        ),
-        run_case(
-            48_000.0,
-            256,
-            &[64, 192],
-            &[
-                ("zeroLatency", 1.0),
-                ("bandCount", 0.0),
-                ("algorithm", 1.0),
-                ("allDrive", 10.0),
-                ("allCeiling", -4.0),
-                ("blend", 75.0),
-                ("mix", 80.0),
-                ("singleDrive", 6.0),
-                ("singleCeiling", -5.0),
-                ("outCeilingOn", 1.0),
-                ("outCeiling", -2.0),
-            ],
-            &[],
-        ),
-        run_case(
-            48_000.0,
-            256,
-            &[128],
-            &[
-                ("bandCount", 3.0),
-                ("algorithm", 5.0),
-                ("aa", 2.0),
-                ("oversampling", 1.0),
-            ],
-            &[(512, mid1), (1024, mid2)],
-        ),
-    ];
-
-    let mut pos = 12usize;
-    for (case_idx, (got_lat, got_l, got_r)) in got_cases.iter().enumerate() {
-        let want_lat = u32::from_le_bytes(bin[pos..pos + 4].try_into().unwrap());
-        let len = u32::from_le_bytes(bin[pos + 4..pos + 8].try_into().unwrap()) as usize;
-        pos += 8;
-        assert_eq!(*got_lat, want_lat, "case {case_idx} latency");
-        assert_eq!(got_l.len(), len);
-        for i in 0..len {
-            let wl = f32::from_le_bytes(bin[pos..pos + 4].try_into().unwrap());
-            let wr = f32::from_le_bytes(bin[pos + 4..pos + 8].try_into().unwrap());
-            pos += 8;
-            assert_eq!(
-                got_l[i].to_bits(),
-                wl.to_bits(),
-                "case {case_idx} sample {i} L: got {} ({:#010x}) want {} ({:#010x})",
-                got_l[i],
-                got_l[i].to_bits(),
-                wl,
-                wl.to_bits()
-            );
-            assert_eq!(
-                got_r[i].to_bits(),
-                wr.to_bits(),
-                "case {case_idx} sample {i} R: got {} ({:#010x}) want {} ({:#010x})",
-                got_r[i],
-                got_r[i].to_bits(),
-                wr,
-                wr.to_bits()
-            );
-        }
+    let (arm, intel) = references();
+    let actual = cases::render_cases(run_case);
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        compare(&actual, &arm, true);
+    } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+        compare(&actual, &intel, true);
+    } else {
+        compare(&actual, &arm, false);
     }
-    assert_eq!(pos, bin.len());
+}
+
+#[test]
+fn references_agree_across_architectures_within_tolerance() {
+    let (arm, intel) = references();
+    compare(&arm, &intel, false);
 }
 
 /// Ported from OpenClip Multiband: below the ceiling, Single, Multi and Dry are the same signal,

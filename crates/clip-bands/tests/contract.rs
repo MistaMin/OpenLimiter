@@ -436,3 +436,51 @@ fn nan_and_inf_recovery() {
         }
     }
 }
+
+#[test]
+fn finite_input_overflow_recovers_without_reset() {
+    let mut m = ClipBands::default();
+    m.prepare(SR, 256);
+    m.set_param(P_INPUT, 24.0);
+    m.set_param(P_ALL_DRIVE, 24.0);
+    m.set_param(BANDS[0].drive, 24.0);
+    m.set_param(P_OUT_CEILING_ON, 0.0);
+    let clean: Vec<f32> = (0..4096).map(|i| (i as f32 * 0.04).sin() * 0.002).collect();
+    for (zero, oversampling) in [(0.0, 0.0), (0.0, 1.0), (1.0, 0.0)] {
+        m.set_param(P_ZERO_LATENCY, zero);
+        m.set_param(P_OVERSAMPLING, oversampling);
+        for bands in 0..MAX_BANDS {
+            m.set_param(P_BAND_COUNT, bands as f32);
+            for (algo, &label) in ENGINE_LABELS.iter().enumerate() {
+                m.set_param(P_ALGORITHM, algo as f32);
+                m.reset();
+                // The first half overflows the input multiplication. The second stays finite
+                // there but would overflow later f32 paths without the finite-outlier guard.
+                let mut left = [f32::MAX; 64];
+                let mut right = [-f32::MAX; 64];
+                left[32..].fill(f32::MAX / 32.0);
+                right[32..].fill(-f32::MAX / 32.0);
+                m.process(&mut left, &mut right);
+                assert!(left.iter().chain(&right).all(|x| x.is_finite()), "{label}, bands index {bands}");
+
+                let mut left = clean.clone();
+                let mut right = clean.clone();
+                m.process(&mut left, &mut right);
+                for channel in [&left, &right] {
+                    assert!(channel.iter().all(|x| x.is_finite()), "{label}, bands index {bands}");
+                    assert!(channel[3072..].iter().any(|x| x.abs() > 0.0001), "{label}, bands index {bands}: silent after overflow");
+                }
+                m.reset();
+                m.process(&mut [0.0; 64], &mut [0.0; 64]);
+                let mut expected_left = clean.clone();
+                let mut expected_right = clean.clone();
+                m.process(&mut expected_left, &mut expected_right);
+                assert_eq!(left, expected_left, "{label}, bands index {bands} left");
+                assert_eq!(right, expected_right, "{label}, bands index {bands} right");
+                let mut view = [0.0; view::LEN];
+                m.view(&mut view);
+                assert!(view.iter().all(|x| x.is_finite()), "{label}, bands index {bands}");
+            }
+        }
+    }
+}
