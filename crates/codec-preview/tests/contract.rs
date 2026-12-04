@@ -242,11 +242,16 @@ fn aac_accepts(bitrate: usize) -> bool {
 }
 
 /// Whether AAC is tested on this machine. macOS always has the system encoder, so a missing
-/// AAC there is a fault and fails the test; elsewhere it depends on what the system or the
-/// user provides, and the dry fallback is tested instead.
+/// AAC there is a fault and fails the test. Elsewhere it depends on what the system or user
+/// provides; CI can require it explicitly after installing a known provider.
 fn aac_here() -> bool {
     let here = aac_accepts(1);
-    assert!(here || !cfg!(target_os = "macos"), "AAC must be available on macOS");
+    let required = cfg!(target_os = "macos")
+        || std::env::var("CODEC_PREVIEW_EXPECT_AAC").is_ok_and(|value| value == "1");
+    assert!(
+        here || !required,
+        "AAC must be available on macOS and when CODEC_PREVIEW_EXPECT_AAC=1"
+    );
     here
 }
 
@@ -284,7 +289,10 @@ fn aac_is_aligned_to_the_sample_across_rates_and_bitrates() {
     for (bitrate, kbps) in BITRATES_KBPS.iter().enumerate() {
         let accepted = aac_accepts(bitrate);
         // The macOS encoder takes the whole list: a refused bitrate there is a fault, not a skip.
-        assert!(accepted || !cfg!(target_os = "macos"), "AAC refused {kbps} kb/s on macOS");
+        assert!(
+            accepted || !cfg!(target_os = "macos"),
+            "AAC refused {kbps} kb/s on macOS"
+        );
         if accepted {
             assert_aligned(3, 48_000.0, bitrate);
         }

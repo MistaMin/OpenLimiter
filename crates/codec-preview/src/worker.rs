@@ -413,6 +413,35 @@ mod tests {
         }
     }
     #[test]
+    fn a_bounce_with_an_unavailable_codec_passes_the_delayed_input() {
+        let (mut module, _unread, _producer) = stalled_module(24);
+        // Probed, and the chosen codec is not on this machine: no frame is owed, so an offline
+        // render carries the delayed input, with nothing counted as missing and no wait.
+        module
+            .worker
+            .as_ref()
+            .unwrap()
+            .shared
+            .available
+            .store(PROBED, Release);
+        module.set_offline(true);
+        module.reset();
+        let mut left = [0.0; 1300];
+        let mut right = left;
+        left[18] = 0.3;
+        right[151] = -0.5;
+        let started = std::time::Instant::now();
+        module.process(&mut left, &mut right);
+        assert!(started.elapsed().as_secs_f32() < 1.0);
+        assert_eq!(left[1042], 0.3);
+        assert_eq!(right[1175], -0.5);
+        let mut view = [0.0; VIEW_LEN];
+        module.view(&mut view);
+        assert_eq!(view[VIEW_WORKER_LATE], 0.0);
+        assert_eq!(view[crate::VIEW_OFFLINE_INEXACT], 0.0);
+        assert_eq!(view[crate::VIEW_OFFLINE_MISSED_FRAMES], 0.0);
+    }
+    #[test]
     fn offline_timeout_is_silent_and_sticky_across_the_render() {
         let (mut module, _unread, _producer) = stalled_module(24);
         module.set_offline(true);
@@ -465,7 +494,8 @@ mod tests {
             for (codec, name) in CODECS
                 .iter()
                 .enumerate()
-                .filter(|(id, _)| codec::supported(*id))
+                // Only what this machine can open: AAC depends on the system or the user.
+                .filter(|(id, _)| codec::available(*id))
             {
                 let mut packet = Input {
                     codec,

@@ -197,14 +197,15 @@ impl CodecPreview {
                         output = [finite(output[0] - dry[0]), finite(output[1] - dry[1])];
                     }
                 } else {
-                    if target >= self.generation_start
-                        && worker
-                            .as_ref()
-                            .is_some_and(|w| w.expects_output(codec, generation))
-                    {
+                    // Whether the codec owes a frame here. A codec that is not available on this
+                    // machine owes none: the delayed input passes then, in a bounce as in real time.
+                    let expected = worker
+                        .as_ref()
+                        .is_some_and(|w| w.expects_output(codec, generation));
+                    if expected && target >= self.generation_start {
                         self.readout.late = true;
                     }
-                    if self.offline {
+                    if self.offline && expected {
                         // This position must never enter a bounce as an unreported dry frame.
                         self.offline_missed_frames = self.offline_missed_frames.saturating_add(1);
                         output = [0.0; 2];

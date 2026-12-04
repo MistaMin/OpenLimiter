@@ -1,12 +1,14 @@
-//! A report, not a check: what this machine's codecs do. For every codec and bitrate it prints
-//! whether the codec is available here and, when it is, how far the decoded signal sits from
-//! where the module says it is (0 is right) and how alike the two are.
+//! Mostly a report: what this machine's codecs do. For every codec and bitrate it prints whether
+//! the codec is available here and, when it is, how far the decoded signal sits from where the
+//! module says it is (0 is right) and how alike the two are.
 //!
 //!     cargo test --release --locked --test probe -- --nocapture
 //!
-//! It fails only when a codec produces a non-finite sample or stops answering. The alignment
-//! requirements themselves are in `contract.rs`; this is for reading what a new machine or a
-//! CI runner provides, in particular the system and user-installed AAC codecs.
+//! It fails when a codec produces a non-finite sample or stops answering, and when a codec
+//! that is NOT available here does anything but pass the delayed input in an offline render
+//! (no silence, no missed frames). The alignment requirements of the available codecs are in
+//! `contract.rs`; this is for reading what a new machine or a CI runner provides, in
+//! particular the system and user-installed AAC codecs.
 
 use codec_preview::*;
 use olm_api::Module;
@@ -82,13 +84,19 @@ fn report_what_this_machine_provides() {
             let available = view[VIEW_AVAILABILITY + codec] != 0.0;
             let (lag, likeness) = best_lag(&dry, &left, latency);
             println!(
-                "codec-probe: {name:6} {kbps:3} kb/s  available={}  lag={lag:+5} samples  likeness={likeness:.3}  true-peak={:+.1} dBTP  late={}  missed-frames={}{}",
+                "codec-probe: {name:6} {kbps:3} kb/s  available={}  lag={lag:+5} samples  likeness={likeness:.3}  true-peak={:+.1} dBTP  late={}  missed-frames={}",
                 u8::from(available),
                 view[VIEW_TRUE_PEAK_DB],
                 u8::from(late),
                 view[VIEW_OFFLINE_MISSED_FRAMES],
-                if available { "" } else { "  (the delayed input passes)" },
             );
+            if !available {
+                // "Not available" must mean the delayed input, also in a bounce: never silence.
+                assert!(
+                    lag == 0 && likeness > 0.999 && view[VIEW_OFFLINE_MISSED_FRAMES] == 0.0,
+                    "{name} at {kbps} kb/s is not available here, so the delayed input must pass"
+                );
+            }
         }
     }
 }

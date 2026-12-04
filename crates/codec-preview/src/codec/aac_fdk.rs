@@ -22,12 +22,19 @@ const TT_MP4_RAW: i32 = 0;
 const IN_AUDIO_DATA: i32 = 0;
 const OUT_BITSTREAM_DATA: i32 = 3;
 const OK: i32 = 0;
+const DEC_NOT_ENOUGH_BITS: i32 = 0x1002;
+const DEC_DECODE_ERROR_START: i32 = 0x4000;
+const DEC_DECODE_ERROR_END: i32 = 0x4fff;
 /// `aacEncoder_SetParam` selectors, from aacenc_lib.h.
 const AACENC_AOT: i32 = 0x0100;
 const AACENC_BITRATE: i32 = 0x0101;
 const AACENC_SAMPLERATE: i32 = 0x0103;
 const AACENC_CHANNELMODE: i32 = 0x0106;
 const AACENC_TRANSMUX: i32 = 0x0300;
+/// `aacDecoder_SetParam` selectors and the zero-delay concealment method.
+const AAC_PCM_LIMITER_ENABLE: i32 = 0x0004;
+const AAC_CONCEAL_METHOD: i32 = 0x0100;
+const CONCEAL_NOISE: i32 = 1;
 
 #[repr(C)]
 struct Info {
@@ -103,6 +110,7 @@ struct Fdk {
         *mut OutArgs,
     ) -> i32,
     dec_open: unsafe extern "C" fn(i32, u32) -> Dec,
+    dec_set_param: unsafe extern "C" fn(Dec, i32, i32) -> i32,
     dec_config_raw: unsafe extern "C" fn(Dec, *mut *mut u8, *const u32) -> i32,
     dec_fill: unsafe extern "C" fn(Dec, *mut *mut u8, *const u32, *mut u32) -> i32,
     dec_decode_frame: unsafe extern "C" fn(Dec, *mut i16, i32, u32) -> i32,
@@ -129,12 +137,8 @@ impl Fdk {
                 fn dlsym(handle: *mut c_void, symbol: *const u8) -> *mut c_void;
             }
             const RTLD_NOW: i32 = 2;
-            // The versioned name first so a second ABI never gets loaded by
-            // mistake, then the unversioned name some distributions install.
-            let mut library = dlopen(c"libfdk-aac.so.2".as_ptr(), RTLD_NOW);
-            if library.is_null() {
-                library = dlopen(c"libfdk-aac.so".as_ptr(), RTLD_NOW);
-            }
+            // Soname 2 matches these declarations; never guess another ABI.
+            let library = dlopen(c"libfdk-aac.so.2".as_ptr(), RTLD_NOW);
             if library.is_null() {
                 return None;
             }
@@ -145,6 +149,7 @@ impl Fdk {
                 enc_info: transmute(symbol(library, dlsym, b"aacEncInfo\0")?),
                 enc_encode: transmute(symbol(library, dlsym, b"aacEncEncode\0")?),
                 dec_open: transmute(symbol(library, dlsym, b"aacDecoder_Open\0")?),
+                dec_set_param: transmute(symbol(library, dlsym, b"aacDecoder_SetParam\0")?),
                 dec_config_raw: transmute(symbol(library, dlsym, b"aacDecoder_ConfigRaw\0")?),
                 dec_fill: transmute(symbol(library, dlsym, b"aacDecoder_Fill\0")?),
                 dec_decode_frame: transmute(symbol(library, dlsym, b"aacDecoder_DecodeFrame\0")?),
@@ -210,11 +215,32 @@ impl Aac {
         {
             return false;
         }
+        // Apply the parameters before asking for frame size, delay, or decoder configuration.
+        if unsafe {
+            (api.enc_encode)(
+                self.encoder,
+                ptr::null(),
+                ptr::null(),
+                ptr::null(),
+                ptr::null_mut(),
+            )
+        } != OK
+        {
+            return false;
+        }
         let mut info: Info = unsafe { mem::zeroed() };
         if unsafe { (api.enc_info)(self.encoder, &mut info) } != OK {
             return false;
         }
-        if info.frame_length as usize != FRAME || info.input_channels as usize != CHANNELS {
+        if info.frame_length as usize != FRAME
+            || info.input_channels as usize != CHANNELS
+            || info.max_out_buf_bytes == 0
+            || info.max_out_buf_bytes as usize > 4 * FRAME
+            || info.n_delay == 0
+            || info.n_delay as usize > 4 * FRAME
+            || info.conf_size == 0
+            || info.conf_size as usize > info.conf_buf.len()
+        {
             return false;
         }
         // The decoder is opened on the raw access units the encoder emits and is
@@ -223,24 +249,20 @@ impl Aac {
         if self.decoder.is_null() {
             return false;
         }
-        let mut conf = info.conf_buf.as_mut_ptr();
         let length = info.conf_size;
+        let mut conf = info.conf_buf.as_mut_ptr();
         if unsafe { (api.dec_config_raw)(self.decoder, &mut conf, &length) } != OK {
             return false;
         }
-        // `nDelay` is documented as the codec delay in samples per channel, and
-        // `nDelayCore` as the same without the decoder's own contribution, so
-        // `nDelay` already spans the encoder and the decoder. The decoder then
-        // reports anything it adds on top.
-        let decoder_delay = unsafe {
-            let stream = (api.dec_stream_info)(self.decoder);
-            if stream.is_null() {
-                0
-            } else {
-                (*stream).output_delay
-            }
-        };
-        self.delay = info.n_delay as usize + decoder_delay as usize;
+        // Noise substitution adds no delay; the limiter must not hide decoded true peaks.
+        let set_decoder =
+            |param, value| unsafe { (api.dec_set_param)(self.decoder, param, value) == OK };
+        if !set_decoder(AAC_CONCEAL_METHOD, CONCEAL_NOISE)
+            || !set_decoder(AAC_PCM_LIMITER_ENABLE, 0)
+        {
+            return false;
+        }
+        self.delay = info.n_delay as usize;
         true
     }
 
@@ -286,13 +308,17 @@ impl Aac {
         if status != OK {
             return None;
         }
-        if out_args.num_in_samples as usize != pcm.len() {
+        if out_args.num_in_samples != pcm.len() as i32 {
             // A partial consume would desynchronise the frame framing.
             return None;
         }
+        let out_bytes = usize::try_from(out_args.num_out_bytes).ok()?;
+        if out_bytes > out.len() {
+            return None;
+        }
         let mut produced = Vec::new();
-        if out_args.num_out_bytes > 0 {
-            produced.push(out[..out_args.num_out_bytes as usize].to_vec());
+        if out_bytes > 0 {
+            produced.push(out[..out_bytes].to_vec());
         }
         Some(produced)
     }
@@ -300,23 +326,50 @@ impl Aac {
     /// Decode one access unit into decoded stereo frames.
     fn decode(&mut self, au: &[u8]) -> Option<Vec<Stereo>> {
         let mut input = au.to_vec();
-        let mut pointer = input.as_mut_ptr();
-        let size = input.len() as u32;
-        let mut valid = size;
-        if unsafe { (self.api.dec_fill)(self.decoder, &mut pointer, &size, &mut valid) } != OK {
-            return None;
-        }
-        let mut pcm = vec![0_i16; FRAME * CHANNELS];
-        if unsafe {
-            (self.api.dec_decode_frame)(self.decoder, pcm.as_mut_ptr(), pcm.len() as i32, 0)
-        } != OK
-        {
-            return None;
-        }
-        let (frames, _) = pcm.as_chunks::<CHANNELS>();
+        let mut offset = 0_usize;
         let mut decoded = Vec::with_capacity(FRAME);
-        for frame in frames {
-            decoded.push([f32::from(frame[0]) / 32768.0, f32::from(frame[1]) / 32768.0]);
+        while offset < input.len() {
+            let mut pointer = input.get_mut(offset..)?.as_mut_ptr();
+            let buffer_size = u32::try_from(input.len() - offset).ok()?;
+            let mut valid = buffer_size;
+            let fill = unsafe {
+                (self.api.dec_fill)(self.decoder, &mut pointer, &buffer_size, &mut valid)
+            };
+            let consumed = buffer_size.checked_sub(valid)?;
+            offset = offset.checked_add(consumed as usize)?;
+            if fill == DEC_NOT_ENOUGH_BITS {
+                if consumed == 0 || offset == input.len() {
+                    return None;
+                }
+                continue;
+            }
+            if fill != OK {
+                return None;
+            }
+            let mut pcm = vec![0_i16; FRAME * CHANNELS];
+            let status = unsafe {
+                (self.api.dec_decode_frame)(self.decoder, pcm.as_mut_ptr(), pcm.len() as i32, 0)
+            };
+            if status == DEC_NOT_ENOUGH_BITS {
+                if consumed == 0 || offset == input.len() {
+                    return None;
+                }
+                continue;
+            }
+            if status != OK && !(DEC_DECODE_ERROR_START..=DEC_DECODE_ERROR_END).contains(&status) {
+                return None;
+            }
+            let stream = unsafe { (self.api.dec_stream_info)(self.decoder).as_ref() }?;
+            if stream.sample_rate != RATE as i32
+                || stream.frame_size != FRAME as i32
+                || stream.num_channels != CHANNELS as i32
+            {
+                return None;
+            }
+            let (frames, _) = pcm.as_chunks::<CHANNELS>();
+            for frame in frames {
+                decoded.push([f32::from(frame[0]) / 32768.0, f32::from(frame[1]) / 32768.0]);
+            }
         }
         Some(decoded)
     }
