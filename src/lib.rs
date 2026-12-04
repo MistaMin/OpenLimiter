@@ -148,6 +148,7 @@ fn modules(shared: Option<Arc<Shared>>) -> Vec<(&'static str, &'static str, Box<
         ("smart", "Smart Limiter", Box::new(limiter_smart::SmartLimiter::default())),
         ("mband", "OpenMultiband", Box::new(multiband::Multiband::default())),
         ("clip", "OpenClip", Box::new(clip_bands::ClipBands::default())),
+        ("codec", "Codec Preview", Box::new(codec_preview::CodecPreview::default())),
     ]
 }
 
@@ -935,7 +936,7 @@ mod tests {
         let mut plugin = OpenLimiter::default();
         plugin.prepare(SR, 256, 2);
         let slots: Vec<(usize, &str)> = plugin.chain.slots().iter().map(|s| (s.on_index(), s.label)).collect();
-        assert_eq!(slots.len(), 19);
+        assert_eq!(slots.len(), 20);
         let mut total = 0;
         for (on, label) in &slots {
             assert!(plugin.set_param_index(*on, 1.0));

@@ -1,6 +1,7 @@
 //! The module pages, one file per module, and what the rack needs to know about each.
 
 mod clip;
+mod codec;
 mod generic;
 
 mod decomp;
@@ -54,6 +55,7 @@ pub fn page_for(slot: Option<usize>) -> Box<dyn Page> {
         "smart" => smart::page(n),
         "mband" => mband::page(n),
         "clip" => clip::page(n),
+        "codec" => codec::page(n),
         _ => Box::new(Generic::new(n, &[])),
     }
 }
@@ -82,6 +84,7 @@ pub fn chip_flags(slot: usize, values: &[f32]) -> (bool, bool) {
         "smart" => smart::chip_flags(own),
         "mband" => mband::chip_flags(own),
         "clip" => clip::chip_flags(own),
+        "codec" => codec::chip_flags(own),
         _ => (false, false),
     }
 }
