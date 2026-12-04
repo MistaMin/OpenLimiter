@@ -220,7 +220,9 @@ fn no_allocation_in_audio_path_calls() {
     for round in 0..4usize {
         module.set_param(P_BAND_COUNT, round as f32);
         module.set_param(P_ZERO_LATENCY, (round % 2) as f32);
+        module.set_param(P_XOVER_BASE, 40.0 + 20.0 * round as f32);
         module.set_param(P_XOVER_BASE + 1, 300.0 + 100.0 * round as f32);
+        module.set_param(P_XOVER_BASE + 4, 9_000.0 + 100.0 * round as f32);
         module.set_param(LAYOUT.bands[round].sections[1].base + 3, 1.0 + round as f32);
         for (left, right) in left.chunks_mut(256).zip(right.chunks_mut(256)) {
             module.process(left, right);
@@ -341,4 +343,42 @@ fn sample_rates_from_22050_to_384000_work() {
         let output = render(&mut module, &input, &[512]);
         assert!(output.iter().all(|channel| channel.iter().all(|sample| sample.is_finite())));
     }
+}
+
+#[test]
+fn prepare_with_a_bad_sample_rate_falls_back_to_48k() {
+    for rate in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.0, -48_000.0] {
+        let mut module = Multiband::default();
+        module.prepare(rate, 512);
+        assert_eq!(module.latency(), 487, "rate {rate}");
+        let input = signal(4096);
+        let output = render(&mut module, &input, &[512]);
+        assert!(output.iter().all(|channel| channel.iter().all(|sample| sample.is_finite())), "rate {rate}");
+    }
+}
+
+#[test]
+fn short_key_processes_every_frame() {
+    let input = signal(1024);
+    let key = [vec![0.8f32; 512], vec![0.8f32; 512]];
+    let mut keyed = Multiband::default();
+    disable_dynamics(&mut keyed);
+    keyed.prepare(48_000.0, 1024);
+    let mut with_key = [input[0].clone(), input[1].clone()];
+    {
+        let (left, right) = with_key.split_at_mut(1);
+        keyed.process_keyed(&mut left[0], &mut right[0], &key[0], &key[1]);
+    }
+
+    let mut plain = Multiband::default();
+    disable_dynamics(&mut plain);
+    plain.prepare(48_000.0, 1024);
+    let mut without_key = [input[0].clone(), input[1].clone()];
+    {
+        let (left, right) = without_key.split_at_mut(1);
+        plain.process(&mut left[0], &mut right[0]);
+    }
+
+    assert_eq!(with_key, without_key);
+    assert!(with_key[0][700..].iter().any(|sample| *sample != 0.0), "the tail must be processed");
 }

@@ -4,12 +4,21 @@ use std::path::Path;
 
 const BLOCKS: &[usize] = &[1, 7, 64, 3, 256, 33, 128];
 
+#[derive(Clone, Copy)]
+struct Event {
+    frame: usize,
+    param_index: usize,
+    value: f32,
+}
+
 struct Scenario {
     name: &'static str,
     sample_rate: f32,
     max_block: usize,
     values: Vec<f32>,
-    latency: usize,
+    initial_latency: usize,
+    final_latency: usize,
+    events: Vec<Event>,
     input: [Vec<f32>; 2],
     key: Option<[Vec<f32>; 2]>,
     output: [Vec<f32>; 2],
@@ -48,13 +57,18 @@ fn metadata() -> String {
     out
 }
 
-fn signal(frames: usize, keyed: bool) -> ([Vec<f32>; 2], Option<[Vec<f32>; 2]>) {
+fn event(frame: usize, id: &str, value: f32) -> Event {
+    let param_index = INFO.params.iter().position(|param| param.id == id).expect("source parameter");
+    Event { frame, param_index, value }
+}
+
+fn signal(frames: usize, sample_rate: f32, keyed: bool) -> ([Vec<f32>; 2], Option<[Vec<f32>; 2]>) {
     let mut left = Vec::with_capacity(frames);
     let mut right = Vec::with_capacity(frames);
     let mut key_left = Vec::with_capacity(frames);
     let mut key_right = Vec::with_capacity(frames);
     for i in 0..frames {
-        let t = i as f32 / 48_000.0;
+        let t = i as f32 / sample_rate;
         let burst = if i % 4096 < 640 { 1.8 } else { 0.55 };
         left.push(burst * (0.19 * (t * 731.0).sin() + 0.11 * (t * 1913.0).sin() + 0.06 * (t * 71.0).cos()));
         right.push(burst * (0.17 * (t * 677.0).cos() + 0.10 * (t * 2351.0).sin() + 0.05 * (t * 83.0).sin()));
@@ -64,15 +78,31 @@ fn signal(frames: usize, keyed: bool) -> ([Vec<f32>; 2], Option<[Vec<f32>; 2]>) 
     ([left, right], keyed.then_some([key_left, key_right]))
 }
 
-fn scenario(name: &'static str, frames: usize, keyed: bool, configure: impl Fn(&mut OpenMultiband)) -> Scenario {
+fn scenario(
+    name: &'static str,
+    sample_rate: f32,
+    max_block: usize,
+    frames: usize,
+    keyed: bool,
+    configure: impl Fn(&mut OpenMultiband),
+    events: Vec<Event>,
+) -> Scenario {
     let mut plugin = OpenMultiband::default();
     configure(&mut plugin);
-    plugin.prepare(48_000.0, 256, 2);
-    let (input, key) = signal(frames, keyed);
+    plugin.prepare(sample_rate, max_block, 2);
+    let initial_latency = plugin.latency();
+    let values = INFO.params.iter().map(|param| plugin.param(param.id).unwrap_or(param.default)).collect();
+    let (input, key) = signal(frames, sample_rate, keyed);
     let mut output = [input[0].clone(), input[1].clone()];
     let mut start = 0;
     let mut block_index = 0;
+    let mut event_index = 0;
     while start < frames {
+        while event_index < events.len() && events[event_index].frame <= start {
+            let event = events[event_index];
+            plugin.set_param_index(event.param_index, event.value);
+            event_index += 1;
+        }
         let n = BLOCKS[block_index % BLOCKS.len()].min(frames - start);
         let end = start + n;
         let [out_left, out_right] = &mut output;
@@ -86,8 +116,8 @@ fn scenario(name: &'static str, frames: usize, keyed: bool, configure: impl Fn(&
         start = end;
         block_index += 1;
     }
-    let values = INFO.params.iter().map(|param| plugin.param(param.id).unwrap_or(param.default)).collect();
-    Scenario { name, sample_rate: 48_000.0, max_block: 256, values, latency: plugin.latency(), input, key, output }
+    let final_latency = plugin.latency();
+    Scenario { name, sample_rate, max_block, values, initial_latency, final_latency, events, input, key, output }
 }
 
 fn push_u32(out: &mut Vec<u8>, value: u32) {
@@ -106,7 +136,7 @@ fn push_samples(out: &mut Vec<u8>, samples: &[f32]) {
 
 fn audio(scenarios: &[Scenario]) -> Vec<u8> {
     let mut out = Vec::new();
-    out.extend_from_slice(b"OMBREF01");
+    out.extend_from_slice(b"OMBREF02");
     push_u32(&mut out, INFO.params.len() as u32);
     push_u32(&mut out, scenarios.len() as u32);
     for scenario in scenarios {
@@ -115,10 +145,17 @@ fn audio(scenarios: &[Scenario]) -> Vec<u8> {
         push_f32(&mut out, scenario.sample_rate);
         push_u32(&mut out, scenario.max_block as u32);
         push_u32(&mut out, scenario.input[0].len() as u32);
-        push_u32(&mut out, scenario.latency as u32);
+        push_u32(&mut out, scenario.initial_latency as u32);
+        push_u32(&mut out, scenario.final_latency as u32);
         push_u32(&mut out, u32::from(scenario.key.is_some()));
+        push_u32(&mut out, scenario.events.len() as u32);
         for &value in &scenario.values {
             push_f32(&mut out, value);
+        }
+        for event in &scenario.events {
+            push_u32(&mut out, event.frame as u32);
+            push_u32(&mut out, event.param_index as u32);
+            push_f32(&mut out, event.value);
         }
         push_samples(&mut out, &scenario.input[0]);
         push_samples(&mut out, &scenario.input[1]);
@@ -134,55 +171,163 @@ fn audio(scenarios: &[Scenario]) -> Vec<u8> {
 
 fn main() {
     let scenarios = vec![
-        scenario("default", 8192, false, |_| {}),
-        scenario("all_sections_keyed", 16_384, true, |plugin| {
-            plugin.set_param("input", -3.0);
-            plugin.set_param("output", 2.0);
-            plugin.set_param("bandCount", 5.0);
-            plugin.set_param("xoverSlope", 2.0);
-            for band in &LAYOUT.bands {
-                for section in &band.sections {
-                    plugin.set_param_index(section.on, 1.0);
+        scenario("default", 48_000.0, 256, 8192, false, |_| {}, Vec::new()),
+        scenario(
+            "all_sections_keyed",
+            48_000.0,
+            256,
+            16_384,
+            true,
+            |plugin| {
+                plugin.set_param("input", -3.0);
+                plugin.set_param("output", 2.0);
+                plugin.set_param("bandCount", 5.0);
+                plugin.set_param("xoverSlope", 2.0);
+                for band in &LAYOUT.bands {
+                    for section in &band.sections {
+                        plugin.set_param_index(section.on, 1.0);
+                    }
                 }
-            }
-            for band in 1..=6 {
-                plugin.set_param(&format!("b{band}.gain"), band as f32 - 3.0);
-                for section in ["gate", "comp", "deexp", "decomp"] {
-                    plugin.set_param(&format!("b{band}.{section}.keySource"), 1.0);
-                    plugin.set_param(&format!("b{band}.{section}.lookahead"), 1.0 + band as f32 * 0.5);
+                for band in 1..=6 {
+                    plugin.set_param(&format!("b{band}.gain"), band as f32 - 3.0);
+                    for section in ["gate", "comp", "deexp", "decomp"] {
+                        plugin.set_param(&format!("b{band}.{section}.keySource"), 1.0);
+                        plugin.set_param(&format!("b{band}.{section}.lookahead"), 1.0 + band as f32 * 0.5);
+                    }
+                    plugin.set_param(&format!("b{band}.comp.threshold"), -30.0 + band as f32);
+                    plugin.set_param(&format!("b{band}.comp.ratio"), 3.0 + band as f32 * 0.5);
+                    plugin.set_param(&format!("b{band}.gate.threshold"), -45.0);
+                    plugin.set_param(&format!("b{band}.deexp.threshold"), -35.0);
+                    plugin.set_param(&format!("b{band}.decomp.threshold"), -24.0);
                 }
-                plugin.set_param(&format!("b{band}.comp.threshold"), -30.0 + band as f32);
-                plugin.set_param(&format!("b{band}.comp.ratio"), 3.0 + band as f32 * 0.5);
-                plugin.set_param(&format!("b{band}.gate.threshold"), -45.0);
-                plugin.set_param(&format!("b{band}.deexp.threshold"), -35.0);
-                plugin.set_param(&format!("b{band}.decomp.threshold"), -24.0);
-            }
-            plugin.set_param("b3.bypass", 1.0);
-            plugin.set_param("limit.ceiling", -3.0);
-        }),
-        scenario("zero_latency", 8192, false, |plugin| {
-            plugin.set_param("zeroLatency", 1.0);
-            plugin.set_param("b1.solo", 1.0);
-            plugin.set_param("b2.comp.threshold", -28.0);
-            plugin.set_param("b4.gain", 4.0);
-        }),
-        scenario("single_band_off", 4096, false, |plugin| {
-            plugin.set_param("bandCount", 0.0);
-            plugin.set_param("xoverSlope", 0.0);
-            plugin.set_param("b1.mute", 1.0);
-            plugin.set_param("limit.on", 0.0);
-            for band in &LAYOUT.bands {
-                for section in &band.sections {
-                    plugin.set_param_index(section.on, 0.0);
+                plugin.set_param("b3.bypass", 1.0);
+                plugin.set_param("limit.ceiling", -3.0);
+            },
+            Vec::new(),
+        ),
+        scenario(
+            "zero_latency",
+            48_000.0,
+            256,
+            8192,
+            false,
+            |plugin| {
+                plugin.set_param("zeroLatency", 1.0);
+                plugin.set_param("b1.solo", 1.0);
+                plugin.set_param("b2.comp.threshold", -28.0);
+                plugin.set_param("b4.gain", 4.0);
+            },
+            Vec::new(),
+        ),
+        scenario(
+            "single_band_signal",
+            48_000.0,
+            256,
+            4096,
+            false,
+            |plugin| {
+                plugin.set_param("bandCount", 0.0);
+                plugin.set_param("xoverSlope", 0.0);
+                plugin.set_param("b1.gain", 3.0);
+                plugin.set_param("limit.on", 0.0);
+                for band in &LAYOUT.bands {
+                    for section in &band.sections {
+                        plugin.set_param_index(section.on, 0.0);
+                    }
                 }
-            }
-        }),
+                plugin.set_param("b1.comp.on", 1.0);
+                plugin.set_param("b1.comp.threshold", -24.0);
+            },
+            Vec::new(),
+        ),
+        scenario(
+            "automation_48",
+            48_000.0,
+            64,
+            16_384,
+            false,
+            |_| {},
+            vec![
+                event(500, "b2.comp.threshold", -32.0),
+                event(1000, "b4.gate.on", 1.0),
+                event(1500, "b4.gate.threshold", -42.0),
+                event(2000, "b1.solo", 1.0),
+                event(2500, "b1.solo", 0.0),
+                event(2600, "b2.mute", 1.0),
+                event(3000, "b2.mute", 0.0),
+                event(3500, "bandCount", 1.0),
+                event(4500, "xoverSlope", 2.0),
+                event(6500, "zeroLatency", 1.0),
+                event(8000, "bandCount", 5.0),
+                event(9500, "xoverSlope", 0.0),
+                event(11_000, "zeroLatency", 0.0),
+                event(13_000, "b3.comp.threshold", -24.0),
+            ],
+        ),
+        scenario(
+            "automation_441",
+            44_100.0,
+            96,
+            12_000,
+            false,
+            |plugin| {
+                plugin.set_param("b3.deexp.on", 1.0);
+                plugin.set_param("b3.deexp.threshold", -36.0);
+            },
+            vec![
+                event(700, "b3.deexp.threshold", -28.0),
+                event(1400, "b2.solo", 1.0),
+                event(2200, "b2.solo", 0.0),
+                event(2300, "b4.mute", 1.0),
+                event(2900, "b4.mute", 0.0),
+                event(3600, "bandCount", 2.0),
+                event(5200, "xoverSlope", 0.0),
+                event(7000, "zeroLatency", 1.0),
+                event(9000, "zeroLatency", 0.0),
+                event(10_000, "bandCount", 3.0),
+            ],
+        ),
+        scenario(
+            "automation_96",
+            96_000.0,
+            128,
+            16_000,
+            false,
+            |plugin| {
+                plugin.set_param("bandCount", 2.0);
+                plugin.set_param("xoverSlope", 2.0);
+                plugin.set_param("b1.decomp.on", 1.0);
+                plugin.set_param("b1.decomp.threshold", -25.0);
+            },
+            vec![
+                event(900, "b1.decomp.threshold", -18.0),
+                event(1800, "b3.solo", 1.0),
+                event(2600, "b3.solo", 0.0),
+                event(2700, "b1.mute", 1.0),
+                event(3400, "b1.mute", 0.0),
+                event(4300, "bandCount", 4.0),
+                event(6100, "xoverSlope", 0.0),
+                event(7600, "zeroLatency", 1.0),
+                event(9800, "zeroLatency", 0.0),
+                event(11_500, "bandCount", 1.0),
+                event(13_000, "xoverSlope", 2.0),
+            ],
+        ),
     ];
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
     std::fs::create_dir_all(&root).expect("fixture directory");
     std::fs::write(root.join("params.tsv"), metadata()).expect("parameter fixture");
     std::fs::write(root.join("audio.bin"), audio(&scenarios)).expect("audio fixture");
     for scenario in scenarios {
-        println!("{}: {} frames, latency {}", scenario.name, scenario.input[0].len(), scenario.latency);
+        let peak = scenario.output[0].iter().chain(&scenario.output[1]).fold(0.0f32, |peak, sample| peak.max(sample.abs()));
+        println!(
+            "{}: {} Hz, {} frames, {} events, latency {} -> {}, peak {peak}",
+            scenario.name,
+            scenario.sample_rate,
+            scenario.input[0].len(),
+            scenario.events.len(),
+            scenario.initial_latency,
+            scenario.final_latency,
+        );
     }
 }

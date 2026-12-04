@@ -102,12 +102,21 @@ impl<'a> Reader<'a> {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Event {
+    frame: usize,
+    param_index: usize,
+    value: f32,
+}
+
 struct Scenario {
     name: String,
     sample_rate: f32,
     max_block: usize,
     values: Vec<f32>,
-    latency: usize,
+    initial_latency: usize,
+    final_latency: usize,
+    events: Vec<Event>,
     input: [Vec<f32>; 2],
     key: Option<[Vec<f32>; 2]>,
     output: [Vec<f32>; 2],
@@ -115,7 +124,7 @@ struct Scenario {
 
 fn scenarios() -> Vec<Scenario> {
     let mut reader = Reader { bytes: include_bytes!("fixtures/audio.bin"), position: 0 };
-    assert_eq!(reader.take(8), b"OMBREF01");
+    assert_eq!(reader.take(8), b"OMBREF02");
     let param_count = reader.u32() as usize;
     assert_eq!(param_count, 592);
     let scenario_count = reader.u32() as usize;
@@ -126,13 +135,18 @@ fn scenarios() -> Vec<Scenario> {
         let sample_rate = reader.f32();
         let max_block = reader.u32() as usize;
         let frames = reader.u32() as usize;
-        let latency = reader.u32() as usize;
+        let initial_latency = reader.u32() as usize;
+        let final_latency = reader.u32() as usize;
         let keyed = reader.u32() != 0;
+        let event_count = reader.u32() as usize;
         let values = reader.samples(param_count);
+        let events = (0..event_count)
+            .map(|_| Event { frame: reader.u32() as usize, param_index: reader.u32() as usize, value: reader.f32() })
+            .collect();
         let input = [reader.samples(frames), reader.samples(frames)];
         let key = keyed.then(|| [reader.samples(frames), reader.samples(frames)]);
         let output = [reader.samples(frames), reader.samples(frames)];
-        scenarios.push(Scenario { name, sample_rate, max_block, values, latency, input, key, output });
+        scenarios.push(Scenario { name, sample_rate, max_block, values, initial_latency, final_latency, events, input, key, output });
     }
     assert_eq!(reader.position, reader.bytes.len());
     scenarios
@@ -160,12 +174,20 @@ fn audio_is_bit_identical_to_the_reference_engine() {
             }
         }
         module.prepare(scenario.sample_rate, scenario.max_block);
-        assert_eq!(module.latency(), scenario.latency, "{} latency", scenario.name);
+        assert_eq!(module.latency(), scenario.initial_latency, "{} initial latency", scenario.name);
+        assert!(scenario.output.iter().any(|channel| channel.iter().any(|sample| *sample != 0.0)), "{} is silent", scenario.name);
 
         let mut actual = [scenario.input[0].clone(), scenario.input[1].clone()];
         let mut start = 0;
         let mut block_index = 0;
+        let mut event_index = 0;
         while start < actual[0].len() {
+            while event_index < scenario.events.len() && scenario.events[event_index].frame <= start {
+                let event = scenario.events[event_index];
+                let index = index_map[event.param_index].expect("event targets a module parameter");
+                module.set_param(index, event.value);
+                event_index += 1;
+            }
             let n = BLOCKS[block_index % BLOCKS.len()].min(actual[0].len() - start);
             let end = start + n;
             let [left, right] = &mut actual;
@@ -182,6 +204,7 @@ fn audio_is_bit_identical_to_the_reference_engine() {
             start = end;
             block_index += 1;
         }
+        assert_eq!(module.latency(), scenario.final_latency, "{} final latency", scenario.name);
 
         for (channel, (actual, expected)) in actual.iter().zip(&scenario.output).enumerate() {
             for (sample, (actual, expected)) in actual.iter().zip(expected).enumerate() {

@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2021"
 description = "De-expander for the multiband module"
 
+[lib]
+name = "dyn_deexpand"
+
 [dependencies]
 olm-api = { path = "../../../api" }
 dynamics = { package = "multiband-dynamics", path = "../dynamics" }

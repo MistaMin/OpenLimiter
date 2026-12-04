@@ -288,6 +288,7 @@ fn freq_to_g(freq_hz: f32, sr: f64) -> f64 {
 
 impl Crossover {
     pub fn prepare(&mut self, sample_rate: f32) {
+        let sample_rate = if sample_rate.is_finite() && sample_rate >= 8_000.0 { sample_rate } else { 48_000.0 };
         self.sr = (sample_rate as f64).max(1000.0);
         self.smooth = 1.0 - (-1.0 / (SMOOTH_MS * 1e-3 * self.sr)).exp();
         self.update_targets();
@@ -330,7 +331,7 @@ impl Crossover {
     pub fn active_freqs(&self) -> Vec<f32> {
         let n = self.bands.saturating_sub(1);
         let mut f: Vec<f32> = self.raw_freqs[..n].to_vec();
-        f.sort_by(|a, b| a.total_cmp(b));
+        f.sort_unstable_by(|a, b| a.total_cmp(b));
         f
     }
 
@@ -339,7 +340,7 @@ impl Crossover {
         let n = self.bands.saturating_sub(1).min(out.len());
         let mut sorted = [0.0f32; MAX_SPLITS];
         sorted[..n].copy_from_slice(&self.raw_freqs[..n]);
-        sorted[..n].sort_by(|a, b| a.total_cmp(b));
+        sorted[..n].sort_unstable_by(|a, b| a.total_cmp(b));
         out[..n].copy_from_slice(&sorted[..n]);
     }
 
@@ -347,7 +348,7 @@ impl Crossover {
         let n = self.bands.saturating_sub(1);
         let mut sorted = [0.0f32; MAX_SPLITS];
         sorted[..n].copy_from_slice(&self.raw_freqs[..n]);
-        sorted[..n].sort_by(|a, b| a.total_cmp(b));
+        sorted[..n].sort_unstable_by(|a, b| a.total_cmp(b));
         for (g, &f) in self.g_target.iter_mut().zip(&sorted[..n]) {
             *g = freq_to_g(f, self.sr);
         }
@@ -366,12 +367,41 @@ impl Crossover {
         ref_l: &mut [f32],
         ref_r: &mut [f32],
     ) {
+        self.split_impl(in_l, in_r, out_l, out_r, Some((ref_l, ref_r)));
+    }
+
+    /// The same split without the phase-reference chain. The module does not use the reference,
+    /// so skipping it saves one all-pass chain per channel per sample.
+    pub(crate) fn split_block_no_ref(
+        &mut self,
+        in_l: &[f32],
+        in_r: &[f32],
+        out_l: &mut [Vec<f32>; MAX_BANDS],
+        out_r: &mut [Vec<f32>; MAX_BANDS],
+    ) {
+        self.split_impl(in_l, in_r, out_l, out_r, None);
+    }
+
+    fn split_impl(
+        &mut self,
+        in_l: &[f32],
+        in_r: &[f32],
+        out_l: &mut [Vec<f32>; MAX_BANDS],
+        out_r: &mut [Vec<f32>; MAX_BANDS],
+        refs: Option<(&mut [f32], &mut [f32])>,
+    ) {
         let n = in_l.len();
+        let (mut ref_l, mut ref_r) = match refs {
+            Some((left, right)) => (Some(left), Some(right)),
+            None => (None, None),
+        };
         if self.bands <= 1 {
             out_l[0][..n].copy_from_slice(in_l);
             out_r[0][..n].copy_from_slice(in_r);
-            ref_l[..n].copy_from_slice(in_l);
-            ref_r[..n].copy_from_slice(in_r);
+            if let (Some(left), Some(right)) = (ref_l.as_deref_mut(), ref_r.as_deref_mut()) {
+                left[..n].copy_from_slice(in_l);
+                right[..n].copy_from_slice(in_r);
+            }
             return;
         }
         let splits = self.bands - 1;
@@ -400,20 +430,27 @@ impl Crossover {
                     rem = hi;
                 }
                 bands[splits] = rem;
-                let mut r = x;
-                for (ap, &c) in ch.ref_ap.iter_mut().zip(&coefs).take(splits) {
-                    r = ap.run(r, slope, c);
+                if ref_l.is_some() {
+                    let mut r = x;
+                    for (ap, &c) in ch.ref_ap.iter_mut().zip(&coefs).take(splits) {
+                        r = ap.run(r, slope, c);
+                    }
+                    if c == 0 {
+                        if let Some(buf) = ref_l.as_deref_mut() {
+                            buf[i] = r as f32;
+                        }
+                    } else if let Some(buf) = ref_r.as_deref_mut() {
+                        buf[i] = r as f32;
+                    }
                 }
                 if c == 0 {
                     for b in 0..self.bands {
                         out_l[b][i] = bands[b] as f32;
                     }
-                    ref_l[i] = r as f32;
                 } else {
                     for b in 0..self.bands {
                         out_r[b][i] = bands[b] as f32;
                     }
-                    ref_r[i] = r as f32;
                 }
             }
         }

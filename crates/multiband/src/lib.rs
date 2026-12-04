@@ -150,7 +150,6 @@ pub struct Multiband {
     band_dry_l: Vec<f32>,
     band_dry_r: Vec<f32>,
     sec_dry: [Vec<f32>; 2],
-    ref_raw: [Vec<f32>; 2],
     sum: [Vec<f32>; 2],
     section_view: [f32; 16],
     view_data: [f32; view::LEN],
@@ -195,7 +194,6 @@ impl Default for Multiband {
             band_dry_l: Vec::new(),
             band_dry_r: Vec::new(),
             sec_dry: Default::default(),
-            ref_raw: Default::default(),
             sum: Default::default(),
             section_view: [0.0; 16],
             view_data: [0.0; view::LEN],
@@ -328,8 +326,7 @@ impl Multiband {
             peak_in[1] = peak_in[1].max(right[i].abs());
         }
 
-        let [ref_l, ref_r] = &mut self.ref_raw;
-        self.crossover.split_block(left, right, &mut self.band_l, &mut self.band_r, &mut ref_l[..n], &mut ref_r[..n]);
+        self.crossover.split_block_no_ref(left, right, &mut self.band_l, &mut self.band_r);
 
         let max_band_lat = self.max_band_latency();
         self.sum[0][..n].fill(0.0);
@@ -528,14 +525,16 @@ impl Multiband {
         }
     }
 
+    fn note_key(&mut self, key: Option<[&[f32]; 2]>, frames: usize) {
+        let heard = key.is_some_and(|[left, right]| left.iter().chain(right.iter()).any(|value| value.abs() > 1e-5));
+        self.key_hold = if heard { self.sample_rate as usize } else { self.key_hold.saturating_sub(frames) };
+        self.view_data[view::KEY_PRESENT] = if self.key_hold > 0 { 1.0 } else { 0.0 };
+    }
+
     fn process_impl(&mut self, left: &mut [f32], right: &mut [f32], key: Option<[&[f32]; 2]>) {
         if self.max_block == 0 {
             return;
         }
-        let heard = key.is_some_and(|[left, right]| left.iter().chain(right.iter()).any(|value| value.abs() > 1e-5));
-        self.key_hold = if heard { self.sample_rate as usize } else { self.key_hold.saturating_sub(left.len()) };
-        self.view_data[view::KEY_PRESENT] = if self.key_hold > 0 { 1.0 } else { 0.0 };
-
         let n = left.len().min(right.len());
         let mut start = 0;
         while start < n {
@@ -556,7 +555,10 @@ impl Module for Multiband {
     }
 
     fn prepare(&mut self, sample_rate: f32, max_block: usize) {
-        self.sample_rate = sample_rate.max(1.0);
+        // The vendored sections fall back to 48 kHz for anything below 8 kHz or not finite; do the
+        // same here so a hostile rate cannot size the delay buffers from an infinity.
+        let sample_rate = if sample_rate.is_finite() && sample_rate >= 8_000.0 { sample_rate } else { 48_000.0 };
+        self.sample_rate = sample_rate;
         self.max_block = max_block.max(1);
         let dry_len = max_latency_samples(self.sample_rate) + 2;
         self.crossover.prepare(self.sample_rate);
@@ -586,7 +588,6 @@ impl Module for Multiband {
         self.band_dry_l = vec![0.0; self.max_block];
         self.band_dry_r = vec![0.0; self.max_block];
         self.sec_dry = [vec![0.0; self.max_block], vec![0.0; self.max_block]];
-        self.ref_raw = [vec![0.0; self.max_block], vec![0.0; self.max_block]];
         self.sum = [vec![0.0; self.max_block], vec![0.0; self.max_block]];
 
         self.smooth = 1.0 - (-1.0 / (0.005 * self.sample_rate)).exp();
@@ -714,12 +715,29 @@ impl Module for Multiband {
     }
 
     fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+        if self.max_block == 0 {
+            return;
+        }
+        let n = left.len().min(right.len());
+        self.note_key(None, n);
         self.process_impl(left, right, None);
     }
 
+    /// A key shorter than the block keys the prefix; the rest falls back to the module's own
+    /// signal, like `process`, so every input frame is processed and none is left untouched.
     fn process_keyed(&mut self, left: &mut [f32], right: &mut [f32], key_left: &[f32], key_right: &[f32]) {
-        let n = left.len().min(right.len()).min(key_left.len()).min(key_right.len());
-        self.process_impl(&mut left[..n], &mut right[..n], Some([&key_left[..n], &key_right[..n]]));
+        if self.max_block == 0 {
+            return;
+        }
+        let n = left.len().min(right.len());
+        let key_n = key_left.len().min(key_right.len()).min(n);
+        self.note_key(if key_n > 0 { Some([&key_left[..key_n], &key_right[..key_n]]) } else { None }, n);
+        if key_n > 0 {
+            self.process_impl(&mut left[..key_n], &mut right[..key_n], Some([&key_left[..key_n], &key_right[..key_n]]));
+        }
+        if key_n < n {
+            self.process_impl(&mut left[key_n..n], &mut right[key_n..n], None);
+        }
     }
 
     fn meters(&self) -> Meters {
