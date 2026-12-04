@@ -286,7 +286,7 @@ fn separate_mask(
     };
 
     let mut audio: Vec<[Vec<f32>; 2]> = (0..n_stems).map(|_| [vec![0.0; n], vec![0.0; n]]).collect();
-    let workers = std::thread::available_parallelism().map_or(1, |p| p.get()).clamp(1, MAX_WORKERS).min(segments);
+    let workers = workers(MAX_WORKERS, segments);
     let mut work: Vec<Work> = (0..workers)
         .map(|_| Work {
             mix: vec![0.0; t * f * 2],
@@ -352,6 +352,13 @@ fn separate_mask(
     Ok(Stems { names: model.names.clone(), audio })
 }
 
+/// Segments analysed at once: one per core, at most `max`.
+// shortcut: STEMS_WORKERS overrides `max` for measurements; make it a `Job` option when the plugin has to bound memory.
+fn workers(max: usize, segments: usize) -> usize {
+    let max = std::env::var("STEMS_WORKERS").ok().and_then(|v| v.parse().ok()).unwrap_or(max);
+    std::thread::available_parallelism().map_or(1, |p| p.get()).min(max).min(segments).max(1)
+}
+
 /// A separation running on its own thread.
 pub struct Job {
     progress: Arc<AtomicU32>,
@@ -393,6 +400,10 @@ impl Job {
 /// `Complex32` is re-exported so callers need not name the FFT crate.
 pub type Bin = Complex32;
 
+/// The publisher's htdemucs file and its SHA-256; a graph that names this file gets this digest
+/// whatever its own metadata says.
+const PUBLISHER_WEIGHTS: (&str, &str) = ("955717e8-8726e21a.th", "8726e21a993978c7ba086d3872e7608d7d5bfca646ca4aca459ffda844faa8b4");
+
 fn is_hex(s: &str, min_len: usize, max_len: usize) -> bool {
     (min_len..=max_len).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
@@ -433,6 +444,7 @@ fn verify_external_weights(
             return Err(Error::Model(format!("{wf}: invalid weights_prefix metadata")));
         }
     }
+    let want_sha = if wf == PUBLISHER_WEIGHTS.0 { Some(PUBLISHER_WEIGHTS.1) } else { want_sha };
     if want_sha.is_none() && want_prefix.is_none() {
         return Err(Error::Model(format!("{wf}: graph must specify weights_sha256 or weights_prefix")));
     }
@@ -681,7 +693,7 @@ fn run_htdemucs_44k(
     }
 
     let stft = DemucsStft::new(length);
-    let workers = std::thread::available_parallelism().map_or(1, |p| p.get()).clamp(1, MAX_DEMUCS_WORKERS).min(segments);
+    let workers = workers(MAX_DEMUCS_WORKERS, segments);
     let mut work: Vec<DemucsSegWork> = (0..workers)
         .map(|_| DemucsSegWork {
             mix_in: vec![0.0; 2 * length],
@@ -889,41 +901,42 @@ mod tests {
         std::fs::read(path).unwrap().as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect()
     }
 
-    #[test]
-    fn demucs_stft_and_graph_match_pytorch_probes() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("build/demucs");
+    /// Error energy over reference energy, in dB.
+    fn db(got: &[f32], want: &[f32]) -> f64 {
+        assert_eq!(got.len(), want.len());
+        let (mut err, mut reference) = (0.0f64, 0.0f64);
+        for (g, w) in got.iter().zip(want) {
+            err += (f64::from(*g) - f64::from(*w)).powi(2);
+            reference += f64::from(*w).powi(2);
+        }
+        10.0 * (err / reference).log10()
+    }
+
+    /// One segment of music, stage by stage, against probes recorded from the PyTorch model
+    /// (`build/demucs/export_htdemucs.py`): the forward STFT, the inverse STFT plus the time branch, and the network in tract.
+    fn check_segment_probes(dir: &str) {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(dir);
         if !dir.join("htdemucs_graph.onnx").is_file() {
             eprintln!("skipped: {} not found", dir.display());
             return;
         }
         let l = 343_980usize;
         let mix = read_f32(&dir.join("probe_mix.f32"));
-        let want_spec = read_f32(&dir.join("probe_spec.f32"));
         let stft = DemucsStft::new(l);
         let mut work = stft.make_work();
         let mut got_spec = vec![0.0f32; 4 * DEMUCS_BINS * stft.frames];
         stft.spec([&mix[..l], &mix[l..]], &mut got_spec, &mut work).unwrap();
-        let spec_diff = got_spec.iter().zip(&want_spec).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
-        assert!(spec_diff < 1e-5, "_spec max diff vs PyTorch: {spec_diff}");
+        let spec_db = db(&got_spec, &read_f32(&dir.join("probe_spec.f32")));
 
-        // Verify _ispec + time_out against PyTorch's model._ispec(model._mask(spec_out), L) + time_out.
-        let wf_spec_out = read_f32(&dir.join("probe_wf_spec_out.f32"));
-        let wf_time_out = read_f32(&dir.join("probe_wf_time_out.f32"));
-        let want_stems = read_f32(&dir.join("probe_wf_stems.f32"));
+        // `_ispec(_mask(spec_out), L) + time_out`, as PyTorch computes it from the same network outputs.
+        let want_spec_out = read_f32(&dir.join("probe_spec_out.f32"));
+        let want_time_out = read_f32(&dir.join("probe_time_out.f32"));
         let mut stems_buf: Vec<[Vec<f32>; 2]> = (0..4).map(|_| [vec![0.0; l], vec![0.0; l]]).collect();
-        stft.ispec_and_sum(&wf_spec_out, &wf_time_out, 4, &mut stems_buf, &mut work).unwrap();
-        let mut ispec_diff = 0.0f32;
-        for (s, stem) in stems_buf.iter().enumerate() {
-            for (c, ch) in stem.iter().enumerate() {
-                let base = (s * 2 + c) * l;
-                for (j, &v) in ch.iter().enumerate() {
-                    ispec_diff = ispec_diff.max((v - want_stems[base + j]).abs());
-                }
-            }
-        }
-        assert!(ispec_diff < 1e-5, "_ispec+time_out max diff vs PyTorch: {ispec_diff}");
+        stft.ispec_and_sum(&want_spec_out, &want_time_out, 4, &mut stems_buf, &mut work).unwrap();
+        let got_stems: Vec<f32> = stems_buf.iter().flatten().flatten().copied().collect();
+        let ispec_db = db(&got_stems, &read_f32(&dir.join("probe_stems.f32")));
 
-        // Run the weight-free graph via Model::load + tract on our Rust _spec output and compare against onnxruntime probes.
+        // The network: tract on the weight-free graph, its weights read from the file's byte ranges.
         let model = Model::load(&dir.join("htdemucs_graph.onnx")).unwrap();
         assert_eq!(model.stem_names(), ["drums", "bass", "other", "vocals"]);
         let t_mix = Tensor::from_shape(&[1, 2, l], &mix).unwrap();
@@ -931,9 +944,21 @@ mod tests {
         let outs = model.plan.run(tvec!(t_mix.into(), t_spec.into())).unwrap();
         let got_so = outs[0].try_as_plain_ram().unwrap();
         let got_to = outs[1].try_as_plain_ram().unwrap();
-        let so_diff = got_so.as_slice::<f32>().unwrap().iter().zip(&wf_spec_out).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
-        let to_diff = got_to.as_slice::<f32>().unwrap().iter().zip(&wf_time_out).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
-        assert!(so_diff < 1e-4 && to_diff < 1e-4, "tract vs ort wf: spec_out={so_diff}, time_out={to_diff}");
+        let (got_so, got_to) = (got_so.as_slice::<f32>().unwrap(), got_to.as_slice::<f32>().unwrap());
+        let net_db = db(got_so, &want_spec_out).max(db(got_to, &want_time_out));
+        eprintln!("{}: stft {spec_db:.1} dB, istft {ispec_db:.1} dB, tract against PyTorch {net_db:.1} dB", dir.display());
+        // The transforms are exact; tract and PyTorch agree on the trained network to about -60 dB.
+        assert!(spec_db < -120.0 && ispec_db < -120.0 && net_db < -55.0);
+    }
+
+    #[test]
+    fn demucs_segment_matches_probes_standin() {
+        check_segment_probes("build/demucs");
+    }
+
+    #[test]
+    fn demucs_segment_matches_probes_real_weights() {
+        check_segment_probes("build/demucs/real");
     }
 
     #[test]

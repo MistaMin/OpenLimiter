@@ -75,6 +75,8 @@ fn best_lag(a: &[f32], b: &[f32], max: i64) -> i64 {
 
 // Peak level of the test mix is about 1.4; f32 STFT round trips stay near 1e-6 of that.
 const SUM_TOLERANCE: f32 = 1e-4;
+// Every stage but the network is exact to -130 dB; the network in fp32 differs between runtimes by about -60 dB.
+const REFERENCE_SNR_DB: f64 = 55.0;
 
 #[test]
 fn stems_sum_to_mix_at_every_rate() {
@@ -296,4 +298,69 @@ fn local_htdemucs_stand_in_separates_end_to_end() {
         let sum: Vec<f32> = (0..mix.len()).map(|i| stems.audio.iter().map(|s| s[c][i]).sum()).collect();
         assert_eq!(best_lag(&mix, &sum, 32), 0);
     }
+}
+
+/// A song through the engine against `demucs.apply.apply_model` on the same weights (recorded by
+/// `build/demucs/export_htdemucs.py` and `build/demucs/real/reference.py`). The reference stems do not
+/// sum to the mix, so the reference "other" gets the same residual the engine adds.
+fn check_against_reference(dir: &str) {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(dir);
+    // shortcut: skipped unless the weights and a recorded reference are on disk; they are never committed.
+    if !dir.join("ref_song/mix.f32").is_file() || !dir.join("htdemucs_graph.onnx").is_file() {
+        eprintln!("skipped: {} holds no weights and recorded reference", dir.display());
+        return;
+    }
+    let planar = |name: &str| {
+        let mut left = read_f32(&dir.join("ref_song").join(format!("{name}.f32")));
+        let right = left.split_off(left.len() / 2);
+        [left, right]
+    };
+    let [left, right] = planar("mix");
+    let model = Model::load(&dir.join("htdemucs_graph.onnx")).unwrap();
+    let stems = run(&model, &left, &right, 44_100.0);
+    assert!(sum_error(&stems, &left, &right) < SUM_TOLERANCE);
+
+    let mut reference: Vec<[Vec<f32>; 2]> = stems.names.iter().map(|name| planar(name)).collect();
+    let other = stems.names.iter().position(|name| name == "other").unwrap();
+    for (c, mix) in [&left, &right].into_iter().enumerate() {
+        for (i, x) in mix.iter().enumerate() {
+            let sum: f32 = reference.iter().map(|s| s[c][i]).sum();
+            reference[other][c][i] += x - sum;
+        }
+    }
+    for ((name, got), want) in stems.names.iter().zip(&stems.audio).zip(&reference) {
+        let (mut err, mut power, mut worst) = (0.0f64, 0.0f64, 0.0f32);
+        for (g, w) in got.iter().flatten().zip(want.iter().flatten()) {
+            err += f64::from(g - w).powi(2);
+            power += f64::from(*w).powi(2);
+            worst = worst.max((g - w).abs());
+        }
+        let snr = 10.0 * (power / err).log10();
+        eprintln!("{}: {name} {snr:.1} dB against the reference, largest difference {worst:.1e}", dir.display());
+        assert!(snr > REFERENCE_SNR_DB, "{name}: {snr:.1} dB");
+    }
+}
+
+/// Stand-in weights (every parameter perturbed), 11 s: two segments, the overlap and a short last segment.
+#[test]
+fn htdemucs_stand_in_matches_the_reference() {
+    check_against_reference("build/demucs");
+}
+
+/// The publisher's weights, a full 4-minute song.
+#[test]
+fn htdemucs_real_weights_match_the_reference() {
+    check_against_reference("build/demucs/real");
+}
+
+/// A graph that names the publisher's file cannot choose its own digest.
+#[test]
+fn htdemucs_publisher_file_has_a_pinned_digest() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("pinned-weights-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let graph = dir.join("toy_demucs_pinned.onnx");
+    std::fs::copy(fixture("toy_demucs_pinned.onnx"), &graph).unwrap();
+    std::fs::write(dir.join("955717e8-8726e21a.th"), include_bytes!("fixtures/toy_demucs.weights")).unwrap();
+    assert!(matches!(Model::load(&graph), Err(Error::Model(message)) if message.contains("SHA-256 mismatch")));
+    std::fs::remove_dir_all(dir).unwrap();
 }

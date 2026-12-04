@@ -1,7 +1,11 @@
 //! Worker-owned native codec streams. Each feeds successive 48 kHz stereo frames.
 
+#[cfg(target_os = "linux")]
+mod aac_fdk;
 #[cfg(target_os = "macos")]
 mod aac;
+#[cfg(target_os = "windows")]
+mod aac_mf;
 mod mp3;
 mod opus;
 mod vorbis;
@@ -16,15 +20,17 @@ pub(super) trait Backend {
     fn feed(&mut self, input: &[Stereo], decoded: &mut Vec<Stereo>) -> Option<()>;
 }
 
+/// AAC is whatever the system or the user provides: AudioToolbox on macOS,
+/// Media Foundation on Windows, and a user-installed `libfdk-aac` on Linux. No
+/// AAC code is compiled in and no AAC library is shipped.
 pub(super) fn supported(codec: usize) -> bool {
-    codec <= 2 || (codec == 3 && cfg!(target_os = "macos"))
+    codec <= 2 || (codec == 3 && cfg!(any(target_os = "macos", target_os = "windows", target_os = "linux")))
 }
 
 pub(super) fn available(codec: usize) -> bool {
-    #[cfg(target_os = "macos")]
     if codec == 3 {
         static SYSTEM_AAC: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        return *SYSTEM_AAC.get_or_init(|| aac::Aac::new(128).is_some());
+        return *SYSTEM_AAC.get_or_init(|| open(3, 128).is_some());
     }
     supported(codec)
 }
@@ -36,6 +42,10 @@ pub(super) fn open(codec: usize, bitrate: u32) -> Option<Box<dyn Backend>> {
         2 => Some(Box::new(mp3::Mp3::new(bitrate)?)),
         #[cfg(target_os = "macos")]
         3 => Some(Box::new(aac::Aac::new(bitrate)?)),
+        #[cfg(target_os = "windows")]
+        3 => Some(Box::new(aac_mf::Aac::new(bitrate)?)),
+        #[cfg(target_os = "linux")]
+        3 => Some(Box::new(aac_fdk::Aac::new(bitrate)?)),
         _ => None,
     }
 }
