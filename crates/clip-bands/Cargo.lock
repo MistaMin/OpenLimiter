@@ -20,6 +20,7 @@ name = "clip-bands"
 version = "0.1.0"
 dependencies = [
  "clip",
+ "multiband",
  "olm-api",
 ]
 
@@ -28,6 +29,44 @@ name = "clip-master"
 version = "0.1.0"
 dependencies = [
  "clip-api",
+]
+
+[[package]]
+name = "eq-core"
+version = "0.1.0"
+
+[[package]]
+name = "multiband"
+version = "0.1.0"
+dependencies = [
+ "eq-core",
+ "multiband-dyn-decompress",
+ "multiband-dyn-deexpand",
+ "multiband-dynamics",
+ "olm-api",
+]
+
+[[package]]
+name = "multiband-dyn-decompress"
+version = "0.1.0"
+dependencies = [
+ "multiband-dynamics",
+ "olm-api",
+]
+
+[[package]]
+name = "multiband-dyn-deexpand"
+version = "0.1.0"
+dependencies = [
+ "multiband-dynamics",
+ "olm-api",
+]
+
+[[package]]
+name = "multiband-dynamics"
+version = "0.1.0"
+dependencies = [
+ "olm-api",
 ]
 
 [[package]]

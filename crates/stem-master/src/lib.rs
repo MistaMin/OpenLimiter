@@ -70,12 +70,17 @@ const MAX_UPDATES: usize = 64;
 const GATE_S: f32 = 0.005;
 /// Averaging time of the comparison between the input and the sum of the stems.
 const DETECTOR_S: f32 = 0.010;
-/// Longest tool chain latency that is still aligned (the fixed tools stay under 0.15 s).
-const MAX_DELAY_S: f32 = 0.25;
+/// Longest tool chain latency that is still aligned: this time, and never fewer samples than
+/// `MIN_DELAY`, because some tools are as late in samples at every rate. With every tool on one
+/// stem at its latest setting the fixed tools need 0.37 s at 48 kHz.
+const MAX_DELAY_S: f32 = 0.5;
+const MIN_DELAY: usize = 1 << 15;
 
 /// One tool of a stem's chain. Tools of a stem run in the order of the list.
 struct Tool {
     stem: usize,
+    /// The stems its Stem parameter offers, in the order of the choice; empty: it stays.
+    moves: &'static [usize],
     on: bool,
     module: Box<dyn Module>,
 }
@@ -92,31 +97,87 @@ enum Target {
     Tool(usize, usize),
 }
 
-/// A tool and its place: the stem it works on, the prefixes of its parameter ids and names, and
-/// whether a parameter may move it to another stem. The name prefixes are short because Pro Tools
-/// cuts a parameter name at 31 characters, the plugin's prefix included.
+/// A tool and its place: the stem it works on, the prefixes of its parameter ids and names, the
+/// stems a parameter may move it to, and what of the tool a stem does not offer. The name
+/// prefixes are short because Pro Tools cuts a parameter name at 31 characters, the plugin's
+/// prefix included.
 struct ToolSpec {
     stem: usize,
+    /// The stems its Stem parameter offers, in the order of the choice; empty: it stays on `stem`.
+    moves: &'static [usize],
     id: String,
     name: String,
     module: Box<dyn Module>,
-    movable: bool,
+    /// Its place in the stem's chain, whatever its place in the parameter table: a stem's tools
+    /// run from the lowest to the highest, tools of one place in the order of the list.
+    place: u8,
+    /// The tool's parameters, by id, that a stem does not offer: they keep their value.
+    held: fn(&str) -> bool,
+    /// Values other than the tool's own defaults, by id, set once: the default of a parameter
+    /// that is offered, the fixed value of one that is held.
+    preset: &'static [(&'static str, f32)],
 }
 
-/// The fixed tools: vocals get the compressor / de-esser, then DualSone; drums get DualSone, then
-/// Dynamics Restore; bass and other have none of their own. Last comes the one multiband, with
-/// the linear-phase crossover, on the stem its parameter names (drums at first): it runs after
-/// that stem's other tools. New tools are appended, never inserted.
+impl ToolSpec {
+    fn new(place: u8, stem: usize, id: &str, name: &str, module: Box<dyn Module>) -> Self {
+        Self { stem, moves: &[], id: id.into(), name: name.into(), module, place, held: |_| false, preset: &[] }
+    }
+}
+
+/// The places of a stem's chain: the dynamics tools, then the tools that add colour, then the
+/// clipper, which has the last word on the stem's peaks.
+const DYNAMICS: u8 = 20;
+const COLOUR: u8 = 30;
+const PEAKS: u8 = 40;
+
+/// The stem clipper starts with its Output Ceiling off: the master's limiters follow the stems,
+/// each band's ceiling still clips, and the ceiling stage oversamples whatever passes, so with it
+/// on a clipper that clips nothing would not return its input.
+const DRUM_CLIPPER: &[(&str, f32)] = &[("outCeilingOn", 0.0)];
+
+/// The Overtone Generator starts gentle on a stem, because overtones bring out what the
+/// separation left wrong: only the instrument's own range makes overtones, so bleed and artefacts
+/// outside it make none (500 Hz is the lowest the source high cut goes), and the vocals get 6 dB
+/// less than the tool's own amounts.
+const BASS_OVERTONES: &[(&str, f32)] = &[("srcHigh", 500.0)];
+const DRUM_OVERTONES: &[(&str, f32)] = &[("srcHigh", 500.0)];
+const VOCAL_OVERTONES: &[(&str, f32)] = &[("srcLow", 800.0), ("srcHigh", 4000.0), ("h2", -36.0), ("h3", -46.0)];
+
+const ANY_STEM: [usize; STEMS] = [VOCALS, DRUMS, BASS, OTHER];
+
+/// What the clipper does not offer on the drum stem: its input and output gain (the stem has a
+/// level; All Bands Drive and All Bands Gain stay), Zero Latency (the plugin's own zero-latency
+/// mode sets it), the single-band path, the drawn curve with its points, and the solo and mute
+/// of each band.
+fn clipper_held(id: &str) -> bool {
+    matches!(id, "input" | "output" | "zeroLatency" | "blend" | "singleDrive" | "singleCeiling") || id.starts_with("curve") || id.ends_with(".solo") || id.ends_with(".mute")
+}
+
+/// The fixed tools, in the order of the parameter table: new tools are appended, never inserted.
+/// Vocals get the compressor / de-esser, then DualSone; drums get DualSone, then Dynamics
+/// Restore. Then the one multiband, with the linear-phase crossover, on the stem its parameter
+/// names (drums at first), after that stem's other dynamics tools. On the drums only, Punch &
+/// Energy and the multiband clipper. An Overtone Generator each for bass, drums and vocals.
+/// A stem's chain runs by `place`: dynamics, overtones, Punch & Energy, the clipper.
+/// The multiband and the clipper split their bands with the linear-phase crossover: a stem has
+/// to add up with the others and the residual, which a turned phase would spoil.
 fn fixed_tools() -> Vec<ToolSpec> {
-    let fixed = |stem, id: &str, name: &str, module: Box<dyn Module>| ToolSpec { stem, id: id.into(), name: name.into(), module, movable: false };
     let mut multiband = multiband::Multiband::default();
     multiband.set_linear_phase(true);
+    let mut clipper = clip_bands::ClipBands::default();
+    clipper.set_linear_phase(true);
+    let overtones = || Box::<harmonics::Harmonics>::default();
     vec![
-        fixed(VOCALS, "voxComp", "VComp", Box::<comp_dual::CompDual>::default()),
-        fixed(VOCALS, "voxSone", "VSone", Box::<comp_sone::DualSone>::default()),
-        fixed(DRUMS, "drumSone", "DSone", Box::<comp_sone::DualSone>::default()),
-        fixed(DRUMS, "drumRestore", "DRest", Box::<dyn_decompress::Decompressor>::default()),
-        ToolSpec { stem: DRUMS, id: "mband".into(), name: "MB".into(), module: Box::new(multiband), movable: true },
+        ToolSpec::new(DYNAMICS, VOCALS, "voxComp", "VComp", Box::<comp_dual::CompDual>::default()),
+        ToolSpec::new(DYNAMICS, VOCALS, "voxSone", "VSone", Box::<comp_sone::DualSone>::default()),
+        ToolSpec::new(DYNAMICS, DRUMS, "drumSone", "DSone", Box::<comp_sone::DualSone>::default()),
+        ToolSpec::new(DYNAMICS, DRUMS, "drumRestore", "DRest", Box::<dyn_decompress::Decompressor>::default()),
+        ToolSpec { moves: &ANY_STEM, ..ToolSpec::new(DYNAMICS, DRUMS, "mband", "MB", Box::new(multiband)) },
+        ToolSpec::new(COLOUR + 1, DRUMS, "drumPunch", "DPunch", Box::<shaper::Shaper>::default()),
+        ToolSpec { held: clipper_held, preset: DRUM_CLIPPER, ..ToolSpec::new(PEAKS, DRUMS, "drumClip", "DClip", Box::new(clipper)) },
+        ToolSpec { preset: BASS_OVERTONES, ..ToolSpec::new(COLOUR, BASS, "bassOver", "BOver", overtones()) },
+        ToolSpec { preset: DRUM_OVERTONES, ..ToolSpec::new(COLOUR, DRUMS, "drumOver", "DOver", overtones()) },
+        ToolSpec { preset: VOCAL_OVERTONES, ..ToolSpec::new(COLOUR, VOCALS, "voxOver", "VOver", overtones()) },
     ]
 }
 
@@ -127,7 +188,8 @@ fn leak(s: String) -> &'static str {
 const STEM_LABELS: [&str; STEMS] = ["Vocals", "Drums", "Bass", "Other"];
 
 /// The parameter table for a list of tools: level, solo and mute per stem, then per tool its On
-/// switch, its stem if it can move, and its own parameters under the tool's prefixes.
+/// switch, its stem if it can move, and those of its own parameters a stem offers, under the
+/// tool's prefixes.
 fn table(tools: &[ToolSpec]) -> (Vec<ParamDesc>, Vec<Target>) {
     let (mut descs, mut targets) = (Vec::new(), Vec::new());
     for (stem, (id, name)) in STEM_NAMES.into_iter().zip(STEM_LABELS).enumerate() {
@@ -140,15 +202,18 @@ fn table(tools: &[ToolSpec]) -> (Vec<ParamDesc>, Vec<Target>) {
         let (id, name) = (&spec.id, &spec.name);
         descs.push(ParamDesc::toggle(leak(format!("{id}On")), leak(format!("{name} On")), false));
         targets.push(Target::ToolOn(tool));
-        if spec.movable {
-            descs.push(ParamDesc::choice(leak(format!("{id}Stem")), leak(format!("{name} Stem")), &STEM_LABELS, spec.stem.min(STEMS - 1)));
+        if !spec.moves.is_empty() {
+            let labels: Vec<&str> = spec.moves.iter().map(|stem| STEM_LABELS[*stem]).collect();
+            let start = spec.moves.iter().position(|stem| *stem == spec.stem).unwrap_or(0);
+            descs.push(ParamDesc::choice(leak(format!("{id}Stem")), leak(format!("{name} Stem")), labels.leak(), start));
             targets.push(Target::ToolStem(tool));
         }
-        for (index, desc) in spec.module.params().iter().enumerate() {
+        for (index, desc) in spec.module.params().iter().enumerate().filter(|(_, desc)| !(spec.held)(desc.id)) {
             // The tool's id in camel case behind the prefix: "threshold1" and "b1.comp.on" become
             // "Threshold1" and "B1CompOn".
             let own: String = desc.id.split('.').flat_map(|part| part.chars().take(1).map(|c| c.to_ascii_uppercase()).chain(part.chars().skip(1))).collect();
-            descs.push(ParamDesc { id: leak(format!("{id}{own}")), name: leak(format!("{name} {}", desc.name)), ..*desc });
+            let default = spec.preset.iter().find(|(preset, _)| *preset == desc.id).map_or(desc.default, |(_, value)| value.clamp(desc.min, desc.max));
+            descs.push(ParamDesc { id: leak(format!("{id}{own}")), name: leak(format!("{name} {}", desc.name)), default, ..*desc });
             targets.push(Target::Tool(tool, index));
         }
     }
@@ -191,11 +256,25 @@ fn fade(samples: &mut [f32], mut gain: f32, target: f32, step: f32) -> f32 {
     gain
 }
 
+impl From<ToolSpec> for Tool {
+    /// The tool as it starts: off, on its first stem, with the preset values in.
+    fn from(mut spec: ToolSpec) -> Self {
+        for (id, value) in spec.preset {
+            if let Some(index) = spec.module.params().iter().position(|desc| desc.id == *id) {
+                spec.module.set_param(index, *value);
+            }
+        }
+        Self { stem: spec.stem.min(STEMS - 1), moves: spec.moves, on: false, module: spec.module }
+    }
+}
+
 pub struct StemMaster {
     table: &'static [ParamDesc],
     targets: &'static [Target],
     values: Vec<f32>,
     tools: Vec<Tool>,
+    /// The tools in the order they run (`ToolSpec::place`).
+    chain: Vec<usize>,
     /// Per stem: the level as a factor, solo, mute.
     level: [f32; STEMS],
     solo: [bool; STEMS],
@@ -240,11 +319,14 @@ impl Default for StemMaster {
 
 impl StemMaster {
     fn build(tools: Vec<ToolSpec>, table: &'static [ParamDesc], targets: &'static [Target]) -> Self {
+        let mut chain: Vec<usize> = (0..tools.len()).collect();
+        chain.sort_by_key(|tool| tools[*tool].place);
         Self {
             table,
             targets,
             values: table.iter().map(|desc| desc.default).collect(),
-            tools: tools.into_iter().map(|spec| Tool { stem: spec.stem.min(STEMS - 1), on: false, module: spec.module }).collect(),
+            tools: tools.into_iter().map(Tool::from).collect(),
+            chain,
             level: [1.0; STEMS],
             solo: [false; STEMS],
             mute: [false; STEMS],
@@ -276,16 +358,20 @@ impl StemMaster {
     /// tests of the signal path. Its parameter table is made for this instance and never freed.
     #[doc(hidden)]
     pub fn with_tools(tools: Vec<(usize, Box<dyn Module>)>) -> Self {
-        let tools: Vec<ToolSpec> =
-            tools.into_iter().enumerate().map(|(n, (stem, module))| ToolSpec { stem, id: format!("tool{n}"), name: format!("Tool {n}"), module, movable: false }).collect();
+        let tools: Vec<ToolSpec> = tools.into_iter().enumerate().map(|(n, (stem, module))| ToolSpec::new(0, stem, &format!("tool{n}"), &format!("Tool {n}"), module)).collect();
         let (descs, targets) = table(&tools);
         Self::build(tools, descs.leak(), targets.leak())
     }
 
-    /// The index of a tool's On switch (tools count in the order of the list: the four fixed
-    /// tools, then the multiband).
+    /// The index of a tool's On switch (tools count in the order of `fixed_tools`).
     pub fn tool_on(&self, tool: usize) -> Option<usize> {
         self.targets.iter().position(|target| matches!(target, Target::ToolOn(t) if *t == tool))
+    }
+
+    /// The tools of a stem in the order its chain runs them, on or off. Main thread only.
+    #[doc(hidden)]
+    pub fn chain(&self, stem: usize) -> Vec<usize> {
+        self.chain.iter().copied().filter(|tool| self.tools[*tool].stem == stem).collect()
     }
 
     /// The index of the parameter that names a movable tool's stem.
@@ -473,8 +559,10 @@ impl StemMaster {
         for (stem, own) in latencies.into_iter().enumerate() {
             let (l, r) = self.stems[stem * 2 * mb..(stem * 2 + 2) * mb].split_at_mut(mb);
             let (l, r) = (&mut l[..n], &mut r[..n]);
-            for tool in self.tools.iter_mut().filter(|tool| tool.on && tool.stem == stem) {
-                tool.module.process(l, r);
+            for index in &self.chain {
+                if let Some(tool) = self.tools.get_mut(*index).filter(|tool| tool.on && tool.stem == stem) {
+                    tool.module.process(l, r);
+                }
             }
             self.delays[stem * 2].process(l, latency - own);
             self.delays[stem * 2 + 1].process(r, latency - own);
@@ -520,7 +608,7 @@ impl Module for StemMaster {
         self.max_block = max_block.max(1);
         self.stems = vec![0.0; STEMS * 2 * self.max_block];
         self.residual = vec![0.0; 2 * self.max_block];
-        let delay = ((MAX_DELAY_S * rate) as usize).next_power_of_two();
+        let delay = ((MAX_DELAY_S * rate) as usize).max(MIN_DELAY).next_power_of_two();
         for line in &mut self.delays {
             *line = Delay { buffer: vec![0.0; delay], write: 0 };
         }
@@ -571,7 +659,8 @@ impl Module for StemMaster {
                 f32::from(u8::from(on))
             }
             Target::ToolStem(tool) => {
-                let stem = (value.round() as usize).min(STEMS - 1);
+                let choice = value.round();
+                let stem = self.tools[tool].moves.get(choice as usize).copied().unwrap_or(self.tools[tool].stem);
                 // In use and playing: it moves once the stems have faded out. Otherwise at once.
                 if self.max_block > 0 && self.tools[tool].on {
                     self.moving = (self.tools[tool].stem != stem).then_some((tool, stem));
@@ -579,7 +668,7 @@ impl Module for StemMaster {
                 } else {
                     self.tools[tool].stem = stem;
                 }
-                stem as f32
+                choice
             }
             Target::Tool(tool, own) => {
                 self.tools[tool].module.set_param(own, value);

@@ -13,6 +13,16 @@ comp-dual = { path = "../comp-dual" }
 comp-sone = { path = "../comp-sone" }
 dyn-decompress = { path = "../dyn-decompress" }
 multiband = { path = "../multiband" }
+clip-bands = { path = "../clip-bands" }
+shaper = { path = "../shaper" }
+harmonics = { path = "../harmonics" }
+eq-dynamic = { path = "../eq-dynamic" }
+eq-parametric = { path = "../eq-parametric" }
+reso-suppress = { path = "../reso-suppress" }
+
+[dev-dependencies]
+# Only the budget example measures it, for comparison.
+limiter-wall = { path = "../limiter-wall" }
 
 [profile.release]
 opt-level = 3

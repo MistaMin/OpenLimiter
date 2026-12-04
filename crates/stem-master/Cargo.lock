@@ -124,6 +124,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "clip"
+version = "0.1.0"
+dependencies = [
+ "clip-api",
+ "clip-master",
+ "olm-api",
+]
+
+[[package]]
+name = "clip-api"
+version = "0.1.0"
+
+[[package]]
+name = "clip-bands"
+version = "0.1.0"
+dependencies = [
+ "clip",
+ "multiband",
+ "olm-api",
+]
+
+[[package]]
+name = "clip-master"
+version = "0.1.0"
+dependencies = [
+ "clip-api",
+]
+
+[[package]]
 name = "comp-dual"
 version = "0.1.0"
 dependencies = [
@@ -253,6 +282,22 @@ name = "eq-core"
 version = "0.1.0"
 
 [[package]]
+name = "eq-dynamic"
+version = "0.1.0"
+dependencies = [
+ "eq-core",
+ "olm-api",
+]
+
+[[package]]
+name = "eq-parametric"
+version = "0.1.0"
+dependencies = [
+ "eq-core",
+ "olm-api",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -342,6 +387,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "harmonics"
+version = "0.1.0"
+dependencies = [
+ "olm-api",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.16.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -407,6 +459,13 @@ name = "libm"
 version = "0.2.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
+
+[[package]]
+name = "limiter-wall"
+version = "0.1.0"
+dependencies = [
+ "olm-api",
+]
 
 [[package]]
 name = "linux-raw-sys"
@@ -794,6 +853,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "reso-suppress"
+version = "0.1.0"
+dependencies = [
+ "eq-core",
+ "olm-api",
+]
+
+[[package]]
 name = "rubato"
 version = "0.16.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -908,6 +975,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "shaper"
+version = "0.1.0"
+dependencies = [
+ "olm-api",
+]
+
+[[package]]
 name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -929,11 +1003,18 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 name = "stem-master"
 version = "0.1.0"
 dependencies = [
+ "clip-bands",
  "comp-dual",
  "comp-sone",
  "dyn-decompress",
+ "eq-dynamic",
+ "eq-parametric",
+ "harmonics",
+ "limiter-wall",
  "multiband",
  "olm-api",
+ "reso-suppress",
+ "shaper",
  "stems",
 ]
 

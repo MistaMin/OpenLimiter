@@ -55,24 +55,66 @@ fn parameter_table_is_sound() {
     let ids: Vec<&str> = p.iter().take(2 * STEM_PARAMS).map(|d| d.id).collect();
     assert_eq!(ids, ["vocalsLevel", "vocalsSolo", "vocalsMute", "drumsLevel", "drumsSolo", "drumsMute"]);
     assert_eq!((p[stem_param(OTHER, P_LEVEL)].id, p[stem_param(OTHER, P_LEVEL)].kind), ("otherLevel", Kind::Db));
-    let on: Vec<&str> = (0..5).map(|tool| p[m.tool_on(tool).unwrap()]).inspect(|d| assert!(d.kind == Kind::Toggle && d.default == 0.0)).map(|d| d.id).collect();
-    assert_eq!(on, ["voxCompOn", "voxSoneOn", "drumSoneOn", "drumRestoreOn", "mbandOn"]);
-    assert!(m.tool_on(5).is_none());
+    let on: Vec<&str> = (0..tool_count(&m)).map(|tool| p[m.tool_on(tool).unwrap()]).inspect(|d| assert!(d.kind == Kind::Toggle && d.default == 0.0)).map(|d| d.id).collect();
+    assert_eq!(on, ["voxCompOn", "voxSoneOn", "drumSoneOn", "drumRestoreOn", "mbandOn", "drumPunchOn", "drumClipOn", "bassOverOn", "drumOverOn", "voxOverOn"]);
     // Only the multiband can move; its stem follows its switch and starts on the drums. The
     // parameters before it keep their places: it is appended.
     assert_eq!((m.tool_on(4), m.tool_stem(4), m.tool_stem(0)), (Some(120), Some(121), None));
     let stem = p[121];
     assert!(stem.id == "mbandStem" && stem.default == DRUMS as f32 && matches!(stem.kind, Kind::Choice(labels) if labels == ["Vocals", "Drums", "Bass", "Other"]));
-    assert_eq!(p.len(), 122 + multiband::PARAM_COUNT);
     assert_eq!((p[122].id, p[122].name), ("mbandInput", "MB Input Gain"));
     assert!(p.iter().any(|d| d.id == "mbandB1CompOn") && p.iter().any(|d| d.id == "mbandLimitOn"));
-    // A tool's own parameters follow its switch, unchanged but for the prefixes.
-    let own = comp_sone::DualSone::default().params();
-    let first = m.tool_on(1).unwrap() + 1;
-    assert_eq!(m.tool_on(2).unwrap() - first, own.len());
-    for (d, o) in p[first..].iter().zip(own) {
-        assert_eq!((d.min, d.max, d.default, d.kind, d.log, d.steps), (o.min, o.max, o.default, o.kind, o.log, o.steps));
-        assert!(d.id.starts_with("voxSone") && d.id[7..].eq_ignore_ascii_case(o.id) && d.name == format!("VSone {}", o.name));
+    // The five first tools carry every parameter of their own behind the switch (and the stem),
+    // unchanged but for the prefixes: 712 parameters, where they were before the later tools came.
+    let first_tools: [(&str, &str, &[olm_api::ParamDesc]); 5] = [
+        ("voxComp", "VComp", comp_dual::CompDual::default().params()),
+        ("voxSone", "VSone", comp_sone::DualSone::default().params()),
+        ("drumSone", "DSone", comp_sone::DualSone::default().params()),
+        ("drumRestore", "DRest", dyn_decompress::Decompressor::default().params()),
+        ("mband", "MB", multiband::Multiband::default().params()),
+    ];
+    let mut at = STEMS * STEM_PARAMS;
+    for (tool, (id, name, own)) in first_tools.into_iter().enumerate() {
+        assert_eq!(m.tool_on(tool), Some(at), "{id}");
+        at += 1 + usize::from(m.tool_stem(tool).is_some());
+        for (d, o) in p[at..].iter().zip(own) {
+            assert_eq!((d.min, d.max, d.default, d.kind, d.log, d.steps), (o.min, o.max, o.default, o.kind, o.log, o.steps));
+            let camel: String = o.id.split('.').flat_map(|part| part.chars().take(1).map(|c| c.to_ascii_uppercase()).chain(part.chars().skip(1))).collect();
+            assert_eq!((d.id.to_string(), d.name.to_string()), (format!("{id}{camel}"), format!("{name} {}", o.name)));
+        }
+        at += own.len();
+    }
+    assert_eq!((at, m.tool_on(5)), (122 + multiband::PARAM_COUNT, Some(712)));
+    // Every parameter keeps its index for good: the list of ids in `tests/fixtures/parameters.txt`
+    // only ever grows at its end (`cargo run --release --example budget ids` writes the list).
+    let fixture = include_str!("fixtures/parameters.txt");
+    let ids: Vec<&str> = p.iter().map(|d| d.id).collect();
+    assert_eq!(fixture.lines().collect::<Vec<_>>(), ids, "a parameter moved, or the list was not written again after adding some");
+    // Punch & Energy carries all its parameters; the clipper leaves 35 of its 77 out.
+    let own = shaper::Shaper::default().params();
+    assert_eq!(m.tool_on(6), Some(712 + 1 + own.len()));
+    let clipper_ends = 712 + 1 + own.len() + 1 + (clip_bands::ClipBands::default().params().len() - 35);
+    assert_eq!(m.tool_on(7), Some(clipper_ends));
+    for id in ["drumClipInput", "drumClipOutput", "drumClipZeroLatency", "drumClipBlend", "drumClipSingleDrive", "drumClipSingleCeiling", "drumClipCurveDraw", "drumClipCurve16", "drumClipB1Solo", "drumClipB6Mute"] {
+        assert!(!ids.contains(&id), "{id} is not offered on a stem");
+    }
+    for id in ["drumClipBandCount", "drumClipXover5", "drumClipAlgorithm", "drumClipAllDrive", "drumClipOutCeiling", "drumClipB6Bypass", "drumClipOversampling", "drumPunchCurve", "drumPunchTransient"] {
+        assert!(ids.contains(&id), "{id} is missing");
+    }
+    // The stem clipper starts with its output ceiling off; the tool's own default is on.
+    let ceiling = p.iter().find(|d| d.id == "drumClipOutCeilingOn").unwrap();
+    assert_eq!((ceiling.default, clip_bands::ClipBands::default().params()[clip_bands::P_OUT_CEILING_ON].default), (0.0, 1.0));
+    // Three Overtone Generators with all their parameters. They start gentle: the defaults are the
+    // tool's own but for the source band of each and the amounts on the vocals.
+    let own = harmonics::Harmonics::default().params();
+    assert_eq!(p.len(), clipper_ends + 3 * (1 + own.len()));
+    let gentle = [("bassOverSrcHigh", 500.0), ("drumOverSrcHigh", 500.0), ("voxOverSrcLow", 800.0), ("voxOverSrcHigh", 4000.0), ("voxOverH2", -36.0), ("voxOverH3", -46.0)];
+    for (tool, prefix) in [(7, "bassOver"), (8, "drumOver"), (9, "voxOver")] {
+        for (d, o) in p[m.tool_on(tool).unwrap() + 1..].iter().zip(own) {
+            assert!(d.id.starts_with(prefix) && d.id[prefix.len()..].eq_ignore_ascii_case(o.id), "{} against {}", d.id, o.id);
+            let default = gentle.iter().find(|(id, _)| *id == d.id).map_or(o.default, |(_, value)| *value);
+            assert_eq!((d.min, d.max, d.default, d.kind), (o.min, o.max, default, o.kind), "{}", d.id);
+        }
     }
     // In a host the names start with the plugin's prefix for this module ("Stems") and are cut at
     // 31 characters by Pro Tools: they must still differ.
@@ -107,6 +149,28 @@ fn set_param_clamps_and_ignores_unknown() {
     m.prepare(96_000.0, 64);
     m.reset();
     assert_eq!((m.param(vocals), m.param(threshold), m.param(stem_param(BASS, P_SOLO))), (-24.0, m.params()[threshold].min, 1.0));
+}
+
+/// A default the table shows is the value the tool has: a module left alone and one whose every
+/// parameter was set to the default the table names sound the same, with every tool on.
+#[test]
+fn the_defaults_in_the_table_are_the_values_in_the_tools() {
+    let render = |explicit: bool| {
+        let (mut m, l, r) = ready(24, 16);
+        if explicit {
+            for index in 0..m.params().len() {
+                m.set_param(index, m.params()[index].default);
+            }
+        }
+        (0..tool_count(&m)).for_each(|tool| switch(&mut m, tool, true));
+        m.reset();
+        play(&mut m, &l, &r, 0);
+        m.reset();
+        play(&mut m, &l, &r, 0)
+    };
+    let (left_alone, set) = (render(false), render(true));
+    assert!(left_alone.0.iter().any(|v| *v != 0.0));
+    assert!(left_alone == set, "a tool does not start with the default its parameter shows");
 }
 
 /// The latency is the longest chain of switched-on tools, playing or stopped, and an impulse
@@ -202,7 +266,8 @@ fn reset_clears_state_and_default_is_usable_without_prepare() {
 #[test]
 fn no_allocation_on_the_audio_thread() {
     let mut m = module(RATE);
-    (0..5).for_each(|tool| switch(&mut m, tool, true));
+    let tools = tool_count(&m);
+    (0..tools).for_each(|tool| switch(&mut m, tool, true));
     let (l, r) = music(24 * PAGE, 13);
     let (mut a, mut b) = (l.clone(), r.clone());
     let mut seen = [0.0; VIEW_LEN];
@@ -233,7 +298,7 @@ fn no_allocation_on_the_audio_thread() {
         m.set_param(index, d.min);
         m.set_param(index, d.default);
     }
-    (0..5).for_each(|tool| switch(&mut m, tool, true));
+    (0..tools).for_each(|tool| switch(&mut m, tool, true));
     m.set_param(m.tool_stem(4).unwrap(), BASS as f32);
     m.set_param(stem_param(DRUMS, P_SOLO), 1.0);
     m.set_param(stem_param(BASS, P_MUTE), 1.0);

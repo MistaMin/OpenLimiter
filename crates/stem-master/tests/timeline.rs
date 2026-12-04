@@ -357,3 +357,156 @@ fn the_multiband_moves_between_stems_without_a_click() {
     assert!(db(&drums[from..], &drums_flat[from..]) > -40.0, "the multiband is on the drums again");
     assert!(db(&vocals[from..], &vocals_flat[from..]) < -120.0, "and not on the vocals");
 }
+
+/// Punch & Energy and the clipper belong to the drums. Driven hard they change the drum stem and
+/// no other: the vocals, the bass and the rest come out as they went in. Switched on and left
+/// alone each is a delay and nothing else, the clipper with any number of bands, because it
+/// splits them with the linear-phase crossover and starts with its output ceiling off.
+#[test]
+fn punch_and_the_clipper_work_on_the_drums_only() {
+    let (mut m, l, r) = ready(60, 14);
+    let (punch, clip) = (5, 6);
+    let set = |m: &mut StemMaster, id: &str, value: f32| {
+        let index = m.params().iter().position(|d| d.id == id).unwrap_or_else(|| panic!("no parameter {id}"));
+        m.set_param(index, value);
+    };
+    let solo = |m: &mut StemMaster, on: Option<usize>| {
+        (0..STEMS).for_each(|s| m.set_param(stem_param(s, P_SOLO), f32::from(u8::from(Some(s) == on))));
+        m.reset();
+        play(m, &l, &r, 0).0
+    };
+    let plain: Vec<Vec<f32>> = (0..STEMS).map(|stem| solo(&mut m, Some(stem))).collect();
+    let (mut shaper, mut clipper) = (shaper::Shaper::default(), clip_bands::ClipBands::default());
+    clipper.set_linear_phase(true);
+    shaper.prepare(RATE, BLOCK);
+    clipper.prepare(RATE, BLOCK);
+
+    // On and untouched, one tool at a time: the output is the input, the tool's latency later, so
+    // the other stems and the residual are as late as the tool. The clipper tells its latency
+    // once a switch is through, so each case is played once to settle and then measured.
+    let from = 16 * 1024;
+    let untouched = |m: &mut StemMaster, name: &str, tools: [bool; 2], bands: usize, ceiling: f32| {
+        switch(m, punch, tools[0]);
+        switch(m, clip, tools[1]);
+        set(m, "drumClipBandCount", (bands - 1) as f32);
+        set(m, "drumClipOutCeilingOn", ceiling);
+        solo(m, None);
+        let (out, lat) = (solo(m, None), m.latency());
+        let level = db(&out[from..], &l[from - lat..l.len() - lat]);
+        println!("{name}, untouched: latency {lat}, {level:.1} dB from the delayed input");
+        (level, lat)
+    };
+    assert!(untouched(&mut m, "Punch & Energy alone", [true, false], 4, 0.0).0 < -120.0);
+    for bands in 1..=6 {
+        let (level, lat) = untouched(&mut m, &format!("the clipper alone, {bands} band(s)"), [false, true], bands, 0.0);
+        assert!(level < -120.0, "{bands} bands: {level:.1} dB");
+        assert_eq!(lat, clipper.latency(), "the clippers' latency and the crossover's");
+    }
+    untouched(&mut m, "the clipper alone, 1 band, output ceiling on", [false, true], 1, 1.0);
+    let (level, lat) = untouched(&mut m, "both, as they come", [true, true], 4, 0.0);
+    assert!(level < -120.0);
+    assert_eq!(lat, shaper.latency() + clipper.latency());
+    assert!(shaper.latency() > 0 && clipper.latency() > 2000);
+
+    // A new band count or slope on the clipper while the host plays: the output stays the delayed
+    // input all the way through, so nothing clicks and nothing moves in time.
+    m.reset();
+    let (mut out_l, mut out_r) = (l.clone(), r.clone());
+    for (k, (x, y)) in out_l.chunks_mut(BLOCK).zip(out_r.chunks_mut(BLOCK)).enumerate() {
+        match k {
+            100 => set(&mut m, "drumClipBandCount", 1.0),
+            200 => set(&mut m, "drumClipXoverSlope", 2.0),
+            201 => set(&mut m, "drumClipBandCount", 5.0),
+            330 => set(&mut m, "drumClipXoverSlope", 1.0),
+            400 => set(&mut m, "drumClipBandCount", 3.0),
+            _ => {}
+        }
+        m.set_transport(true, (k * BLOCK) as i64);
+        m.process(x, y);
+        assert_eq!(m.latency(), lat, "block {k}");
+    }
+    let level = db(&out_l[from..], &l[from - lat..l.len() - lat]).max(db(&out_r[from..], &r[from - lat..r.len() - lat]));
+    let step = (from..out_l.len()).map(|i| (out_l[i] - l[i - lat]).abs()).fold(0.0f32, f32::max);
+    println!("clipper band count and slope changed five times while playing: {level:.1} dB from the delayed input, largest error of a sample {step:.1e}");
+    assert!(level < -120.0 && step < 1e-5, "{level:.1} dB, {step:e}");
+
+    // Driven hard.
+    set(&mut m, "drumPunchCurve", 3.0);
+    set(&mut m, "drumPunchDrive", 12.0);
+    set(&mut m, "drumClipAllDrive", 24.0);
+    for stem in 0..STEMS {
+        let driven = solo(&mut m, Some(stem));
+        assert_eq!(m.latency(), lat);
+        let change = db(&driven[from..], &plain[stem][from - lat..l.len() - lat]);
+        println!("{}, tools driven: {change:.1} dB from the stem without the tools", STEM_NAMES[stem]);
+        assert!(driven.iter().all(|v| v.is_finite()));
+        if stem == DRUMS {
+            assert!(change > -30.0, "the drums are clipped: {change:.1} dB");
+        } else {
+            assert!(change < -120.0, "{} went through a drum tool: {change:.1} dB", STEM_NAMES[stem]);
+        }
+    }
+
+    // Off again: no latency, and the exact null is back.
+    switch(&mut m, punch, false);
+    switch(&mut m, clip, false);
+    assert_eq!(m.latency(), 0);
+    let out = solo(&mut m, None);
+    assert!(out[1024..] == l[1024..]);
+}
+
+/// An Overtone Generator each for bass, drums and vocals. Each works on its own stem only, starts
+/// gentle and is one sample late. On the drums it runs before Punch & Energy and the clipper.
+#[test]
+fn the_overtone_generators_are_gentle_and_stay_on_their_stems() {
+    let (mut m, l, r) = ready(40, 15);
+    let tools = [(7, BASS, "bassOver"), (8, DRUMS, "drumOver"), (9, VOCALS, "voxOver")];
+    let set = |m: &mut StemMaster, id: &str, value: f32| {
+        let index = m.params().iter().position(|d| d.id == id).unwrap_or_else(|| panic!("no parameter {id}"));
+        m.set_param(index, value);
+    };
+    let solo = |m: &mut StemMaster, on: Option<usize>| {
+        (0..STEMS).for_each(|s| m.set_param(stem_param(s, P_SOLO), f32::from(u8::from(Some(s) == on))));
+        m.reset();
+        play(m, &l, &r, 0).0
+    };
+    let plain: Vec<Vec<f32>> = (0..STEMS).map(|stem| solo(&mut m, Some(stem))).collect();
+    let from = 8 * 1024;
+
+    // All three on, as they come: one sample of latency (their anti-aliasing needs no oversampling),
+    // and what they add is small.
+    tools.iter().for_each(|(tool, ..)| switch(&mut m, *tool, true));
+    let lat = m.latency();
+    assert_eq!(lat, 1);
+    let out = solo(&mut m, None);
+    let gentle = db(&out[from..], &l[from - lat..l.len() - lat]);
+    println!("three Overtone Generators on, as they come: latency {lat}, {gentle:.1} dB from the delayed input");
+    assert!(gentle < -40.0 && gentle > -120.0, "{gentle:.1} dB");
+    for (stem, name) in STEM_NAMES.iter().enumerate() {
+        let with = solo(&mut m, Some(stem));
+        println!("  {name}: {:.1} dB from the stem without it", db(&with[from..], &plain[stem][from - lat..l.len() - lat]));
+    }
+
+    // One at a time, driven: its own stem changes and no other.
+    for (tool, own, id) in tools {
+        tools.iter().for_each(|(other, ..)| switch(&mut m, *other, other == &tool));
+        set(&mut m, &format!("{id}Drive"), 18.0);
+        for stem in 0..STEMS {
+            let driven = solo(&mut m, Some(stem));
+            let change = db(&driven[from..], &plain[stem][from - 1..l.len() - 1]);
+            assert!(driven.iter().all(|v| v.is_finite()));
+            if stem == own {
+                println!("  {id} with 18 dB of drive: {change:.1} dB from the stem without it");
+            }
+            assert!(if stem == own { change > -90.0 } else { change < -120.0 }, "{id} driven, {}: {change:.1} dB", STEM_NAMES[stem]);
+        }
+        set(&mut m, &format!("{id}Drive"), 0.0);
+    }
+
+    // The order each chain runs in, whatever the order of the parameters: dynamics, overtones,
+    // Punch & Energy, and the clipper last, so that it has the last word on the drum stem's peaks.
+    let names = |m: &StemMaster, stem: usize| -> Vec<&str> { m.chain(stem).into_iter().map(|tool| m.params()[m.tool_on(tool).unwrap()].id.trim_end_matches("On")).collect() };
+    assert_eq!(names(&m, DRUMS), ["drumSone", "drumRestore", "mband", "drumOver", "drumPunch", "drumClip"]);
+    assert_eq!(names(&m, VOCALS), ["voxComp", "voxSone", "voxOver"]);
+    assert_eq!((names(&m, BASS), names(&m, OTHER).len()), (vec!["bassOver"], 0));
+}

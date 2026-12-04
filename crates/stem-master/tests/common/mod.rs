@@ -114,6 +114,11 @@ pub fn module(rate: f32) -> StemMaster {
     start(StemMaster::default(), rate)
 }
 
+/// How many tools the module has.
+pub fn tool_count(m: &StemMaster) -> usize {
+    (0..).take_while(|tool| m.tool_on(*tool).is_some()).count()
+}
+
 /// Switches a tool on or off (tools count in chain order).
 pub fn switch(m: &mut StemMaster, tool: usize, on: bool) {
     let index = m.tool_on(tool).expect("no such tool");

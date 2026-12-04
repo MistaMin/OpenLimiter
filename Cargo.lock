@@ -169,6 +169,7 @@ name = "clip-bands"
 version = "0.1.0"
 dependencies = [
  "clip",
+ "multiband",
  "olm-api",
 ]
 
@@ -1267,11 +1268,17 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 name = "stem-master"
 version = "0.1.0"
 dependencies = [
+ "clip-bands",
  "comp-dual",
  "comp-sone",
  "dyn-decompress",
+ "eq-dynamic",
+ "eq-parametric",
+ "harmonics",
  "multiband",
  "olm-api",
+ "reso-suppress",
+ "shaper",
  "stems",
 ]
 

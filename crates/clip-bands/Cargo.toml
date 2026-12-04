@@ -10,6 +10,8 @@ members = ["crates/*"]
 [dependencies]
 olm-api = { path = "../api" }
 clip = { path = "crates/clip" }
+# Only for its linear-phase crossover (`set_linear_phase`), which a clipper on one stem needs.
+multiband = { path = "../multiband" }
 
 [profile.release]
 opt-level = 3

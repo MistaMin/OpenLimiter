@@ -14,6 +14,10 @@
 //! matched all-pass makes the full-band reference phase-identical to the band sum, every clipper
 //! shares the same padded section latency, and the dry twin runs the chosen algorithm in its
 //! linear region (-60 dB).
+//!
+//! [`ClipBands::set_linear_phase`] puts a linear-phase crossover in the place of the
+//! Linkwitz-Riley one, for a clipper that works on one part of a mix and has to add up with the
+//! rest: the bands then sum to the input, delayed, and the clipper changes only what it clips.
 
 pub mod crossover;
 
@@ -21,6 +25,7 @@ pub use clip;
 pub use clip::{AA_LABELS, ALGOS, DRAWN_POINTS, Drawn, ENGINES, OS_LABELS, OUTPUT_ENGINES, Pt, Shaper};
 use clip::{Clipper, Delay};
 use crossover::{Crossover, DEFAULT_FREQS, FREQ_MAX, FREQ_MIN, SLOPE_LABELS, Slope};
+use multiband::linear::LinearCrossover;
 pub use crossover::{MAX_BANDS, MAX_SPLITS};
 use olm_api::{Kind, Meters, Module, ParamDesc};
 
@@ -433,6 +438,23 @@ pub struct ClipBands {
     slope_active: Slope,
     dip: f32,
     dip_step: f32,
+    /// The linear-phase crossover, when it takes the place of `crossover` (`set_linear_phase`).
+    linear: Option<Box<LinearCrossover>>,
+    /// The input as late as the linear-phase crossover: its full-band reference.
+    lin_ref: [Delay; 2],
+    /// How much of the bands is heard, the rest being the dry signal: 1, except around a change
+    /// of the band count or slope of the linear-phase crossover.
+    lin_wet: f32,
+    /// Samples to go until the linear-phase crossover's bands are whole again after such a change.
+    lin_hold: usize,
+}
+
+fn linear_slope(slope: Slope) -> multiband::crossover::Slope {
+    match slope {
+        Slope::Db12 => multiband::crossover::Slope::Db12,
+        Slope::Db24 => multiband::crossover::Slope::Db24,
+        Slope::Db48 => multiband::crossover::Slope::Db48,
+    }
 }
 
 impl Default for ClipBands {
@@ -487,6 +509,10 @@ impl Default for ClipBands {
             slope_active: Slope::Db24,
             dip: 1.0,
             dip_step: 1.0,
+            linear: None,
+            lin_ref: Default::default(),
+            lin_wet: 1.0,
+            lin_hold: 0,
         };
         for (i, &v) in defaults.iter().enumerate() {
             p.set_param(i, v);
@@ -526,16 +552,68 @@ impl ClipBands {
         self.zero != self.zero_want || (!self.zero && self.quality != self.requested_quality())
     }
 
+    fn bands_pending(&self) -> bool {
+        self.bands_active != self.bands_want || self.slope_active != self.slope_want
+    }
+
     fn topology_pending(&self) -> bool {
-        self.latency_transition_pending() || self.bands_active != self.bands_want || self.slope_active != self.slope_want
+        self.latency_transition_pending() || self.bands_pending()
+    }
+
+    /// A change that dips the output while it plays. With the linear-phase crossover a new band
+    /// count or slope does not: `linear_topology` takes it through the dry signal.
+    fn dip_pending(&self) -> bool {
+        self.latency_transition_pending() || (self.linear.is_none() && self.bands_pending())
+    }
+
+    /// Splits the bands with a linear-phase crossover (`multiband::linear::LinearCrossover`)
+    /// in place of the Linkwitz-Riley one, or goes back. Not a parameter: the host of the module
+    /// decides it once, on the main thread; it allocates. Off, the module is bit for bit what it
+    /// was. On, the bands add up to the input, later by the crossover's latency, which
+    /// `latency()` includes (2560 samples at 44.1 and 48 kHz, also in Zero Latency mode), so a
+    /// clipper that clips nothing returns its input; a new band count or slope while playing goes
+    /// through the dry signal for a moment instead of dipping the output.
+    pub fn set_linear_phase(&mut self, on: bool) {
+        if on != self.linear.is_some() {
+            self.linear = on.then(Box::<LinearCrossover>::default);
+            self.prepare_buffers(self.sample_rate, self.max_block, self.prepared);
+        }
+    }
+
+    /// The linear-phase crossover takes a new band count or slope: the dry signal, which is the
+    /// input as late as the bands, is faded in first; then the crossover changes, which empties
+    /// it; the bands come back when they are made of whole history again.
+    fn linear_topology(&mut self) {
+        let pending = self.bands_pending();
+        let Some(linear) = &mut self.linear else { return };
+        if pending && self.lin_wet <= 0.0 {
+            (self.bands_active, self.slope_active) = (self.bands_want, self.slope_want);
+            self.crossover.set_topology(self.bands_active, self.slope_active);
+            linear.set_topology(self.bands_active, linear_slope(self.slope_active));
+            self.lin_hold = 2 * linear.latency();
+            for band in &mut self.bands {
+                band.clip.reset();
+                band.dry_band[0].clear();
+                band.dry_band[1].clear();
+                band.twin_on = false;
+            }
+        }
     }
 
     fn apply_topology(&mut self) {
         self.zero = self.zero_want;
         self.quality = self.requested_quality();
+        let moved = self.bands_pending();
         self.bands_active = self.bands_want;
         self.slope_active = self.slope_want;
         self.crossover.set_topology(self.bands_active, self.slope_active);
+        if let Some(linear) = &mut self.linear {
+            linear.set_topology(self.bands_active, linear_slope(self.slope_active));
+            // While playing, the bands of the emptied crossover stay out until they are whole.
+            if moved && self.streaming {
+                (self.lin_wet, self.lin_hold) = (0.0, 2 * linear.latency());
+            }
+        }
         let zero = self.zero;
         let [aa, os] = self.quality;
         for c in self.clippers() {
@@ -556,7 +634,7 @@ impl ClipBands {
     }
 
     fn total_latency(&self) -> usize {
-        self.twin.latency() + self.out_clip.latency()
+        self.twin.latency() + self.out_clip.latency() + self.linear.as_ref().map_or(0, |linear| linear.latency())
     }
 
     fn apply_band(&mut self, b: usize) {
@@ -600,6 +678,16 @@ impl ClipBands {
         let sr = self.sample_rate;
         let block = self.max_block;
         self.crossover.prepare(sr);
+        if let Some(linear) = &mut self.linear {
+            linear.prepare(sr);
+            for split in 0..MAX_SPLITS {
+                linear.set_freq(split, self.values[P_XOVER_BASE + split]);
+            }
+            linear.set_topology(self.bands_active, linear_slope(self.slope_active));
+            let late = linear.latency();
+            self.lin_ref.iter_mut().for_each(|line| line.alloc(late));
+        }
+        (self.lin_wet, self.lin_hold) = (1.0, 0);
         for c in self.clippers() {
             c.prepare(sr, block);
         }
@@ -667,9 +755,10 @@ impl ClipBands {
 
     fn run(&mut self, left: &mut [f32], right: &mut [f32], first: bool) {
         let n = left.len();
-        if self.dip <= 0.0 && self.topology_pending() && !self.latency_transition_pending() {
+        if self.dip <= 0.0 && self.dip_pending() && !self.latency_transition_pending() {
             self.apply_topology();
         }
+        self.linear_topology();
 
         let mut peak_in = [0.0f32; 2];
         for i in 0..n {
@@ -682,7 +771,17 @@ impl ClipBands {
 
         // Split into 1..=6 bands plus the matched all-pass full-band reference.
         let [ref_l, ref_r] = &mut self.ref_raw;
-        self.crossover.split_block(left, right, &mut self.band_l, &mut self.band_r, &mut ref_l[..n], &mut ref_r[..n]);
+        match &mut self.linear {
+            Some(linear) => {
+                linear.split_block(left, right, &mut self.band_l, &mut self.band_r);
+                let late = linear.latency();
+                for i in 0..n {
+                    ref_l[i] = self.lin_ref[0].push(left[i], late);
+                    ref_r[i] = self.lin_ref[1].push(right[i], late);
+                }
+            }
+            None => self.crossover.split_block(left, right, &mut self.band_l, &mut self.band_r, &mut ref_l[..n], &mut ref_r[..n]),
+        }
         let lat = self.twin.latency();
 
         // Single and dry paths both start from the reference, so they share the band sum's phase.
@@ -844,15 +943,23 @@ impl ClipBands {
             self.merge_lane(1 + b, lane_col, first);
         }
 
-        // Single <-> Multi, then Dry <-> Wet.
+        // Single <-> Multi, then Dry <-> Wet. Around a change of the linear-phase crossover's band
+        // count or slope the dry signal stands in for the bands.
+        let linear = self.linear.is_some();
+        let lin_to = if self.lin_hold > 0 || (linear && self.bands_pending()) { 0.0 } else { 1.0 };
+        self.lin_hold = self.lin_hold.saturating_sub(n);
         for i in 0..n {
             self.blend += (self.blend_target - self.blend) * smooth;
             self.mix += (self.mix_target - self.mix) * smooth;
+            if self.lin_wet != lin_to {
+                self.lin_wet = if self.lin_wet < lin_to { (self.lin_wet + self.dip_step).min(1.0) } else { (self.lin_wet - self.dip_step).max(0.0) };
+            }
+            let mix = if linear { self.mix * self.lin_wet } else { self.mix };
             for (c, out) in [&mut *left, &mut *right].into_iter().enumerate() {
                 let single = self.single_buf[c][i];
                 let wet = single + (self.sum[c][i] - single) * self.blend;
                 let dry = self.dry_buf[c][i];
-                out[i] = dry + (wet - dry) * self.mix;
+                out[i] = dry + (wet - dry) * mix;
             }
         }
 
@@ -893,7 +1000,7 @@ impl ClipBands {
         self.merge_lane(0, whole_col, first);
 
         let mut peak_out = [0.0f32; 2];
-        let dip_to = if self.topology_pending() { 0.0 } else { 1.0 };
+        let dip_to = if self.dip_pending() { 0.0 } else { 1.0 };
         for i in 0..n {
             self.out_gain += (self.out_gain_target - self.out_gain) * smooth;
             if self.dip != dip_to {
@@ -947,6 +1054,11 @@ impl Module for ClipBands {
             self.apply_topology();
         }
         self.crossover.reset();
+        if let Some(linear) = &mut self.linear {
+            linear.reset();
+        }
+        self.lin_ref.iter_mut().for_each(Delay::clear);
+        (self.lin_wet, self.lin_hold) = (1.0, 0);
         for c in self.clippers() {
             c.reset();
         }
@@ -1002,7 +1114,12 @@ impl Module for ClipBands {
                 self.slope_want = Slope::from_param(value);
                 topology(self);
             }
-            i if (P_XOVER_BASE..P_XOVER_BASE + MAX_SPLITS).contains(&i) => self.crossover.set_freq(i - P_XOVER_BASE, value),
+            i if (P_XOVER_BASE..P_XOVER_BASE + MAX_SPLITS).contains(&i) => {
+                self.crossover.set_freq(i - P_XOVER_BASE, value);
+                if let Some(linear) = &mut self.linear {
+                    linear.set_freq(i - P_XOVER_BASE, value);
+                }
+            }
             P_AA | P_OVERSAMPLING => {
                 if !self.streaming && self.topology_pending() {
                     self.apply_topology();
