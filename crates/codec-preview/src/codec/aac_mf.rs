@@ -155,8 +155,13 @@ impl Drop for Com {
 struct Functions {
     co_initialize_ex: unsafe extern "system" fn(*const c_void, u32) -> Hr,
     co_uninitialize: unsafe extern "system" fn(),
-    co_create_instance:
-        unsafe extern "system" fn(*const Guid, *mut c_void, u32, *const Guid, *mut *mut c_void) -> Hr,
+    co_create_instance: unsafe extern "system" fn(
+        *const Guid,
+        *mut c_void,
+        u32,
+        *const Guid,
+        *mut *mut c_void,
+    ) -> Hr,
     mf_startup: unsafe extern "system" fn(u32, u32) -> Hr,
     mf_shutdown: unsafe extern "system" fn() -> Hr,
     mf_create_media_type: unsafe extern "system" fn(*mut *mut c_void) -> Hr,
@@ -346,12 +351,20 @@ unsafe fn buffer_set_length(this: *mut c_void, length: u32) -> Option<()> {
 /// Pull every output sample the transform will give right now. Each element is
 /// one output sample's payload. An empty vector means it wants more input.
 unsafe fn drain(functions: &Functions, this: *mut c_void) -> Option<Vec<Vec<u8>>> {
-    let call: unsafe extern "system" fn(*mut c_void, u32, u32, *mut OutputDataBuffer, *mut u32) -> Hr =
-        transmute(slot(this, SLOT_PROCESS_OUTPUT));
+    let call: unsafe extern "system" fn(
+        *mut c_void,
+        u32,
+        u32,
+        *mut OutputDataBuffer,
+        *mut u32,
+    ) -> Hr = transmute(slot(this, SLOT_PROCESS_OUTPUT));
     let mut collected = Vec::new();
     loop {
         let mut raw_buffer: *mut c_void = ptr::null_mut();
-        ok((functions.mf_create_memory_buffer)(OUTPUT_BYTES, &mut raw_buffer))?;
+        ok((functions.mf_create_memory_buffer)(
+            OUTPUT_BYTES,
+            &mut raw_buffer,
+        ))?;
         let buffer = Com(raw_buffer);
         let mut raw_sample: *mut c_void = ptr::null_mut();
         ok((functions.mf_create_sample)(&mut raw_sample))?;
@@ -489,9 +502,7 @@ impl Aac {
         ok(unsafe { (functions.mf_create_sample)(&mut raw_sample) })?;
         let sample = Com(raw_sample);
         let mut raw_buffer: *mut c_void = ptr::null_mut();
-        ok(unsafe {
-            (functions.mf_create_memory_buffer)(bytes.len() as u32, &mut raw_buffer)
-        })?;
+        ok(unsafe { (functions.mf_create_memory_buffer)(bytes.len() as u32, &mut raw_buffer) })?;
         let buffer = Com(raw_buffer);
         unsafe {
             let (data, _) = buffer_lock(buffer.0)?;

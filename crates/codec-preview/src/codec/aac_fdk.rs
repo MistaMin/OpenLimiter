@@ -91,14 +91,17 @@ type Enc = *mut c_void;
 type Dec = *mut c_void;
 
 struct Fdk {
-    dlopen: unsafe extern "C" fn(*const u8, i32) -> *mut c_void,
-    dlsym: unsafe extern "C" fn(*mut c_void, *const u8) -> *mut c_void,
     enc_open: unsafe extern "C" fn(*mut Enc, u32, u32) -> i32,
     enc_close: unsafe extern "C" fn(*mut Enc) -> i32,
     enc_set_param: unsafe extern "C" fn(Enc, i32, u32) -> i32,
     enc_info: unsafe extern "C" fn(Enc, *mut Info) -> i32,
-    enc_encode:
-        unsafe extern "C" fn(Enc, *const BufDesc, *const BufDesc, *const InArgs, *mut OutArgs) -> i32,
+    enc_encode: unsafe extern "C" fn(
+        Enc,
+        *const BufDesc,
+        *const BufDesc,
+        *const InArgs,
+        *mut OutArgs,
+    ) -> i32,
     dec_open: unsafe extern "C" fn(i32, u32) -> Dec,
     dec_config_raw: unsafe extern "C" fn(Dec, *mut *mut u8, *const u32) -> i32,
     dec_fill: unsafe extern "C" fn(Dec, *mut *mut u8, *const u32, *mut u32) -> i32,
@@ -122,22 +125,20 @@ impl Fdk {
         unsafe {
             #[link(name = "dl")]
             extern "C" {
-                fn dlopen(filename: *const u8, flags: i32) -> *mut c_void;
+                fn dlopen(filename: *const i8, flags: i32) -> *mut c_void;
                 fn dlsym(handle: *mut c_void, symbol: *const u8) -> *mut c_void;
             }
             const RTLD_NOW: i32 = 2;
             // The versioned name first so a second ABI never gets loaded by
             // mistake, then the unversioned name some distributions install.
-            let mut library = dlopen(b"libfdk-aac.so.2\0".as_ptr(), RTLD_NOW);
+            let mut library = dlopen(c"libfdk-aac.so.2".as_ptr(), RTLD_NOW);
             if library.is_null() {
-                library = dlopen(b"libfdk-aac.so\0".as_ptr(), RTLD_NOW);
+                library = dlopen(c"libfdk-aac.so".as_ptr(), RTLD_NOW);
             }
             if library.is_null() {
                 return None;
             }
             Some(Arc::new(Self {
-                dlopen,
-                dlsym,
                 enc_open: transmute(symbol(library, dlsym, b"aacEncOpen\0")?),
                 enc_close: transmute(symbol(library, dlsym, b"aacEncClose\0")?),
                 enc_set_param: transmute(symbol(library, dlsym, b"aacEncoder_SetParam\0")?),
@@ -243,8 +244,8 @@ impl Aac {
         true
     }
 
-    /// Feed one encoder frame and return the access unit it produced, if any.
-    fn encode(&mut self, frames: &[Stereo]) -> Option<Vec<u8>> {
+    /// Feed one encoder frame and return the access units it produced, if any.
+    fn encode(&mut self, frames: &[Stereo]) -> Option<Vec<Vec<u8>>> {
         let mut pcm = Vec::with_capacity(frames.len() * CHANNELS);
         for frame in frames {
             for sample in frame {
@@ -279,8 +280,9 @@ impl Aac {
             num_anc_bytes: 0,
         };
         let mut out_args: OutArgs = unsafe { mem::zeroed() };
-        let status =
-            unsafe { (self.api.enc_encode)(self.encoder, &in_desc, &out_desc, &in_args, &mut out_args) };
+        let status = unsafe {
+            (self.api.enc_encode)(self.encoder, &in_desc, &out_desc, &in_args, &mut out_args)
+        };
         if status != OK {
             return None;
         }
@@ -288,7 +290,11 @@ impl Aac {
             // A partial consume would desynchronise the frame framing.
             return None;
         }
-        (out_args.num_out_bytes > 0).then(|| out[..out_args.num_out_bytes as usize].to_vec())
+        let mut produced = Vec::new();
+        if out_args.num_out_bytes > 0 {
+            produced.push(out[..out_args.num_out_bytes as usize].to_vec());
+        }
+        Some(produced)
     }
 
     /// Decode one access unit into decoded stereo frames.
@@ -301,17 +307,16 @@ impl Aac {
             return None;
         }
         let mut pcm = vec![0_i16; FRAME * CHANNELS];
-        if unsafe { (self.api.dec_decode_frame)(self.decoder, pcm.as_mut_ptr(), pcm.len() as i32, 0) }
-            != OK
+        if unsafe {
+            (self.api.dec_decode_frame)(self.decoder, pcm.as_mut_ptr(), pcm.len() as i32, 0)
+        } != OK
         {
             return None;
         }
+        let (frames, _) = pcm.as_chunks::<CHANNELS>();
         let mut decoded = Vec::with_capacity(FRAME);
-        for frame in pcm.chunks_exact(CHANNELS) {
-            decoded.push([
-                f32::from(frame[0]) / 32768.0,
-                f32::from(frame[1]) / 32768.0,
-            ]);
+        for frame in frames {
+            decoded.push([f32::from(frame[0]) / 32768.0, f32::from(frame[1]) / 32768.0]);
         }
         Some(decoded)
     }
@@ -326,7 +331,7 @@ impl Backend for Aac {
         self.pending.extend_from_slice(input);
         while self.pending.len() >= FRAME {
             let block: Vec<Stereo> = self.pending.drain(..FRAME).collect();
-            if let Some(au) = self.encode(&block)? {
+            for au in self.encode(&block)? {
                 decoded.extend(self.decode(&au)?);
             }
         }

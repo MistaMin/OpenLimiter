@@ -223,23 +223,39 @@ fn vorbis_is_aligned_to_the_sample_across_rates_and_bitrates() {
     }
 }
 
-#[cfg(target_os = "macos")]
-#[test]
-fn aac_is_aligned_to_the_sample_across_rates_and_bitrates() {
-    for rate in [22_050.0, 44_100.0, 48_000.0, 96_000.0, 192_000.0, 384_000.0] {
-        assert_aligned(3, rate, 1);
-    }
-    for bitrate in [0, 2, 3] {
-        assert_aligned(3, 48_000.0, bitrate);
-    }
+/// Whether the AAC backend on this machine accepts this bitrate choice. The
+/// shared list includes rates a system encoder may refuse: the Windows one
+/// takes only 96, 128, 160 and 192 kb/s.
+fn aac_accepts(bitrate: usize) -> bool {
+    let mut module = CodecPreview::default();
+    module.set_param(P_CODEC, 3.0);
+    module.set_param(P_BITRATE, bitrate as f32);
+    module.set_offline(true);
+    module.prepare(48_000.0, 257);
+    let latency = module.latency();
+    let mut left = vec![0.0; latency + 320];
+    let mut right = left.clone();
+    render(&mut module, &mut left, &mut right);
+    let mut view = [0.0; VIEW_LEN];
+    module.view(&mut view);
+    view[VIEW_AVAILABILITY + 3] > 0.5
 }
 
-#[cfg(not(target_os = "macos"))]
-#[test]
-fn unavailable_codec_uses_delayed_dry_without_reporting_late() {
+/// Whether AAC is tested on this machine. macOS always has the system encoder, so a missing
+/// AAC there is a fault and fails the test; elsewhere it depends on what the system or the
+/// user provides, and the dry fallback is tested instead.
+fn aac_here() -> bool {
+    let here = aac_accepts(1);
+    assert!(here || !cfg!(target_os = "macos"), "AAC must be available on macOS");
+    here
+}
+
+/// An unavailable codec choice still yields the delayed dry signal: no late
+/// flag, no decoded contribution, nothing but the input delayed by `latency()`.
+fn assert_delayed_dry_when_unavailable(bitrate: usize) {
     let mut module = CodecPreview::default();
-    let unavailable = 3;
-    module.set_param(P_CODEC, unavailable as f32);
+    module.set_param(P_CODEC, 3.0);
+    module.set_param(P_BITRATE, bitrate as f32);
     module.set_param(P_MONITOR, 1.0);
     module.prepare(44_100.0, 257);
     let latency = module.latency();
@@ -250,10 +266,47 @@ fn unavailable_codec_uses_delayed_dry_without_reporting_late() {
     render(&mut module, &mut left, &mut right);
     let mut view = [0.0; VIEW_LEN];
     module.view(&mut view);
-    assert_eq!(view[VIEW_AVAILABILITY + unavailable], 0.0);
+    assert_eq!(view[VIEW_AVAILABILITY + 3], 0.0);
     assert_eq!(left[latency + 22], 0.3);
     assert_eq!(right[latency + 263], -0.5);
     assert_eq!(view[VIEW_TRUE_PEAK_DB], -120.0);
+}
+
+#[test]
+fn aac_is_aligned_to_the_sample_across_rates_and_bitrates() {
+    if !aac_here() {
+        // Nothing provides AAC here; the dry fallback is what gets tested.
+        return;
+    }
+    for rate in [22_050.0, 44_100.0, 48_000.0, 96_000.0, 192_000.0, 384_000.0] {
+        assert_aligned(3, rate, 1);
+    }
+    for (bitrate, kbps) in BITRATES_KBPS.iter().enumerate() {
+        let accepted = aac_accepts(bitrate);
+        // The macOS encoder takes the whole list: a refused bitrate there is a fault, not a skip.
+        assert!(accepted || !cfg!(target_os = "macos"), "AAC refused {kbps} kb/s on macOS");
+        if accepted {
+            assert_aligned(3, 48_000.0, bitrate);
+        }
+    }
+}
+
+#[test]
+fn unavailable_codec_uses_delayed_dry_without_reporting_late() {
+    if aac_here() {
+        return;
+    }
+    assert_delayed_dry_when_unavailable(1);
+}
+
+/// The shared bitrate list includes 256 kb/s, which the Windows system encoder
+/// refuses. That choice reports unavailable rather than panicking or pretending.
+#[test]
+fn aac_rejects_a_bitrate_the_encoder_refuses_without_panicking() {
+    if aac_accepts(3) {
+        return;
+    }
+    assert_delayed_dry_when_unavailable(3);
 }
 
 #[test]
@@ -294,8 +347,10 @@ fn long_run_alignment() {
     const MARGIN: usize = 24;
     const PERIOD: usize = 65_536;
     const SECONDS: [usize; 4] = [2, 60, 120, 179];
-    let codec_count = if cfg!(target_os = "macos") { 4 } else { 3 };
-    for (codec, name) in CODECS.iter().enumerate().take(codec_count) {
+    for (codec, name) in CODECS.iter().enumerate() {
+        if codec == 3 && !aac_here() {
+            continue;
+        }
         for rate in [44_100, 384_000] {
             let stimulus: [Vec<f32>; 2] =
                 std::array::from_fn(|c| (0..PERIOD).map(|i| fixture(i, rate as f32, c)).collect());
@@ -354,8 +409,10 @@ fn long_run_alignment() {
 
 #[test]
 fn offline_latency_padding_drains_the_last_input_frame() {
-    let codec_count = if cfg!(target_os = "macos") { 4 } else { 3 };
-    for (codec, name) in CODECS.iter().enumerate().take(codec_count) {
+    for (codec, name) in CODECS.iter().enumerate() {
+        if codec == 3 && !aac_here() {
+            continue;
+        }
         for rate in [44_100, 48_000, 384_000] {
             let mut module = CodecPreview::default();
             module.set_param(P_CODEC, codec as f32);

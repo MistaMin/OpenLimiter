@@ -1,9 +1,9 @@
 //! Worker-owned native codec streams. Each feeds successive 48 kHz stereo frames.
 
-#[cfg(target_os = "linux")]
-mod aac_fdk;
 #[cfg(target_os = "macos")]
 mod aac;
+#[cfg(target_os = "linux")]
+mod aac_fdk;
 #[cfg(target_os = "windows")]
 mod aac_mf;
 mod mp3;
@@ -24,7 +24,14 @@ pub(super) trait Backend {
 /// Media Foundation on Windows, and a user-installed `libfdk-aac` on Linux. No
 /// AAC code is compiled in and no AAC library is shipped.
 pub(super) fn supported(codec: usize) -> bool {
-    codec <= 2 || (codec == 3 && cfg!(any(target_os = "macos", target_os = "windows", target_os = "linux")))
+    if codec == 3 {
+        return cfg!(any(
+            target_os = "macos",
+            target_os = "windows",
+            target_os = "linux"
+        ));
+    }
+    codec <= 2
 }
 
 pub(super) fn available(codec: usize) -> bool {
