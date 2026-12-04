@@ -249,6 +249,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
+name = "eq-core"
+version = "0.1.0"
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -473,6 +477,40 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "509eeb2603a84eccabb4d75f6ec8ba23b46bbf441aaeb863d6b83a5887fd51e4"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "multiband"
+version = "0.1.0"
+dependencies = [
+ "eq-core",
+ "multiband-dyn-decompress",
+ "multiband-dyn-deexpand",
+ "multiband-dynamics",
+ "olm-api",
+]
+
+[[package]]
+name = "multiband-dyn-decompress"
+version = "0.1.0"
+dependencies = [
+ "multiband-dynamics",
+ "olm-api",
+]
+
+[[package]]
+name = "multiband-dyn-deexpand"
+version = "0.1.0"
+dependencies = [
+ "multiband-dynamics",
+ "olm-api",
+]
+
+[[package]]
+name = "multiband-dynamics"
+version = "0.1.0"
+dependencies = [
+ "olm-api",
 ]
 
 [[package]]
@@ -894,6 +932,7 @@ dependencies = [
  "comp-dual",
  "comp-sone",
  "dyn-decompress",
+ "multiband",
  "olm-api",
  "stems",
 ]

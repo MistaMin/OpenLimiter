@@ -55,9 +55,17 @@ fn parameter_table_is_sound() {
     let ids: Vec<&str> = p.iter().take(2 * STEM_PARAMS).map(|d| d.id).collect();
     assert_eq!(ids, ["vocalsLevel", "vocalsSolo", "vocalsMute", "drumsLevel", "drumsSolo", "drumsMute"]);
     assert_eq!((p[stem_param(OTHER, P_LEVEL)].id, p[stem_param(OTHER, P_LEVEL)].kind), ("otherLevel", Kind::Db));
-    let on: Vec<&str> = (0..4).map(|tool| p[m.tool_on(tool).unwrap()]).inspect(|d| assert!(d.kind == Kind::Toggle && d.default == 0.0)).map(|d| d.id).collect();
-    assert_eq!(on, ["voxCompOn", "voxSoneOn", "drumSoneOn", "drumRestoreOn"]);
-    assert!(m.tool_on(4).is_none());
+    let on: Vec<&str> = (0..5).map(|tool| p[m.tool_on(tool).unwrap()]).inspect(|d| assert!(d.kind == Kind::Toggle && d.default == 0.0)).map(|d| d.id).collect();
+    assert_eq!(on, ["voxCompOn", "voxSoneOn", "drumSoneOn", "drumRestoreOn", "mbandOn"]);
+    assert!(m.tool_on(5).is_none());
+    // Only the multiband can move; its stem follows its switch and starts on the drums. The
+    // parameters before it keep their places: it is appended.
+    assert_eq!((m.tool_on(4), m.tool_stem(4), m.tool_stem(0)), (Some(120), Some(121), None));
+    let stem = p[121];
+    assert!(stem.id == "mbandStem" && stem.default == DRUMS as f32 && matches!(stem.kind, Kind::Choice(labels) if labels == ["Vocals", "Drums", "Bass", "Other"]));
+    assert_eq!(p.len(), 122 + multiband::PARAM_COUNT);
+    assert_eq!((p[122].id, p[122].name), ("mbandInput", "MB Input Gain"));
+    assert!(p.iter().any(|d| d.id == "mbandB1CompOn") && p.iter().any(|d| d.id == "mbandLimitOn"));
     // A tool's own parameters follow its switch, unchanged but for the prefixes.
     let own = comp_sone::DualSone::default().params();
     let first = m.tool_on(1).unwrap() + 1;
@@ -194,7 +202,7 @@ fn reset_clears_state_and_default_is_usable_without_prepare() {
 #[test]
 fn no_allocation_on_the_audio_thread() {
     let mut m = module(RATE);
-    (0..4).for_each(|tool| switch(&mut m, tool, true));
+    (0..5).for_each(|tool| switch(&mut m, tool, true));
     let (l, r) = music(24 * PAGE, 13);
     let (mut a, mut b) = (l.clone(), r.clone());
     let mut seen = [0.0; VIEW_LEN];
@@ -225,7 +233,8 @@ fn no_allocation_on_the_audio_thread() {
         m.set_param(index, d.min);
         m.set_param(index, d.default);
     }
-    (0..4).for_each(|tool| switch(&mut m, tool, true));
+    (0..5).for_each(|tool| switch(&mut m, tool, true));
+    m.set_param(m.tool_stem(4).unwrap(), BASS as f32);
     m.set_param(stem_param(DRUMS, P_SOLO), 1.0);
     m.set_param(stem_param(BASS, P_MUTE), 1.0);
     m.set_param(stem_param(OTHER, P_LEVEL), -7.0);

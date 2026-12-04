@@ -684,6 +684,7 @@ dependencies = [
 name = "multiband"
 version = "0.1.0"
 dependencies = [
+ "eq-core",
  "multiband-dyn-decompress",
  "multiband-dyn-deexpand",
  "multiband-dynamics",
@@ -1269,6 +1270,7 @@ dependencies = [
  "comp-dual",
  "comp-sone",
  "dyn-decompress",
+ "multiband",
  "olm-api",
  "stems",
 ]

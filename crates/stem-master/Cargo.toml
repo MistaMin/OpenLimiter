@@ -12,6 +12,7 @@ stems = { path = "../stems" }
 comp-dual = { path = "../comp-dual" }
 comp-sone = { path = "../comp-sone" }
 dyn-decompress = { path = "../dyn-decompress" }
+multiband = { path = "../multiband" }
 
 [profile.release]
 opt-level = 3

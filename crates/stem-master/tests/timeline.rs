@@ -274,3 +274,86 @@ fn the_fixed_tools_keep_the_residual_aligned() {
     let (out_l, out_r) = play(&mut m, &l, &r, 0);
     assert!(out_l[1024..] == l[1024..] && out_r[1024..] == r[1024..]);
 }
+
+/// Every section of a multiband off, and its limiter: what is left is its crossover.
+fn sections_off(m: &mut StemMaster, prefix: &str) {
+    for index in 0..m.params().len() {
+        let d = m.params()[index];
+        if d.id.starts_with(prefix) && d.id.ends_with("On") && d.id != format!("{prefix}On") {
+            m.set_param(index, 0.0);
+        }
+    }
+}
+
+/// The multiband on a stem with all its sections off: with the linear-phase crossover the stem
+/// comes back as it went in, so the output is the input, `latency()` later. The same multiband
+/// with its Linkwitz-Riley crossover turns the stem's phase, and the sum no longer cancels.
+#[test]
+fn the_multiband_on_a_stem_nulls_with_its_sections_off() {
+    let null = |mut m: StemMaster, tool: usize, prefix: &str| {
+        sections_off(&mut m, prefix);
+        let (mut m, l, r) = ready_with(m, 40, 12);
+        switch(&mut m, tool, true);
+        m.reset();
+        let lat = m.latency();
+        let (out_l, out_r) = play(&mut m, &l, &r, 0);
+        assert_eq!(view(&m)[VIEW_ACTIVE], 1.0);
+        let n = l.len() - lat;
+        (lat, db(&out_l[lat..], &l[..n]).max(db(&out_r[lat..], &r[..n])))
+    };
+    let (lat, linear) = null(StemMaster::default(), 4, "mband");
+    let (lat_lr, minimum) = null(StemMaster::with_tools(vec![(DRUMS, Box::new(multiband::Multiband::default()))]), 0, "tool0");
+    println!("multiband on the drums, sections off: linear phase {linear:.1} dB (latency {lat}), Linkwitz-Riley {minimum:.1} dB (latency {lat_lr})");
+    assert!(linear < -120.0, "{linear:.1} dB");
+    assert!(minimum > -40.0, "the minimum-phase crossover cannot null: {minimum:.1} dB");
+}
+
+/// The multiband moves from the drums to the vocals while the host plays: the stems fade out,
+/// the paths run empty, it moves, the stems fade back in. With its sections off the output is the
+/// delayed input all the way through, so there is no click and nothing is out of line; a hard
+/// move would repeat or drop a latency's worth of a stem.
+#[test]
+fn the_multiband_moves_between_stems_without_a_click() {
+    let mut m = StemMaster::default();
+    sections_off(&mut m, "mband");
+    let (mut m, l, r) = ready_with(m, 60, 13);
+    switch(&mut m, 4, true);
+    let stem = m.tool_stem(4).unwrap();
+    m.reset();
+    let lat = m.latency();
+    let (mut out_l, mut out_r) = (l.clone(), r.clone());
+    let mut active = Vec::new();
+    for (k, (x, y)) in out_l.chunks_mut(BLOCK).zip(out_r.chunks_mut(BLOCK)).enumerate() {
+        // Moved twice in a row, then back: only the last request counts.
+        match k {
+            100 => m.set_param(stem, BASS as f32),
+            101 => m.set_param(stem, VOCALS as f32),
+            300 => m.set_param(stem, DRUMS as f32),
+            _ => {}
+        }
+        m.set_transport(true, (k * BLOCK) as i64);
+        m.process(x, y);
+        active.push(view(&m)[VIEW_ACTIVE]);
+    }
+    assert_eq!(m.latency(), lat, "the same latency on either stem");
+    let n = l.len() - lat;
+    let level = db(&out_l[lat..], &l[..n]).max(db(&out_r[lat..], &r[..n]));
+    println!("moved twice while playing: output against the delayed input {level:.1} dB");
+    assert!(level < -120.0);
+    // The stems did go out and come back, each time.
+    assert!(active[95] == 1.0 && active[108] == 0.0 && active[200] == 1.0 && active[308] == 0.0 && *active.last().unwrap() == 1.0);
+    // And the multiband does work on the stem it is on: a band gain on it is heard only there.
+    let gain = m.params().iter().position(|d| d.id == "mbandB1Gain").unwrap();
+    m.set_param(gain, -12.0);
+    let solo = |m: &mut StemMaster, on: usize| {
+        (0..STEMS).for_each(|s| m.set_param(stem_param(s, P_SOLO), f32::from(u8::from(s == on))));
+        m.reset();
+        play(m, &l, &r, 0).0
+    };
+    let (drums, vocals) = (solo(&mut m, DRUMS), solo(&mut m, VOCALS));
+    m.set_param(gain, 0.0);
+    let (drums_flat, vocals_flat) = (solo(&mut m, DRUMS), solo(&mut m, VOCALS));
+    let from = 4 * lat;
+    assert!(db(&drums[from..], &drums_flat[from..]) > -40.0, "the multiband is on the drums again");
+    assert!(db(&vocals[from..], &vocals_flat[from..]) < -120.0, "and not on the vocals");
+}

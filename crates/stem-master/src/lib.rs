@@ -87,21 +87,36 @@ enum Target {
     Solo(usize),
     Mute(usize),
     ToolOn(usize),
+    /// The stem a movable tool works on.
+    ToolStem(usize),
     Tool(usize, usize),
 }
 
-/// `(stem, id prefix, name prefix, tool)`. The name prefixes are short because Pro Tools cuts a
-/// parameter name at 31 characters, the plugin's prefix included.
-type ToolSpec = (usize, String, String, Box<dyn Module>);
+/// A tool and its place: the stem it works on, the prefixes of its parameter ids and names, and
+/// whether a parameter may move it to another stem. The name prefixes are short because Pro Tools
+/// cuts a parameter name at 31 characters, the plugin's prefix included.
+struct ToolSpec {
+    stem: usize,
+    id: String,
+    name: String,
+    module: Box<dyn Module>,
+    movable: bool,
+}
 
 /// The fixed tools: vocals get the compressor / de-esser, then DualSone; drums get DualSone, then
-/// Dynamics Restore; bass and other have none yet. New tools are appended, never inserted.
+/// Dynamics Restore; bass and other have none of their own. Last comes the one multiband, with
+/// the linear-phase crossover, on the stem its parameter names (drums at first): it runs after
+/// that stem's other tools. New tools are appended, never inserted.
 fn fixed_tools() -> Vec<ToolSpec> {
+    let fixed = |stem, id: &str, name: &str, module: Box<dyn Module>| ToolSpec { stem, id: id.into(), name: name.into(), module, movable: false };
+    let mut multiband = multiband::Multiband::default();
+    multiband.set_linear_phase(true);
     vec![
-        (VOCALS, "voxComp".into(), "VComp".into(), Box::new(comp_dual::CompDual::default())),
-        (VOCALS, "voxSone".into(), "VSone".into(), Box::new(comp_sone::DualSone::default())),
-        (DRUMS, "drumSone".into(), "DSone".into(), Box::new(comp_sone::DualSone::default())),
-        (DRUMS, "drumRestore".into(), "DRest".into(), Box::new(dyn_decompress::Decompressor::default())),
+        fixed(VOCALS, "voxComp", "VComp", Box::<comp_dual::CompDual>::default()),
+        fixed(VOCALS, "voxSone", "VSone", Box::<comp_sone::DualSone>::default()),
+        fixed(DRUMS, "drumSone", "DSone", Box::<comp_sone::DualSone>::default()),
+        fixed(DRUMS, "drumRestore", "DRest", Box::<dyn_decompress::Decompressor>::default()),
+        ToolSpec { stem: DRUMS, id: "mband".into(), name: "MB".into(), module: Box::new(multiband), movable: true },
     ]
 }
 
@@ -109,22 +124,30 @@ fn leak(s: String) -> &'static str {
     Box::leak(s.into_boxed_str())
 }
 
+const STEM_LABELS: [&str; STEMS] = ["Vocals", "Drums", "Bass", "Other"];
+
 /// The parameter table for a list of tools: level, solo and mute per stem, then per tool its On
-/// switch and its own parameters under the tool's prefixes.
+/// switch, its stem if it can move, and its own parameters under the tool's prefixes.
 fn table(tools: &[ToolSpec]) -> (Vec<ParamDesc>, Vec<Target>) {
     let (mut descs, mut targets) = (Vec::new(), Vec::new());
-    for (stem, (id, name)) in STEM_NAMES.into_iter().zip(["Vocals", "Drums", "Bass", "Other"]).enumerate() {
+    for (stem, (id, name)) in STEM_NAMES.into_iter().zip(STEM_LABELS).enumerate() {
         descs.push(ParamDesc::new(leak(format!("{id}Level")), leak(format!("{name} Level")), -24.0, 12.0, 0.0, Kind::Db));
         descs.push(ParamDesc::toggle(leak(format!("{id}Solo")), leak(format!("{name} Solo")), false));
         descs.push(ParamDesc::toggle(leak(format!("{id}Mute")), leak(format!("{name} Mute")), false));
         targets.extend([Target::Level(stem), Target::Solo(stem), Target::Mute(stem)]);
     }
-    for (tool, (_, id, name, module)) in tools.iter().enumerate() {
+    for (tool, spec) in tools.iter().enumerate() {
+        let (id, name) = (&spec.id, &spec.name);
         descs.push(ParamDesc::toggle(leak(format!("{id}On")), leak(format!("{name} On")), false));
         targets.push(Target::ToolOn(tool));
-        for (index, desc) in module.params().iter().enumerate() {
-            let mut own = desc.id.chars();
-            let own: String = own.next().map(|c| c.to_ascii_uppercase()).into_iter().chain(own).collect();
+        if spec.movable {
+            descs.push(ParamDesc::choice(leak(format!("{id}Stem")), leak(format!("{name} Stem")), &STEM_LABELS, spec.stem.min(STEMS - 1)));
+            targets.push(Target::ToolStem(tool));
+        }
+        for (index, desc) in spec.module.params().iter().enumerate() {
+            // The tool's id in camel case behind the prefix: "threshold1" and "b1.comp.on" become
+            // "Threshold1" and "B1CompOn".
+            let own: String = desc.id.split('.').flat_map(|part| part.chars().take(1).map(|c| c.to_ascii_uppercase()).chain(part.chars().skip(1))).collect();
             descs.push(ParamDesc { id: leak(format!("{id}{own}")), name: leak(format!("{name} {}", desc.name)), ..*desc });
             targets.push(Target::Tool(tool, index));
         }
@@ -197,6 +220,11 @@ pub struct StemMaster {
     residual: Vec<f32>,
     /// One per stem channel, then one per residual channel.
     delays: [Delay; STEMS * 2 + 2],
+    /// A tool on its way to another stem: `(tool, stem)`. The stems are faded out and every path
+    /// runs empty before it moves, so nothing of the old stem comes out on the new one.
+    moving: Option<(usize, usize)>,
+    /// Samples processed with the gate shut since the move was asked for.
+    flushed: usize,
     gate: f32,
     /// The gate in the last block that had stems, for the editor.
     active: f32,
@@ -216,7 +244,7 @@ impl StemMaster {
             table,
             targets,
             values: table.iter().map(|desc| desc.default).collect(),
-            tools: tools.into_iter().map(|(stem, _, _, module)| Tool { stem: stem.min(STEMS - 1), on: false, module }).collect(),
+            tools: tools.into_iter().map(|spec| Tool { stem: spec.stem.min(STEMS - 1), on: false, module: spec.module }).collect(),
             level: [1.0; STEMS],
             solo: [false; STEMS],
             mute: [false; STEMS],
@@ -235,6 +263,8 @@ impl StemMaster {
             stems: Vec::new(),
             residual: Vec::new(),
             delays: Default::default(),
+            moving: None,
+            flushed: 0,
             gate: 0.0,
             active: 0.0,
             err: 0.0,
@@ -246,14 +276,21 @@ impl StemMaster {
     /// tests of the signal path. Its parameter table is made for this instance and never freed.
     #[doc(hidden)]
     pub fn with_tools(tools: Vec<(usize, Box<dyn Module>)>) -> Self {
-        let tools: Vec<ToolSpec> = tools.into_iter().enumerate().map(|(n, (stem, module))| (stem, format!("tool{n}"), format!("Tool {n}"), module)).collect();
+        let tools: Vec<ToolSpec> =
+            tools.into_iter().enumerate().map(|(n, (stem, module))| ToolSpec { stem, id: format!("tool{n}"), name: format!("Tool {n}"), module, movable: false }).collect();
         let (descs, targets) = table(&tools);
         Self::build(tools, descs.leak(), targets.leak())
     }
 
-    /// The index of a tool's On switch (tools count in chain order across the stems).
+    /// The index of a tool's On switch (tools count in the order of the list: the four fixed
+    /// tools, then the multiband).
     pub fn tool_on(&self, tool: usize) -> Option<usize> {
         self.targets.iter().position(|target| matches!(target, Target::ToolOn(t) if *t == tool))
+    }
+
+    /// The index of the parameter that names a movable tool's stem.
+    pub fn tool_stem(&self, tool: usize) -> Option<usize> {
+        self.targets.iter().position(|target| matches!(target, Target::ToolStem(t) if *t == tool))
     }
 
     pub fn param(&self, index: usize) -> f32 {
@@ -376,6 +413,19 @@ impl StemMaster {
             done += run;
         }
 
+        // A tool moves to another stem once the stems are faded out and every path has run empty:
+        // one latency for the tools to play out, a second so that the padding delays, which the
+        // move re-reads from further back, hold only silence.
+        let closed = self.gate == 0.0;
+        if let Some((tool, stem)) = self.moving {
+            if closed && self.flushed > 2 * self.latency() {
+                self.tools[tool].stem = stem;
+                (self.moving, self.flushed) = (None, 0);
+            } else if closed {
+                self.flushed += n;
+            }
+        }
+
         // Stems are used only while they add up to the input; the gate fades them otherwise.
         // The residual is the input minus exactly what goes into the tools.
         let step = 1.0 / (GATE_S * self.rate);
@@ -394,7 +444,7 @@ impl StemMaster {
                 self.err += k * (d[0] * d[0] + d[1] * d[1] - self.err);
                 self.reference += k * (x[0] * x[0] + x[1] * x[1] - self.reference);
             }
-            let matched = self.err <= MATCH * self.reference + FLOOR;
+            let matched = self.err <= MATCH * self.reference + FLOOR && self.moving.is_none();
             self.gate = if matched { (self.gate + step).min(1.0) } else { (self.gate - step).max(0.0) };
             if present {
                 self.active = self.gate;
@@ -486,6 +536,10 @@ impl Module for StemMaster {
             line.buffer.fill(0.0);
         }
         (self.gate, self.active, self.err, self.reference) = (0.0, 0.0, 0.0, 0.0);
+        if let Some((tool, stem)) = self.moving.take() {
+            self.tools[tool].stem = stem;
+        }
+        self.flushed = 0;
         self.gains = self.gain_targets();
         for tool in &mut self.tools {
             tool.module.reset();
@@ -515,6 +569,17 @@ impl Module for StemMaster {
             Target::ToolOn(tool) => {
                 self.tools[tool].on = on;
                 f32::from(u8::from(on))
+            }
+            Target::ToolStem(tool) => {
+                let stem = (value.round() as usize).min(STEMS - 1);
+                // In use and playing: it moves once the stems have faded out. Otherwise at once.
+                if self.max_block > 0 && self.tools[tool].on {
+                    self.moving = (self.tools[tool].stem != stem).then_some((tool, stem));
+                    self.flushed = 0;
+                } else {
+                    self.tools[tool].stem = stem;
+                }
+                stem as f32
             }
             Target::Tool(tool, own) => {
                 self.tools[tool].module.set_param(own, value);
