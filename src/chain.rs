@@ -49,6 +49,9 @@ pub struct Chain {
     tap_len: usize,
     view: Vec<f32>,
     view_len: usize,
+    /// The host transport for the next block: playing, and the timeline position of its first sample.
+    playing: bool,
+    position: i64,
 }
 
 /// Key history in samples, a power of two: covers 1.3 s of chain latency at 48 kHz.
@@ -116,7 +119,7 @@ impl Chain {
             })
             .collect();
         let order = (0..slots.len()).collect();
-        Self { slots, order, scratch: Vec::new(), max_block: 0, key_ring: [Vec::new(), Vec::new()], key_pos: 0, key_buf: [Vec::new(), Vec::new()], watch: None, tap: Default::default(), tap_len: 0, view: Vec::new(), view_len: 0 }
+        Self { slots, order, scratch: Vec::new(), max_block: 0, key_ring: [Vec::new(), Vec::new()], key_pos: 0, key_buf: [Vec::new(), Vec::new()], watch: None, tap: Default::default(), tap_len: 0, view: Vec::new(), view_len: 0, playing: false, position: 0 }
     }
 
     pub fn slots(&self) -> &[Slot] {
@@ -207,6 +210,13 @@ impl Chain {
         }
     }
 
+    /// Where the host is, before each block: `sample_pos` is the timeline position of the block's
+    /// first sample. Each module is told its own position, behind the latency of those in front.
+    pub fn set_transport(&mut self, playing: bool, sample_pos: i64) {
+        self.playing = playing;
+        self.position = sample_pos;
+    }
+
     /// One slot's added gain in the last block, dB (0 when it is off).
     pub fn slot_lift(&self, slot: usize) -> f32 {
         self.slots.get(slot).filter(|s| s.on).map_or(0.0, |s| s.module.lift_db().max(0.0))
@@ -268,6 +278,7 @@ impl Chain {
                     self.tap[0][..n].copy_from_slice(l);
                     self.tap[1][..n].copy_from_slice(r);
                 }
+                slot.module.set_transport(self.playing, self.position.saturating_sub(delay as i64));
                 if key.is_some() {
                     let d = delay.min(mask);
                     for c in 0..2 {
@@ -292,6 +303,9 @@ impl Chain {
             }
             if key.is_some() {
                 self.key_pos = (self.key_pos + n) & mask;
+            }
+            if self.playing {
+                self.position = self.position.saturating_add(n as i64);
             }
             start = end;
         }
@@ -428,6 +442,60 @@ mod tests {
         let (mut l, mut r) = (ramp.clone(), ramp.clone());
         c.process(&mut l, Some(&mut r));
         assert!(r.iter().all(|&x| x == -1.0));
+    }
+
+    /// Writes its own timeline position into the left channel, and -1 while the host is stopped.
+    struct Where(bool, i64);
+    impl Module for Where {
+        fn params(&self) -> &'static [ParamDesc] {
+            &[]
+        }
+        fn prepare(&mut self, _: f32, _: usize) {}
+        fn reset(&mut self) {}
+        fn set_param(&mut self, _: usize, _: f32) {}
+        fn latency(&self) -> usize {
+            0
+        }
+        fn set_transport(&mut self, playing: bool, sample_pos: i64) {
+            (self.0, self.1) = (playing, sample_pos);
+        }
+        fn process(&mut self, left: &mut [f32], _: &mut [f32]) {
+            for (i, v) in left.iter_mut().enumerate() {
+                *v = if self.0 { (self.1 + i as i64) as f32 } else { -1.0 };
+            }
+        }
+    }
+
+    #[test]
+    fn the_timeline_position_reaches_each_module() {
+        let mut c = Chain::new(vec![
+            ("", "Delay", Box::new(Delay { delay: 5, line: Vec::new(), pos: 0 })),
+            ("w", "Where", Box::new(Where(false, 0))),
+        ]);
+        let on = c.slots()[1].on_index();
+        assert!(c.set(on, 1.0));
+        c.prepare(48_000.0, 4);
+        // Eleven samples in sub-blocks of four: the position runs on across them, and the module
+        // behind five samples of latency is five samples earlier on the timeline.
+        let (mut l, mut r) = ([0.0f32; 11], [0.0f32; 11]);
+        c.set_transport(true, 1000);
+        c.process(&mut l, Some(&mut r));
+        assert_eq!(l.to_vec(), (995..1006).map(|p| p as f32).collect::<Vec<_>>());
+        // No new call from the host side: the chain went on counting.
+        c.process(&mut l, Some(&mut r));
+        assert_eq!(l[0], 1006.0);
+        // A jump, then a stopped host: the position stands still.
+        c.set_transport(true, 20);
+        c.process(&mut l[..2], Some(&mut r[..2]));
+        assert_eq!(l[..2], [15.0, 16.0]);
+        c.set_transport(false, 20);
+        c.process(&mut l, Some(&mut r));
+        assert_eq!(l, [-1.0; 11]);
+        // With the delay switched off there is nothing in front.
+        assert!(c.set(c.slots()[0].on_index(), 0.0));
+        c.set_transport(true, 7);
+        c.process(&mut l[..1], Some(&mut r[..1]));
+        assert_eq!(l[0], 7.0);
     }
 
     #[test]

@@ -117,6 +117,11 @@ pub trait Module: Send {
     /// default ignores it (for modules that never add latency).
     fn set_zero_latency(&mut self, _on: bool) {}
 
+    /// Where the host is, before each `process`: whether it plays, and the timeline position of
+    /// the block's first sample as this module receives it (the latency of the modules in front
+    /// is already taken off). Never allocates. The default ignores it.
+    fn set_transport(&mut self, _playing: bool, _sample_pos: i64) {}
+
     /// The largest gain the module ADDED in the block just processed, dB, positive (upward
     /// expanders and compressors). 0 for modules that only turn gain down.
     fn lift_db(&self) -> f32 {

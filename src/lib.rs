@@ -633,6 +633,10 @@ impl Plugin for OpenLimiter {
         self.chain.set_offline(offline);
     }
 
+    fn set_transport(&mut self, transport: &Transport) {
+        self.chain.set_transport(transport.playing, transport.sample_pos);
+    }
+
     fn supported_layouts(&self) -> &'static [IoConfig] {
         LAYOUTS
     }
