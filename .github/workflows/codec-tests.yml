@@ -1,0 +1,86 @@
+# Runs the codec preview crate's own tests where its Windows and Linux AAC backends can execute.
+# The owner's Mac has neither system, so these runners are the only place that code runs before a
+# release. Started by hand only (Actions tab, or `gh workflow run codec-tests.yml --ref <branch>`).
+name: Codec preview tests (Windows, Linux)
+
+on:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    name: Windows, system AAC (Media Foundation)
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      # This runner is meant to have the system codec: a missing AAC fails the tests here.
+      CODEC_PREVIEW_EXPECT_AAC: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          rustc --version
+          cargo --version
+          cmake --version
+      # The hosted image is a Windows Server edition, where Media Foundation is an optional feature.
+      - name: Media Foundation on this image
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          Get-WindowsFeature Server-Media-Foundation | Format-List Name, InstallState
+          Install-WindowsFeature Server-Media-Foundation | Format-List Success, RestartNeeded, ExitCode
+          Get-WindowsFeature Server-Media-Foundation | Format-List Name, InstallState
+          foreach ($f in "mfplat.dll", "mf.dll", "mfAACEnc.dll", "MSAudDecMFT.dll") {
+            "{0}: {1}" -f $f, (Test-Path (Join-Path $env:windir "System32\$f"))
+          }
+      - name: What this machine's codecs do
+        working-directory: crates/codec-preview
+        run: cargo test --release --locked --test probe -- --nocapture
+      - name: Tests
+        if: always()
+        working-directory: crates/codec-preview
+        run: cargo test --release --locked
+
+  linux-with-library:
+    name: Linux, with a user-installed AAC library
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      # The library is installed below: a missing AAC fails the tests here.
+      CODEC_PREVIEW_EXPECT_AAC: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools and the library
+        run: |
+          rustc --version
+          cargo --version
+          cmake --version
+          sudo apt-get update
+          sudo apt-get install -y libfdk-aac2t64 || sudo apt-get install -y libfdk-aac2
+          ldconfig -p | grep -i fdk
+      - name: What this machine's codecs do
+        working-directory: crates/codec-preview
+        run: cargo test --release --locked --test probe -- --nocapture
+      - name: Tests
+        if: always()
+        working-directory: crates/codec-preview
+        run: cargo test --release --locked
+
+  linux-without-library:
+    name: Linux, without an AAC library
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: The library is absent
+        run: |
+          if ldconfig -p | grep -i fdk; then echo "an AAC library is installed on this image"; exit 1; fi
+      - name: What this machine's codecs do
+        working-directory: crates/codec-preview
+        run: cargo test --release --locked --test probe -- --nocapture
+      - name: Tests
+        if: always()
+        working-directory: crates/codec-preview
+        run: cargo test --release --locked
