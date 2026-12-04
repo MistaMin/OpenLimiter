@@ -348,8 +348,9 @@ pub fn paint_static(s: &mut Scene, t: &Theme, cell: &Cell) {
         }
         Kind::FaderH => {
             let (x0, x1, yc) = slider_track(cell);
-            s.text(Point::new(x, yc), &cell.label, t.dim, 9.0, false);
-            s.fill_round(Rect::new(x0, yc - 1.5, x1 - x0, 3.0), 1.5, t.grid_strong, t.grid_strong, true);
+            s.text(Point::new(x, yc), &cell.label, t.dim.with_alpha(fade), 9.0, false);
+            let track = t.grid_strong.with_alpha(fade);
+            s.fill_round(Rect::new(x0, yc - 1.5, x1 - x0, 3.0), 1.5, track, track, true);
         }
         Kind::Pill | Kind::Grip | Kind::GripH => {}
     }
@@ -483,7 +484,9 @@ pub fn paint_value(s: &mut Scene, t: &Theme, cell: &Cell, c: &Control, value: f3
             let origin = if info.min < 0.0 && info.max > 0.0 { info.to_normalized(0.0) } else { 0.0 };
             let (a, b) = (x0 + (x1 - x0) * origin.min(n), x0 + (x1 - x0) * origin.max(n));
             if b - a > 0.5 {
-                s.fill_round(Rect::new(a, yc - 1.5, b - a, 3.0), 1.5, t.accent, t.accent, true);
+                // A dimmed slider (its parameter is ignored right now) loses its accent, like a dimmed knob.
+                let fill = if cell.dim { t.dim.with_alpha(0.45) } else { t.accent };
+                s.fill_round(Rect::new(a, yc - 1.5, b - a, 3.0), 1.5, fill, fill, true);
             }
             let thumb = Scene::ellipse_at(Point::new(x0 + (x1 - x0) * n, yc), 6.5);
             s.shadow_ellipse(thumb.translated(0.0, 1.0), 2.0, t.shadow);
