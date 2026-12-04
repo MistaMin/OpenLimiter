@@ -15,22 +15,33 @@ use std::ptr;
 use std::sync::{Arc, OnceLock};
 
 const CHANNELS: u32 = 2;
-const BITS_PER_SAMPLE: u32 = 16;
-/// Largest compressed frame we ever ask a transform to fill.
+/// `CLSID_AACMFTEncoder` accepts only 16-bit integer PCM on its input stream.
+const ENCODER_PCM_BITS: u32 = 16;
+/// `CLSID_CMSAACDecMFT` supports 32-bit IEEE float output, keeping > 0 dBFS overshoots unclipped.
+const DECODER_FLOAT_BITS: u32 = 32;
+const AAC_FRAME_SAMPLES: usize = 1024;
+/// Largest compressed or decoded frame we ever ask a transform to fill when it reports no size.
 const OUTPUT_BYTES: u32 = 16_384;
 /// Media Foundation time stamps are in 100 ns units.
 const HNS_PER_SECOND: i64 = 10_000_000;
 
-const S_OK: i32 = 0;
-const S_FALSE: i32 = 1;
+const MF_E_NOTACCEPTING: i32 = 0xC00D36B5u32 as i32;
+const MF_E_NO_MORE_TYPES: i32 = 0xC00D36B9u32 as i32;
+const MF_E_TRANSFORM_STREAM_CHANGE: i32 = 0xC00D6D61u32 as i32;
 const MF_E_TRANSFORM_NEED_MORE_INPUT: i32 = 0xC00D6D72u32 as i32;
+const MFT_MESSAGE_NOTIFY_BEGIN_STREAMING: u32 = 0x1000_0000;
+const MFT_MESSAGE_NOTIFY_START_OF_STREAM: u32 = 0x1000_0003;
+const MFT_OUTPUT_STREAM_PROVIDES_SAMPLES: u32 = 0x0000_0100;
+const MFT_OUTPUT_DATA_BUFFER_NO_SAMPLE: u32 = 0x0000_0300;
+const MF_16_BYTE_ALIGNMENT: u32 = 0x0000_000F;
 const MF_VERSION: u32 = 0x0002_0070;
-const MFSTARTUP_FULL: u32 = 0;
+const MFSTARTUP_NOSOCKET: u32 = 1;
 const COINIT_MULTITHREADED: u32 = 0;
 const CLSCTX_INPROC_SERVER: u32 = 1;
+const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Guid {
     data1: u32,
     data2: u16,
@@ -57,9 +68,9 @@ const fn guid(value: u128) -> Guid {
     }
 }
 
-// Class and interface identifiers, from wmcodecdsp.h and mfidl.h. The names
-// match the SDK spellings so a reader can grep either side, which is why they
-// are not upper snake case.
+// Class, interface, major-type, and subtype identifiers from wmcodecdsp.h,
+// mftransform.h, and mfapi.h. The names match the SDK spellings so a reader can
+// grep either side, which is why they are not upper snake case.
 #[allow(non_upper_case_globals)]
 mod sdk_names {
     use super::guid;
@@ -70,30 +81,38 @@ mod sdk_names {
     pub const IID_IMFTransform: Guid = guid(0xbf94c121_5b05_4e6f_8000_ba598961414d);
     pub const MFMediaType_Audio: Guid = guid(0x73647561_0000_0010_8000_00aa00389b71);
     pub const MFAudioFormat_PCM: Guid = guid(0x00000001_0000_0010_8000_00aa00389b71);
+    pub const MFAudioFormat_Float: Guid = guid(0x00000003_0000_0010_8000_00aa00389b71);
     pub const MFAudioFormat_AAC: Guid = guid(0x00001610_0000_0010_8000_00aa00389b71);
 }
 use sdk_names::{
     CLSID_AACMFTEncoder, CLSID_CMSAACDecMFT, IID_IMFTransform, MFAudioFormat_AAC,
-    MFAudioFormat_PCM, MFMediaType_Audio,
+    MFAudioFormat_Float, MFAudioFormat_PCM, MFMediaType_Audio,
 };
 
-// Media type and attribute keys, from mfobjects.h and mfapi.h.
+// Media type attribute keys, from mfapi.h.
 const MF_MT_MAJOR_TYPE: Guid = guid(0x48eba18e_f8c9_4687_bf11_0a74c9f96a8f);
 const MF_MT_SUBTYPE: Guid = guid(0xf7e34c9a_42e8_4714_b74b_cb29d72c35e5);
 const MF_MT_AUDIO_BITS_PER_SAMPLE: Guid = guid(0xf2deb57f_40fa_4764_aa33_ed4f2d1ff669);
 const MF_MT_AUDIO_SAMPLES_PER_SECOND: Guid = guid(0x5faeeae7_0290_4c31_9e8a_c534f68d9dba);
 const MF_MT_AUDIO_NUM_CHANNELS: Guid = guid(0x37e48bf5_645e_4c5b_89de_ada9e29b696a);
 const MF_MT_AUDIO_AVG_BYTES_PER_SECOND: Guid = guid(0x1aab75c8_cfef_451c_ab95_ac034b8e1731);
+const MF_MT_AUDIO_BLOCK_ALIGNMENT: Guid = guid(0x322de230_9eeb_43bd_ab7a_ff412251541d);
 
 // Vtable slot numbers, from the Windows SDK metadata. Every COM object's first
 // three slots are IUnknown; each interface below then extends it in a fixed
 // order. Each wrapper names the slot it calls.
 const SLOT_RELEASE: usize = 2;
+const SLOT_GET_UINT32: usize = 7;
+const SLOT_GET_GUID: usize = 10;
 const SLOT_SET_UINT32: usize = 21;
 const SLOT_SET_GUID: usize = 24;
+const SLOT_GET_INPUT_STREAM_INFO: usize = 6;
+const SLOT_GET_OUTPUT_STREAM_INFO: usize = 7;
+const SLOT_GET_OUTPUT_AVAILABLE_TYPE: usize = 14;
 const SLOT_SET_INPUT_TYPE: usize = 15;
 const SLOT_SET_OUTPUT_TYPE: usize = 16;
 const SLOT_GET_OUTPUT_CURRENT_TYPE: usize = 18;
+const SLOT_PROCESS_MESSAGE: usize = 23;
 const SLOT_PROCESS_INPUT: usize = 24;
 const SLOT_PROCESS_OUTPUT: usize = 25;
 const SLOT_SET_SAMPLE_TIME: usize = 36;
@@ -107,6 +126,24 @@ const SLOT_BUFFER_SET_CURRENT_LENGTH: usize = 6;
 type Hr = i32;
 
 #[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct InputStreamInfo {
+    max_latency: i64,
+    flags: u32,
+    size: u32,
+    max_lookahead: u32,
+    alignment: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct OutputStreamInfo {
+    flags: u32,
+    size: u32,
+    alignment: u32,
+}
+
+#[repr(C)]
 struct OutputDataBuffer {
     stream_id: u32,
     sample: *mut c_void,
@@ -116,12 +153,12 @@ struct OutputDataBuffer {
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
-    fn LoadLibraryA(name: *const i8) -> *mut c_void;
+    fn LoadLibraryExA(name: *const i8, file: *mut c_void, flags: u32) -> *mut c_void;
     fn GetProcAddress(module: *mut c_void, name: *const i8) -> *mut c_void;
 }
 
 fn ok(status: Hr) -> Option<()> {
-    matches!(status, S_OK | S_FALSE).then_some(())
+    (status >= 0).then_some(())
 }
 
 /// Read the function pointer in `slot` of `this`'s vtable. Slot numbers are the
@@ -166,7 +203,7 @@ struct Functions {
     mf_shutdown: unsafe extern "system" fn() -> Hr,
     mf_create_media_type: unsafe extern "system" fn(*mut *mut c_void) -> Hr,
     mf_create_sample: unsafe extern "system" fn(*mut *mut c_void) -> Hr,
-    mf_create_memory_buffer: unsafe extern "system" fn(u32, *mut *mut c_void) -> Hr,
+    mf_create_aligned_memory_buffer: unsafe extern "system" fn(u32, u32, *mut *mut c_void) -> Hr,
 }
 
 // Plain code pointers resolved out of a module that stays loaded for the life of
@@ -181,12 +218,24 @@ impl Functions {
     }
 
     fn load() -> Option<Arc<Self>> {
+        Self::load_from(c"ole32.dll", c"mfplat.dll")
+    }
+
+    fn load_from(ole32_name: &CStr, mfplat_name: &CStr) -> Option<Arc<Self>> {
         unsafe {
-            let ole32 = LoadLibraryA(c"ole32.dll".as_ptr());
+            let ole32 = LoadLibraryExA(
+                ole32_name.as_ptr(),
+                ptr::null_mut(),
+                LOAD_LIBRARY_SEARCH_SYSTEM32,
+            );
             if ole32.is_null() {
                 return None;
             }
-            let mfplat = LoadLibraryA(c"mfplat.dll".as_ptr());
+            let mfplat = LoadLibraryExA(
+                mfplat_name.as_ptr(),
+                ptr::null_mut(),
+                LOAD_LIBRARY_SEARCH_SYSTEM32,
+            );
             if mfplat.is_null() {
                 return None;
             }
@@ -198,7 +247,10 @@ impl Functions {
                 mf_shutdown: transmute(symbol(mfplat, c"MFShutdown")?),
                 mf_create_media_type: transmute(symbol(mfplat, c"MFCreateMediaType")?),
                 mf_create_sample: transmute(symbol(mfplat, c"MFCreateSample")?),
-                mf_create_memory_buffer: transmute(symbol(mfplat, c"MFCreateMemoryBuffer")?),
+                mf_create_aligned_memory_buffer: transmute(symbol(
+                    mfplat,
+                    c"MFCreateAlignedMemoryBuffer",
+                )?),
             }));
             // The modules deliberately stay loaded: unloading would invalidate
             // the entry points above while any backend still holds them.
@@ -242,7 +294,7 @@ impl Runtime {
     fn begin() -> Option<Self> {
         let functions = Functions::get()?;
         ok(unsafe { (functions.co_initialize_ex)(ptr::null(), COINIT_MULTITHREADED) })?;
-        if !ok(unsafe { (functions.mf_startup)(MF_VERSION, MFSTARTUP_FULL) }).is_some() {
+        if ok(unsafe { (functions.mf_startup)(MF_VERSION, MFSTARTUP_NOSOCKET) }).is_none() {
             unsafe { (functions.co_uninitialize)() };
             return None;
         }
@@ -270,6 +322,22 @@ unsafe fn symbol(module: *mut c_void, name: &CStr) -> Option<*const c_void> {
 }
 
 /// Typed wrappers over the handful of COM methods we call. Each names its slot.
+unsafe fn get_uint32(this: *mut c_void, key: &Guid) -> Option<u32> {
+    let call: unsafe extern "system" fn(*mut c_void, *const Guid, *mut u32) -> Hr =
+        transmute(slot(this, SLOT_GET_UINT32));
+    let mut value = 0_u32;
+    ok(call(this, key, &mut value))?;
+    Some(value)
+}
+
+unsafe fn get_guid(this: *mut c_void, key: &Guid) -> Option<Guid> {
+    let call: unsafe extern "system" fn(*mut c_void, *const Guid, *mut Guid) -> Hr =
+        transmute(slot(this, SLOT_GET_GUID));
+    let mut value = guid(0);
+    ok(call(this, key, &mut value))?;
+    Some(value)
+}
+
 unsafe fn set_uint32(this: *mut c_void, key: &Guid, value: u32) -> Option<()> {
     let call: unsafe extern "system" fn(*mut c_void, *const Guid, u32) -> Hr =
         transmute(slot(this, SLOT_SET_UINT32));
@@ -280,6 +348,34 @@ unsafe fn set_guid(this: *mut c_void, key: &Guid, value: &Guid) -> Option<()> {
     let call: unsafe extern "system" fn(*mut c_void, *const Guid, *const Guid) -> Hr =
         transmute(slot(this, SLOT_SET_GUID));
     ok(call(this, key, value))
+}
+
+unsafe fn get_input_stream_info(this: *mut c_void) -> Option<InputStreamInfo> {
+    let call: unsafe extern "system" fn(*mut c_void, u32, *mut InputStreamInfo) -> Hr =
+        transmute(slot(this, SLOT_GET_INPUT_STREAM_INFO));
+    let mut info = InputStreamInfo::default();
+    ok(call(this, 0, &mut info))?;
+    Some(info)
+}
+
+unsafe fn get_output_stream_info(this: *mut c_void) -> Option<OutputStreamInfo> {
+    let call: unsafe extern "system" fn(*mut c_void, u32, *mut OutputStreamInfo) -> Hr =
+        transmute(slot(this, SLOT_GET_OUTPUT_STREAM_INFO));
+    let mut info = OutputStreamInfo::default();
+    ok(call(this, 0, &mut info))?;
+    Some(info)
+}
+
+unsafe fn get_output_available_type(this: *mut c_void, index: u32) -> Result<Com, Hr> {
+    let call: unsafe extern "system" fn(*mut c_void, u32, u32, *mut *mut c_void) -> Hr =
+        transmute(slot(this, SLOT_GET_OUTPUT_AVAILABLE_TYPE));
+    let mut out: *mut c_void = ptr::null_mut();
+    let status = call(this, 0, index, &mut out);
+    if ok(status).is_some() && !out.is_null() {
+        Ok(Com(out))
+    } else {
+        Err(status)
+    }
 }
 
 unsafe fn set_input_type(this: *mut c_void, ty: *mut c_void) -> Option<()> {
@@ -302,10 +398,16 @@ unsafe fn get_output_current_type(this: *mut c_void) -> Option<Com> {
     (!out.is_null()).then_some(Com(out))
 }
 
-unsafe fn process_input(this: *mut c_void, sample: *mut c_void) -> Option<()> {
+unsafe fn process_message(this: *mut c_void, message: u32) -> Option<()> {
+    let call: unsafe extern "system" fn(*mut c_void, u32, usize) -> Hr =
+        transmute(slot(this, SLOT_PROCESS_MESSAGE));
+    ok(call(this, message, 0))
+}
+
+unsafe fn process_input_raw(this: *mut c_void, sample: *mut c_void) -> Hr {
     let call: unsafe extern "system" fn(*mut c_void, u32, *mut c_void, u32) -> Hr =
         transmute(slot(this, SLOT_PROCESS_INPUT));
-    ok(call(this, 0, sample, 0))
+    call(this, 0, sample, 0)
 }
 
 unsafe fn set_sample_time(this: *mut c_void, time: i64) -> Option<()> {
@@ -326,14 +428,36 @@ unsafe fn add_buffer(this: *mut c_void, buffer: *mut c_void) -> Option<()> {
     ok(call(this, buffer))
 }
 
-unsafe fn buffer_lock(this: *mut c_void) -> Option<(*mut u8, u32)> {
-    let call: unsafe extern "system" fn(*mut c_void, *mut *mut u8, *mut u32, *mut u32) -> Hr =
+unsafe fn copy_into_buffer(this: *mut c_void, bytes: &[u8]) -> Option<()> {
+    let lock: unsafe extern "system" fn(*mut c_void, *mut *mut u8, *mut u32, *mut u32) -> Hr =
         transmute(slot(this, SLOT_BUFFER_LOCK));
     let mut data: *mut u8 = ptr::null_mut();
     let mut maximum = 0_u32;
     let mut current = 0_u32;
-    ok(call(this, &mut data, &mut maximum, &mut current))?;
-    (!data.is_null()).then_some((data, current))
+    ok(lock(this, &mut data, &mut maximum, &mut current))?;
+    let copied = if !data.is_null() && bytes.len() <= maximum as usize {
+        if !bytes.is_empty() {
+            ptr::copy_nonoverlapping(bytes.as_ptr(), data, bytes.len());
+        }
+        Some(())
+    } else {
+        None
+    };
+    buffer_unlock(this);
+    copied
+}
+
+unsafe fn copy_from_buffer(this: *mut c_void) -> Option<Vec<u8>> {
+    let lock: unsafe extern "system" fn(*mut c_void, *mut *mut u8, *mut u32, *mut u32) -> Hr =
+        transmute(slot(this, SLOT_BUFFER_LOCK));
+    let mut data: *mut u8 = ptr::null_mut();
+    let mut maximum = 0_u32;
+    let mut current = 0_u32;
+    ok(lock(this, &mut data, &mut maximum, &mut current))?;
+    let bytes = (!data.is_null() && current <= maximum)
+        .then(|| std::slice::from_raw_parts(data, current as usize).to_vec());
+    buffer_unlock(this);
+    bytes
 }
 
 unsafe fn buffer_unlock(this: *mut c_void) {
@@ -348,9 +472,84 @@ unsafe fn buffer_set_length(this: *mut c_void, length: u32) -> Option<()> {
     ok(call(this, length))
 }
 
+/// Convert an MFT byte alignment requirement (`cbAlignment`, 0 or a power of two)
+/// into the `MF_*_BYTE_ALIGNMENT` mask (`alignment - 1`) expected by
+/// `MFCreateAlignedMemoryBuffer`, using at least 16-byte SIMD alignment.
+fn alignment_mask(alignment: u32) -> u32 {
+    alignment
+        .max(16)
+        .checked_next_power_of_two()
+        .map_or(MF_16_BYTE_ALIGNMENT, |power| power - 1)
+}
+
+/// Select the 32-bit float stereo 48 kHz output media type on `decoder`, preferring
+/// the transform's own enumerated type (with channel mask and derived attributes)
+/// and falling back to an explicit media type if enumeration is not used.
+unsafe fn configure_decoder_output(
+    functions: &Functions,
+    decoder: *mut c_void,
+) -> Option<OutputStreamInfo> {
+    let mut chosen: Option<Com> = None;
+    for index in 0..64 {
+        match get_output_available_type(decoder, index) {
+            Ok(candidate) => {
+                let matches = get_guid(candidate.0, &MF_MT_MAJOR_TYPE) == Some(MFMediaType_Audio)
+                    && get_guid(candidate.0, &MF_MT_SUBTYPE) == Some(MFAudioFormat_Float)
+                    && get_uint32(candidate.0, &MF_MT_AUDIO_BITS_PER_SAMPLE)
+                        == Some(DECODER_FLOAT_BITS)
+                    && get_uint32(candidate.0, &MF_MT_AUDIO_SAMPLES_PER_SECOND) == Some(RATE)
+                    && get_uint32(candidate.0, &MF_MT_AUDIO_NUM_CHANNELS) == Some(CHANNELS);
+                if matches {
+                    chosen = Some(candidate);
+                    break;
+                }
+            }
+            Err(MF_E_NO_MORE_TYPES) => break,
+            Err(_) => break,
+        }
+    }
+    let ty = match chosen {
+        Some(found) => found,
+        None => float_type(functions)?,
+    };
+    set_output_type(decoder, ty.0)?;
+    get_output_stream_info(decoder)
+}
+
+unsafe fn start_streaming(this: *mut c_void) -> Option<()> {
+    process_message(this, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING)?;
+    process_message(this, MFT_MESSAGE_NOTIFY_START_OF_STREAM)
+}
+
+/// Deliver `sample` to `this`, draining first if the transform reports
+/// `MF_E_NOTACCEPTING`, then pull all available output payloads.
+unsafe fn push_and_drain(
+    functions: &Functions,
+    this: *mut c_void,
+    sample: *mut c_void,
+    out_info: &mut OutputStreamInfo,
+    renegotiate_float: bool,
+) -> Option<Vec<Vec<u8>>> {
+    let mut collected = Vec::new();
+    let status = process_input_raw(this, sample);
+    if status == MF_E_NOTACCEPTING {
+        collected.extend(drain(functions, this, out_info, renegotiate_float)?);
+        ok(process_input_raw(this, sample))?;
+    } else {
+        ok(status)?;
+    }
+    collected.extend(drain(functions, this, out_info, renegotiate_float)?);
+    Some(collected)
+}
+
 /// Pull every output sample the transform will give right now. Each element is
 /// one output sample's payload. An empty vector means it wants more input.
-unsafe fn drain(functions: &Functions, this: *mut c_void) -> Option<Vec<Vec<u8>>> {
+unsafe fn drain(
+    functions: &Functions,
+    this: *mut c_void,
+    out_info: &mut OutputStreamInfo,
+    renegotiate_float: bool,
+) -> Option<Vec<Vec<u8>>> {
     let call: unsafe extern "system" fn(
         *mut c_void,
         u32,
@@ -359,52 +558,73 @@ unsafe fn drain(functions: &Functions, this: *mut c_void) -> Option<Vec<Vec<u8>>
         *mut u32,
     ) -> Hr = transmute(slot(this, SLOT_PROCESS_OUTPUT));
     let mut collected = Vec::new();
+    let mut stream_changes = 0_u8;
     loop {
-        let mut raw_buffer: *mut c_void = ptr::null_mut();
-        ok((functions.mf_create_memory_buffer)(
-            OUTPUT_BYTES,
-            &mut raw_buffer,
-        ))?;
-        let buffer = Com(raw_buffer);
-        let mut raw_sample: *mut c_void = ptr::null_mut();
-        ok((functions.mf_create_sample)(&mut raw_sample))?;
-        let sample = Com(raw_sample);
-        add_buffer(sample.0, buffer.0)?;
+        let provides_samples = out_info.flags & MFT_OUTPUT_STREAM_PROVIDES_SAMPLES != 0;
+        let caller_sample = if provides_samples {
+            None
+        } else {
+            let capacity = out_info.size.max(OUTPUT_BYTES);
+            let mut raw_buffer: *mut c_void = ptr::null_mut();
+            ok((functions.mf_create_aligned_memory_buffer)(
+                capacity,
+                alignment_mask(out_info.alignment),
+                &mut raw_buffer,
+            ))?;
+            let buffer = Com(raw_buffer);
+            let mut raw_sample: *mut c_void = ptr::null_mut();
+            ok((functions.mf_create_sample)(&mut raw_sample))?;
+            let sample = Com(raw_sample);
+            add_buffer(sample.0, buffer.0)?;
+            Some(sample)
+        };
 
         let mut descriptor = OutputDataBuffer {
             stream_id: 0,
-            sample: sample.0,
+            sample: caller_sample.as_ref().map_or(ptr::null_mut(), |s| s.0),
             status: 0,
             events: ptr::null_mut(),
         };
         let mut status = 0_u32;
         let result = call(this, 0, 1, &mut descriptor, &mut status);
-        if descriptor.sample.is_null() {
-            if result == MF_E_TRANSFORM_NEED_MORE_INPUT {
-                return Some(collected);
-            }
-            return ok(result).map(|_| collected);
-        }
-        // A transform that allocates its own output replaces our pointer; take
-        // whichever sample it ended up with and let the Com wrappers release the
-        // other reference.
-        let produced = if descriptor.sample == sample.0 {
-            sample.0
+        // Any event collection allocated by the transform belongs to the caller.
+        let _events = Com(descriptor.events);
+        // If the transform allocates output samples, take ownership of any returned pointer.
+        let mft_sample = if provides_samples && !descriptor.sample.is_null() {
+            Some(Com(descriptor.sample))
         } else {
-            descriptor.sample
+            None
         };
-        if produced != sample.0 {
-            let owned = Com(produced);
-            if let Some(bytes) = contiguous_buffer(owned.0) {
-                collected.push(bytes);
-            }
-        } else if let Some(bytes) = contiguous_buffer(sample.0) {
-            collected.push(bytes);
-        }
         if result == MF_E_TRANSFORM_NEED_MORE_INPUT {
             return Some(collected);
         }
+        if result == MF_E_TRANSFORM_STREAM_CHANGE {
+            stream_changes += 1;
+            if stream_changes > 4 {
+                return None;
+            }
+            *out_info = if renegotiate_float {
+                configure_decoder_output(functions, this)?
+            } else {
+                get_output_stream_info(this)?
+            };
+            continue;
+        }
         ok(result)?;
+        if descriptor.status & MFT_OUTPUT_DATA_BUFFER_NO_SAMPLE != 0 {
+            continue;
+        }
+        let Some(active) = mft_sample
+            .as_ref()
+            .map(|s| s.0)
+            .or_else(|| caller_sample.as_ref().map(|s| s.0))
+        else {
+            continue;
+        };
+        let bytes = contiguous_buffer(active)?;
+        if !bytes.is_empty() {
+            collected.push(bytes);
+        }
     }
 }
 
@@ -417,28 +637,25 @@ unsafe fn contiguous_buffer(sample: *mut c_void) -> Option<Vec<u8>> {
         return None;
     }
     let buffer = Com(raw);
-    let bytes = buffer_lock(buffer.0)
-        .map(|(data, length)| std::slice::from_raw_parts(data, length as usize).to_vec());
-    buffer_unlock(buffer.0);
-    bytes
+    copy_from_buffer(buffer.0)
 }
 
 pub(super) struct Aac {
     functions: Arc<Functions>,
     encoder: Com,
     decoder: Com,
-    clock: i64,
+    encoder_in: InputStreamInfo,
+    encoder_out: OutputStreamInfo,
+    decoder_in: InputStreamInfo,
+    decoder_out: OutputStreamInfo,
+    encode_clock: i64,
+    decode_clock: i64,
     delay: usize,
 }
 
 impl Aac {
     pub(super) fn new(bitrate: u32) -> Option<Self> {
-        // The transform publishes no priming delay, so it is measured on a
-        // throwaway pair and the real pair is built afterwards.
-        let delay = {
-            let mut probe = Self::build(bitrate)?;
-            measure_delay(&mut probe)?
-        };
+        let delay = cached_delay(bitrate)?;
         let mut this = Self::build(bitrate)?;
         this.delay = delay;
         Some(this)
@@ -451,72 +668,119 @@ impl Aac {
         let decoder = unsafe { functions.create_transform(&CLSID_CMSAACDecMFT)? };
         let pcm_in = pcm_type(&functions)?;
         let aac_out = aac_type(&functions, bitrate)?;
-        unsafe {
+        let (encoder_in, encoder_out) = unsafe {
             set_input_type(encoder.0, pcm_in.0)?;
             set_output_type(encoder.0, aac_out.0)?;
-        }
+            (
+                get_input_stream_info(encoder.0)?,
+                get_output_stream_info(encoder.0)?,
+            )
+        };
         // The encoder's output type carries the decoder configuration a raw AAC
         // stream needs, so it becomes the decoder's input type unchanged.
         let configured = unsafe { get_output_current_type(encoder.0)? };
-        let pcm_out = pcm_type(&functions)?;
-        unsafe {
+        let (decoder_in, decoder_out) = unsafe {
             set_input_type(decoder.0, configured.0)?;
-            set_output_type(decoder.0, pcm_out.0)?;
-        }
+            let out_info = configure_decoder_output(&functions, decoder.0)?;
+            let in_info = get_input_stream_info(decoder.0)?;
+            start_streaming(encoder.0)?;
+            start_streaming(decoder.0)?;
+            (in_info, out_info)
+        };
         Some(Self {
             functions,
             encoder,
             decoder,
-            clock: 0,
+            encoder_in,
+            encoder_out,
+            decoder_in,
+            decoder_out,
+            encode_clock: 0,
+            decode_clock: 0,
             delay: 0,
         })
     }
 
     fn encode(&mut self, input: &[Stereo]) -> Option<Vec<Vec<u8>>> {
         let bytes = pcm_bytes(input);
-        let sample = self.sample(bytes.as_slice(), input.len())?;
+        let sample = build_sample(
+            &self.functions,
+            &mut self.encode_clock,
+            &self.encoder_in,
+            &bytes,
+            input.len(),
+        )?;
         unsafe {
-            process_input(self.encoder.0, sample.0)?;
-            drain(&self.functions, self.encoder.0)
+            push_and_drain(
+                &self.functions,
+                self.encoder.0,
+                sample.0,
+                &mut self.encoder_out,
+                false,
+            )
         }
     }
 
-    fn decode(&mut self, au: &[u8], frames: usize) -> Option<Vec<Stereo>> {
-        let sample = self.sample(au, frames)?;
+    fn decode(&mut self, au: &[u8]) -> Option<Vec<Stereo>> {
+        let sample = build_sample(
+            &self.functions,
+            &mut self.decode_clock,
+            &self.decoder_in,
+            au,
+            AAC_FRAME_SAMPLES,
+        )?;
         unsafe {
-            process_input(self.decoder.0, sample.0)?;
             let mut decoded = Vec::new();
-            for block in drain(&self.functions, self.decoder.0)? {
-                decoded.extend(pcm_frames(&block)?);
+            for block in push_and_drain(
+                &self.functions,
+                self.decoder.0,
+                sample.0,
+                &mut self.decoder_out,
+                true,
+            )? {
+                decoded.extend(float_frames(&block)?);
             }
             Some(decoded)
         }
     }
+}
 
-    /// Wrap `bytes` in a sample carrying a time and a duration. The encoder
-    /// rejects a sample without either, and a zero duration makes its output
-    /// call divide by zero, so the duration is never allowed to reach zero.
-    fn sample(&mut self, bytes: &[u8], frames: usize) -> Option<Com> {
-        let functions = &self.functions;
-        let mut raw_sample: *mut c_void = ptr::null_mut();
-        ok(unsafe { (functions.mf_create_sample)(&mut raw_sample) })?;
-        let sample = Com(raw_sample);
-        let mut raw_buffer: *mut c_void = ptr::null_mut();
-        ok(unsafe { (functions.mf_create_memory_buffer)(bytes.len() as u32, &mut raw_buffer) })?;
-        let buffer = Com(raw_buffer);
-        unsafe {
-            let (data, _) = buffer_lock(buffer.0)?;
-            ptr::copy_nonoverlapping(bytes.as_ptr(), data, bytes.len());
-            buffer_unlock(buffer.0);
-            buffer_set_length(buffer.0, bytes.len() as u32)?;
-            add_buffer(sample.0, buffer.0)?;
-            let duration = HNS_PER_SECOND * frames as i64 / i64::from(RATE);
-            set_sample_time(sample.0, HNS_PER_SECOND * self.clock / i64::from(RATE))?;
-            set_sample_duration(sample.0, duration.max(1))?;
-        }
-        self.clock += frames as i64;
-        Some(sample)
+/// Wrap `bytes` in an aligned sample carrying a time and a duration. The encoder
+/// rejects a sample without either, and a zero duration makes its output call
+/// divide by zero, so the duration is never allowed to reach zero.
+fn build_sample(
+    functions: &Functions,
+    clock: &mut i64,
+    stream_info: &InputStreamInfo,
+    bytes: &[u8],
+    frames: usize,
+) -> Option<Com> {
+    let length = u32::try_from(bytes.len()).ok()?;
+    let capacity = length.max(stream_info.size).max(1);
+    let mut raw_sample: *mut c_void = ptr::null_mut();
+    ok(unsafe { (functions.mf_create_sample)(&mut raw_sample) })?;
+    let sample = Com(raw_sample);
+    let mut raw_buffer: *mut c_void = ptr::null_mut();
+    ok(unsafe {
+        (functions.mf_create_aligned_memory_buffer)(
+            capacity,
+            alignment_mask(stream_info.alignment),
+            &mut raw_buffer,
+        )
+    })?;
+    let buffer = Com(raw_buffer);
+    unsafe {
+        copy_into_buffer(buffer.0, bytes)?;
+        buffer_set_length(buffer.0, length)?;
+        add_buffer(sample.0, buffer.0)?;
+        let start = ((*clock as i128 * i128::from(HNS_PER_SECOND)) / i128::from(RATE)) as i64;
+        let next = clock.checked_add(i64::try_from(frames).ok()?)?;
+        let end = ((next as i128 * i128::from(HNS_PER_SECOND)) / i128::from(RATE)) as i64;
+        set_sample_time(sample.0, start)?;
+        set_sample_duration(sample.0, (end - start).max(1))?;
+        *clock = next;
     }
+    Some(sample)
 }
 
 impl Backend for Aac {
@@ -528,22 +792,42 @@ impl Backend for Aac {
         if input.is_empty() {
             return Some(());
         }
-        let frames = input.len();
         for au in self.encode(input)? {
-            decoded.extend(self.decode(&au, frames)?);
+            decoded.extend(self.decode(&au)?);
         }
         Some(())
     }
 }
+
+/// Byte widths derived directly from the declared media types above.
+const ENCODER_SAMPLE_BYTES: usize = (ENCODER_PCM_BITS / 8) as usize;
+const ENCODER_FRAME_BYTES: usize = CHANNELS as usize * ENCODER_SAMPLE_BYTES;
+const DECODER_SAMPLE_BYTES: usize = (DECODER_FLOAT_BITS / 8) as usize;
+const DECODER_FRAME_BYTES: usize = CHANNELS as usize * DECODER_SAMPLE_BYTES;
 
 fn pcm_type(functions: &Functions) -> Option<Com> {
     let ty = unsafe { functions.media_type()? };
     unsafe {
         set_guid(ty.0, &MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
         set_guid(ty.0, &MF_MT_SUBTYPE, &MFAudioFormat_PCM)?;
-        set_uint32(ty.0, &MF_MT_AUDIO_BITS_PER_SAMPLE, BITS_PER_SAMPLE)?;
+        set_uint32(ty.0, &MF_MT_AUDIO_BITS_PER_SAMPLE, ENCODER_PCM_BITS)?;
         set_uint32(ty.0, &MF_MT_AUDIO_SAMPLES_PER_SECOND, RATE)?;
         set_uint32(ty.0, &MF_MT_AUDIO_NUM_CHANNELS, CHANNELS)?;
+    }
+    Some(ty)
+}
+
+fn float_type(functions: &Functions) -> Option<Com> {
+    let ty = unsafe { functions.media_type()? };
+    let block_align = DECODER_FRAME_BYTES as u32;
+    unsafe {
+        set_guid(ty.0, &MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
+        set_guid(ty.0, &MF_MT_SUBTYPE, &MFAudioFormat_Float)?;
+        set_uint32(ty.0, &MF_MT_AUDIO_BITS_PER_SAMPLE, DECODER_FLOAT_BITS)?;
+        set_uint32(ty.0, &MF_MT_AUDIO_SAMPLES_PER_SECOND, RATE)?;
+        set_uint32(ty.0, &MF_MT_AUDIO_NUM_CHANNELS, CHANNELS)?;
+        set_uint32(ty.0, &MF_MT_AUDIO_BLOCK_ALIGNMENT, block_align)?;
+        set_uint32(ty.0, &MF_MT_AUDIO_AVG_BYTES_PER_SECOND, RATE * block_align)?;
     }
     Some(ty)
 }
@@ -554,7 +838,7 @@ fn aac_type(functions: &Functions, bitrate: u32) -> Option<Com> {
     unsafe {
         set_guid(ty.0, &MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
         set_guid(ty.0, &MF_MT_SUBTYPE, &MFAudioFormat_AAC)?;
-        set_uint32(ty.0, &MF_MT_AUDIO_BITS_PER_SAMPLE, BITS_PER_SAMPLE)?;
+        set_uint32(ty.0, &MF_MT_AUDIO_BITS_PER_SAMPLE, ENCODER_PCM_BITS)?;
         set_uint32(ty.0, &MF_MT_AUDIO_SAMPLES_PER_SECOND, RATE)?;
         set_uint32(ty.0, &MF_MT_AUDIO_NUM_CHANNELS, CHANNELS)?;
         set_uint32(ty.0, &MF_MT_AUDIO_AVG_BYTES_PER_SECOND, bytes_per_second)?;
@@ -562,11 +846,8 @@ fn aac_type(functions: &Functions, bitrate: u32) -> Option<Com> {
     Some(ty)
 }
 
-/// The transform takes 16-bit interleaved stereo PCM.
-const PCM_FRAME_BYTES: usize = size_of::<Stereo>();
-
 fn pcm_bytes(frames: &[Stereo]) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(size_of_val(frames));
+    let mut bytes = Vec::with_capacity(frames.len() * ENCODER_FRAME_BYTES);
     for frame in frames {
         for sample in frame {
             bytes.extend_from_slice(&pcm_sample(*sample).to_le_bytes());
@@ -575,46 +856,191 @@ fn pcm_bytes(frames: &[Stereo]) -> Vec<u8> {
     bytes
 }
 
-/// The transform takes 16-bit PCM, so overs are clipped here.
+/// `CLSID_AACMFTEncoder` takes 16-bit PCM only, so encoder input overs clip at full scale.
 fn pcm_sample(sample: f32) -> i16 {
-    (crate::finite(sample).clamp(-1.0, 1.0) * 32767.0).round() as i16
+    (crate::finite(sample) * 32768.0)
+        .round()
+        .clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16
 }
 
-fn pcm_frames(bytes: &[u8]) -> Option<Vec<Stereo>> {
-    if !bytes.len().is_multiple_of(PCM_FRAME_BYTES) {
+fn float_frames(bytes: &[u8]) -> Option<Vec<Stereo>> {
+    if !bytes.len().is_multiple_of(DECODER_FRAME_BYTES) {
         return None;
     }
-    let (frames, _) = bytes.as_chunks::<PCM_FRAME_BYTES>();
+    let (frames, _) = bytes.as_chunks::<DECODER_FRAME_BYTES>();
     let mut out = Vec::with_capacity(frames.len());
     for frame in frames {
-        let left = i16::from_le_bytes([frame[0], frame[1]]);
-        let right = i16::from_le_bytes([frame[2], frame[3]]);
-        out.push([f32::from(left) / 32768.0, f32::from(right) / 32768.0]);
+        let left = f32::from_le_bytes(frame[..DECODER_SAMPLE_BYTES].try_into().ok()?);
+        let right = f32::from_le_bytes(frame[DECODER_SAMPLE_BYTES..].try_into().ok()?);
+        out.push([crate::finite(left), crate::finite(right)]);
     }
     Some(out)
 }
 
-/// Find the leading-frame delay of an encoder/decoder pair by pushing an
-/// impulse through it and reading the index at which it comes back.
+const PROBE_WARMUP_FRAMES: usize = 4 * AAC_FRAME_SAMPLES;
+const PROBE_BURST_FRAMES: usize = 2 * AAC_FRAME_SAMPLES;
+const PROBE_TAIL_FRAMES: usize = 10 * AAC_FRAME_SAMPLES;
+const PROBE_TOTAL_FRAMES: usize = PROBE_WARMUP_FRAMES + PROBE_BURST_FRAMES + PROBE_TAIL_FRAMES;
+const PROBE_MAX_DELAY: usize = 6 * AAC_FRAME_SAMPLES;
+
+/// Measure the round-trip delay once per bitrate for the life of the process.
+fn cached_delay(bitrate: u32) -> Option<usize> {
+    static DELAYS: [OnceLock<Option<usize>>; 5] = [const { OnceLock::new() }; 5];
+    let slot = match bitrate {
+        96 => Some(0),
+        128 => Some(1),
+        160 => Some(2),
+        192 => Some(3),
+        256 => Some(4),
+        _ => None,
+    };
+    let compute = || {
+        let mut probe = Aac::build(bitrate)?;
+        measure_delay(&mut probe)
+    };
+    match slot {
+        Some(index) => *DELAYS[index].get_or_init(compute),
+        None => compute(),
+    }
+}
+
+/// Hann-windowed broadband + multitone probe burst within the AAC-LC passband.
+/// Smooth ends avoid triggering short-block transient switching, while broadband
+/// detail and high in-band tones give a single-sample cross-correlation peak.
+fn probe_burst_sample(index: usize) -> f32 {
+    let window =
+        0.5 - 0.5 * (std::f32::consts::TAU * index as f32 / PROBE_BURST_FRAMES as f32).cos();
+    let mut hash = (index as u32).wrapping_mul(0x9e37_79b9).wrapping_add(1);
+    hash ^= hash >> 16;
+    hash = hash.wrapping_mul(0x85eb_ca6b);
+    hash ^= hash >> 13;
+    let noise = ((hash >> 16) as f32 / 32_768.0 - 1.0) * 0.12;
+    let t = index as f32 / RATE as f32;
+    let tones = [
+        (251.0_f32, 0.16_f32),
+        (743.0, 0.14),
+        (1327.0, 0.12),
+        (2381.0, 0.10),
+        (3517.0, 0.09),
+        (5107.0, 0.08),
+        (7331.0, 0.07),
+    ]
+    .into_iter()
+    .map(|(freq, amp)| amp * (std::f32::consts::TAU * freq * t).sin())
+    .sum::<f32>();
+    window * (noise + tones)
+}
+
+fn correlate_delay(
+    reference: &[f32],
+    decoded: &[Stereo],
+    warmup: usize,
+    max_delay: usize,
+) -> Option<usize> {
+    let ref_energy: f64 = reference
+        .iter()
+        .map(|&sample| f64::from(sample) * f64::from(sample))
+        .sum();
+    if ref_energy <= 0.0 {
+        return None;
+    }
+    let mut best_delay = 0_usize;
+    let mut best_corr = 0.0_f64;
+    for delay in 0..=max_delay {
+        let start = warmup + delay;
+        let Some(window) = decoded.get(start..start + reference.len()) else {
+            break;
+        };
+        let (dot, wet_energy) =
+            reference
+                .iter()
+                .zip(window)
+                .fold((0.0_f64, 0.0_f64), |(dot, wet), (&r, frame)| {
+                    let r = f64::from(r);
+                    let w = f64::from(frame[0]);
+                    (dot + r * w, wet + w * w)
+                });
+        if wet_energy > 0.0 {
+            let corr = dot / (ref_energy * wet_energy).sqrt();
+            if corr > best_corr {
+                best_corr = corr;
+                best_delay = delay;
+            }
+        }
+    }
+    (best_corr > 0.75).then_some(best_delay)
+}
+
+/// Find the steady-state leading-frame delay of an encoder/decoder pair by
+/// placing a Hann-windowed broadband burst well past startup priming and
+/// locating it in the decoded stream by normalized cross-correlation.
 fn measure_delay(aac: &mut Aac) -> Option<usize> {
-    const PROBE_FRAMES: usize = 12 * 1024;
-    let mut input = vec![[0.0_f32; 2]; PROBE_FRAMES];
-    input[0] = [1.0, 1.0];
-    let mut decoded = Vec::new();
+    let reference: Vec<f32> = (0..PROBE_BURST_FRAMES).map(probe_burst_sample).collect();
+    let mut input = vec![[0.0_f32; 2]; PROBE_TOTAL_FRAMES];
+    for (index, &sample) in reference.iter().enumerate() {
+        input[PROBE_WARMUP_FRAMES + index] = [sample, sample];
+    }
+    let mut decoded = Vec::with_capacity(PROBE_TOTAL_FRAMES);
     let mut at = 0;
-    while at < PROBE_FRAMES {
-        let take = 128.min(PROBE_FRAMES - at);
+    while at < PROBE_TOTAL_FRAMES {
+        let take = 128.min(PROBE_TOTAL_FRAMES - at);
         aac.feed(&input[at..at + take], &mut decoded)?;
         at += take;
     }
-    let mut best = 0_usize;
-    let mut loudest = 0.0_f32;
-    for (index, frame) in decoded.iter().enumerate() {
-        let level = frame[0].abs().max(frame[1].abs());
-        if level > loudest {
-            loudest = level;
-            best = index;
-        }
+    correlate_delay(&reference, &decoded, PROBE_WARMUP_FRAMES, PROBE_MAX_DELAY)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_library_or_symbol_returns_none_under_system32_search() {
+        assert!(Functions::load_from(c"nonexistent_mf_ole32.dll", c"mfplat.dll").is_none());
+        assert!(Functions::load_from(c"ole32.dll", c"kernel32.dll").is_none());
     }
-    (loudest > 0.05).then_some(best)
+
+    #[test]
+    fn media_type_frame_sizes_and_float_overshoots_round_trip() {
+        assert_eq!(ENCODER_FRAME_BYTES, 4);
+        assert_eq!(DECODER_FRAME_BYTES, 8);
+        assert_eq!(pcm_sample(-1.0), -32768);
+        assert_eq!(pcm_sample(-0.5), -16384);
+        assert_eq!(pcm_sample(0.5), 16384);
+        assert_eq!(pcm_sample(1.25), 32767);
+
+        let over: [Stereo; 2] = [[1.18, -1.09], [f32::NAN, 0.25]];
+        let mut raw = Vec::new();
+        for frame in over {
+            raw.extend_from_slice(&frame[0].to_le_bytes());
+            raw.extend_from_slice(&frame[1].to_le_bytes());
+        }
+        assert!(float_frames(&raw[..7]).is_none());
+        let parsed = float_frames(&raw).unwrap();
+        assert_eq!(parsed, [[1.18, -1.09], [0.0, 0.25]]);
+    }
+
+    #[test]
+    fn correlation_probe_finds_exact_delay_despite_startup_fade_in() {
+        let reference: Vec<f32> = (0..PROBE_BURST_FRAMES).map(probe_burst_sample).collect();
+        for expected in [0_usize, 1024, 1600, 2048, 2112, 3136] {
+            let mut decoded = vec![[0.0_f32; 2]; PROBE_TOTAL_FRAMES];
+            // Even if the first 1024 samples of the stream are wiped out, the
+            // burst sits at PROBE_WARMUP_FRAMES + expected and lands intact.
+            for (index, &sample) in reference.iter().enumerate() {
+                let pos = PROBE_WARMUP_FRAMES + expected + index;
+                let fade = (pos as f32 / 1024.0).min(1.0);
+                decoded[pos] = [sample * fade * 0.9, sample * fade * 0.9];
+            }
+            assert_eq!(
+                correlate_delay(&reference, &decoded, PROBE_WARMUP_FRAMES, PROBE_MAX_DELAY),
+                Some(expected)
+            );
+        }
+        let silent = vec![[0.0_f32; 2]; PROBE_TOTAL_FRAMES];
+        assert_eq!(
+            correlate_delay(&reference, &silent, PROBE_WARMUP_FRAMES, PROBE_MAX_DELAY),
+            None
+        );
+    }
 }
