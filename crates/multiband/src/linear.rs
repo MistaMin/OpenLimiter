@@ -45,6 +45,8 @@ pub struct LinearCrossover {
     block: usize,
     fill: usize,
     head: usize,
+    /// Samples taken in since the audio was last cleared.
+    since: usize,
     conv: Option<Fft>,
     design: Option<Fft>,
     window: Vec<f32>,
@@ -70,6 +72,7 @@ impl Default for LinearCrossover {
             block: 0,
             fill: 0,
             head: 0,
+            since: 0,
             conv: None,
             design: None,
             window: Vec::new(),
@@ -124,7 +127,36 @@ impl LinearCrossover {
             ch.fdl.fill(C32::ZERO);
             ch.overlap.iter_mut().chain(&mut ch.out).for_each(|v| v.fill(0.0));
         }
-        (self.fill, self.head) = (0, 0);
+        (self.fill, self.head, self.since) = (0, 0, 0);
+    }
+
+    /// Samples to go until the bands are made only of input since the audio was last cleared: a
+    /// block of collecting and the whole kernel.
+    pub(crate) fn unfilled(&self) -> usize {
+        (self.block * (1 + PARTS)).saturating_sub(self.since)
+    }
+
+    /// Takes over `from`'s audio for a switch to `bands` and `slope`: `set_topology` with them
+    /// then does here what it would do to `from`. A change of either clears the audio there, so
+    /// nothing needs copying. Never allocates; both must be prepared for the same rate.
+    pub(crate) fn follow(&mut self, from: &Self, bands: usize, slope: Slope) {
+        self.raw_freqs = from.raw_freqs;
+        (self.bands, self.slope) = (from.bands, from.slope);
+        if (bands, slope) != (from.bands, from.slope) {
+            return;
+        }
+        self.designed = from.designed;
+        (self.fill, self.head, self.since) = (from.fill, from.head, from.since);
+        for (kernel, from) in self.kernel.iter_mut().zip(&from.kernel).take(bands - 1) {
+            kernel.copy_from_slice(from);
+        }
+        for (ch, from) in self.ch.iter_mut().zip(&from.ch) {
+            ch.history.copy_from_slice(&from.history);
+            ch.fdl.copy_from_slice(&from.fdl);
+            for (to, from) in ch.overlap.iter_mut().chain(&mut ch.out).zip(from.overlap.iter().chain(&from.out)) {
+                to.copy_from_slice(from);
+            }
+        }
     }
 
     pub fn set_topology(&mut self, bands: usize, slope: Slope) {
@@ -132,8 +164,8 @@ impl LinearCrossover {
         if bands != self.bands || slope != self.slope {
             self.bands = bands;
             self.slope = slope;
-            // Every kernel is made again at the next block, with no crossfade: the module fades
-            // its output around a change of the band count or the slope.
+            // Every kernel is made again at the next block, with no crossfade: the module runs a
+            // change of the band count or the slope on a path of its own and fades it in.
             self.designed = [0.0; MAX_SPLITS];
             self.reset();
         }
@@ -290,6 +322,7 @@ impl LinearCrossover {
             return;
         }
         let half = self.taps.len() / 2;
+        self.since = self.since.saturating_add(in_l.len().min(in_r.len()));
         for i in 0..in_l.len().min(in_r.len()) {
             for (c, (x, out)) in [(in_l[i], &mut *out_l), (in_r[i], &mut *out_r)].into_iter().enumerate() {
                 let ch = &mut self.ch[c];

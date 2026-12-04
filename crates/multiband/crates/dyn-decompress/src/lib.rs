@@ -414,6 +414,14 @@ impl Decompressor {
         self.trim.snap();
     }
 
+    /// Takes over `other`'s Auto Attack / Auto Release average and the timing it gives. `reset`
+    /// keeps the timing, so an instance that stands in for `other` needs this to carry on exactly
+    /// as `other` would after a reset. Never allocates.
+    pub fn adopt_timing(&mut self, other: &Self) {
+        self.auto = other.auto;
+        self.timing();
+    }
+
     fn clear_view(&mut self) {
         self.view = [0.0; view::LEN];
         for c in 0..2 {

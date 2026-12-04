@@ -169,7 +169,57 @@ fn audio(scenarios: &[Scenario]) -> Vec<u8> {
     out
 }
 
+/// Widely spaced topology changes, recorded for `switches.bin`: the module follows the source
+/// again after each of its cross-fades, and these leave room to compare that bit for bit. The
+/// de-expanders and decompressors run with Auto Attack and Auto Release, whose timing survives
+/// the source's reset. Times in ms; three changes in one go ask for a switch during a fade.
+fn switching(name: &'static str, sample_rate: f32, max_block: usize, keyed: bool) -> Scenario {
+    const EVENTS: &[(f32, &str, f32)] = &[
+        (60.0, "bandCount", 5.0),
+        (70.0, "xover1", 190.0),
+        (120.0, "xoverSlope", 2.0),
+        (180.0, "zeroLatency", 1.0),
+        (240.0, "zeroLatency", 0.0),
+        (250.0, "b2.deexp.threshold", -30.0),
+        (300.0, "bandCount", 0.0),
+        // A second switch while the first one fades in, and a third before the second sounds.
+        (360.0, "bandCount", 3.0),
+        (377.0, "xoverSlope", 0.0),
+        (383.0, "bandCount", 2.0),
+        // A switch while the new one still fills.
+        (460.0, "bandCount", 4.0),
+        (468.0, "zeroLatency", 1.0),
+        (540.0, "zeroLatency", 0.0),
+        (548.0, "xoverSlope", 1.0),
+        // Asked for and taken back before the source gets to it.
+        (620.0, "zeroLatency", 1.0),
+        (622.0, "zeroLatency", 0.0),
+    ];
+    let frames = (0.69 * sample_rate) as usize;
+    scenario(
+        name,
+        sample_rate,
+        max_block,
+        frames,
+        keyed,
+        |plugin| {
+            for band in 1..=6 {
+                for section in ["deexp", "decomp"] {
+                    plugin.set_param(&format!("b{band}.{section}.on"), 1.0);
+                    plugin.set_param(&format!("b{band}.{section}.autoAttack"), 1.0);
+                    plugin.set_param(&format!("b{band}.{section}.autoRelease"), 1.0);
+                    plugin.set_param(&format!("b{band}.{section}.threshold"), -34.0);
+                }
+                plugin.set_param(&format!("b{band}.comp.autoRelease"), 1.0);
+            }
+            plugin.set_param("b1.gate.on", 1.0);
+        },
+        EVENTS.iter().map(|&(ms, id, value)| event((ms * 1e-3 * sample_rate) as usize, id, value)).collect(),
+    )
+}
+
 fn main() {
+    let switches_only = std::env::args().any(|argument| argument == "switches");
     let scenarios = vec![
         scenario("default", 48_000.0, 256, 8192, false, |_| {}, Vec::new()),
         scenario(
@@ -316,8 +366,21 @@ fn main() {
     ];
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
     std::fs::create_dir_all(&root).expect("fixture directory");
-    std::fs::write(root.join("params.tsv"), metadata()).expect("parameter fixture");
-    std::fs::write(root.join("audio.bin"), audio(&scenarios)).expect("audio fixture");
+    let scenarios = if switches_only {
+        // The source must still be the one the other fixtures came from.
+        assert!(std::fs::read(root.join("audio.bin")).expect("audio fixture") == audio(&scenarios), "the source engine has changed");
+        let switches = vec![
+            switching("switches_441_keyed", 44_100.0, 96, true),
+            switching("switches_48", 48_000.0, 64, false),
+            switching("switches_96", 96_000.0, 128, false),
+        ];
+        std::fs::write(root.join("switches.bin"), audio(&switches)).expect("switch fixture");
+        switches
+    } else {
+        std::fs::write(root.join("params.tsv"), metadata()).expect("parameter fixture");
+        std::fs::write(root.join("audio.bin"), audio(&scenarios)).expect("audio fixture");
+        scenarios
+    };
     for scenario in scenarios {
         let peak = scenario.output[0].iter().chain(&scenario.output[1]).fold(0.0f32, |peak, sample| peak.max(sample.abs()));
         println!(

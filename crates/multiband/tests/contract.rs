@@ -214,6 +214,9 @@ fn no_allocation_in_audio_path_calls() {
     let mut left = input[0].clone();
     let mut right = input[1].clone();
     let mut view = [0.0f32; view::LEN];
+    let mut linear = Multiband::default();
+    linear.set_linear_phase(true);
+    linear.prepare(48_000.0, 512);
     ON_THIS_THREAD.with(|value| value.set(true));
     ALLOCATIONS.store(0, Ordering::SeqCst);
     WATCH.store(true, Ordering::SeqCst);
@@ -234,6 +237,23 @@ fn no_allocation_in_audio_path_calls() {
         module.view(&mut view);
         module.set_offline(round % 2 == 0);
         module.reset();
+    }
+    // Switches in the middle of switches, so that every path is taken into use, with either
+    // crossover; the gaps reach into a cross-fade of each.
+    for module in [&mut module, &mut linear] {
+        for (turn, gap) in [5_000usize, 300, 1_100, 40, 5_000, 5_000, 1_100, 1_100].iter().cycle().take(32).enumerate() {
+            module.set_param(P_BAND_COUNT, (turn % 6) as f32);
+            module.set_param(P_XOVER_SLOPE, (turn / 3 % 3) as f32);
+            module.set_param(P_ZERO_LATENCY, (turn / 5 % 2) as f32);
+            let mut rest = *gap;
+            while rest > 0 {
+                let n = rest.min(256);
+                module.process(&mut left[..n], &mut right[..n]);
+                rest -= n;
+            }
+            let _ = (module.latency(), module.meters(), module.lift_db());
+            module.view(&mut view);
+        }
     }
     let in_audio_path = ALLOCATIONS.load(Ordering::SeqCst);
     let probe = Vec::<u8>::with_capacity(64);

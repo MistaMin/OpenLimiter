@@ -250,7 +250,9 @@ impl Channel {
     }
 }
 
-/// Stereo 1-to-6-band all-pass-matched Linkwitz-Riley crossover.
+/// Stereo 1-to-6-band all-pass-matched Linkwitz-Riley crossover. A clone is a plain copy of the
+/// filters and their state; it never allocates.
+#[derive(Clone)]
 pub struct Crossover {
     sr: f64,
     bands: usize,
