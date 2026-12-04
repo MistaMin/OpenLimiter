@@ -212,14 +212,15 @@ fn fit(v: f64) -> String {
 /// The knob's centre and radius, in window points. The value ring is drawn at
 /// `r + ring + 2` (ring 4, 3, 2 pt wide), so its outer edge is `r + 1.5 ring + 2` from the
 /// centre: big y+18..92 under a caption at y+0..14, small y+14..54 under its caption at
-/// y+1..11, mini y+0..27 above its value (centre y+34) and caption (centre y+45), which
-/// leaves 11 pt to a mini stacked below.
+/// y+1..11, mini y+1.5..28.5 above its value (centre y+34) and caption (centre y+45), which
+/// leaves 11 pt to a mini stacked below. The mini ring must not touch the cell's top edge: the
+/// cell is its clip, and a ring cut there shows a flat top.
 pub fn knob_circle(cell: &Cell, size: Size) -> (f32, f32, f32) {
     let (x, y, w, _) = cell.rect;
     match size {
         Size::Big => (x + w * 0.5, y + 59.0, 33.0),
         Size::Small => (x + w * 0.5, y + 37.0, 17.0),
-        Size::Mini => (x + w * 0.5, y + 16.0, 11.0),
+        Size::Mini => (x + w * 0.5, y + 17.5, 11.0),
     }
 }
 
