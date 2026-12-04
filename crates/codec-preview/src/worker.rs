@@ -12,7 +12,23 @@ use std::time::{Duration, Instant};
 
 pub(crate) const CHUNK: usize = 128;
 const POLL: Duration = Duration::from_micros(100);
-const IDLE_POLL: Duration = Duration::from_micros(500);
+const ACTIVE_POLL: Duration = Duration::from_micros(500);
+const MAX_IDLE_POLL: Duration = Duration::from_millis(16);
+const ACTIVE_MISSES: u8 = 16;
+
+#[derive(Default)]
+struct Backoff {
+    misses: u8,
+}
+
+impl Backoff {
+    fn pause(&mut self) {
+        let shift = self.misses.saturating_sub(ACTIVE_MISSES).min(5);
+        let delay = (ACTIVE_POLL * (1 << shift)).min(MAX_IDLE_POLL);
+        thread::sleep(delay);
+        self.misses = self.misses.saturating_add(1);
+    }
+}
 const PROBED: u8 = 0x80;
 
 #[derive(Clone, Copy)]
@@ -61,6 +77,7 @@ pub(crate) struct Worker {
     input: ring::Producer<Input>,
     output: ring::Consumer<Output>,
     pending: Option<Output>,
+    output_generation: u64,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -86,6 +103,7 @@ impl Worker {
             input,
             output,
             pending: None,
+            output_generation: generation,
             thread: Some(thread),
         })
     }
@@ -115,6 +133,23 @@ impl Worker {
         codec::supported(codec)
             && self.shared.failed.load(Acquire) != generation
             && (available & PROBED == 0 || available & (1 << codec) != 0)
+    }
+
+    pub(crate) fn discard_stale(&mut self, generation: u64) {
+        if self.output_generation == generation {
+            return;
+        }
+        self.output_generation = generation;
+        self.pending = None;
+        for _ in 0..self.capacity {
+            let Some(packet) = self.output.pop() else {
+                break;
+            };
+            if packet.generation == generation {
+                self.pending = Some(packet);
+                break;
+            }
+        }
     }
 
     pub(crate) fn read(
@@ -241,11 +276,13 @@ fn run(
     shared.available.store(available, Release);
     let mut session: Option<Session> = None;
     let mut frames = Vec::new();
+    let mut idle = Backoff::default();
     while !shared.stop.load(Acquire) {
         let Some(packet) = input.pop() else {
-            thread::sleep(IDLE_POLL);
+            idle.pause();
             continue;
         };
+        idle = Backoff::default();
         if packet.generation != shared.generation.load(Acquire)
             || shared.failed.load(Acquire) == packet.generation
             || available & (1 << packet.codec) == 0
@@ -276,12 +313,13 @@ fn run(
 }
 
 fn publish(shared: &Shared, output: &mut ring::Producer<Output>, mut packet: Output) {
+    let mut backoff = Backoff::default();
     while !shared.stop.load(Acquire) && packet.generation == shared.generation.load(Acquire) {
         match output.push(packet) {
             Ok(()) => return,
             Err(returned) => packet = returned,
         }
-        thread::sleep(POLL);
+        backoff.pause();
     }
 }
 
@@ -320,12 +358,12 @@ mod tests {
         assert!((peak - 1.1).abs() < 0.015, "{peak}");
     }
 
-    #[test]
-    fn late_or_unavailable_workers_use_delayed_dry_in_difference_mode() {
-        let capacity = 24;
-        let (input, _unread) = ring::channel(capacity);
-        let (_empty, output) = ring::channel(capacity);
-        let mut module = CodecPreview {
+    fn stalled_module(
+        capacity: usize,
+    ) -> (CodecPreview, ring::Consumer<Input>, ring::Producer<Output>) {
+        let (input, unread) = ring::channel(capacity);
+        let (producer, output) = ring::channel(capacity);
+        let module = CodecPreview {
             dry: vec![[0.0; 2]; 1024],
             worker: Some(Worker {
                 shared: Arc::new(Shared {
@@ -338,10 +376,17 @@ mod tests {
                 input,
                 output,
                 pending: None,
+                output_generation: 1,
                 thread: None,
             }),
             ..CodecPreview::default()
         };
+        (module, unread, producer)
+    }
+
+    #[test]
+    fn late_or_unavailable_workers_use_delayed_dry_in_difference_mode() {
+        let (mut module, _unread, _producer) = stalled_module(24);
         module.set_param(crate::P_MONITOR, 1.0);
         for (available, late) in [(PROBED | 1, 1.0), (PROBED, 0.0)] {
             module
@@ -365,6 +410,105 @@ mod tests {
             assert_eq!(view[crate::VIEW_TRUE_PEAK_DB], -120.0);
             assert_eq!(view[crate::VIEW_OVER_ZERO], 0.0);
             assert_eq!(view[crate::VIEW_OVER_MINUS_ONE], 0.0);
+        }
+    }
+    #[test]
+    fn offline_timeout_is_silent_and_sticky_across_the_render() {
+        let (mut module, _unread, _producer) = stalled_module(24);
+        module.set_offline(true);
+        let mut left = [0.2; 1300];
+        let mut right = [-0.3; 1300];
+        module.process_block(&mut left, &mut right, Some(Instant::now()));
+        assert!(left.iter().chain(&right).all(|&sample| sample == 0.0));
+        let mut view = [0.0; VIEW_LEN];
+        module.view(&mut view);
+        assert_eq!(view[crate::VIEW_OFFLINE_INEXACT], 1.0);
+        assert_eq!(view[crate::VIEW_OFFLINE_MISSED_FRAMES], 276.0);
+
+        module.set_param(crate::P_BITRATE, 2.0);
+        module.reset();
+        module.process(&mut [0.2; 32], &mut [0.3; 32]);
+        module.set_offline(false);
+        module.view(&mut view);
+        assert_eq!(view[VIEW_WORKER_LATE], 0.0);
+        assert_eq!(view[crate::VIEW_OFFLINE_MISSED_FRAMES], 276.0);
+        module.set_offline(true);
+        module.view(&mut view);
+        assert_eq!(view[crate::VIEW_OFFLINE_INEXACT], 0.0);
+        assert_eq!(view[crate::VIEW_OFFLINE_MISSED_FRAMES], 0.0);
+    }
+
+    #[test]
+    fn one_block_reclaims_a_full_stale_output_ring() {
+        let capacity = 24;
+        let (mut module, _unread, mut producer) = stalled_module(capacity);
+        let packet = |generation, position| Output {
+            generation,
+            position,
+            frames: [Decoded::default(); CHUNK],
+        };
+        for index in 0..capacity {
+            assert!(producer.push(packet(1, (index * CHUNK) as u64)).is_ok());
+        }
+        assert!(producer.push(packet(1, 0)).is_err());
+
+        module.set_param(crate::P_BITRATE, 2.0);
+        // The new generation has not reached its 120 ms output boundary.
+        module.process(&mut [0.0; 8], &mut [0.0; 8]);
+        for index in 0..capacity {
+            assert!(producer.push(packet(2, (index * CHUNK) as u64)).is_ok());
+        }
+    }
+    #[test]
+    fn measure_one_input_gap_and_reprime() {
+        for rate in [44_100, 48_000, 384_000] {
+            for (codec, name) in CODECS
+                .iter()
+                .enumerate()
+                .filter(|(id, _)| codec::supported(*id))
+            {
+                let mut packet = Input {
+                    codec,
+                    bitrate: 128,
+                    generation: 1,
+                    frames: [[0.08, -0.07]; CHUNK],
+                    ..Input::default()
+                };
+                let mut before = Session::new(rate as f64, &packet).unwrap();
+                let mut previous_end = 0;
+                let gap_start = 2 * rate / CHUNK * CHUNK;
+                let mut native = Vec::new();
+                for _ in 0..gap_start / CHUNK {
+                    native.clear();
+                    before.pipeline.feed(&packet.frames, &mut native).unwrap();
+                    for &frame in &native {
+                        if let Some(output) = before.push(frame) {
+                            previous_end = output.position + CHUNK as u64;
+                        }
+                    }
+                }
+                packet.position = (gap_start + CHUNK) as u64;
+                let mut after = Session::new(rate as f64, &packet).unwrap();
+                let mut first = None;
+                let mut fed = 0;
+                let latency = (rate as f64 * 0.120).round() as usize;
+                while first.is_none() && fed < latency {
+                    native.clear();
+                    after.pipeline.feed(&packet.frames, &mut native).unwrap();
+                    fed += CHUNK;
+                    for &frame in &native {
+                        if let Some(output) = after.push(frame) {
+                            first.get_or_insert(output.position);
+                        }
+                    }
+                }
+                assert_eq!(first, Some(packet.position));
+                let missing = packet.position - previous_end;
+                assert!((CHUNK as u64..latency as u64).contains(&missing));
+                eprintln!(
+                    "{name} at {rate} Hz: {missing} missing host frames, {fed} frames to re-prime"
+                );
+            }
         }
     }
 }

@@ -97,6 +97,7 @@ pub fn render(module: &mut CodecPreview, left: &mut [f32], right: &mut [f32]) {
         module.process(l, r);
         assert_eq!(module.view(&mut view), VIEW_LEN);
         assert_eq!(view[VIEW_WORKER_LATE], 0.0);
+        assert_eq!(view[VIEW_OFFLINE_INEXACT], 0.0);
     }
 }
 
@@ -122,8 +123,7 @@ fn fixture(index: usize, rate: f32, channel: usize) -> f32 {
             .sum::<f32>()
 }
 
-fn best_lag(dry: &[f32], decoded: &[f32], latency: usize, rate: f32) -> (i32, f64) {
-    let skip = (0.03 * rate) as usize;
+fn best_lag(dry: &[f32], decoded: &[f32], latency: usize, skip: usize) -> (i32, f64) {
     (-24..=24)
         .map(|lag| {
             let start = (latency as i32 + lag) as usize;
@@ -179,7 +179,7 @@ fn assert_aligned(codec: usize, rate: f32, bitrate: usize) {
         let dry: Vec<_> = (0..decoded.len() - latency)
             .map(|i| fixture(i, rate, channel))
             .collect();
-        let (lag, corr) = best_lag(&dry, &decoded, latency, rate);
+        let (lag, corr) = best_lag(&dry, &decoded, latency, (0.03 * rate) as usize);
         assert!(
             corr > 0.9 && lag == 0,
             "codec={codec} rate={rate} bitrate={bitrate} channel={channel} lag={lag} corr={corr}"
@@ -241,7 +241,6 @@ fn unavailable_codec_uses_delayed_dry_without_reporting_late() {
     let unavailable = 3;
     module.set_param(P_CODEC, unavailable as f32);
     module.set_param(P_MONITOR, 1.0);
-    module.set_offline(true);
     module.prepare(44_100.0, 257);
     let latency = module.latency();
     let mut left = vec![0.0; latency + 384];
@@ -284,5 +283,104 @@ fn mp3_is_aligned_to_the_sample_across_rates_and_bitrates() {
     }
     for bitrate in [0, 2, 3] {
         assert_aligned(2, 48_000.0, bitrate);
+    }
+}
+
+#[test]
+#[ignore = "renders three minutes per codec and sample rate"]
+fn long_run_alignment() {
+    const BLOCK: usize = 4096;
+    const WINDOW: usize = 4096;
+    const MARGIN: usize = 24;
+    const PERIOD: usize = 65_536;
+    const SECONDS: [usize; 4] = [2, 60, 120, 179];
+    let codec_count = if cfg!(target_os = "macos") { 4 } else { 3 };
+    for (codec, name) in CODECS.iter().enumerate().take(codec_count) {
+        for rate in [44_100, 384_000] {
+            let stimulus: [Vec<f32>; 2] =
+                std::array::from_fn(|c| (0..PERIOD).map(|i| fixture(i, rate as f32, c)).collect());
+            let mut module = CodecPreview::default();
+            module.set_param(P_CODEC, codec as f32);
+            module.prepare(rate as f32, BLOCK);
+            module.set_offline(true);
+            let latency = module.latency();
+            let mut windows = SECONDS.map(|seconds| {
+                let dry_start = seconds * rate;
+                let capture_start = dry_start + latency - MARGIN;
+                (dry_start, capture_start, [Vec::new(), Vec::new()])
+            });
+            let mut absolute = 0;
+            let mut view = [0.0; VIEW_LEN];
+            let mut left = [0.0; BLOCK];
+            let mut right = [0.0; BLOCK];
+            while absolute < 180 * rate + latency {
+                let n = BLOCK.min(180 * rate + latency - absolute);
+                for i in 0..n {
+                    let slot = (absolute + i) % PERIOD;
+                    left[i] = stimulus[0][slot];
+                    right[i] = stimulus[1][slot];
+                }
+                module.process(&mut left[..n], &mut right[..n]);
+                module.view(&mut view);
+                assert_eq!(
+                    view[VIEW_OFFLINE_MISSED_FRAMES], 0.0,
+                    "{name} @ {rate} Hz, frame {absolute}"
+                );
+                for (_, start, samples) in &mut windows {
+                    let first = absolute.max(*start);
+                    let end = (absolute + n).min(*start + WINDOW + 2 * MARGIN);
+                    if first < end {
+                        samples[0].extend_from_slice(&left[first - absolute..end - absolute]);
+                        samples[1].extend_from_slice(&right[first - absolute..end - absolute]);
+                    }
+                }
+                absolute += n;
+            }
+            assert_eq!(module.latency(), latency);
+            for (dry_start, _, channels) in windows {
+                for (c, decoded) in channels.into_iter().enumerate() {
+                    assert_eq!(decoded.len(), WINDOW + 2 * MARGIN);
+                    let dry: Vec<_> = (dry_start..dry_start + WINDOW + MARGIN)
+                        .map(|i| stimulus[c][i % PERIOD])
+                        .collect();
+                    let (lag, correlation) = best_lag(&dry, &decoded, MARGIN, 0);
+                    assert!(lag == 0 && correlation > 0.9, "{name} @ {rate} Hz, frame {dry_start}, channel {c}, lag {lag}, correlation {correlation}");
+                }
+            }
+            eprintln!("{name} at {rate} Hz: 180 s, zero-sample best lag at all four checkpoints, zero missed frames");
+        }
+    }
+}
+
+#[test]
+fn offline_latency_padding_drains_the_last_input_frame() {
+    let codec_count = if cfg!(target_os = "macos") { 4 } else { 3 };
+    for (codec, name) in CODECS.iter().enumerate().take(codec_count) {
+        for rate in [44_100, 48_000, 384_000] {
+            let mut module = CodecPreview::default();
+            module.set_param(P_CODEC, codec as f32);
+            module.prepare(rate as f32, 257);
+            module.set_offline(true);
+            let input_frames = rate / 4;
+            let latency = module.latency();
+            let input: [Vec<f32>; 2] = std::array::from_fn(|c| {
+                (0..input_frames)
+                    .map(|i| fixture(i, rate as f32, c))
+                    .collect()
+            });
+            let [mut left, mut right] = input.clone();
+            left.resize(input_frames + latency, 0.0);
+            right.resize(input_frames + latency, 0.0);
+            render(&mut module, &mut left, &mut right);
+            let tail_start = input_frames * 3 / 4;
+            for (dry, wet) in input.iter().zip([left, right]) {
+                let (lag, correlation) =
+                    best_lag(&dry[tail_start..], &wet[tail_start..], latency, 0);
+                assert!(
+                    lag == 0 && correlation > 0.9,
+                    "{name} @ {rate}: tail lag {lag}, correlation {correlation}"
+                );
+            }
+        }
     }
 }
