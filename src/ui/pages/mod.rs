@@ -1,5 +1,6 @@
 //! The module pages, one file per module, and what the rack needs to know about each.
 
+mod clip;
 mod generic;
 
 mod decomp;
@@ -15,6 +16,7 @@ mod dual;
 mod eq6;
 mod eqgraph;
 mod limiter;
+mod mband;
 mod modes;
 mod peq;
 mod shaper;
@@ -50,6 +52,8 @@ pub fn page_for(slot: Option<usize>) -> Box<dyn Page> {
         "deexp" => deexp::page(n),
         "harm" => harm::page(n),
         "smart" => smart::page(n),
+        "mband" => mband::page(n),
+        "clip" => clip::page(n),
         _ => Box::new(Generic::new(n, &[])),
     }
 }
@@ -76,6 +80,8 @@ pub fn chip_flags(slot: usize, values: &[f32]) -> (bool, bool) {
         "deexp" => deexp::chip_flags(own),
         "harm" => harm::chip_flags(own),
         "smart" => smart::chip_flags(own),
+        "mband" => mband::chip_flags(own),
+        "clip" => clip::chip_flags(own),
         _ => (false, false),
     }
 }
