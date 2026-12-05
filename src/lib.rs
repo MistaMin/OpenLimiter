@@ -10,6 +10,7 @@
 //! The modules all implement the contract in `crates/api`; the first one is the look-ahead
 //! limiter in `limiter.rs`.
 
+mod ara;
 mod chain;
 mod ui;
 mod limiter;
@@ -148,8 +149,11 @@ pub static INFO: LazyLock<PluginInfo> = LazyLock::new(|| PluginInfo::new("com.op
 /// The Stem Mastering module with its model file, if one is named.
 // shortcut: the model path comes from the environment variable OPENLIMITER_STEM_MODEL until the
 // first-run screen installs a model and sets it; without it the module captures and reports "no model".
-fn stem_module() -> stem_master::StemMaster {
+fn stem_module(shared: Option<&Arc<Shared>>) -> stem_master::StemMaster {
     let mut module = stem_master::StemMaster::default();
+    if let Some(shared) = shared {
+        let _ = shared.stems_door.set(module.door());
+    }
     if let Some(path) = std::env::var_os("OPENLIMITER_STEM_MODEL") {
         module.set_model(std::path::Path::new(&path));
     }
@@ -158,7 +162,7 @@ fn stem_module() -> stem_master::StemMaster {
 
 fn modules(shared: Option<Arc<Shared>>) -> Vec<(&'static str, &'static str, Box<dyn Module>)> {
     vec![
-        ("", "Classic Limiter", Box::new(Classic::new(shared))),
+        ("", "Classic Limiter", Box::new(Classic::new(shared.clone()))),
         ("shaper", "Punch & Energy", Box::new(shaper::Shaper::default())),
         ("modes", "Loudness MAX", Box::new(limiter_modes::LimiterModes::default())),
         ("eq", "SimplEQ", Box::new(tone_six::ToneSix::default())),
@@ -178,7 +182,7 @@ fn modules(shared: Option<Arc<Shared>>) -> Vec<(&'static str, &'static str, Box<
         ("mband", "OpenMultiband", Box::new(multiband::Multiband::default())),
         ("clip", "OpenClip", Box::new(clip_bands::ClipBands::default())),
         ("codec", "Codec Preview", Box::new(codec_preview::CodecPreview::default())),
-        ("stems", "Stem Mastering", Box::new(stem_module())),
+        ("stems", "Stem Mastering", Box::new(stem_module(shared.as_ref()))),
     ]
 }
 
@@ -411,6 +415,8 @@ pub struct OpenLimiter {
     sample_rate: f32,
     /// Meters, history and loudness for the editor.
     shared: Arc<Shared>,
+    /// Stem Mastering's ARA feed.
+    ara: ara::Feed,
 }
 
 impl Default for OpenLimiter {
@@ -428,6 +434,7 @@ impl Default for OpenLimiter {
             scratch: Vec::new(),
             max_block: 0,
             sample_rate: 48_000.0,
+            ara: ara::Feed::new(shared.clone()),
             shared,
         };
         // The dither's own default word length differs from the plugin's.
@@ -595,7 +602,7 @@ impl Plugin for OpenLimiter {
         &INFO
     }
 
-    fn prepare(&mut self, sample_rate: f32, max_block: usize, _channels: usize) {
+    fn prepare(&mut self, sample_rate: f32, max_block: usize, channels: usize) {
         self.sample_rate = sample_rate;
         self.max_block = max_block.max(1);
         self.chain.prepare(sample_rate, self.max_block);
@@ -607,6 +614,7 @@ impl Plugin for OpenLimiter {
         self.gain_step = 1.0 - (-1.0 / (0.005 * sample_rate)).exp();
         self.gain = self.gain_target;
         self.publish_timing();
+        self.ara.prepared(sample_rate, channels);
     }
 
     fn reset(&mut self) {
@@ -667,6 +675,10 @@ impl Plugin for OpenLimiter {
         self.chain.set_transport(transport.playing, transport.sample_pos);
     }
 
+    fn set_ara(&mut self, link: openplugin::core::ara::Link) {
+        self.ara.bind(&link);
+    }
+
     fn supported_layouts(&self) -> &'static [IoConfig] {
         LAYOUTS
     }
@@ -717,6 +729,7 @@ impl Plugin for OpenLimiter {
 openplugin::targets::export_clap!(OpenLimiter, editor = make_editor);
 openplugin::targets::export_lv2!(OpenLimiter, editor = make_editor);
 openplugin::targets::export_shell!(OpenLimiter, editor = make_editor);
+openplugin::targets::export_ara!("https://opengrid.studio/plugins/openlimiter");
 
 /// Every sample that is not a normal float (NaN, infinity, denormal, zero) becomes +0; normal
 /// samples pass bit for bit, so the sound does not change.

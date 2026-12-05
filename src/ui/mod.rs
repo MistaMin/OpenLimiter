@@ -811,6 +811,10 @@ impl OpenLimiterEditor {
     fn set_value(&mut self, index: usize, value: f32) {
         let value = INFO.params[index].clamp(value);
         self.host.set(index, value);
+        // The plugin's copy too: the ARA feed reads it while a stopped host passes nothing on (ara.rs).
+        if let Some(shared) = &self.shared {
+            shared.set_value(index, value);
+        }
         self.ui.values[index] = value;
         self.sync_param(index, value);
         self.value_damage(index);

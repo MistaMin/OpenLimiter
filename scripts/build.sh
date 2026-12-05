@@ -1,6 +1,8 @@
 #!/bin/sh
 # Builds OpenLimiter's macOS bundles into dist/: VST3, Audio Unit, CLAP, LV2 and,
-# when an AAX SDK is found, AAX. Universal (arm64 and x86_64), macOS 11.0.
+# when an AAX SDK is found, AAX. Universal (arm64 and x86_64), macOS 11.0. With an ARA SDK
+# found (or OP_ARA_SDK), the VST3, the Audio Unit and the CLAP are ARA 2 plug-ins too
+# (OL_NO_ARA=1 builds them without).
 #   scripts/build.sh
 # OpenPluginSDK is expected at deps/OpenPluginSDK, a link to the one SDK checkout (the path in
 # Cargo.toml), checked out at the revision below; another revision stops the build
@@ -13,7 +15,7 @@ set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SDK="$(cd "$ROOT/deps/OpenPluginSDK" && pwd)"
 # The OpenPluginSDK revision this release is built and tested with.
-SDK_REV=247999b364e2dac75458713f44e7f50ac17d7008
+SDK_REV=2771ad28d01a10b5a5ef0f11f13c7ffb832acbb4
 
 find_sdk() { # env override, then folder names under nearby Dependencies or SDKs folders
   if [ -n "$1" ] && [ -d "$1" ]; then echo "$1"; return 0; fi
@@ -29,6 +31,8 @@ VST3_SDK="$(find_sdk "$VST3_SDK" vst3sdk)" || { echo "VST3 SDK not found; set VS
 AU_SDK="$(find_sdk "$AU_SDK" AudioUnitSDK)" || { echo "AudioUnitSDK not found; set AU_SDK" >&2; exit 1; }
 FORMATS=vst3,au,clap,lv2
 if AAX_SDK="$(find_sdk "$AAX_SDK" aax-sdk-2-8-1)"; then FORMATS="$FORMATS,aax"; else AAX_SDK=""; echo "no AAX SDK: AAX is not built" >&2; fi
+# Celemony's ARA SDK (Apache 2.0): Stem Mastering then reads the clips (src/ara.rs).
+if [ -z "${OL_NO_ARA:-}" ] && ARA_SDK="$(find_sdk "${OP_ARA_SDK:-}" ARA_SDK)"; then :; else ARA_SDK=""; echo "no ARA SDK (or OL_NO_ARA): built without ARA" >&2; fi
 
 have="$(git -C "$SDK" rev-parse HEAD 2>/dev/null || echo unknown)"
 # The checkout is shared with other plugins and moves with them: a build from another revision
@@ -55,5 +59,5 @@ export CFLAGS LIBOPUS_BUNDLED=1
 "$SDK/scripts/build_plugin.sh" --manifest-path "$ROOT/Cargo.toml" --name OpenLimiter --version "$VERSION" \
   --bundle-id com.opengrid.openlimiter --manufacturer OpenGrid --au-subtype OLim --au-manufacturer Ogrd \
   --au-version release --ttl-bin lv2_ttl --editor --aax-pages --formats "$FORMATS" --archs universal \
-  --vst3-sdk "$VST3_SDK" --au-sdk "$AU_SDK" ${AAX_SDK:+--aax-sdk "$AAX_SDK"} \
+  --vst3-sdk "$VST3_SDK" --au-sdk "$AU_SDK" ${AAX_SDK:+--aax-sdk "$AAX_SDK"} ${ARA_SDK:+--ara-sdk "$ARA_SDK"} \
   --out "$ROOT/dist" --work-dir "$ROOT/build"
