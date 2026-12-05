@@ -77,6 +77,24 @@ pub struct Meters {
     pub band_reduction_db: [f32; 8],
 }
 
+/// The bytes a module keeps with the host's session, which the plugin hands it with
+/// [`Module::set_session`]: the same handle for every module of an instance and for every plugin
+/// object the host builds for it. The bytes travel with the session and with the presets the
+/// host saves, so they are a reference to check (a folder may be gone), never the truth.
+pub trait SessionData: Send + Sync {
+    /// The newest bytes; empty when there are none. Any thread but the audio thread.
+    fn get(&self) -> std::sync::Arc<[u8]>;
+    /// Keeps `bytes` and tells the host the session changed; false when refused (too large).
+    /// The main thread or a worker, never the audio thread.
+    fn set(&self, bytes: &[u8]) -> bool;
+    /// Calls `listener` with the new bytes when the host loads other ones (a session, a preset),
+    /// on the thread it loads on. The listener stays while what this returns lives: keep it in
+    /// the module.
+    fn on_load(&self, listener: Box<dyn Fn(&[u8]) + Send + Sync>) -> Box<dyn std::any::Any + Send>;
+    /// Rises with every change, set or loaded: one atomic load, for the audio thread.
+    fn generation(&self) -> u64;
+}
+
 pub trait Module: Send {
     /// The parameters, in the order of the indices `set_param` takes.
     fn params(&self) -> &'static [ParamDesc];
@@ -126,6 +144,11 @@ pub trait Module: Send {
     /// the block's first sample as this module receives it (the latency of the modules in front
     /// is already taken off). Never allocates. The default ignores it.
     fn set_transport(&mut self, _playing: bool, _sample_pos: i64) {}
+
+    /// The host's session for this module's bytes ([`SessionData`]), on the main thread, before
+    /// the first `process`; maybe after `prepare` (a format may prepare a new plugin object
+    /// before it hands it the session). The default ignores it.
+    fn set_session(&mut self, _session: std::sync::Arc<dyn SessionData>) {}
 
     /// The largest gain the module ADDED in the block just processed, dB, positive (upward
     /// expanders and compressors). 0 for modules that only turn gain down.

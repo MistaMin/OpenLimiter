@@ -607,9 +607,33 @@ impl OpenLimiter {
     }
 }
 
+/// The SDK's session data as the modules see it (`olm_api::SessionData`).
+struct SessionLink(openplugin::core::SessionData);
+
+impl olm_api::SessionData for SessionLink {
+    fn get(&self) -> Arc<[u8]> {
+        self.0.get()
+    }
+    fn set(&self, bytes: &[u8]) -> bool {
+        self.0.set(bytes)
+    }
+    fn on_load(&self, listener: Box<dyn Fn(&[u8]) + Send + Sync>) -> Box<dyn std::any::Any + Send> {
+        Box::new(self.0.on_load(listener))
+    }
+    fn generation(&self) -> u64 {
+        self.0.generation()
+    }
+}
+
 impl Plugin for OpenLimiter {
     fn state_is_parameters_only(&self) -> bool {
         true
+    }
+
+    // shortcut: an instance bound to ARA hands its modules the SDK's session too; what the ARA
+    // archive carries for it (the folder, the keys) comes with the ARA step of the plan.
+    fn set_session_data(&mut self, data: openplugin::core::SessionData) {
+        self.chain.set_session(Arc::new(SessionLink(data)));
     }
 
     fn info(&self) -> &'static PluginInfo {
