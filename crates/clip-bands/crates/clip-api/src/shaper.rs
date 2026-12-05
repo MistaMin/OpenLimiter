@@ -460,6 +460,18 @@ pub struct Shaped<S: Shaper> {
     lat: usize,
 }
 
+/// The static curve of `s` at `x`, with a drawn curve replacing it when present.
+fn curve_point<S: Shaper>(s: &S, drawn: Option<&Drawn>, x: f64) -> Pt {
+    match drawn {
+        Some(d) => {
+            let c = s.ceiling();
+            let p = d.at(x / c);
+            Pt { f: c * p.f, big_f: c * c * p.big_f, df: p.df }
+        }
+        None => s.curve(x),
+    }
+}
+
 impl<S: Shaper> Shaped<S> {
     pub fn new(s: S) -> Self {
         let mut e = Self {
@@ -528,14 +540,7 @@ impl<S: Shaper> Shaped<S> {
             return self.s.post(y);
         }
         let s = &self.s;
-        let curve = |v: f64| match &drawn {
-            Some(d) => {
-                let c = s.ceiling();
-                let p = d.at(v / c);
-                Pt { f: c * p.f, big_f: c * c * p.big_f, df: p.df }
-            }
-            None => s.curve(v),
-        };
+        let curve = |v: f64| curve_point(s, drawn.as_ref(), v);
         let y = [self.ach[0].tick(aa, u[0], &curve, alpha), self.ach[1].tick(aa, u[1], &curve, alpha)];
         self.s.post(y)
     }
@@ -587,6 +592,14 @@ impl<S: Shaper> ClipEngine for Shaped<S> {
 
     fn set_custom(&mut self, points: Option<&[f32]>) {
         self.drawn = points.map(Drawn::new);
+    }
+
+    fn static_gain(&self, x: f32) -> f32 {
+        if !x.is_finite() || x.abs() < 1e-9 {
+            return 1.0;
+        }
+        let p = curve_point(&self.s, self.drawn.as_ref(), x as f64);
+        ((p.f / x as f64).abs() as f32).clamp(0.0, 1.0)
     }
 
     fn latency(&self) -> usize {

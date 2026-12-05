@@ -174,6 +174,9 @@ pub struct Clipper {
     /// sample. Kept across calls, so a glide steps at the same samples for every host block size.
     step_left: usize,
     scratch: [Vec<f32>; 2],
+    /// The driven input delayed by the section's latency, so the meter compares the samples that
+    /// produced the block the listener hears. A delay line, not the audio path.
+    meter_in: [Delay; 2],
     meters: Meters,
     view: [f32; 4],
 }
@@ -214,6 +217,7 @@ impl Clipper {
             chunk_smooth: 1.0,
             step_left: 0,
             scratch: Default::default(),
+            meter_in: Default::default(),
             meters: Meters::default(),
             view: [0.0, 0.0, -200.0, -200.0],
         };
@@ -261,6 +265,9 @@ impl Clipper {
             }
         }
         self.max_lat = self.lat.iter().copied().max().unwrap_or(0).min(MAX_PAD);
+        for d in &mut self.meter_in {
+            d.clear();
+        }
         self.applied = q;
         self.active = self.wanted();
         self.prev = None;
@@ -347,6 +354,9 @@ impl Module for Clipper {
                 d.alloc(MAX_PAD);
             }
         }
+        for d in &mut self.meter_in {
+            d.alloc(MAX_PAD);
+        }
         self.scratch = [vec![0.0; max_block], vec![0.0; max_block]];
         self.fade_step = 1.0 / (FADE_MS * 1e-3 * sample_rate).max(1.0);
         self.dip_step = 1.0 / (DIP_MS * 1e-3 * sample_rate).max(1.0);
@@ -373,6 +383,9 @@ impl Module for Clipper {
         }
         if self.applied != self.effective() {
             self.apply_quality();
+        }
+        for d in &mut self.meter_in {
+            d.clear();
         }
         self.active = self.wanted();
         self.prev = None;
@@ -408,13 +421,46 @@ impl Module for Clipper {
             self.apply_quality();
         }
         let mut pin = [0.0f32; 2];
+        let pad = self.pad_to();
+        let (active, wanted, prev) = (self.active, self.wanted(), self.prev);
+        let engines = &self.engines;
+        let [ml, mr] = &mut self.meter_in;
+        let mut meter_peak = [0.0f32; 2];
+        let (mut drive, drive_target, smooth) = (self.drive, self.drive_target, self.smooth);
         for i in 0..n {
-            self.drive += (self.drive_target - self.drive) * self.smooth;
-            left[i] *= self.drive;
-            right[i] *= self.drive;
+            drive += (drive_target - drive) * smooth;
+            left[i] *= drive;
+            right[i] *= drive;
             pin[0] = pin[0].max(left[i].abs());
             pin[1] = pin[1].max(right[i].abs());
+            // The largest delayed input sample in this block; its sign matters for an asymmetric
+            // curve. One curve evaluation per block reads the reduction at the peak, which is
+            // what a gain-reduction meter means (and is exact for a curve whose gain falls with
+            // level).
+            let dl = ml.push(left[i], pad);
+            let dr = mr.push(right[i], pad);
+            if dl.abs() > meter_peak[0].abs() {
+                meter_peak[0] = dl;
+            }
+            if dr.abs() > meter_peak[1].abs() {
+                meter_peak[1] = dr;
+            }
         }
+        self.drive = drive;
+        let gain_at = |e: usize, x: f32| engines[e].static_gain(x);
+        let mut gl = gain_at(active, meter_peak[0]);
+        let mut gr = gain_at(active, meter_peak[1]);
+        if wanted != active {
+            gl = gl.min(gain_at(wanted, meter_peak[0]));
+            gr = gr.min(gain_at(wanted, meter_peak[1]));
+        }
+        if let Some(p) = prev {
+            if p != active && p != wanted {
+                gl = gl.min(gain_at(p, meter_peak[0]));
+                gr = gr.min(gain_at(p, meter_peak[1]));
+            }
+        }
+        let meter_gain = [gl, gr];
 
         let want = self.wanted();
         if self.prev.is_none() && want != self.active {
@@ -463,14 +509,9 @@ impl Module for Clipper {
             }
         }
 
-        let mut pout = [0.0f32; 2];
-        for i in 0..n {
-            pout[0] = pout[0].max(left[i].abs());
-            pout[1] = pout[1].max(right[i].abs());
-        }
         let db = |v: f32| if v > 1e-9 { 20.0 * v.log10() } else { -200.0 };
-        let red = |c: usize| if pin[c] > 1e-6 { (db(pin[c]) - db(pout[c])).max(0.0) } else { 0.0 };
-        let (rl, rr) = (red(0), red(1));
+        let red = |g: f32| if g < 1.0 { (-20.0 * g.max(1e-9).log10()).max(0.0) } else { 0.0 };
+        let (rl, rr) = (red(meter_gain[0]), red(meter_gain[1]));
         self.meters = Meters { reduction_db: rl.max(rr), ..Meters::default() };
         self.view = [-rl, -rr, db(pin[0]), db(pin[1])];
     }
