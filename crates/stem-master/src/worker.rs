@@ -17,6 +17,15 @@ use std::time::{Duration, Instant};
 pub(crate) const CHUNK: usize = 256;
 /// Analysis starts when no input has been captured for this long (playback stopped or moved on).
 const IDLE: Duration = Duration::from_millis(300);
+/// Chunks of captured input the worker writes before it looks at everything else again.
+const BATCH: usize = 256;
+/// The most pages one analysis is for, and the pages it reads besides on each side. So an
+/// analysis is bounded in memory whatever the length of the take, and one page that is appended
+/// or changed does not send the whole take through the engine again. In pages, so the bound is
+/// in bytes at any sample rate: 704 pages are 23 MB of input and about 0.2 GB with the result
+/// and the pages made of it. At 44.1 kHz that is 47 s with 9 s on each side.
+const MOST: usize = 512;
+const CONTEXT: usize = 96;
 /// Without input for this long, and with nothing to analyse or hand over, the worker slows down.
 const RESTING: Duration = Duration::from_secs(2);
 /// In an offline render the audio thread may wait this long for room in the capture ring.
@@ -59,8 +68,7 @@ pub(crate) struct ToolPlan {
 }
 
 /// How long a tool with a filter thread runs in before it is heard, in audio time: longer than
-/// the half second the PrecisionEQ waits for its filter before it gives up waiting. A tool made
-/// on demand is run on silence for as long when it is made.
+/// the half second the PrecisionEQ waits for its filter before it gives up waiting.
 pub(crate) const WARM_S: f32 = 0.75;
 
 /// What it takes to make any tool as the parameters have it now, on the main thread or here.
@@ -94,21 +102,13 @@ impl Plan {
         let block = self.block.load(Acquire).max(1);
         module.prepare(rate, block);
         if plan.warm {
-            // Made on demand, the tool goes into a chain as soon as it is handed over, so it is
-            // run on silence here until its thread has delivered. Made in `prepare`, it is only
-            // asked for its filter, with one block: the thread designs it while the tool waits
-            // to be switched on, and the tool takes it with its first block. Running it on
-            // 0.75 s of silence in every `prepare` cost 0.15 s and more of each.
-            let rounds = if crate::TOOLS_ON_DEMAND { (WARM_S * rate) as usize / block + 1 } else { 1 };
+            // The tool is asked for its filter here, with one block of silence: its thread
+            // designs it while the tool waits to be switched on or runs in unheard in its chain
+            // (`RUN_IN_S`), and the tool takes it with a block of its own. It is not run on
+            // silence until the filter has come: that took 0.15 s and more of every `prepare`,
+            // seconds in a debug build, and 18 s with a prepared block of one sample.
             let (mut left, mut right) = (vec![0.0f32; block], vec![0.0f32; block]);
-            for round in 0..rounds {
-                module.process(&mut left, &mut right);
-                left.fill(0.0);
-                right.fill(0.0);
-                if round + 1 < rounds {
-                    thread::sleep(Duration::from_micros(500));
-                }
-            }
+            module.process(&mut left, &mut right);
         }
         Some(module)
     }
@@ -204,15 +204,20 @@ impl Worker {
     }
 
     /// Hands captured input to the worker. A full ring loses the chunk (that stretch is not
-    /// captured this time); only an offline render waits for room.
-    pub(crate) fn send(&mut self, mut chunk: Chunk, offline: bool) {
+    /// captured this time); only an offline render waits for room. In real time it is one try
+    /// and no look at the clock.
+    pub(crate) fn send(&mut self, chunk: Chunk, offline: bool) {
+        let Err(mut chunk) = self.capture.push(chunk) else { return };
+        if !offline {
+            return;
+        }
         let deadline = Instant::now() + OFFLINE_BUDGET;
-        while let Err(back) = self.capture.push(chunk) {
-            if !offline || Instant::now() >= deadline {
-                return;
-            }
+        while Instant::now() < deadline {
             thread::sleep(Duration::from_micros(200));
-            chunk = back;
+            match self.capture.push(chunk) {
+                Ok(()) => return,
+                Err(back) => chunk = back,
+            }
         }
     }
 }
@@ -221,6 +226,8 @@ impl Drop for Worker {
     fn drop(&mut self) {
         self.shared.stop.store(true, Release);
         if let Some(thread) = self.thread.take() {
+            // It rests for up to a tenth of a second between two looks: woken, it ends at once.
+            thread.thread().unpark();
             let _ = thread.join();
         }
     }
@@ -269,19 +276,24 @@ impl Store {
     /// The one way audio enters the timeline, whether the module captured it from its input or
     /// was handed it whole: `frames` belong at timeline `position`.
     fn write(&mut self, position: u64, frames: &[[f32; 2]]) {
-        let at = |i: usize| ((position as usize + i) / PAGE, (position as usize + i) % PAGE);
+        // A position past the end of the timeline is no page's; it must not wrap round to one.
+        let at = |i: usize| {
+            let at = usize::try_from(position.saturating_add(i as u64)).unwrap_or(usize::MAX);
+            (at / PAGE, at % PAGE)
+        };
         // Is this the audio already stored for these positions? Not sample for sample: a chain with
         // a little noise in front of the module repeats only approximately.
-        let (mut err, mut reference) = (0.0f32, 0.0f32);
+        // In f64: the square of any finite sample is finite there.
+        let (mut err, mut reference) = (0.0f64, 0.0f64);
         for (i, new) in frames.iter().enumerate() {
             let (index, offset) = at(i);
             if let Some(old) = self.pages.get(&index).filter(|page| page.has(offset)).map(|page| page.audio[offset]) {
-                err += (new[0] - old[0]).powi(2) + (new[1] - old[1]).powi(2);
-                reference += old[0] * old[0] + old[1] * old[1];
+                err += (f64::from(new[0]) - f64::from(old[0])).powi(2) + (f64::from(new[1]) - f64::from(old[1])).powi(2);
+                reference += f64::from(old[0]).powi(2) + f64::from(old[1]).powi(2);
             }
         }
         // A NaN in the input makes `err` NaN, which counts as changed.
-        let changed = err.is_nan() || err > MATCH * reference + FLOOR * frames.len() as f32;
+        let changed = err.is_nan() || err > f64::from(MATCH) * reference + f64::from(FLOOR) * frames.len() as f64;
         for (i, new) in frames.iter().enumerate() {
             let (index, offset) = at(i);
             if index >= self.max_pages {
@@ -317,40 +329,53 @@ impl Store {
         }
     }
 
-    /// The first run of fully captured neighbouring pages in which a page has no stems yet.
+    /// The next stretch for the engine: the first fully captured page without stems and the
+    /// fully captured pages that follow it without a gap, `MOST` at most, with up to `CONTEXT`
+    /// such pages before and after, so the engine hears what leads in and out. `publish` hands
+    /// on only the pages without stems among those `MOST`: what was there as context stays.
     // shortcut: a page captured only in part (the edges of a captured region, up to PAGE samples) is
     // never analysed; keep stems per sample range if those edges matter.
     fn next_run(&self) -> Option<std::ops::Range<usize>> {
-        let mut run: Option<(std::ops::Range<usize>, bool)> = None;
-        for (&index, page) in &self.pages {
-            let full = page.count == PAGE;
-            match &mut run {
-                Some((range, needs)) if full && index == range.end => {
-                    range.end += 1;
-                    *needs |= !page.analysed;
-                }
-                _ => {
-                    if let Some((range, true)) = run {
-                        return Some(range);
-                    }
-                    run = full.then(|| (index..index + 1, !page.analysed));
+        let full = |index: usize| self.pages.get(&index).is_some_and(|page| page.count == PAGE);
+        let first = *self.pages.iter().find(|(_, page)| page.count == PAGE && !page.analysed)?.0;
+        let reach = |from: usize, most: usize, step: fn(usize) -> Option<usize>| {
+            let mut at = from;
+            for _ in 0..most {
+                match step(at).filter(|next| full(*next)) {
+                    Some(next) => at = next,
+                    None => break,
                 }
             }
-        }
-        run.filter(|(_, needs)| *needs).map(|(range, _)| range)
+            at
+        };
+        let last = reach(first, MOST - 1, |index| index.checked_add(1));
+        Some(reach(first, CONTEXT, |index| index.checked_sub(1))..reach(last, CONTEXT, |index| index.checked_add(1)) + 1)
     }
 
     fn channel(&self, range: &std::ops::Range<usize>, channel: usize) -> Vec<f32> {
         range.clone().flat_map(|index| self.pages[&index].audio.iter().map(move |frame| frame[channel])).collect()
     }
 
-    /// Cuts the engine's result into pages for the audio thread.
+    /// Cuts the engine's result for the pages of `range` into pages for the audio thread: the
+    /// pages without stems among the `MOST` from the first of them (`next_run`). A result with a
+    /// sample that is not a number is refused whole, before any page of it is handed on: the
+    /// audio thread multiplies and adds what it is given, and nothing there would stop it.
     fn publish(&mut self, range: std::ops::Range<usize>, result: &stems::Stems) -> Result<(), u32> {
         let mut order = [0; STEMS];
         for (slot, name) in order.iter_mut().zip(STEM_NAMES) {
             *slot = result.names.iter().position(|n| n == name).ok_or(ERROR_STEM_NAMES)?;
         }
-        for (k, index) in range.enumerate() {
+        let frames = range.len() * PAGE;
+        let whole = |stem: &usize| result.audio.get(*stem).is_some_and(|channels| channels.iter().all(|channel| channel.len() >= frames && channel[..frames].iter().all(|v| v.is_finite())));
+        if !order.iter().all(whole) {
+            return Err(ERROR_ENGINE);
+        }
+        let waiting = |pages: &BTreeMap<usize, Captured>, index: &usize| pages.get(index).is_some_and(|page| !page.analysed);
+        let Some(first) = range.clone().find(|index| waiting(&self.pages, index)) else { return Ok(()) };
+        for (k, index) in range.enumerate().filter(|(_, index)| *index - first < MOST && *index >= first) {
+            if !waiting(&self.pages, &index) {
+                continue;
+            }
             let mut page: Vec<f32> = Vec::with_capacity(STEMS * 2 * PAGE);
             for stem in order {
                 for channel in &result.audio[stem] {
@@ -360,8 +385,7 @@ impl Store {
             let Ok(page) = Page::try_from(page.into_boxed_slice()) else { return Err(ERROR_ENGINE) };
             self.outbox.push_back(Update::Put(index, page));
             if let Some(captured) = self.pages.get_mut(&index) {
-                self.analysed += u64::from(!captured.analysed);
-                captured.analysed = true;
+                (captured.analysed, self.analysed) = (true, self.analysed + 1);
             }
         }
         Ok(())
@@ -373,12 +397,18 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends) {
     let mut made: VecDeque<Arrival> = VecDeque::new();
     let mut store = Store { pages: BTreeMap::new(), max_pages, outbox: VecDeque::new(), full: 0, analysed: 0, job: 0..0, stale: false, fresh: false };
     let mut job: Option<stems::Job> = None;
+    // An analysis that was cancelled and has not ended: the next one waits for it, so there is
+    // never more than one in the engine, and never two songs' worth of memory.
+    let mut ending: Option<stems::Job> = None;
     let mut last_capture = Instant::now();
     let mut error = ERROR_NONE;
     let mut model_version = shared.model_version.load(Acquire);
-    while !shared.stop.load(Acquire) {
+    'work: while !shared.stop.load(Acquire) {
         let mut busy = false;
-        while let Some(chunk) = capture.pop() {
+        // In batches: a render that is faster than the worker must not keep it from the tools,
+        // the pages and the end of its thread.
+        for _ in 0..BATCH {
+            let Some(chunk) = capture.pop() else { break };
             store.write(chunk.position, &chunk.frames[..chunk.len.min(CHUNK)]);
             last_capture = Instant::now();
             busy = true;
@@ -387,7 +417,11 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends) {
         for (position, frames) in supplied {
             // In pieces, so a change is judged over a short stretch, as with captured input.
             for (k, piece) in frames.chunks(CHUNK).enumerate() {
-                store.write(position + (k * CHUNK) as u64, piece);
+                // A whole song takes a while: the module may be dropped meanwhile.
+                if k % BATCH == 0 && shared.stop.load(Acquire) {
+                    break 'work;
+                }
+                store.write(position.saturating_add((k * CHUNK) as u64), piece);
             }
             last_capture = Instant::now();
         }
@@ -414,6 +448,16 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends) {
         }
 
         let version = shared.model_version.load(Acquire);
+        if version != model_version {
+            // Another model: the stems of the one before are not the module's any more, and an
+            // analysis that runs is not either. Everything is analysed again.
+            let old: Vec<usize> = store.pages.iter().filter(|(_, page)| page.analysed).map(|(index, _)| *index).collect();
+            old.into_iter().for_each(|index| store.invalidate(index));
+            store.stale |= job.is_some();
+        }
+        if ending.as_ref().is_some_and(stems::Job::is_finished) {
+            ending = None;
+        }
         if store.fresh || version != model_version {
             (store.fresh, model_version, error) = (false, version, ERROR_NONE);
         }
@@ -422,7 +466,7 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends) {
             if store.stale {
                 // The engine stops at its next check; its thread ends on its own.
                 running.cancel();
-                job = None;
+                ending = job.take();
             } else if running.is_finished() {
                 let result = job.take().map(stems::Job::join);
                 let range = std::mem::replace(&mut store.job, 0..0);
@@ -432,7 +476,7 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends) {
                     Some(Err(_)) => error = ERROR_ENGINE,
                 }
             }
-        } else if error == ERROR_NONE && last_capture.elapsed() >= IDLE {
+        } else if error == ERROR_NONE && ending.is_none() && last_capture.elapsed() >= IDLE {
             if let Some(range) = store.next_run() {
                 // The lock is never held while the audio thread could want it: it never does.
                 let model = shared.model.lock().map(|m| m.clone()).unwrap_or(None);
@@ -463,9 +507,80 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends) {
         // Nothing arriving and nothing to do (the module is switched off, or the song is analysed):
         // look ten times a second. The capture ring holds two seconds.
         let resting = job.is_none() && store.outbox.is_empty() && made.is_empty() && last_capture.elapsed() >= RESTING;
-        thread::sleep(Duration::from_millis(if busy { 1 } else if resting { 100 } else { 10 }));
+        // Parked, not asleep: dropping the module wakes it.
+        thread::park_timeout(Duration::from_millis(if busy { 1 } else if resting { 100 } else { 10 }));
     }
     if let Some(running) = job {
         running.cancel();
+    }
+}
+
+/// The reviewer's two tests of the store, from the review of 5be55ff, where each failed.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Review section: Worker, model and capture budget.
+    // Give the worker a complete, correctly named model result with one NaN.
+    // The worker must reject the result or withhold the non-finite value from the audio thread.
+    // Include this as a test-only child module of worker.rs to use its private store.
+    #[test]
+    fn model_results_never_publish_nonfinite_samples() {
+        let mut store = Store {
+            pages: BTreeMap::new(),
+            max_pages: 1,
+            outbox: VecDeque::new(),
+            full: 0,
+            analysed: 0,
+            job: 0..0,
+            stale: false,
+            fresh: false,
+        };
+        store.write(0, &[[0.25, 0.25]; PAGE]);
+        let mut result = stems::Stems {
+            names: STEM_NAMES.iter().map(|name| (*name).to_owned()).collect(),
+            audio: vec![[vec![0.0625; PAGE], vec![0.0625; PAGE]]; STEMS],
+        };
+        result.audio[0][0][17] = f32::NAN;
+
+        if store.publish(0..1, &result).is_err() {
+            assert!(store.outbox.is_empty(), "a rejected result still staged pages");
+        } else {
+            let Some(Update::Put(0, page)) = store.outbox.pop_front() else {
+                panic!("a successful page publish did not stage the expected update");
+            };
+            assert!(page[17].is_finite(), "published stem sample 17 is {}", page[17]);
+        }
+    }
+
+    // Review section: Worker, model and capture budget.
+    // Append one page to a long contiguous recording that already has stems.
+    // The next analysis must reach the new page. Bounded prior context is allowed.
+    // Include this as a test-only child module of worker.rs to use its private store.
+    #[test]
+    fn append_does_not_schedule_the_entire_ready_take() {
+        const READY: usize = 256;
+        let mut store = Store {
+            pages: BTreeMap::new(),
+            max_pages: READY + 1,
+            outbox: VecDeque::new(),
+            full: 0,
+            analysed: 0,
+            job: 0..0,
+            stale: false,
+            fresh: false,
+        };
+        let samples = [[0.25, 0.25]; PAGE];
+        for index in 0..READY {
+            store.write((index * PAGE) as u64, &samples);
+            store.pages.get_mut(&index).unwrap().analysed = true;
+            store.analysed += 1;
+        }
+        assert_eq!(store.next_run(), None);
+
+        store.write((READY * PAGE) as u64, &samples);
+        let range = store.next_run().expect("no analysis scheduled for the appended page");
+        assert!(range.contains(&READY), "range {range:?} missed the appended page");
+        assert!(range.start > 0, "range {range:?} rescheduled the entire ready take");
     }
 }

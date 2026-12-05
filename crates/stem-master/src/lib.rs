@@ -84,6 +84,8 @@ const MAX_UPDATES: usize = 64;
 const GATE_S: f32 = 0.005;
 /// Averaging time of the comparison between the input and the sum of the stems.
 const DETECTOR_S: f32 = 0.010;
+/// The loudest sample the match detector takes as it is: 24 dB over full scale.
+const LOUD: f32 = 16.0;
 /// Longest tool chain latency that is still aligned: this time, and never fewer samples than
 /// `MIN_DELAY`, because some tools are as late in samples at every rate. With every tool on one
 /// stem at its latest setting the fixed tools need 0.37 s at 48 kHz.
@@ -504,7 +506,8 @@ fn read_stem(pages: &[Option<Page>], stem: usize, from: Option<i64>, left: &mut 
     let n = left.len().min(right.len());
     let mut done = usize::try_from(-from).unwrap_or(0).min(n);
     while done < n {
-        let at = (from + done as i64) as usize;
+        // Past the last position there is, nothing: the sum must not wrap round to a page.
+        let Some(at) = from.checked_add(done as i64).and_then(|at| usize::try_from(at).ok()) else { return };
         let (offset, run) = (at % PAGE, (PAGE - at % PAGE).min(n - done));
         if let Some(page) = pages.get(at / PAGE).and_then(|slot| slot.as_deref()) {
             left[done..done + run].copy_from_slice(&page[stem * 2 * PAGE + offset..][..run]);
@@ -902,7 +905,12 @@ impl StemMaster {
         let side = side.filter(|(l, r)| l.len() >= n && r.len() >= n);
         let mut start = 0;
         while start < n {
-            let end = (start + self.max_block).min(n);
+            let mut end = (start + self.max_block).min(n);
+            // A block that starts before the timeline does (pre-roll) and runs into it is cut at
+            // position 0: from there on its samples are captured and looked up like any others.
+            if self.playing && self.position < 0 {
+                end = end.min(start.saturating_add(usize::try_from(self.position.unsigned_abs()).unwrap_or(usize::MAX)));
+            }
             self.block(&mut left[start..end], &mut right[start..end], side.map(|(l, r)| (&l[start..end], &r[start..end])));
             start = end;
         }
@@ -981,12 +989,12 @@ impl StemMaster {
         if !self.side[0].is_empty() {
             for i in 0..n {
                 let at = self.side_at.wrapping_add(i) & side_mask;
-                (self.side[0][at], self.side[1][at]) = side.map_or((0.0, 0.0), |(l, r)| (l[i], r[i]));
+                let clean = |v: f32| if v.is_finite() { v } else { 0.0 };
+                (self.side[0][at], self.side[1][at]) = side.map_or((0.0, 0.0), |(l, r)| (clean(l[i]), clean(r[i])));
             }
             self.side_at = self.side_at.wrapping_add(n);
         }
-        // shortcut: a block that starts before timeline position 0 (pre-roll) is not captured or
-        // looked up as a whole; split it at 0 if hosts with pre-roll need its last samples.
+        // Before position 0 (pre-roll) there is no timeline: nothing is captured or looked up.
         let position = self.playing.then(|| u64::try_from(self.position).ok()).flatten();
         match position {
             Some(position) => self.capture(left, right, position),
@@ -1009,15 +1017,23 @@ impl StemMaster {
         let k = 1.0 / (DETECTOR_S * self.rate);
         self.active = 0.0;
         for i in 0..n {
-            let x = [left[i], right[i]];
+            // What is not a number is not audio: it is not compared, not kept in a delay line and
+            // not passed on. (The worker takes that stretch of the timeline back.)
+            let finite = left[i].is_finite() && right[i].is_finite();
+            let x = [left[i], right[i]].map(|v| if v.is_finite() { v } else { 0.0 });
             let mut frame = [[0.0f32; 2]; STEMS];
             for (stem, values) in frame.iter_mut().enumerate() {
                 *values = [self.stems[stem * 2 * mb + i], self.stems[(stem * 2 + 1) * mb + i]];
             }
             let sum = |f: &[[f32; 2]; STEMS], c: usize| ((f[0][c] + f[1][c]) + f[2][c]) + f[3][c];
             let present = frame.iter().flatten().any(|v| *v != 0.0);
-            if present && x[0].is_finite() && x[1].is_finite() {
-                let d = [x[0] - sum(&frame, 0), x[1] - sum(&frame, 1)];
+            if present && finite {
+                // The detector hears nothing louder than `LOUD`. The square of an absurd sample
+                // is infinite, the averages are then not numbers, and the gate would stay shut
+                // for good; bounded, it is shut as long as for any other mismatch.
+                let heard = |v: f32| v.clamp(-LOUD, LOUD);
+                let (x, stems) = (x.map(heard), [heard(sum(&frame, 0)), heard(sum(&frame, 1))]);
+                let d = [x[0] - stems[0], x[1] - stems[1]];
                 self.err += k * (d[0] * d[0] + d[1] * d[1] - self.err);
                 self.reference += k * (x[0] * x[0] + x[1] * x[1] - self.reference);
             }
@@ -1048,6 +1064,7 @@ impl StemMaster {
         // padded to it.
         let latency = self.latency();
         let targets = self.gain_targets();
+        let gate = self.gate;
         for (stem, target) in targets.into_iter().take(STEMS).enumerate() {
             let own = self.chain_latency(stem);
             let (l, r) = self.stems[stem * 2 * mb..(stem * 2 + 2) * mb].split_at_mut(mb);
@@ -1081,8 +1098,12 @@ impl StemMaster {
                         true
                     }
                     // A stem as it was separated, before its own tools and level.
+                    // Not one the gate does not let in: stems that are not the input's are no key.
                     other => {
                         read_stem(&self.pages, (other - 1).min(STEMS - 1), from.map(|from| from - before as i64), key_l, key_r);
+                        if gate < 1.0 {
+                            key_l.iter_mut().chain(key_r.iter_mut()).for_each(|v| *v *= gate);
+                        }
                         true
                     }
                 };
@@ -1183,7 +1204,7 @@ impl StemMaster {
             Phase::Entering(far) => far,
         };
         self.active *= self.phase.iter().map(heard).fold(1.0, f32::min);
-        if position.is_some() {
+        if self.playing {
             self.position = self.position.saturating_add(n as i64);
         }
         self.running = true;

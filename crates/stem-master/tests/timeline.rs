@@ -833,6 +833,39 @@ fn a_keyed_tool_behind_the_precision_eq_stays_in_step_through_a_change_of_qualit
     assert!(unprocessed < -120.0 && combined < -60.0 && pressed > -30.0, "{unprocessed:.1} dB, {combined:.1} dB, {pressed:.1} dB");
 }
 
+/// A host with pre-roll: the first block starts 16 samples before the timeline does. Its samples
+/// from position 0 on are captured like any others, so the first page gets its stems, and on the
+/// next pass they are looked up.
+#[test]
+fn a_block_that_starts_before_the_timeline_is_captured_from_position_0() {
+    let mut m = module(RATE);
+    let (l, r) = music(8 * PAGE + 64, 34);
+    play_blocks(&mut m, &l, &r, -16, &[64]);
+    wait_ready(&mut m, RATE, 8);
+    m.reset();
+    let (out_l, out_r) = play_blocks(&mut m, &l, &r, -16, &[64]);
+    assert_eq!(view(&m)[VIEW_ACTIVE], 1.0);
+    assert!(out_l[PAGE..] == l[PAGE..] && out_r[PAGE..] == r[PAGE..]);
+}
+
+/// Stems that the gate does not let in are no key either. A probe that puts its key in the place
+/// of its left channel sits on the bass, keyed by the drum stem. The song is captured, and then
+/// other music is played over the same positions: the stems are not the input's any more, the
+/// output is the input, and nothing of the old drum stem comes through the probe.
+#[test]
+fn stems_that_are_not_let_in_are_no_key_either() {
+    let tools: Vec<(usize, Box<dyn Module>)> = vec![(BASS, Box::new(KeyProbe))];
+    let (mut m, l, r) = ready_with(StemMaster::with_tools(tools), 24, 35);
+    switch(&mut m, 0, true);
+    m.set_param(m.tool_key(0).unwrap(), 2.0);
+    let (probed, _) = play(&mut m, &l, &r, 0);
+    assert!(db(&probed[4 * PAGE..], &l[4 * PAGE..]) > -40.0, "the probe does put the drum stem where the bass was");
+    let (other_l, other_r) = music(l.len(), 36);
+    m.reset();
+    let (out_l, out_r) = play(&mut m, &other_l, &other_r, 0);
+    assert!(out_l == other_l && out_r == other_r, "the old drum stem came through the probe");
+}
+
 /// A tool that does something is faded in and out: its stem is the unprocessed stem until the
 /// tool has run in, then goes over to the tool's in 5 ms, and back in 5 ms from the block in
 /// which it is switched off. In between every sample lies between the two.
