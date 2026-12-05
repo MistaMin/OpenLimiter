@@ -43,6 +43,11 @@ fn split_latency_and_reconstruction() {
     println!("reconstruction max {e:e}");
     assert!(e < 1e-5);
     set(&mut m, "b1Split", 0.0);
+    // The module tells the latency its audio has, so the new figure comes with the module's own
+    // switch, a fade and a block after the write. (This assertion read it straight after the
+    // write: it pinned a report that ran ahead of the audio.)
+    let (mut l, mut r) = (vec![0.0f32; 1024], vec![0.0f32; 1024]);
+    run(&mut m, &mut l, &mut r, 512);
     assert_eq!(m.latency(), 0);
 }
 

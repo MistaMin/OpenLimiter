@@ -714,8 +714,19 @@ impl Module for ParametricEq {
         self.values[index] = v;
     }
 
-    /// Host samples for the current settings. The audio follows after its fade.
+    /// Host samples the audio has. A setting that moves the latency is taken up after the
+    /// module's own fade, and the new figure is told when that fade has run out, in step with
+    /// the audio and never ahead of it: a host, or a chain that pads other paths against this
+    /// figure, would otherwise line them up with audio that is not there yet. From the end of
+    /// the block in which the fade ran out nothing at the old latency comes any more, so the
+    /// new figure is told from there: 5 ms after the write whatever the block sizes. Before the
+    /// first block after `prepare` or `reset` there is no audio to be ahead of: it is the
+    /// latency of the settings.
     fn latency(&self) -> usize {
+        let faded_out = self.fade.pending && self.fade.gain <= 0.0;
+        if self.primed && !faded_out {
+            return self.host_latency(self.reported, self.oversampling);
+        }
         let params = self.states();
         let c = self.wanted_config(&params);
         let os = self.v(P_OVERSAMPLE2X) > 0.5;
