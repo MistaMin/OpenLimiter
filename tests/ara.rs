@@ -446,3 +446,28 @@ fn stem_mastering_gets_its_stems_from_ara_without_a_playback_pass() {
     drop(ara);
     entry::close(doc);
 }
+
+/// The host parameters the REAPER check sets, one per line: `name index normalized`. Run with
+/// `--ignored --nocapture`.
+#[test]
+#[ignore]
+fn reaper_parameters() {
+    let plugin = OpenLimiter::default();
+    let info = plugin.info();
+    let line = |name: &str, index: usize, plain: f32| println!("REAPER {name} {index} {}", info.params[index].to_normalized(plain));
+    for s in LAYOUT.slots.iter() {
+        line(&format!("on.{}", if s.key.is_empty() { "classic" } else { s.key }), s.on, if s.key == "stems" { 1.0 } else { 0.0 });
+    }
+    line("stems.position", slot("stems").position, 1.0);
+    for stem in STEMS {
+        line(&format!("solo.{stem}.on"), index(&plugin, &format!("stems.{stem}Solo")), 1.0);
+        line(&format!("solo.{stem}.off"), index(&plugin, &format!("stems.{stem}Solo")), 0.0);
+    }
+    line("level.vocals.-6", index(&plugin, "stems.vocalsLevel"), -6.0);
+    line("level.vocals.0", index(&plugin, "stems.vocalsLevel"), 0.0);
+    line("comp.on", index(&plugin, "stems.voxCompOn"), 1.0);
+    line("comp.off", index(&plugin, "stems.voxCompOn"), 0.0);
+    line("comp.gain.-12", index(&plugin, "stems.voxCompOutputGain"), -12.0);
+    line("comp.gain.0", index(&plugin, "stems.voxCompOutputGain"), 0.0);
+    println!("REAPER count {} {}", info.params.len(), 0);
+}
