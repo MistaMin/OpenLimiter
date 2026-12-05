@@ -1,65 +1,1044 @@
-//! The page for the "stems" module. On the generic grid until its own page is built; only the
-//! vocal compressor's ratios get their own text, as on the compressor's own page.
-use super::Generic;
-use crate::ui::kit::Cell;
+//! Stem Mastering: four stems, the tools on each, what the module is doing, and the selected
+//! tool's controls.
+//!
+//! Everything below is derived from the module's parameter ids and names: a tool is a parameter
+//! block whose first id is `<prefix>On`; a tool can move when it has `<prefix>Stem`, and listens
+//! to an external key through the parameters ending `KeySource`. Nothing here has a parameter
+//! count or a host index in it, so a tool appended to the table at the end appears on the page.
+
+use std::collections::BTreeMap;
+use std::sync::LazyLock;
+
+use openplugin::core::editor::Tooltip;
+use openplugin::core::editor::DamageRect;
+use openplugin::core::Unit;
+use openplugin::dri::goodlookindri::scene::{Point, Rect, Scene};
+
+use stem_master::{
+    ERROR_ENGINE, ERROR_NO_MODEL, ERROR_STEM_NAMES, STATE_ANALYSING, STATE_CAPTURED, STATE_EMPTY, STATE_ERROR, STATE_READY, STEM_NAMES, VIEW_ACTIVE, VIEW_CAPTURED_S, VIEW_ERROR, VIEW_PROGRESS, VIEW_READY_S, VIEW_STATE,
+};
+
+use crate::ui::kit::{self, Cell, Kind as CellKind, Size};
 use crate::ui::page::{Ctx, Io, Live, Page, Pointer, Response};
 use crate::ui::raster::R;
 use crate::INFO;
-use openplugin::dri::goodlookindri::scene::Scene;
 
-struct Stems(Generic);
+const PREFIX: &str = "stems.";
+const STEM_LABELS: [&str; 4] = ["VOCALS", "DRUMS", "BASS", "OTHER"];
+/// Four section tabs of the multiband and the band's own four controls.
+const SECTION_LABELS: [&str; 5] = ["DECOMP", "GATE", "COMP", "DE-EXP", "BAND"];
+
+#[derive(Clone)]
+struct Param {
+    /// The id without the slot prefix.
+    id: &'static str,
+    name: &'static str,
+    local: usize,
+}
+
+#[derive(Clone)]
+struct View {
+    title: String,
+    band: Option<usize>,
+    section: Option<usize>,
+    /// (local parameter, short label)
+    params: Vec<(usize, String)>,
+}
+
+struct Tool {
+    prefix: String,
+    name: String,
+    on: Option<usize>,
+    stem: Option<usize>,
+    ext: Option<usize>,
+    fixed_stem: usize,
+    own: Vec<usize>,
+    views: Vec<View>,
+    bands: usize,
+    sections: bool,
+    global: Option<usize>,
+    state: usize,
+}
+
+impl Tool {
+    fn header_len(&self) -> usize {
+        1 + usize::from(self.stem.is_some()) + usize::from(self.ext.is_some())
+    }
+
+    fn view_for(&self, band: usize, section: usize) -> Option<usize> {
+        self.views.iter().position(|v| v.band == Some(band) && v.section == Some(section))
+    }
+
+    fn global_view(&self) -> Option<usize> {
+        self.global
+    }
+
+    fn band_view(&self, band: usize) -> Option<usize> {
+        self.views.iter().position(|v| v.band == Some(band))
+    }
+}
+
+struct Stem {
+    level: usize,
+    solo: usize,
+    mute: usize,
+}
+
+struct Layout {
+    count: usize,
+    stems: [Stem; 4],
+    tools: Vec<Tool>,
+    key_sources: Vec<usize>,
+    total_states: usize,
+}
+
+fn fixed_stem(prefix: &str) -> usize {
+    if prefix.starts_with("vox") {
+        0
+    } else if prefix.starts_with("drum") {
+        1
+    } else if prefix.starts_with("bass") {
+        2
+    } else {
+        3
+    }
+}
+
+fn band_of_b(id: &str, prefix: &str) -> Option<usize> {
+    let rest = id.strip_prefix(prefix)?.strip_prefix('B')?;
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    if digits.is_empty() {
+        return None;
+    }
+    digits.parse::<usize>().ok().filter(|b| (1..=8).contains(b)).map(|b| b - 1)
+}
+
+fn band_of_trailing(id: &str, prefix: &str) -> Option<usize> {
+    let rest = id.strip_prefix(prefix)?;
+    let last = rest.chars().last()?;
+    last.to_digit(10).filter(|d| (1..=8).contains(d)).map(|d| d as usize - 1)
+}
+
+fn section_of(id: &str, prefix: &str) -> usize {
+    let rest = id.strip_prefix(prefix).unwrap_or(id);
+    let rest = rest.strip_prefix('B').map_or(rest, |r| r.trim_start_matches(|c: char| c.is_ascii_digit()));
+    if rest.starts_with("Gate") {
+        1
+    } else if rest.starts_with("Comp") {
+        2
+    } else if rest.starts_with("Deexp") {
+        3
+    } else if rest.starts_with("Decomp") {
+        0
+    } else {
+        4
+    }
+}
+
+/// Words that do not fit a 56 pt knob label, shortened without changing the parameter.
+fn shorten(name: &str) -> String {
+    let mut s = name.trim().to_string();
+    let reps: [(&str, &str); 25] = [
+        ("Auto Release Time", "Auto Rel"),
+        ("Auto Release", "Auto Rel"),
+        ("Center Frequency", "Center"),
+        ("Output Ceiling", "Ceiling"),
+        ("All Bands Drive", "All Drive"),
+        ("All Bands Gain", "All Gain"),
+        ("All Bands Ceiling", "All Ceil"),
+        ("Crossover Slope", "Xover Slope"),
+        ("Crossover", "Xover"),
+        ("Threshold", "Thresh"),
+        ("Frequency", "Freq"),
+        ("Release", "Rel"),
+        ("Attack", "Atk"),
+        ("Anti-Alias", "AA"),
+        ("Oversampling", "OS"),
+        ("Character", "Char"),
+        ("Detector", "Det"),
+        ("Bandwidth", "BW"),
+        ("Average", "Avg"),
+        ("Parallel Mix", "Par Mix"),
+        ("Channel Mode", "Mode"),
+        ("Limiter Type", "Type"),
+        ("Filter Type", "Type"),
+        ("Soft Knee", "Knee"),
+        ("Window Parameter", "Window"),
+    ];
+    for (from, to) in reps {
+        s = s.replace(from, to);
+    }
+    if s.chars().count() > 11 {
+        if let Some(word) = s.split_whitespace().last() {
+            s = word.to_string();
+        }
+    }
+    s
+}
+
+fn param_label(tool: &Tool, view_band: Option<usize>, view_section: Option<usize>, p: &Param) -> String {
+    let mut s = p.name;
+    if let Some(rest) = s.strip_prefix(&tool.name) {
+        s = rest.trim_start();
+    }
+    if let Some(b) = view_band {
+        let token = format!("B{}", b + 1);
+        if let Some(rest) = s.strip_prefix(&token) {
+            s = rest.trim_start();
+        }
+        if !tool.sections {
+            let digit = (b + 1).to_string();
+            if let Some(rest) = s.strip_suffix(&digit) {
+                s = rest.trim_end();
+            }
+        }
+    }
+    if tool.sections {
+        if let Some(sec) = view_section {
+            let names = ["Decomp", "Gate", "Comp", "Deexp", "Band"];
+            if let Some(rest) = s.strip_prefix(names[sec]) {
+                s = rest.trim_start();
+            }
+        }
+    }
+    shorten(s)
+}
+
+fn add_view(tool: &Tool, views: &mut Vec<View>, title: String, band: Option<usize>, section: Option<usize>, locals: &[usize], params: &[Param]) {
+    if locals.is_empty() {
+        return;
+    }
+    let list = locals.iter().map(|&i| (i, param_label(tool, band, section, &params[i]))).collect();
+    views.push(View { title, band, section, params: list });
+}
+
+fn make_views(tool: &mut Tool, params: &[Param], header: usize) {
+    let max_own = (2 * (20 - header)).max(1);
+    let mut band: Vec<Option<usize>> = tool.own.iter().map(|&i| band_of_b(params[i].id, &tool.prefix)).collect();
+    let mut bands = band.iter().flatten().copied().max().map_or(0, |b| b + 1);
+    if bands == 0 {
+        let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for (k, &i) in tool.own.iter().enumerate() {
+            if let Some(d) = band_of_trailing(params[i].id, &tool.prefix) {
+                groups.entry(d).or_default().push(k);
+            }
+        }
+        if groups.len() >= 2 && groups.values().all(|g| g.len() >= 2) {
+            bands = groups.keys().max().copied().unwrap_or(0) + 1;
+            for (d, keys) in groups {
+                for k in keys {
+                    band[k] = Some(d);
+                }
+            }
+        }
+    }
+    tool.bands = bands;
+    tool.sections = tool.sections && bands > 0;
+    let mut views = Vec::new();
+    if bands > 0 {
+        let globals: Vec<usize> = std::iter::zip(&tool.own, &band).filter_map(|(&i, b)| b.is_none().then_some(i)).collect();
+        if !globals.is_empty() {
+            add_view(tool, &mut views, if tool.sections { "MASTER".to_string() } else { "GLOBAL".to_string() }, None, None, &globals, params);
+        }
+        for b in 0..bands {
+            if tool.sections {
+                for (sec, label) in SECTION_LABELS.iter().enumerate() {
+                    let locals: Vec<usize> = std::iter::zip(&tool.own, &band)
+                        .filter_map(|(&i, bb)| (*bb == Some(b) && section_of(params[i].id, &tool.prefix) == sec).then_some(i))
+                        .collect();
+                    add_view(tool, &mut views, format!("B{} {label}", b + 1), Some(b), Some(sec), &locals, params);
+                }
+            } else {
+                let locals: Vec<usize> = std::iter::zip(&tool.own, &band).filter_map(|(&i, bb)| (*bb == Some(b)).then_some(i)).collect();
+                add_view(tool, &mut views, format!("B{}", b + 1), Some(b), None, &locals, params);
+            }
+        }
+    } else if tool.own.len() > max_own {
+        for (n, chunk) in tool.own.chunks(max_own).enumerate() {
+            add_view(tool, &mut views, format!("PAGE {}", n + 1), None, None, chunk, params);
+        }
+    } else {
+        add_view(tool, &mut views, "PARAMS".to_string(), None, None, &tool.own, params);
+    }
+    if views.is_empty() {
+        views.push(View { title: "PARAMS".to_string(), band: None, section: None, params: Vec::new() });
+    }
+    tool.global = views.iter().position(|v| v.band.is_none() && v.section.is_none());
+    tool.views = views;
+}
+
+impl Layout {
+    fn build() -> Self {
+        let mut params = Vec::new();
+        for p in INFO.params.iter() {
+            if let Some(id) = p.id.strip_prefix(PREFIX) {
+                // The chain slot's own On/Position are outside the module's parameter range.
+                if id == "on" || id == "position" {
+                    continue;
+                }
+                params.push(Param { id, name: p.name.strip_prefix("Stems ").unwrap_or(p.name), local: params.len() });
+            }
+        }
+        let count = params.len();
+        let find = |id: &str| params.iter().position(|p| p.id == id);
+        let stems: [Stem; 4] = std::array::from_fn(|s| Stem {
+            level: find(&format!("{}Level", STEM_NAMES[s])).unwrap_or(0),
+            solo: find(&format!("{}Solo", STEM_NAMES[s])).unwrap_or(0),
+            mute: find(&format!("{}Mute", STEM_NAMES[s])).unwrap_or(0),
+        });
+        let key_sources: Vec<usize> = params.iter().filter(|p| p.id.ends_with("KeySource")).map(|p| p.local).collect();
+
+        // A tool is a block whose first id is <prefix>On. Nested Ons (a section, a limiter)
+        // have a shorter tool prefix above them and are rejected below.
+        let mut cands: Vec<(usize, &str)> = Vec::new();
+        for (i, p) in params.iter().enumerate() {
+            if let Some(pfx) = p.id.strip_suffix("On") {
+                if pfx.is_empty() {
+                    continue;
+                }
+                if params.iter().position(|q| q.id.starts_with(pfx)) == Some(i) {
+                    cands.push((i, pfx));
+                }
+            }
+        }
+        let mut tool_prefixes: Vec<(usize, &str)> = cands
+            .iter()
+            .copied()
+            .filter(|(_, p)| !cands.iter().any(|(_, q)| q != p && p.starts_with(q)))
+            .collect();
+        tool_prefixes.sort_by_key(|(on, _)| *on);
+
+        let mut tools = Vec::new();
+        let mut used = vec![false; count];
+        for (s, stem) in stems.iter().enumerate() {
+            let _ = s;
+            used[stem.level] = true;
+            used[stem.solo] = true;
+            used[stem.mute] = true;
+        }
+        for (on, pfx) in tool_prefixes {
+            let stem = find(&format!("{pfx}Stem"));
+            let ext = find(&format!("{pfx}ExtKey"));
+            let own: Vec<usize> = (0..count)
+                .filter(|&i| {
+                    let id = params[i].id;
+                    id.starts_with(pfx) && id != format!("{pfx}On") && Some(i) != stem && Some(i) != ext
+                })
+                .collect();
+            let name = params[on].name.strip_suffix(" On").unwrap_or(pfx).to_string();
+            used[on] = true;
+            if let Some(stem) = stem {
+                used[stem] = true;
+            }
+            if let Some(ext) = ext {
+                used[ext] = true;
+            }
+            for &i in &own {
+                used[i] = true;
+            }
+            let mut tool = Tool {
+                prefix: pfx.to_string(),
+                name,
+                on: Some(on),
+                stem,
+                ext,
+                fixed_stem: fixed_stem(pfx),
+                own,
+                views: Vec::new(),
+                bands: 0,
+                sections: pfx == "mband",
+                global: None,
+                state: 0,
+            };
+            let header = tool.header_len();
+            make_views(&mut tool, &params, header);
+            tools.push(tool);
+        }
+
+        // A parameter outside every block (a new global, or a tool with no On yet) goes on a
+        // plain one-tool page on Other rather than disappearing.
+        let leftovers: Vec<usize> = (0..count).filter(|&i| !used[i]).collect();
+        if !leftovers.is_empty() {
+            let mut tool = Tool {
+                prefix: String::new(),
+                name: "MORE".to_string(),
+                on: None,
+                stem: None,
+                ext: None,
+                fixed_stem: 3,
+                own: leftovers,
+                views: Vec::new(),
+                bands: 0,
+                sections: false,
+                global: None,
+                state: 0,
+            };
+            make_views(&mut tool, &params, 0);
+            tools.push(tool);
+        }
+
+        let mut total_states = 0;
+        for tool in &mut tools {
+            tool.state = total_states;
+            total_states += tool.views.len().max(1);
+        }
+        Self { count, stems, tools, key_sources, total_states }
+    }
+}
+
+static LAYOUT: LazyLock<Layout> = LazyLock::new(Layout::build);
+
+fn stem_of_tool(tool: &Tool, cx: &Ctx) -> usize {
+    let Some(local) = tool.stem else { return tool.fixed_stem };
+    let Some(info) = INFO.params.get(cx.p(local)) else { return tool.fixed_stem };
+    let index = cx.choice(local);
+    if info.unit == Unit::Choice {
+        if let Some(label) = info.choices.get(index) {
+            if let Some(s) = STEM_NAMES.iter().position(|n| n.eq_ignore_ascii_case(label)) {
+                return s;
+            }
+        }
+    }
+    tool.fixed_stem
+}
+
+fn tool_on(tool: &Tool, cx: &Ctx) -> bool {
+    tool.on.is_some_and(|local| cx.on(local))
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Status {
+    state: i32,
+    progress: i32,
+    captured: i32,
+    ready: i32,
+    error: i32,
+    active: bool,
+}
+
+impl Status {
+    fn read(live: &Live) -> Self {
+        let v = |i: usize| live.view.get(i).copied().unwrap_or(0.0);
+        Self {
+            state: v(VIEW_STATE).round() as i32,
+            progress: (v(VIEW_PROGRESS) * 100.0).round() as i32,
+            captured: v(VIEW_CAPTURED_S).round() as i32,
+            ready: v(VIEW_READY_S).round() as i32,
+            error: v(VIEW_ERROR).round() as i32,
+            active: v(VIEW_ACTIVE) > 0.5,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Geo {
+    picture: R,
+    control: R,
+    tall: bool,
+}
+
+impl Geo {
+    fn new(cx: &Ctx) -> Self {
+        Self { picture: cx.zones.picture, control: cx.zones.control, tall: cx.zones.tall }
+    }
+
+    fn strips(&self) -> [R; 4] {
+        if self.tall {
+            let x = self.picture.0 + 8.0;
+            let y = self.picture.1 + 30.0;
+            let w = (self.picture.2 - 24.0) / 2.0;
+            let h = 140.0;
+            [
+                (x, y, w, h),
+                (x + w + 8.0, y, w, h),
+                (x, y + h + 8.0, w, h),
+                (x + w + 8.0, y + h + 8.0, w, h),
+            ]
+        } else {
+            let x = self.picture.0 + 8.0;
+            let y = self.picture.1 + 30.0;
+            let w = (self.picture.2 - 5.0 * 8.0) / 4.0;
+            let h = 130.0;
+            [0, 1, 2, 3].map(|i| (x + i as f32 * (w + 8.0), y, w, h))
+        }
+    }
+
+    fn status(&self) -> R {
+        (self.picture.0, self.picture.1 + 2.0, self.picture.2, 22.0)
+    }
+
+    fn selector(&self) -> R {
+        (self.picture.0 + 8.0, self.picture.1 + self.picture.3 - 42.0, self.picture.2 - 16.0, 40.0)
+    }
+
+    fn level(&self, strip: R) -> (Size, f32, f32) {
+        let _ = self.tall;
+        (Size::Mini, strip.0 + 8.0, strip.1 + 22.0)
+    }
+
+    fn solo(&self, strip: R) -> R {
+        if self.tall {
+            (strip.0 + 100.0, strip.1 + 26.0, 50.0, 24.0)
+        } else {
+            (strip.0 + 70.0, strip.1 + 20.0, 46.0, 22.0)
+        }
+    }
+
+    fn mute(&self, strip: R) -> R {
+        if self.tall {
+            (strip.0 + 100.0, strip.1 + 56.0, 50.0, 24.0)
+        } else {
+            (strip.0 + 70.0, strip.1 + 46.0, 46.0, 22.0)
+        }
+    }
+
+    fn chips(&self, strip: R) -> Vec<R> {
+        let cols = if self.tall { 6 } else { 5 };
+        let h = if self.tall { 17.0 } else { 14.0 };
+        let y0 = strip.1 + 84.0;
+        let w = (strip.2 - 16.0) / cols as f32;
+        (0..24)
+            .map(|i| {
+                let col = i % cols;
+                let row = i / cols;
+                (strip.0 + 8.0 + col as f32 * w, y0 + row as f32 * h, w - 3.0, h - 2.0)
+            })
+            .collect()
+    }
+}
+
+struct Tab {
+    rect: R,
+    view: usize,
+    label: String,
+    selected: bool,
+}
+
+struct Stems {
+    layout: &'static Layout,
+    tool: usize,
+    view: usize,
+    status: Status,
+    sig: u64,
+}
+
+impl Default for Stems {
+    fn default() -> Self {
+        Self { layout: &LAYOUT, tool: 0, view: 0, status: Status::default(), sig: 0 }
+    }
+}
 
 pub fn page(count: usize) -> Box<dyn Page> {
-    Box::new(Stems(Generic::new(count, &[])))
+    if count != LAYOUT.count || LAYOUT.tools.is_empty() {
+        return Box::new(super::Generic::new(count, &[]));
+    }
+    Box::new(Stems::default())
 }
 
-/// `(listens to the sidechain key, output can pass its ceiling)`: the tools on the stems can add level.
-pub fn chip_flags(_values: &[f32]) -> (bool, bool) {
-    (false, true)
+/// `(listens to an external key, output can pass its ceiling)`: a stem keyed from the mix, and
+/// tools that add level.
+pub fn chip_flags(values: &[f32]) -> (bool, bool) {
+    let external = LAYOUT.key_sources.iter().any(|&i| values.get(i).is_some_and(|v| *v >= 0.5));
+    (external, true)
 }
 
-/// The ratio as `src/ui/pages/dual.rs` writes it: its top end is a limiter, and under 1:1 it expands.
+/// The ratio's top end is a limiter, as on the compressor's own page.
 fn ratio_text(v: f32) -> String {
     if v >= 999.0 {
         "∞:1".into()
     } else if v >= 1.0 {
         format!("{v:.1}:1")
     } else {
-        format!("1:{:.1} UP", 1.0 / v.max(1e-3))
+        format!("1:{:.1}", 1.0 / v.max(1e-3))
+    }
+}
+
+fn fmt_ceiling(v: f32) -> String {
+    match v.round() as i32 {
+        0 => "S-.05".into(),
+        1 => "S-.01".into(),
+        2 => "TP".into(),
+        _ => "SMP".into(),
+    }
+}
+
+fn fmt_peak(v: f32) -> String {
+    if v >= 0.5 { "TP".into() } else { "SMP".into() }
+}
+
+fn fmt_channel(v: f32) -> String {
+    match v.round() as i32 {
+        0 => "GANG".into(),
+        1 => "PER CH".into(),
+        _ => "M/S".into(),
+    }
+}
+
+fn fmt_filter(v: f32) -> String {
+    match v.round() as i32 {
+        0 => "LOW".into(),
+        1 => "MID".into(),
+        2 => "HIGH".into(),
+        _ => "FULL".into(),
+    }
+}
+
+fn fmt_aa_clip(v: f32) -> String {
+    match v.round() as i32 {
+        0 => "HANN".into(),
+        1 => "ADAPT".into(),
+        _ => "OFF".into(),
+    }
+}
+
+fn fmt_aa_harm(v: f32) -> String {
+    match v.round() as i32 {
+        0 => "ADAA".into(),
+        1 => "ADAA2".into(),
+        2 => "OS 2x".into(),
+        3 => "OS 4x".into(),
+        _ => "OFF".into(),
+    }
+}
+
+fn fmt_quality(v: f32) -> String {
+    match v.round() as i32 {
+        0 => "LOW".into(),
+        1 => "MED".into(),
+        2 => "HIGH".into(),
+        _ => "MAX".into(),
+    }
+}
+
+fn fmt_curve(v: f32) -> String {
+    match v.round() as i32 {
+        0 => "OFF".into(),
+        1 => "DENSE L".into(),
+        2 => "DENSE M".into(),
+        3 => "DENSE H".into(),
+        4 => "QUAD 6".into(),
+        5 => "QUAD 9".into(),
+        6 => "CONT".into(),
+        _ => "QUAD 2".into(),
+    }
+}
+
+fn fmt_family(v: f32) -> String {
+    match v.round() as i32 {
+        0 => "POLY".into(),
+        1 => "SOFT".into(),
+        _ => "TAPE".into(),
+    }
+}
+
+fn choice_format(prefix: &str, id: &str) -> Option<fn(f32) -> String> {
+    if id.ends_with("LimiterType") {
+        Some(fmt_ceiling)
+    } else if id.ends_with("CeilingType") {
+        Some(fmt_peak)
+    } else if id.ends_with("ChannelMode") {
+        Some(fmt_channel)
+    } else if id.contains("FilterType") {
+        Some(fmt_filter)
+    } else if id.ends_with("Aa") {
+        Some(fmt_aa_clip)
+    } else if id.ends_with("AntiAlias") {
+        Some(fmt_aa_harm)
+    } else if id.ends_with("Quality") {
+        Some(fmt_quality)
+    } else if id.ends_with("Curve") && prefix == "drumPunch" {
+        Some(fmt_curve)
+    } else if id.ends_with("Family") {
+        Some(fmt_family)
+    } else {
+        None
+    }
+}
+
+fn status_text(status: Status) -> (String, bool) {
+    match status.state {
+        s if s == STATE_ERROR as i32 => {
+            let text = match status.error {
+                e if e == ERROR_NO_MODEL as i32 => "No model installed — audio passes unchanged",
+                e if e == ERROR_ENGINE as i32 => "Stem engine failed — audio passes unchanged",
+                e if e == ERROR_STEM_NAMES as i32 => "The model lacks one of the four stems — audio passes unchanged",
+                _ => "Stem analysis failed — audio passes unchanged",
+            };
+            (text.to_string(), true)
+        }
+        s if s == STATE_READY as i32 => (format!("Stems ready — {} s of the timeline", status.ready), false),
+        s if s == STATE_ANALYSING as i32 => (format!("Analysing — {}%", status.progress.clamp(0, 100)), false),
+        s if s == STATE_CAPTURED as i32 => (format!("Listening — {} s recorded", status.captured), false),
+        s if s == STATE_EMPTY as i32 => ("No audio yet — press play; the input passes unchanged".to_string(), false),
+        _ => ("No stems yet — the input passes unchanged".to_string(), false),
+    }
+}
+
+fn tool_signature(layout: &Layout, cx: &Ctx) -> u64 {
+    let mut h = 0xcbf29ce484222325u64;
+    let mut mix = |v: u64| {
+        h ^= v;
+        h = h.wrapping_mul(0x100000001b3);
+    };
+    for tool in &layout.tools {
+        mix(stem_of_tool(tool, cx) as u64);
+        mix(usize::from(tool_on(tool, cx)) as u64);
+    }
+    h
+}
+
+impl Stems {
+    fn tool(&self) -> &'static Tool {
+        &self.layout.tools[self.tool.min(self.layout.tools.len() - 1)]
+    }
+
+    fn view(&self) -> &'static View {
+        let tool = self.tool();
+        &tool.views[self.view.min(tool.views.len() - 1)]
+    }
+
+    fn view_tabs(&self, tool: &Tool, cx: &Ctx) -> Vec<Tab> {
+        let mut tabs = Vec::new();
+        if tool.bands > 0 {
+            if let Some(v) = tool.global_view() {
+                let r = (self.geo(cx).selector().0, self.geo(cx).selector().1, 58.0, 18.0);
+                tabs.push(Tab { rect: r, view: v, label: if tool.sections { "MASTER".into() } else { "GLOBAL".into() }, selected: self.view == v });
+            }
+            for b in 0..tool.bands {
+                let Some(v) = tool.band_view(b) else { continue };
+                let x = self.geo(cx).selector().0 + 60.0 + b as f32 * 52.0;
+                let r = (x, self.geo(cx).selector().1, 50.0, 18.0);
+                tabs.push(Tab { rect: r, view: v, label: format!("B{}", b + 1), selected: self.view().band == Some(b) });
+            }
+        } else if tool.views.len() > 1 {
+            for (i, v) in tool.views.iter().enumerate() {
+                let x = self.geo(cx).selector().0 + i as f32 * 42.0;
+                let r = (x, self.geo(cx).selector().1 + 10.0, 38.0, 18.0);
+                tabs.push(Tab { rect: r, view: i, label: v.title.clone(), selected: self.view == i });
+            }
+        }
+        tabs
+    }
+
+    fn section_tabs(&self, tool: &Tool, cx: &Ctx) -> Vec<Tab> {
+        if !tool.sections || tool.bands == 0 {
+            return Vec::new();
+        }
+        let band = self.view().band.unwrap_or(0);
+        let y = self.geo(cx).selector().1 + 20.0;
+        let mut tabs = Vec::new();
+        for (sec, label) in SECTION_LABELS.iter().enumerate() {
+            let Some(v) = tool.view_for(band, sec) else { continue };
+            let x = self.geo(cx).selector().0 + 60.0 + sec as f32 * 86.0;
+            let r = (x, y, 82.0, 18.0);
+            tabs.push(Tab { rect: r, view: v, label: label.to_string(), selected: self.view == v });
+        }
+        tabs
+    }
+
+    fn geo(&self, cx: &Ctx) -> Geo {
+        Geo::new(cx)
+    }
+
+    fn control_cells(&self, cx: &Ctx) -> Vec<Cell> {
+        let tool = self.tool();
+        let view = self.view();
+        let mut cells = Vec::new();
+        let mut slot = 0usize;
+        let mut header = Vec::new();
+        let at = |slot: usize| 120.0 + slot as f32 * 96.0;
+        if let Some(on) = tool.on {
+            header.push(Cell::pill(cx.p(on), "ON", (at(slot), 650.0, 70.0, 22.0)).tip("The tool is in this stem's chain"));
+            slot += 1;
+        }
+        if let Some(stem) = tool.stem {
+            header.push(Cell::dropdown(cx.p(stem), "STEM", (at(slot), 650.0, 80.0, 24.0)).tip("The stem this tool works on"));
+            slot += 1;
+        }
+        if let Some(ext) = tool.ext {
+            header.push(Cell::dropdown(cx.p(ext), "KEY", (at(slot), 650.0, 80.0, 24.0)).tip("What the tool's detector listens to when its Key Source is External"));
+            slot += 1;
+        }
+        let header_len = slot;
+        let own = if cx.more {
+            let cap = 20 - header_len;
+            view.params.get(cap..).unwrap_or(&[])
+        } else {
+            let cap = 20 - header_len;
+            view.params.get(..cap).unwrap_or(&view.params)
+        };
+        for cell in header {
+            cells.push(cell);
+        }
+        slot = header_len;
+        for &(local, ref label) in own {
+            let host = cx.p(local);
+            let info = &INFO.params[host];
+            let col = slot % 10;
+            let row = slot / 10;
+            let x = 120.0 + col as f32 * 96.0;
+            let y = if row == 0 { 650.0 } else { 710.0 };
+            let cell = match info.unit {
+                Unit::Toggle => Cell::pill(host, label, (x, y + 19.0, 70.0, 22.0)),
+                Unit::Choice => Cell::dropdown(host, label, (x, y + 20.0, 70.0, 24.0)),
+                _ => Cell::knob(Size::Mini, host, label, x, y),
+            };
+            let cell = if let Some(f) = choice_format(&tool.prefix, info.id) {
+                cell.format(f)
+            } else if info.id.starts_with("stems.voxCompRatio") {
+                cell.format(ratio_text)
+            } else {
+                cell
+            };
+            cells.push(cell);
+            slot += 1;
+            if slot >= 20 {
+                break;
+            }
+        }
+        cells
     }
 }
 
 impl Page for Stems {
+    fn tall(&self) -> bool {
+        true
+    }
+
+    fn has_more(&self) -> bool {
+        true
+    }
+
     fn cells(&self, cx: &Ctx) -> Vec<Cell> {
-        let ratio = |cell: &Cell| INFO.params.get(cell.param).is_some_and(|p| p.id.starts_with("stems.voxCompRatio"));
-        self.0.cells(cx).into_iter().map(|cell| if ratio(&cell) { cell.format(ratio_text) } else { cell }).collect()
+        let mut cells = Vec::new();
+        let geo = self.geo(cx);
+        let strips = geo.strips();
+        for (s, strip) in strips.iter().enumerate() {
+            let stem = &self.layout.stems[s];
+            let (size, x, y) = geo.level(*strip);
+            cells.push(Cell::knob(size, cx.p(stem.level), "LEVEL", x, y).tip("Stem level after its tools"));
+            cells.push(Cell::pill(cx.p(stem.solo), "S", geo.solo(*strip)).tip("Solo: only soloed stems are heard"));
+            cells.push(Cell::pill(cx.p(stem.mute), "M", geo.mute(*strip)).tip("Mute: this stem leaves the sum; the residual stays"));
+        }
+        cells.extend(self.control_cells(cx));
+        cells
     }
 
     fn paint_static(&self, s: &mut Scene, cx: &Ctx) {
-        self.0.paint_static(s, cx);
+        let t = cx.t;
+        let geo = self.geo(cx);
+        kit::inset(s, t, geo.status(), 4.0);
+        for (i, strip) in geo.strips().iter().enumerate() {
+            kit::inset(s, t, *strip, 5.0);
+            s.text(Point::new(strip.0 + 10.0, strip.1 + 14.0), STEM_LABELS[i], t.text, 9.0, false);
+        }
+        kit::inset(s, t, geo.selector(), 4.0);
     }
 
-    fn paint(&self, s: &mut Scene, cx: &Ctx, live: &Live) {
-        self.0.paint(s, cx, live);
+    fn paint(&self, s: &mut Scene, cx: &Ctx, _live: &Live) {
+        let t = cx.t;
+        let geo = self.geo(cx);
+        let status = self.status;
+        let (line, bad) = status_text(status);
+        s.text(Point::new(geo.picture.0 + 8.0, geo.picture.1 + 16.0), line, if bad { t.over } else if status.state == STATE_READY as i32 { t.ok } else { t.dim }, 9.0, false);
+        if status.state == STATE_ANALYSING as i32 {
+            let r = (geo.picture.0 + geo.picture.2 - 228.0, geo.picture.1 + 8.0, 220.0, 9.0);
+            s.fill_round(Rect::new(r.0, r.1, r.2, r.3), 3.0, t.inset, t.inset, true);
+            let w = (r.2 * (status.progress.clamp(0, 100) as f32 / 100.0)).max(1.0);
+            s.fill_round(Rect::new(r.0, r.1, w, r.3), 3.0, t.accent, t.accent, true);
+        }
+
+        // Tools under the stems they are on.
+        for (stem, strip) in geo.strips().iter().enumerate() {
+            let count = self.layout.tools.iter().filter(|t| stem_of_tool(t, cx) == stem).count();
+            s.text(Point::new(strip.0 + 72.0, strip.1 + 14.0), format!("{count} TOOL{}", if count == 1 { "" } else { "S" }), t.dim, 8.5, false);
+            let rects = geo.chips(*strip);
+            let mut n = 0;
+            for (i, tool) in self.layout.tools.iter().enumerate() {
+                if stem_of_tool(tool, cx) != stem {
+                    continue;
+                }
+                let Some(r) = rects.get(n) else { break };
+                n += 1;
+                let selected = i == self.tool;
+                let on = tool_on(tool, cx) || tool.on.is_none();
+                let fill = if selected { t.accent.with_alpha(0.22) } else { t.inset };
+                s.fill_round(kit::rect(*r), 3.0, fill, fill, true);
+                s.stroke_round(kit::rect(*r), 3.0, if selected { t.accent } else { t.border }, 1.0);
+                s.fill_ellipse_solid(Scene::ellipse_at(Point::new(r.0 + 5.0, r.1 + r.3 * 0.5), 2.2), if on { t.ok } else { t.seg_off });
+                s.text(Point::new(r.0 + 10.0, r.1 + r.3 * 0.5), &tool.name, if selected || on { t.text } else { t.dim }, 8.0, false);
+            }
+            let cols = if geo.tall { 6 } else { 5 };
+            let rows = n.div_ceil(cols);
+            let hint_y = strip.1 + strip.3 - 8.0;
+            if n == 0 {
+                if let Some(r) = rects.first() {
+                    s.text(Point::new(r.0, r.1 + r.3 * 0.5), "NO TOOLS ON THIS STEM", t.dim, 8.0, false);
+                    s.text(Point::new(r.0, r.1 + r.3 * 0.5 + 14.0), "MOVE ONE HERE WITH ITS STEM CHOICE", t.dim, 8.0, false);
+                }
+            } else if rows < 3 {
+                s.text(Point::new(strip.0 + 8.0, hint_y), "CLICK A TOOL CHIP TO SELECT IT", t.dim, 8.0, false);
+            }
+            let (s_rect, m_rect) = (geo.solo(*strip), geo.mute(*strip));
+            s.line(Point::new(s_rect.0 + 2.0, s_rect.1 + s_rect.3 + 2.0), Point::new(s_rect.0 + s_rect.2 - 2.0, s_rect.1 + s_rect.3 + 2.0), if cx.on(self.layout.stems[stem].solo) { t.warm } else { t.border }, 2.0);
+            s.line(Point::new(m_rect.0 + 2.0, m_rect.1 + m_rect.3 + 2.0), Point::new(m_rect.0 + m_rect.2 - 2.0, m_rect.1 + m_rect.3 + 2.0), if cx.on(self.layout.stems[stem].mute) { t.hot } else { t.border }, 2.0);
+            s.line(Point::new(s_rect.0 - 4.0, s_rect.1 + 2.0), Point::new(s_rect.0 - 4.0, s_rect.1 + s_rect.3 - 2.0), t.warm, 2.0);
+            s.line(Point::new(m_rect.0 - 4.0, m_rect.1 + 2.0), Point::new(m_rect.0 - 4.0, m_rect.1 + m_rect.3 - 2.0), t.hot, 2.0);
+            let light = Point::new(strip.0 + strip.2 - 14.0, strip.1 + 13.0);
+            s.fill_ellipse_solid(Scene::ellipse_at(light, 4.0), if status.active { t.ok } else { t.seg_off });
+        }
+
+        // Selected tool's band / section / page tabs.
+        let tool = self.tool();
+        let tabs: Vec<Tab> = self.view_tabs(tool, cx).into_iter().chain(self.section_tabs(tool, cx)).collect();
+        for tab in &tabs {
+            let selected = tab.selected;
+            let fill = if selected { t.accent } else { t.inset };
+            s.fill_round(kit::rect(tab.rect), 3.0, fill, fill, true);
+            s.stroke_round(kit::rect(tab.rect), 3.0, if selected { t.accent } else { t.border }, 1.0);
+            s.text(kit::rect(tab.rect).center(), &tab.label, if selected { t.on_accent } else { t.text }, 8.5, true);
+        }
+        if tabs.is_empty() {
+            let sel = geo.selector();
+            s.text(Point::new(sel.0 + 8.0, sel.1 + 20.0), "NO BAND OR PAGE CHOICE FOR THIS TOOL", t.dim, 8.5, false);
+        }
+
+        // Control-zone labels the shell does not paint: the tool and view, and dropdown labels.
+        s.text(Point::new(geo.control.0 + 8.0, geo.control.1 + 10.0), format!("{} · {}", tool.name, self.view().title), t.dim, 8.5, false);
+        let cap = 20 - tool.header_len();
+        if cx.more && self.view().params.len() <= cap {
+            s.text(Point::new(geo.control.0 + 8.0, geo.control.1 + 84.0), "NO MORE CONTROLS FOR THIS TOOL", t.dim, 9.0, false);
+        } else if cx.more && self.control_cells(cx).len() < 12 {
+            s.text(Point::new(geo.control.0 + 8.0, geo.control.1 + 84.0), "THE REST OF THIS TOOL'S CONTROLS · MORE GOES BACK", t.dim, 9.0, false);
+        }
+        for cell in self.control_cells(cx) {
+            if cell.rect.1 < geo.control.1 {
+                continue;
+            }
+            if matches!(cell.kind, CellKind::Dropdown) {
+                s.text(Point::new(cell.rect.0 + cell.rect.2 * 0.5, cell.rect.1 - 6.0), &cell.label, t.dim, 8.5, true);
+            }
+        }
     }
 
     fn paint_rects(&self, cx: &Ctx) -> Vec<R> {
-        self.0.paint_rects(cx)
+        vec![cx.zones.picture, cx.zones.control]
+    }
+
+    fn warning(&self, _cx: &Ctx) -> bool {
+        self.status.state != STATE_READY as i32
     }
 
     fn tick(&mut self, cx: &Ctx, live: &Live) -> bool {
-        self.0.tick(cx, live)
+        let status = Status::read(live);
+        let sig = tool_signature(self.layout, cx);
+        if status != self.status || sig != self.sig {
+            self.status = status;
+            self.sig = sig;
+            true
+        } else {
+            false
+        }
     }
 
     fn states(&self) -> usize {
-        self.0.states()
+        self.layout.total_states.max(1)
     }
 
     fn set_state(&mut self, i: usize) {
-        self.0.set_state(i);
+        for (tool, t) in self.layout.tools.iter().enumerate() {
+            if i < t.state + t.views.len().max(1) {
+                self.tool = tool;
+                self.view = i.saturating_sub(t.state).min(t.views.len().saturating_sub(1));
+                return;
+            }
+        }
+        self.tool = 0;
+        self.view = 0;
     }
 
-    fn pointer(&mut self, ev: Pointer, cx: &Ctx, io: &mut Io) -> Response {
-        self.0.pointer(ev, cx, io)
+    fn pointer(&mut self, ev: Pointer, cx: &Ctx, _io: &mut Io) -> Response {
+        let Pointer::Down { x, y, .. } = ev else { return Response::NONE };
+        let geo = self.geo(cx);
+        for (stem, strip) in geo.strips().iter().enumerate() {
+            for (n, r) in geo.chips(*strip).into_iter().enumerate() {
+                if !kit::inside(r, x, y) {
+                    continue;
+                }
+                let tools: Vec<usize> = self.layout.tools.iter().enumerate().filter_map(|(i, t)| (stem_of_tool(t, cx) == stem).then_some(i)).collect();
+                if let Some(&tool) = tools.get(n) {
+                    self.tool = tool;
+                    self.view = 0;
+                    return Response::REBUILD;
+                }
+            }
+        }
+        let tool = self.tool();
+        for tab in self.view_tabs(tool, cx).into_iter().chain(self.section_tabs(tool, cx)) {
+            if kit::inside(tab.rect, x, y) {
+                self.view = tab.view;
+                return Response::REBUILD;
+            }
+        }
+        Response::NONE
+    }
+
+    fn tips(&self, cx: &Ctx) -> Vec<Tooltip> {
+        let tip = |r: R, text: &str| Tooltip { rect: DamageRect::new(r.0, r.1, r.2, r.3), text: text.into() };
+        let geo = self.geo(cx);
+        let mut tips = vec![
+            tip(geo.status(), "What the module is doing. Until the stems are ready the audio passes unchanged"),
+            tip(geo.selector(), "Pick a band, a section or a page of the selected tool"),
+        ];
+        for (stem, strip) in geo.strips().iter().enumerate() {
+            tips.push(tip(*strip, ["Vocals", "Drums", "Bass", "Other"][stem]));
+        }
+        tips
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_status_says_what_the_module_is_doing() {
+        let s = |state: u32, error: u32, captured: i32, ready: i32, progress: i32| {
+            status_text(Status { state: state as i32, error: error as i32, captured, ready, progress, active: false }).0
+        };
+        assert!(s(STATE_CAPTURED, 0, 12, 0, 0).contains("12 s"));
+        assert!(s(STATE_ANALYSING, 0, 12, 0, 42).contains("42%"));
+        assert!(s(STATE_READY, 0, 12, 9, 100).contains("9 s"));
+        assert!(s(STATE_EMPTY, 0, 0, 0, 0).contains("No audio"));
+        assert!(s(STATE_ERROR, ERROR_NO_MODEL, 0, 0, 0).contains("audio passes unchanged"));
+        assert!(s(STATE_ERROR, ERROR_ENGINE, 0, 0, 0).contains("Stem engine failed"));
+        assert!(s(STATE_ERROR, ERROR_STEM_NAMES, 0, 0, 0).contains("four stems"));
+        for text in [s(STATE_READY, 0, 1, 1, 100), s(STATE_ERROR, ERROR_NO_MODEL, 0, 0, 0)] {
+            assert!(!text.contains('…'), "{text}");
+            assert!(!text.contains("..."), "{text}");
+        }
+    }
+
+    #[test]
+    fn the_layout_follows_the_parameter_table() {
+        assert!(LAYOUT.count > 0);
+        assert!(LAYOUT.tools.iter().any(|t| t.prefix == "mband" && t.sections && t.bands == 6));
+        assert!(LAYOUT.tools.iter().any(|t| t.prefix == "deq" && t.bands == 8));
+        assert!(LAYOUT.tools.iter().any(|t| t.prefix == "peq" && t.bands == 8));
+        assert!(LAYOUT.key_sources.len() >= 2);
+        assert!(LAYOUT.total_states >= LAYOUT.tools.len());
+        // Every parameter of the module is either a stem control or belongs to one tool/view.
+        let mut seen = vec![false; LAYOUT.count];
+        for stem in &LAYOUT.stems {
+            seen[stem.level] = true;
+            seen[stem.solo] = true;
+            seen[stem.mute] = true;
+        }
+        for tool in &LAYOUT.tools {
+            for local in tool.on.into_iter().chain(tool.stem).chain(tool.ext).chain(tool.own.iter().copied()) {
+                seen[local] = true;
+            }
+        }
+        assert!(seen.iter().all(|v| *v), "parameters outside the page's views");
     }
 }
