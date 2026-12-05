@@ -18,6 +18,7 @@
 //! leaving and coming back. `prepare` makes the tools that are switched on then and there.
 
 mod ring;
+mod supply;
 mod unmask;
 mod worker;
 
@@ -29,6 +30,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 use worker::{Arrival, Chunk, Make, Plan, ToolPlan, Update, Worker, CHUNK, FLOOR, MATCH};
 pub use worker::{ERROR_ENGINE, ERROR_NONE, ERROR_NO_MODEL, ERROR_STEM_NAMES, STATE_ANALYSING, STATE_CAPTURED, STATE_EMPTY, STATE_ERROR, STATE_READY};
+pub use supply::Door;
 
 pub const STEMS: usize = 4;
 /// The order of the stems everywhere in this module, whatever order the model uses.
@@ -499,6 +501,8 @@ pub struct StemMaster {
     max_block: usize,
     model: Option<PathBuf>,
     worker: Option<Worker>,
+    /// Where `supply` reaches the worker from other threads (`door`).
+    door: Door,
     /// Stems by timeline page; `None` where nothing is analysed.
     pages: Vec<Option<Page>>,
     ready_pages: usize,
@@ -573,6 +577,7 @@ impl StemMaster {
             max_block: 0,
             model: None,
             worker: None,
+            door: Door::default(),
             pages: Vec::new(),
             ready_pages: 0,
             trash: None,
@@ -1039,6 +1044,7 @@ impl Module for StemMaster {
             (self.ready_pages, self.trash) = (0, None);
             self.chunk = Some(Chunk { position: 0, len: 0, frames: [[0.0; 2]; CHUNK] });
             self.worker = Worker::start(f64::from(rate), self.pages.len(), self.model.clone(), Arc::clone(&self.plan));
+            self.door.open(self.worker.as_ref());
         }
         self.rate = rate;
         self.max_block = max_block.max(1);
