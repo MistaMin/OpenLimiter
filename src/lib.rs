@@ -771,7 +771,7 @@ mod tests {
             } else {
                 Some(std::path::PathBuf::from(expected))
             };
-            assert_eq!(super::stem_module().place().home, expected);
+            assert_eq!(super::stem_module(None).place().home, expected);
             return;
         }
         let location = std::env::temp_dir().join("openlimiter-stem-dir-test");
