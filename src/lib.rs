@@ -155,7 +155,11 @@ fn stem_module() -> stem_master::StemMaster {
         // Its stems are kept in the holding place, so that the next plugin object a host builds
         // for this instance (for a render) starts with them. Only with a model: without one
         // nothing is analysed, and nothing on disk is touched.
-        module.set_place(stem_master::Place { home: stem_master::holding_place(), ..Default::default() });
+        let home = std::env::var_os("OPENLIMITER_STEMS_DIR")
+            .filter(|dir| !dir.is_empty())
+            .map(std::path::PathBuf::from)
+            .or_else(stem_master::holding_place);
+        module.set_place(stem_master::Place { home, ..Default::default() });
     }
     module
 }
@@ -745,6 +749,30 @@ fn zero_abnormal(left: &mut [f32], rest: &mut [&mut [f32]], frames: usize) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn stem_cache_location_can_be_overridden() {
+        const CHILD: &str = "OPENLIMITER_STEM_DIR_TEST_CHILD";
+        if let Some(expected) = std::env::var_os(CHILD) {
+            let expected = if expected.is_empty() {
+                stem_master::holding_place()
+            } else {
+                Some(std::path::PathBuf::from(expected))
+            };
+            assert_eq!(super::stem_module().place().home, expected);
+            return;
+        }
+        let location = std::env::temp_dir().join("openlimiter-stem-dir-test");
+        for path in [location.as_os_str(), std::ffi::OsStr::new("")] {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "tests::stem_cache_location_can_be_overridden"])
+                .env(CHILD, path)
+                .env("OPENLIMITER_STEMS_DIR", path)
+                .env("OPENLIMITER_STEM_MODEL", "unused-model-fixture")
+                .status().unwrap();
+            assert!(status.success());
+        }
+    }
+
     use super::*;
 
     /// `Plugin::process` on owned buffers: the SDK takes the channels as slices.

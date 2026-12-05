@@ -791,8 +791,12 @@ impl StemMaster {
         if let Some(worker) = &self.worker {
             if let Ok(mut model) = worker.shared.model.lock() {
                 *model = self.model.clone();
+                worker.shared.model_version.fetch_add(1, Release);
             }
-            worker.shared.model_version.fetch_add(1, Release);
+            self.pages.iter_mut().for_each(|page| *page = None);
+            self.lent.iter_mut().for_each(|mix| *mix = None);
+            (self.ready_pages, self.restored_pages) = (0, 0);
+            (self.gate, self.active, self.err, self.reference, self.same) = (0.0, 0.0, 0.0, 0.0, 0);
         }
     }
 
@@ -1046,6 +1050,7 @@ impl StemMaster {
     /// Takes finished pages from the worker and gives replaced ones back.
     fn poll(&mut self) {
         let Some(worker) = &mut self.worker else { return };
+        let current_model = worker.shared.model_version.load(Acquire);
         for _ in 0..MAX_UPDATES {
             if let Some(page) = self.trash.take() {
                 if let Err(page) = worker.trash.push(page) {
@@ -1060,16 +1065,22 @@ impl StemMaster {
                     return;
                 }
             }
-            let (index, page, mix) = match worker.updates.pop() {
-                Some(Update::Put(index, page)) => (index, Some(page), None),
-                Some(Update::Lend(index, page, mix)) => (index, Some(page), Some(mix)),
-                Some(Update::Drop(index)) => (index, None, None),
-                Some(Update::Trust(index)) => {
+            let Some((version, update)) = worker.updates.pop() else { return };
+            let (index, page, mix) = match update {
+                Update::Put(index, page) => (index, Some(page), None),
+                Update::Lend(index, page, mix) => (index, Some(page), Some(mix)),
+                Update::Drop(index) => (index, None, None),
+                Update::Trust(index) if version == current_model => {
                     self.mix_scrap = self.lent.get_mut(index).and_then(Option::take);
                     continue;
                 }
-                None => return,
+                Update::Trust(_) => continue,
             };
+            if version != current_model {
+                self.trash = page;
+                self.mix_scrap = mix;
+                continue;
+            }
             self.mix_scrap = match self.lent.get_mut(index) {
                 Some(slot) => std::mem::replace(slot, mix),
                 None => mix,
@@ -1536,6 +1547,9 @@ impl Module for StemMaster {
     }
 
     fn set_transport(&mut self, playing: bool, sample_pos: i64) {
+        if !playing || !self.playing || self.position != sample_pos {
+            self.same = 0;
+        }
         self.playing = playing;
         self.position = sample_pos;
     }
