@@ -486,6 +486,14 @@ impl ParametricEq {
                 hold_silent = true;
             }
         }
+        // No filter of the kind that is wanted and no wait running: after a reset, or with a
+        // quality set while the module did not run. The plain delay is heard meanwhile, so the
+        // filter that comes is blended in from it, as after a wait that ran out.
+        if linear && self.kernel_wait == 0 {
+            if let Some(lp) = self.lp.as_mut().filter(|lp| !lp.has_kernel(order, causal)) {
+                lp.blend_from_dry();
+            }
+        }
         self.engine.set_digital_plus(self.v(P_DIGITAL_PLUS) as usize);
 
         let latency = self.internal_latency(&self.latched, self.rate);

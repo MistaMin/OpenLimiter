@@ -663,6 +663,10 @@ impl LpEngine {
             r[..count].copy_from_slice(&dry[1][..count]);
             return;
         }
+        // Audio has passed through this kernel: one that comes now is handed over like any
+        // later one. Taken at once it would start without what the engine was given since
+        // the reset, and that audio would be lost.
+        self.hard_next = false;
         // SAFETY: owned by this engine; not freed while installed.
         let cur = unsafe { &*self.current };
         Self::convolve(&self.ffts, cur, &mut self.time, &mut self.freq, &l[..count], &r[..count], &mut self.overlap, &mut self.acc);
