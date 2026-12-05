@@ -461,3 +461,110 @@ fn view_reports_state_and_errors() {
     assert!(x == l && y == r);
     assert_eq!(view(&m)[VIEW_ACTIVE], 0.0);
 }
+
+/// A host is told the latency a parameter brings when the parameter is written. For every tool,
+/// while the module runs: switched on, each of its parameters written to both ends, all of them
+/// at their highest and at their lowest, and switched off again, `latency()` moves only in the
+/// block of a write or in a block that starts within 50 ms after one (what the conformance kit
+/// allows a plugin that fades before it switches), and never later: after each of the larger
+/// steps the module plays on for two seconds.
+///
+/// With tools made on demand this fails, and not by luck: the 50 ms after a switch are played
+/// before the worker can have made the tool, and then it is given the time to arrive.
+///
+/// What a tool does on its own with one of its parameters is the tool's: the ones that tell
+/// their latency later than that are listed here by name, so that the list can only shrink.
+#[test]
+fn the_latency_moves_only_with_a_write() {
+    const RATE: f32 = 48_000.0;
+    /// Parameters after whose write the tool itself tells a new latency more than 50 ms later:
+    /// the Multiband's Zero Latency switch (64 to 96 ms: it runs its new path in before it tells),
+    /// alone and among all its parameters. The same module does the same in the chain.
+    const LATE_BY_THE_TOOL: [&str; 3] = ["mbandZeroLatency", "mband with every parameter at its highest", "mband with every parameter at its lowest"];
+    let window = (0.050 * RATE) as usize;
+    let two_seconds = 2 * RATE as usize / BLOCK;
+    struct Run {
+        frames: usize,
+        written: usize,
+        latency: usize,
+        blocks_since: usize,
+        late: Vec<String>,
+    }
+    let play = |m: &mut StemMaster, run: &mut Run, blocks: usize, what: &str| -> bool {
+        let mut moved = false;
+        for _ in 0..blocks {
+            m.set_transport(true, run.frames as i64);
+            m.process(&mut [0.0; BLOCK], &mut [0.0; BLOCK]);
+            let now = m.latency();
+            if now != run.latency {
+                if run.frames > run.written + window {
+                    run.late.push(format!("{what}: from {} to {now}, {:.0} ms after the write", run.latency, (run.frames - run.written) as f32 / RATE * 1000.0));
+                }
+                (run.latency, moved) = (now, true);
+            }
+            run.frames += BLOCK;
+            run.blocks_since += 1;
+            // Tools on demand: once the 50 ms are played, the worker gets the time to deliver.
+            if TOOLS_ON_DEMAND && run.blocks_since > window / BLOCK + 1 {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+        moved
+    };
+    let write = |m: &mut StemMaster, run: &mut Run, index: usize, value: f32| {
+        m.set_param(index, value);
+        (run.written, run.blocks_since) = (run.frames, 0);
+        // A move that is known at the write counts as the write's.
+        run.latency = m.latency();
+    };
+    let mut late = Vec::new();
+    for tool in 0..tool_count(&StemMaster::default()) {
+        let mut m = StemMaster::default();
+        m.prepare(RATE, BLOCK);
+        let on = m.tool_on(tool).unwrap();
+        let name = m.params()[on].id.trim_end_matches("On").to_string();
+        let own: Vec<usize> = (0..m.params().len()).filter(|index| *index != on && m.params()[*index].id.starts_with(&name)).collect();
+        let mut run = Run { frames: 0, written: 0, latency: m.latency(), blocks_since: 0, late: Vec::new() };
+        play(&mut m, &mut run, 8, &name);
+        write(&mut m, &mut run, on, 1.0);
+        play(&mut m, &mut run, two_seconds, &format!("{name}On"));
+        let with_tool = run.latency;
+        // Each parameter alone, to both ends and back: a tenth of a second after each write, two
+        // seconds after the last.
+        let mut movers = Vec::new();
+        for index in &own {
+            let d = m.params()[*index];
+            let before = run.latency;
+            let mut moves = false;
+            for value in [d.max, d.min, d.default] {
+                write(&mut m, &mut run, *index, value);
+                moves |= run.latency != before;
+                moves |= play(&mut m, &mut run, 10, d.id);
+            }
+            if moves {
+                movers.push(d.id);
+                play(&mut m, &mut run, two_seconds, d.id);
+            }
+        }
+        // All of them together, at their highest and at their lowest.
+        for end in 0..3 {
+            for index in &own {
+                let d = m.params()[*index];
+                write(&mut m, &mut run, *index, [d.max, d.min, d.default][end]);
+            }
+            play(&mut m, &mut run, two_seconds, &format!("{name} with every parameter at its {}", ["highest", "lowest", "default"][end]));
+        }
+        assert_eq!(run.latency, with_tool, "{name}: back at its defaults");
+        write(&mut m, &mut run, on, 0.0);
+        play(&mut m, &mut run, two_seconds, &format!("{name}On"));
+        assert_eq!(run.latency, 0, "{name}: off, it adds no latency");
+        println!("{name}: latency {with_tool} when on; moved by {movers:?}");
+        late.append(&mut run.late);
+    }
+    late.iter().for_each(|line| println!("LATE {line}"));
+    // The switches and the stems of the tools are the module's own: never late.
+    assert!(!late.iter().any(|line| line.contains("On:") || line.contains("Stem:")), "a switch or a stem moved the latency late");
+    let mut names: Vec<&str> = late.iter().map(|line| line.split(':').next().unwrap_or("")).collect();
+    names.dedup();
+    assert_eq!(names, LATE_BY_THE_TOOL, "parameters after which the latency moved later than 50 ms after the write");
+}

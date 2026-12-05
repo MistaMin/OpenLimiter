@@ -314,6 +314,10 @@ fn the_multiband_on_a_stem_nulls_with_its_sections_off() {
 /// move would repeat or drop a latency's worth of a stem.
 #[test]
 fn the_multiband_moves_between_stems_without_a_click() {
+    if !TOOLS_ON_DEMAND {
+        println!("not run: it describes tools made on demand, and `stem_master::TOOLS_ON_DEMAND` is off");
+        return;
+    }
     let mut m = StemMaster::default();
     sections_off(&mut m, "mband");
     let (mut m, l, r) = ready_with(m, 60, 13);
@@ -547,6 +551,10 @@ fn null_through_latency_changes(out: &[f32], input: &[f32], latencies: &[usize])
 /// the input at the old and at the new latency, then the input at the new one.
 #[test]
 fn a_tool_comes_and_goes_without_a_step() {
+    if !TOOLS_ON_DEMAND {
+        println!("not run: it describes tools made on demand, and `stem_master::TOOLS_ON_DEMAND` is off");
+        return;
+    }
     let tools = vec![(VOCALS, DelayTool::boxed(700)), (DRUMS, DelayTool::boxed(300)), (DRUMS, DelayTool::boxed(1000))];
     let (mut m, l, r) = ready_with(StemMaster::with_tools(tools), 80, 17);
     let (mut out_l, mut out_r) = (l.clone(), r.clone());
@@ -577,6 +585,10 @@ fn a_tool_comes_and_goes_without_a_step() {
 /// holds none. `prepare` makes the tools that are on at once, and drops the others.
 #[test]
 fn a_tool_exists_only_once_it_is_switched_on() {
+    if !TOOLS_ON_DEMAND {
+        println!("not run: it describes tools made on demand, and `stem_master::TOOLS_ON_DEMAND` is off");
+        return;
+    }
     let (mut m, l, r) = ready(160, 18);
     let made = |m: &StemMaster| (0..tool_count(m)).filter(|tool| m.tool_state(*tool).0).count();
     assert_eq!(made(&m), 0, "nothing is made while everything is off");
@@ -628,6 +640,10 @@ fn a_tool_exists_only_once_it_is_switched_on() {
 /// switched on waits for it.
 #[test]
 fn an_offline_render_waits_for_a_tool() {
+    if !TOOLS_ON_DEMAND {
+        println!("not run: it describes tools made on demand, and `stem_master::TOOLS_ON_DEMAND` is off");
+        return;
+    }
     let (mut m, l, r) = ready(40, 19);
     assert!(!m.tool_state(6).0);
     m.set_param(m.tool_on(6).unwrap(), 1.0);
@@ -872,6 +888,10 @@ fn the_dyn_eq_on_the_bass_is_keyed_by_the_sidechain_or_the_drums() {
 /// the way, at latency 0 and then at the EQ's, with only the short mixture where the latency moves.
 #[test]
 fn the_precision_eq_arrives_ready() {
+    if !TOOLS_ON_DEMAND {
+        println!("not run: it describes tools made on demand, and `stem_master::TOOLS_ON_DEMAND` is off");
+        return;
+    }
     let (mut m, l, r) = ready(120, 25);
     m.set_offline(false);
     let (mut out_l, mut out_r) = (l.clone(), r.clone());

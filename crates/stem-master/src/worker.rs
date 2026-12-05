@@ -93,12 +93,20 @@ impl Plan {
         let block = self.block.load(Acquire).max(1);
         module.prepare(rate, block);
         if plan.warm {
+            // Made on demand, the tool goes into a chain as soon as it is handed over, so it is
+            // run on silence here until its thread has delivered. Made in `prepare`, it is only
+            // asked for its filter, with one block: the thread designs it while the tool waits
+            // to be switched on, and the tool takes it with its first block. Running it on
+            // 0.75 s of silence in every `prepare` cost 0.15 s and more of each.
+            let rounds = if crate::TOOLS_ON_DEMAND { (WARM_S * rate) as usize / block + 1 } else { 1 };
             let (mut left, mut right) = (vec![0.0f32; block], vec![0.0f32; block]);
-            for _ in 0..(WARM_S * rate) as usize / block + 1 {
+            for round in 0..rounds {
                 module.process(&mut left, &mut right);
                 left.fill(0.0);
                 right.fill(0.0);
-                thread::sleep(Duration::from_micros(500));
+                if round + 1 < rounds {
+                    thread::sleep(Duration::from_micros(500));
+                }
             }
         }
         Some(module)

@@ -83,6 +83,18 @@ const DETECTOR_S: f32 = 0.010;
 /// stem at its latest setting the fixed tools need 0.37 s at 48 kHz.
 const MAX_DELAY_S: f32 = 0.5;
 const MIN_DELAY: usize = 1 << 15;
+/// Whether a tool is made only when it is first switched on, and comes into its chain behind a
+/// fade once the worker has made it. Off, every tool is made in `prepare` and a switch, or a new
+/// stem for a tool, takes effect in the block in which it is written.
+///
+/// Off, because a host is told the latency a parameter brings in the block in which the
+/// parameter is written (the conformance kit allows 50 ms more). A tool that is made later has
+/// no latency to tell until it is made, and a chain that changes behind a fade changes its
+/// latency one latency later: both moved the plugin's latency with no write near it. The price
+/// of off is memory: about 32 MB an instance with every tool made, against 3 MB. On is kept
+/// for a transition that tells the latency at once (and for its tests).
+pub const TOOLS_ON_DEMAND: bool = false;
+
 /// In an offline render the audio thread waits this long for a tool that was just switched on.
 const OFFLINE_BUDGET: Duration = Duration::from_secs(5);
 
@@ -717,10 +729,17 @@ impl StemMaster {
         }
     }
 
-    /// Puts every tool where its switch and its stem ask for, at once: for when nothing is heard.
+    /// Puts every tool where its switch and its stem ask for, at once: when nothing is heard,
+    /// and, without tools on demand, at every switch. A tool that comes back into a chain while
+    /// the module runs starts from silence, not from where it left.
     fn settle(&mut self) {
         for tool in &mut self.tools {
-            (tool.stem, tool.live) = (tool.want, tool.on && tool.module.is_some());
+            let live = tool.on && tool.module.is_some();
+            if let (true, true, false, Some(module)) = (self.running, live && !(tool.live && tool.want == tool.stem), tool.clean, &mut tool.module) {
+                module.reset();
+                tool.clean = true;
+            }
+            (tool.stem, tool.live) = (tool.want, live);
         }
         (self.changing, self.hold, self.flushed, self.crossing) = ([false; STEMS], [1.0; STEMS], 0, false);
     }
@@ -747,7 +766,7 @@ impl StemMaster {
     /// the module's new latency, and the stems fade back in. Meanwhile those stems are in the
     /// residual, so the output stays whole and in time.
     fn rearrange(&mut self, n: usize) {
-        if !self.running {
+        if !self.running || !TOOLS_ON_DEMAND {
             self.settle();
             return;
         }
@@ -1059,7 +1078,7 @@ impl Module for StemMaster {
         for (index, tool) in self.tools.iter_mut().enumerate() {
             (tool.ordered, tool.stale, tool.clean) = (false, false, true);
             if self.plan.tools.get(index).is_some_and(|plan| plan.make.is_some()) {
-                tool.module = if tool.on { self.plan.make(index, rate) } else { None };
+                tool.module = if tool.on || !TOOLS_ON_DEMAND { self.plan.make(index, rate) } else { None };
             } else if let Some(module) = &mut tool.module {
                 module.prepare(rate, self.max_block);
             }
@@ -1136,8 +1155,9 @@ impl Module for StemMaster {
         if let Some(mirror) = self.plan.values.get(index) {
             mirror.store(value.to_bits(), Release);
         }
-        // While nothing is heard a switch or a stem applies at once, and `latency()` with it.
-        if !self.running && matches!(target, Target::ToolOn(_) | Target::ToolStem(_)) {
+        // While nothing is heard, and without tools on demand always, a switch or a stem applies at
+        // once, and `latency()` with it.
+        if (!self.running || !TOOLS_ON_DEMAND) && matches!(target, Target::ToolOn(_) | Target::ToolStem(_)) {
             self.settle();
         }
     }
