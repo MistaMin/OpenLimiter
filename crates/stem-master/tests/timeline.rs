@@ -1152,9 +1152,11 @@ fn a_real_compressor_follows_the_key_it_is_given() {
     println!("vocals compressed by an external key, level in the first and second half: sidechain (silent, then loud) {by_sidechain:.1?} dB, the drum stem {by_drums:.1?} dB, no sidechain given {alone:.1?} dB");
     assert!(by_sidechain[0] > -0.5 && by_sidechain[1] < -3.0, "{by_sidechain:?}");
     assert!(by_drums[0] < -3.0 && by_drums[1] < -3.0 && (by_drums[0] - by_drums[1]).abs() < 1.0, "{by_drums:?}");
-    // Without a sidechain from the host the tool is run without a key, as a module of the chain
-    // is: this compressor then has nothing to follow on External, and leaves the vocals alone.
-    assert!(alone[0] > -0.5 && alone[1] > -0.5, "{alone:?}");
+    // Without a sidechain from the host the compressor goes by its own stem, as the other keyed
+    // tools go by their own detector: it compresses, in both halves alike. (Until 5 December it
+    // was run without a key then, heard silence on External and left the vocals alone; that was
+    // decided to be wrong for a tool on a stem. The chain's own compressor still does it.)
+    assert!(alone[0] < -3.0 && alone[1] < -3.0 && (alone[0] - alone[1]).abs() < 1.0, "{alone:?}");
 }
 
 /// The Suppressor, the DynEQ and the linear-phase PrecisionEQ, one of each. Switched on and left
@@ -1475,4 +1477,62 @@ fn the_vocal_reverb_is_a_send() {
     let differs = |blocks: std::ops::Range<usize>| peak(&(blocks.start * BLOCK..blocks.end * BLOCK).map(|i| out_l[i] - dry.0[i]).collect::<Vec<_>>());
     println!("  switched off at block 200 and on at block 220: the return's peak before {:.1e}, in the block of the switch {:.1e}, afterwards {:.1e}, in the first 40 ms after it is on again {:.1e}, later {:.1e}", differs(190..200), differs(200..201), differs(201..220), differs(220..223), differs(230..260));
     assert!(differs(190..200) > 1e-3 && differs(201..220) == 0.0 && differs(220..223) < 1e-6 && differs(230..260) > 1e-3);
+}
+
+/// Ext Key = Sidechain while the plugin has no sidechain: every tool that can be keyed goes by
+/// its own detector, as with its key source at Internal. Four of the five did so already (their
+/// modules fall back when they are given no key). The compressor takes its key as given: it
+/// heard silence and did nothing, and is now handed its own stem. The view says whether the
+/// sidechain is there, for the page ("No sidechain: Internal").
+#[test]
+fn without_a_sidechain_every_keyed_tool_goes_by_its_own_detector() {
+    /// A tool, its stem, settings under which it works hard, and its key source set to External.
+    struct Case {
+        tool: usize,
+        stem: usize,
+        settings: Vec<(String, f32)>,
+        external: Vec<(String, f32)>,
+    }
+    let all = |ids: &[&str], value: f32| ids.iter().map(|id| (id.to_string(), value)).collect::<Vec<_>>();
+    let bands = |name: &str, value: f32| (1..=4).map(|band| (format!("mbandB{band}{name}"), value)).collect::<Vec<_>>();
+    let cases = [
+        Case { tool: 0, stem: VOCALS, settings: [all(&["voxCompThreshold1", "voxCompThreshold2"], -60.0), all(&["voxCompRatio1", "voxCompRatio2"], 20.0)].concat(), external: all(&["voxCompKeySource"], 1.0) },
+        Case { tool: 3, stem: DRUMS, settings: [all(&["drumRestoreThreshold"], -40.0), all(&["drumRestoreRatio"], 0.25), all(&["drumRestoreRange"], 24.0)].concat(), external: all(&["drumRestoreKeySource"], 1.0) },
+        Case { tool: 4, stem: DRUMS, settings: [bands("CompOn", 1.0), bands("CompThreshold", -60.0), bands("CompRatio", 20.0)].concat(), external: bands("CompKeySource", 1.0) },
+        Case { tool: 10, stem: VOCALS, settings: all(&["suppDepth"], 100.0), external: all(&["suppSidechain"], 1.0) },
+        Case { tool: 11, stem: BASS, settings: vec![("deqB1Freq".into(), 220.0), ("deqB1Dyn".into(), 1.0), ("deqB1Thresh".into(), -50.0), ("deqB1Range".into(), -18.0)], external: all(&["deqB1Source"], 5.0) },
+    ];
+    for case in cases {
+        let (mut m, l, r) = ready(60, 31);
+        let index = |m: &StemMaster, id: &str| m.params().iter().position(|d| d.id == id).unwrap_or_else(|| panic!("no parameter {id}"));
+        let set = |m: &mut StemMaster, id: &str, value: f32| {
+            let at = index(m, id);
+            let d = m.params()[at];
+            m.set_param(at, value.clamp(d.min, d.max));
+        };
+        let name = m.params()[m.tool_on(case.tool).unwrap()].id.trim_end_matches("On").to_string();
+        (0..STEMS).for_each(|s| m.set_param(stem_param(s, P_SOLO), f32::from(u8::from(s == case.stem))));
+        let render = |m: &mut StemMaster| {
+            m.reset();
+            play(m, &l, &r, 0).0
+        };
+        let off = render(&mut m);
+        switch(&mut m, case.tool, true);
+        case.settings.iter().for_each(|(id, value)| set(&mut m, id, *value));
+        let internal = render(&mut m);
+        case.external.iter().for_each(|(id, value)| set(&mut m, id, *value));
+        let external = render(&mut m);
+        assert_eq!(view(&m)[VIEW_SIDECHAIN], 0.0, "{name}: no sidechain");
+        // From a quarter of a second on: what a tool still holds from the pass before is gone.
+        // The tool's own work is read against its stem without it, later by the tool's latency.
+        let (late, from) = (m.latency(), (0.25 * RATE) as usize + m.latency());
+        let (acts, apart) = (db(&internal[from..], &off[from - late..off.len() - late]), db(&external[from..], &internal[from..]));
+        println!("{name}: by its own detector it moves its stem by {acts:.1} dB; with its key from a sidechain that is not there it is {apart:.1} dB from that");
+        assert!(acts > -40.0, "{name} does too little to tell: {acts:.1} dB");
+        assert!(apart < -100.0, "{name}: External without a sidechain is not its own detector: {apart:.1} dB");
+        // With a sidechain the view says so.
+        let silence = vec![0.0f32; l.len()];
+        play_keyed(&mut m, &l, &r, (&silence, &silence), 0);
+        assert_eq!(view(&m)[VIEW_SIDECHAIN], 1.0, "{name}: a sidechain");
+    }
 }

@@ -69,7 +69,10 @@ pub const VIEW_ERROR: usize = 4;
 /// 0..=1: how much of the stems went through the tools at the end of the last block (0 where the
 /// timeline is not covered or the input changed).
 pub const VIEW_ACTIVE: usize = 5;
-pub const VIEW_LEN: usize = 6;
+/// 1 while the plugin's sidechain reaches the module (the last block came with one), 0 without:
+/// a tool whose Ext Key is the sidechain then goes by its own detector, and the page says so.
+pub const VIEW_SIDECHAIN: usize = 6;
+pub const VIEW_LEN: usize = 7;
 
 /// Samples per page of the timeline. Stems are stored, handed over and dropped in whole pages.
 const PAGE: usize = 4096;
@@ -141,6 +144,8 @@ struct Tool {
     key: usize,
     /// It is given no key when its key is the stem it is on.
     not_by_itself: bool,
+    /// Without the plugin's sidechain it is handed its own stem as its key (`ToolSpec::own_key`).
+    own_key: bool,
     /// It is a send: its stem does not pass through it. It is given what the stem gives out,
     /// after the stem's tools and level, and what it returns is added to the sum.
     send: bool,
@@ -233,13 +238,17 @@ struct ToolSpec {
     late_after: usize,
     /// The tool is given no key when its Ext Key names the stem it is on.
     not_by_itself: bool,
+    /// The tool takes its key as given: without one it would hear silence and do nothing. When
+    /// its Ext Key is the plugin's sidechain and there is none, it is handed its own stem, so
+    /// that it goes by its own detector, as the other tools do by themselves.
+    own_key: bool,
     /// The tool is a send of its stem, not a part of its chain.
     send: bool,
 }
 
 impl ToolSpec {
     fn new(place: u8, stem: usize, id: &str, name: &str, make: Make) -> Self {
-        Self { stem, moves: &[], id: id.into(), name: name.into(), make: Some(make), whole: None, place, held: |_| false, preset: &[], top: &[], keyed: false, warm: false, late: |_| false, late_after: usize::MAX, not_by_itself: false, send: false }
+        Self { stem, moves: &[], id: id.into(), name: name.into(), make: Some(make), whole: None, place, held: |_| false, preset: &[], top: &[], keyed: false, warm: false, late: |_| false, late_after: usize::MAX, not_by_itself: false, own_key: false, send: false }
     }
 }
 
@@ -344,7 +353,7 @@ fn fixed_tools() -> Vec<ToolSpec> {
     };
     let overtones: Make = || Box::<harmonics::Harmonics>::default();
     vec![
-        ToolSpec { keyed: true, ..ToolSpec::new(DYNAMICS, VOCALS, "voxComp", "VComp", || Box::<comp_dual::CompDual>::default()) },
+        ToolSpec { keyed: true, own_key: true, ..ToolSpec::new(DYNAMICS, VOCALS, "voxComp", "VComp", || Box::<comp_dual::CompDual>::default()) },
         ToolSpec::new(DYNAMICS, VOCALS, "voxSone", "VSone", || Box::<comp_sone::DualSone>::default()),
         ToolSpec::new(DYNAMICS, DRUMS, "drumSone", "DSone", || Box::<comp_sone::DualSone>::default()),
         ToolSpec { keyed: true, ..ToolSpec::new(DYNAMICS, DRUMS, "drumRestore", "DRest", || Box::<dyn_decompress::Decompressor>::default()) },
@@ -604,6 +613,8 @@ pub struct StemMaster {
     gate: f32,
     /// The gate in the last block that had stems, for the editor.
     active: f32,
+    /// The last block came with the plugin's sidechain.
+    sidechained: bool,
     err: f32,
     reference: f32,
 }
@@ -627,7 +638,7 @@ impl StemMaster {
         };
         let tool = |spec: ToolSpec| {
             let stem = spec.stem.min(STEMS - 1);
-            Tool { stem, want: stem, moves: spec.moves, on: false, live: false, ordered: false, stale: false, clean: true, told: 0, keyed: spec.keyed, key: 0, not_by_itself: spec.not_by_itself, send: spec.send, back: 0.0, module: spec.whole }
+            Tool { stem, want: stem, moves: spec.moves, on: false, live: false, ordered: false, stale: false, clean: true, told: 0, keyed: spec.keyed, key: 0, not_by_itself: spec.not_by_itself, own_key: spec.own_key, send: spec.send, back: 0.0, module: spec.whole }
         };
         Self {
             table: &layout.descs,
@@ -669,6 +680,7 @@ impl StemMaster {
             raw: Vec::new(),
             gate: 0.0,
             active: 0.0,
+            sidechained: false,
             err: 0.0,
             reference: 0.0,
         }
@@ -997,6 +1009,7 @@ impl StemMaster {
         // as its stem is there. Without one, silence is kept.
         let side_mask = self.side[0].len().wrapping_sub(1);
         let sidechain = side.is_some() && !self.side[0].is_empty();
+        self.sidechained = sidechain;
         if !self.side[0].is_empty() {
             for i in 0..n {
                 let at = self.side_at.wrapping_add(i) & side_mask;
@@ -1097,8 +1110,17 @@ impl StemMaster {
                 // A tool's external key is as late as its stem is at the tool, so the two are in step.
                 let key = match tool.key {
                     _ if !tool.keyed => false,
-                    // The plugin's sidechain. Without one the tool is on its own, as a module of the chain is.
-                    0 if !sidechain || before + n > side_mask => false,
+                    // The plugin's sidechain. Without one the tool goes by its own detector, as a
+                    // module of the chain goes by its own input: most tools do that themselves
+                    // when they are given no key, and one that takes its key as given is handed
+                    // its own stem.
+                    0 if !sidechain || before + n > side_mask => {
+                        if tool.own_key {
+                            key_l.copy_from_slice(l);
+                            key_r.copy_from_slice(r);
+                        }
+                        tool.own_key
+                    }
                     other if tool.not_by_itself && other - 1 == stem => false,
                     0 => {
                         let first = self.side_at.wrapping_sub(n + before);
@@ -1395,6 +1417,7 @@ impl Module for StemMaster {
         }
         values[VIEW_READY_S] = seconds((self.ready_pages * PAGE) as u64);
         values[VIEW_ACTIVE] = self.active;
+        values[VIEW_SIDECHAIN] = f32::from(u8::from(self.sidechained));
         let len = out.len().min(VIEW_LEN);
         out[..len].copy_from_slice(&values[..len]);
         len
