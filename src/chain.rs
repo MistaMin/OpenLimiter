@@ -43,6 +43,8 @@ pub struct Chain {
     /// latency of the modules before it, so key and main stay aligned along the chain.
     key_ring: [Vec<f32>; 2],
     key_pos: usize,
+    /// Frames written since the last reset, capped at the ring length.
+    key_valid: usize,
     /// The delayed key handed to one module.
     key_buf: [Vec<f32>; 2],
     /// The slot the editor watches: its input and output of the last block, and its read-out.
@@ -56,8 +58,17 @@ pub struct Chain {
     position: i64,
 }
 
-/// Key history in samples, a power of two: covers 1.3 s of chain latency at 48 kHz.
-pub const KEY_RING: usize = 1 << 16;
+/// Budget both the rack and the parallel stem chains. Some tools use 48 kHz
+/// at very low rates, and the EQ and suppressor also have fixed sample delays.
+fn key_history_capacity(sample_rate: f32, max_block: usize) -> usize {
+    let rate = if sample_rate.is_finite() {
+        sample_rate.clamp(48_000.0, openplugin::core::MAX_SAMPLE_RATE)
+    } else {
+        48_000.0
+    };
+    let delay_budget = 2 * rate.ceil() as usize + (1 << 15);
+    (delay_budget + max_block).next_power_of_two()
+}
 
 fn leak(s: String) -> &'static str {
     Box::leak(s.into_boxed_str())
@@ -123,7 +134,7 @@ impl Chain {
             .collect();
         let order = (0..slots.len()).collect();
         let position_max = slots.len().max(2);
-        Self { position_max, slots, order, scratch: Vec::new(), max_block: 0, key_ring: [Vec::new(), Vec::new()], key_pos: 0, key_buf: [Vec::new(), Vec::new()], watch: None, tap: Default::default(), tap_len: 0, view: Vec::new(), view_len: 0, playing: false, position: 0 }
+        Self { position_max, slots, order, scratch: Vec::new(), max_block: 0, key_ring: [Vec::new(), Vec::new()], key_pos: 0, key_valid: 0, key_buf: [Vec::new(), Vec::new()], watch: None, tap: Default::default(), tap_len: 0, view: Vec::new(), view_len: 0, playing: false, position: 0 }
     }
 
     pub fn slots(&self) -> &[Slot] {
@@ -185,9 +196,11 @@ impl Chain {
     pub fn prepare(&mut self, sample_rate: f32, max_block: usize) {
         self.max_block = max_block.max(1);
         self.scratch = vec![0.0; self.max_block];
-        self.key_ring = [vec![0.0; KEY_RING], vec![0.0; KEY_RING]];
+        let key_capacity = key_history_capacity(sample_rate, self.max_block);
+        self.key_ring = [vec![0.0; key_capacity], vec![0.0; key_capacity]];
         self.key_buf = [vec![0.0; self.max_block], vec![0.0; self.max_block]];
         self.key_pos = 0;
+        self.key_valid = 0;
         self.tap = std::array::from_fn(|_| vec![0.0; self.max_block]);
         self.view = vec![0.0; crate::shared::VIEW_LEN];
         for slot in &mut self.slots {
@@ -196,6 +209,9 @@ impl Chain {
     }
 
     pub fn reset(&mut self) {
+        // Invalidate the history without touching its entire backing buffer.
+        self.key_pos = 0;
+        self.key_valid = 0;
         for slot in &mut self.slots {
             slot.module.reset();
         }
@@ -264,8 +280,9 @@ impl Chain {
         if self.max_block == 0 {
             return;
         }
-        let mask = KEY_RING - 1;
-        let key = key.filter(|k| k[0].len() >= left.len() && k[1].len() >= left.len() && self.key_ring[0].len() == KEY_RING);
+        let capacity = self.key_ring[0].len();
+        let mask = capacity - 1;
+        let key = key.filter(|k| k[0].len() >= left.len() && k[1].len() >= left.len());
         let mut start = 0;
         while start < left.len() {
             let end = (start + self.max_block).min(left.len());
@@ -279,13 +296,19 @@ impl Chain {
                     r
                 }
             };
-            if let Some(k) = key {
-                for (ring, key) in self.key_ring.iter_mut().zip(k) {
-                    for (j, &v) in key[start..start + n].iter().enumerate() {
-                        ring[(self.key_pos + j) & mask] = v;
-                    }
+            let first = n.min(capacity - self.key_pos);
+            for (channel, ring) in self.key_ring.iter_mut().enumerate() {
+                let (head, tail) = ring.split_at_mut(self.key_pos);
+                let (to_end, wrapped) = (&mut tail[..first], &mut head[..n - first]);
+                if let Some(key) = key {
+                    to_end.copy_from_slice(&key[channel][start..start + first]);
+                    wrapped.copy_from_slice(&key[channel][start + first..end]);
+                } else {
+                    to_end.fill(0.0);
+                    wrapped.fill(0.0);
                 }
             }
+            self.key_valid = (self.key_valid + n).min(capacity);
             let mut delay = 0usize;
             self.tap_len = 0;
             for &i in &self.order {
@@ -299,13 +322,16 @@ impl Chain {
                     self.tap[1][..n].copy_from_slice(r);
                 }
                 slot.module.set_transport(self.playing, self.position.saturating_sub(delay as i64));
-                if key.is_some() {
-                    let d = delay.min(mask);
+                // A delay that cannot fit would read overwritten input. Treat it as no key.
+                if key.is_some() && delay <= capacity - n {
+                    let missing = (delay + n).saturating_sub(self.key_valid).min(n);
+                    let first_key = self.key_pos.wrapping_sub(delay);
                     for c in 0..2 {
                         let ring = &self.key_ring[c];
                         let buf = &mut self.key_buf[c][..n];
-                        for (j, out) in buf.iter_mut().enumerate() {
-                            *out = ring[(self.key_pos + j + KEY_RING - d) & mask];
+                        buf[..missing].fill(0.0);
+                        for (j, out) in buf.iter_mut().enumerate().skip(missing) {
+                            *out = ring[first_key.wrapping_add(j) & mask];
                         }
                     }
                     let [kl, kr] = &self.key_buf;
@@ -313,7 +339,7 @@ impl Chain {
                 } else {
                     slot.module.process(l, r);
                 }
-                delay += slot.module.latency();
+                delay = delay.saturating_add(slot.module.latency());
                 if watched {
                     self.tap[2][..n].copy_from_slice(l);
                     self.tap[3][..n].copy_from_slice(r);
@@ -321,9 +347,7 @@ impl Chain {
                     self.view_len = slot.module.view(&mut self.view);
                 }
             }
-            if key.is_some() {
-                self.key_pos = (self.key_pos + n) & mask;
-            }
+            self.key_pos = (self.key_pos + n) & mask;
             if self.playing {
                 self.position = self.position.saturating_add(n as i64);
             }
@@ -462,6 +486,115 @@ mod tests {
         let (mut l, mut r) = (ramp.clone(), ramp.clone());
         c.process(&mut l, Some(&mut r));
         assert!(r.iter().all(|&x| x == -1.0));
+    }
+
+    fn keyed_chain(delay: usize, rate: f32, block: usize) -> Chain {
+        let mut chain = Chain::new(vec![
+            ("", "Delay", Box::new(Delay { delay, line: Vec::new(), pos: 0 })),
+            ("k", "Key", Box::new(KeyToRight)),
+        ]);
+        chain.set(chain.slots()[1].on_index(), 1.0);
+        chain.prepare(rate, block);
+        chain
+    }
+
+    fn received_key(chain: &mut Chain, key: Option<&[f32; 4]>) -> [f32; 4] {
+        let mut right = [0.0; 4];
+        chain.process_keyed(&mut [0.0; 4], Some(&mut right), key.map(|k| [&k[..], &k[..]]));
+        right
+    }
+
+    #[test]
+    fn a_key_gap_advances_the_history_with_silence() {
+        let mut chain = keyed_chain(4, 48_000.0, 4);
+        let pulse = [1.0, 0.0, 0.0, 0.0];
+        let silent = [0.0; 4];
+        received_key(&mut chain, Some(&pulse));
+        for _ in 0..3 {
+            assert_eq!(received_key(&mut chain, None), [-1.0; 4]);
+        }
+        assert_eq!(received_key(&mut chain, Some(&silent)), silent);
+    }
+
+    #[test]
+    fn reset_discards_the_key_history() {
+        let mut chain = keyed_chain(4, 48_000.0, 4);
+        let pulse = [1.0, 0.0, 0.0, 0.0];
+        let silent = [0.0; 4];
+        received_key(&mut chain, Some(&pulse));
+        chain.reset();
+        assert_eq!(received_key(&mut chain, Some(&silent)), silent);
+        received_key(&mut chain, Some(&pulse));
+        assert_eq!(received_key(&mut chain, Some(&silent)), pulse);
+    }
+
+    #[test]
+    fn an_alternating_key_keeps_its_sample_spacing() {
+        let mut chain = keyed_chain(6, 48_000.0, 4);
+        let first = [1.0, 2.0, 3.0, 4.0];
+        let next = [5.0, 6.0, 7.0, 8.0];
+        assert_eq!(received_key(&mut chain, Some(&first)), [0.0; 4]);
+        assert_eq!(received_key(&mut chain, None), [-1.0; 4]);
+        assert_eq!(received_key(&mut chain, Some(&next)), [3.0, 4.0, 0.0, 0.0]);
+        assert_eq!(received_key(&mut chain, None), [-1.0; 4]);
+        assert_eq!(received_key(&mut chain, Some(&[0.0; 4])), [7.0, 8.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_long_key_delay_does_not_read_overwritten_history() {
+        let old_capacity = 1 << 16;
+        let delay = old_capacity - 1;
+        let mut chain = keyed_chain(delay, 384_000.0, 8);
+        let mut key = vec![0.0; old_capacity + 8];
+        key[1] = 1.0;
+        let mut left = vec![0.0; key.len()];
+        let mut right = left.clone();
+        chain.process_keyed(&mut left, Some(&mut right), Some([&key, &key]));
+        assert_eq!(right[old_capacity], 1.0);
+        assert_eq!(right.iter().filter(|&&sample| sample != 0.0).count(), 1);
+    }
+
+    #[test]
+    fn a_delay_beyond_the_history_uses_the_unkeyed_path() {
+        let mut chain = keyed_chain(key_history_capacity(48_000.0, 4) - 3, 48_000.0, 4);
+        assert_eq!(received_key(&mut chain, Some(&[1.0; 4])), [-1.0; 4]);
+    }
+
+    #[test]
+    fn a_continuous_key_matches_the_original_ring_bit_for_bit() {
+        let old_capacity = 1 << 16;
+        let mask = old_capacity - 1;
+        let block = 63;
+        let delay = old_capacity - block - 2;
+        let mut chain = keyed_chain(delay, 48_000.0, block);
+        let mut old_ring = vec![0.0f32; old_capacity];
+        let mut old_pos = 0;
+        let sizes = [1, 200, 61, 1024, 39];
+        let mut sample_index = 0usize;
+        for frames in sizes.into_iter().cycle().take(570) {
+            let key: Vec<f32> = (0..frames)
+                .map(|j| {
+                    let value = sample_index + j;
+                    if value.is_multiple_of(512) { -0.0 } else { value as f32 / 262_144.0 }
+                })
+                .collect();
+            sample_index += frames;
+            let mut left = vec![0.0; frames];
+            let mut right = left.clone();
+            chain.process_keyed(&mut left, Some(&mut right), Some([&key, &key]));
+            // The original write-before-read ring, cursor and delay arithmetic.
+            for (input, output) in key.chunks(block).zip(right.chunks(block)) {
+                for (j, &sample) in input.iter().enumerate() {
+                    old_ring[(old_pos + j) & mask] = sample;
+                }
+                for (j, &sample) in output.iter().enumerate() {
+                    let expected = old_ring[(old_pos + j + old_capacity - delay) & mask];
+                    assert_eq!(sample.to_bits(), expected.to_bits());
+                }
+                old_pos = (old_pos + input.len()) & mask;
+            }
+        }
+        assert!(sample_index > 2 * old_capacity);
     }
 
     /// Writes its own timeline position into the left channel, and -1 while the host is stopped.
