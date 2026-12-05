@@ -70,6 +70,69 @@ impl Module for DelayTool {
     }
 }
 
+/// A tool that only delays, and whose delay is a parameter that it takes up the way the real
+/// tools take up a setting that moves their latency while they run: it fades out over 5 ms,
+/// switches in silence at the start of a block, stays silent for the new delay and fades back
+/// in. `early` tells the new latency when the parameter is written, before the audio has it (the
+/// equalisers do); otherwise it is told in `process`, at the switch (the clipper does).
+pub struct Shifter {
+    early: bool,
+    want: usize,
+    now: usize,
+    pending: bool,
+    gain: f32,
+    mute: usize,
+    lines: [Vec<f32>; 2],
+    at: usize,
+}
+
+impl Shifter {
+    pub fn boxed(early: bool, samples: usize) -> Box<dyn Module> {
+        Box::new(Self { early, want: samples, now: samples, pending: false, gain: 1.0, mute: 0, lines: [vec![0.0; 8192], vec![0.0; 8192]], at: 0 })
+    }
+}
+
+impl Module for Shifter {
+    fn params(&self) -> &'static [ParamDesc] {
+        const PARAMS: [ParamDesc; 1] = [ParamDesc::new("delay", "Delay", 0.0, 4096.0, 0.0, Kind::Plain)];
+        &PARAMS
+    }
+    fn prepare(&mut self, _: f32, _: usize) {
+        self.reset();
+    }
+    fn reset(&mut self) {
+        self.lines.iter_mut().for_each(|line| line.fill(0.0));
+        (self.now, self.pending, self.gain, self.mute) = (self.want, false, 1.0, 0);
+    }
+    fn set_param(&mut self, _: usize, value: f32) {
+        self.want = value as usize;
+    }
+    fn latency(&self) -> usize {
+        if self.early { self.want } else { self.now }
+    }
+    fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+        if self.pending && self.gain <= 0.0 {
+            (self.now, self.pending, self.mute) = (self.want, false, self.want);
+        } else if self.want != self.now {
+            self.pending = true;
+        }
+        let step = 1.0 / (0.005 * RATE);
+        for (l, r) in left.iter_mut().zip(right) {
+            (self.lines[0][self.at], self.lines[1][self.at]) = (*l, *r);
+            let from = (self.at + 8192 - self.now) % 8192;
+            if self.pending {
+                self.gain = (self.gain - step).max(0.0);
+            } else if self.mute > 0 {
+                self.mute -= 1;
+            } else {
+                self.gain = (self.gain + step).min(1.0);
+            }
+            (*l, *r) = (self.lines[0][from] * self.gain, self.lines[1][from] * self.gain);
+            self.at = (self.at + 1) % 8192;
+        }
+    }
+}
+
 /// A tool that only changes the level, so a stem that is in use shows in the output.
 pub struct GainTool(pub f32);
 

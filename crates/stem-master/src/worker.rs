@@ -53,14 +53,15 @@ pub(crate) struct ToolPlan {
     pub(crate) preset: &'static [(&'static str, f32)],
     /// The tool's parameters the module offers: the module's index, the tool's own index.
     pub(crate) params: Vec<(usize, usize)>,
-    /// The tool designs filters on a thread of its own and is silent until they are there: it is
-    /// run on silence when it is made, with time for that thread, so that it arrives ready.
+    /// The tool designs filters on a thread of its own: it is asked for them when it is made, is
+    /// never cleared on its way into a chain, and runs in there for `WARM_S` (`RUN_IN_S`).
     pub(crate) warm: bool,
 }
 
-/// How long a tool that needs it is run on silence when it is made, in audio time: longer than
-/// the half second the PrecisionEQ waits for its filter before it gives up waiting.
-const WARM_S: f32 = 0.75;
+/// How long a tool with a filter thread runs in before it is heard, in audio time: longer than
+/// the half second the PrecisionEQ waits for its filter before it gives up waiting. A tool made
+/// on demand is run on silence for as long when it is made.
+pub(crate) const WARM_S: f32 = 0.75;
 
 /// What it takes to make any tool as the parameters have it now, on the main thread or here.
 pub(crate) struct Plan {

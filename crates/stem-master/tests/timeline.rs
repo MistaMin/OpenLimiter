@@ -308,16 +308,12 @@ fn the_multiband_on_a_stem_nulls_with_its_sections_off() {
     assert!(minimum > -40.0, "the minimum-phase crossover cannot null: {minimum:.1} dB");
 }
 
-/// The multiband moves from the drums to the vocals while the host plays: the two stems fade
-/// out, their paths run empty, it moves, they fade back in. With its sections off the output is
-/// the delayed input all the way through, so there is no click and nothing is out of line; a hard
-/// move would repeat or drop a latency's worth of a stem.
+/// The multiband moves from the drums to the vocals while the host plays: the two stems are
+/// heard unprocessed, in step, while it moves and runs in, and fade back into their chains. With
+/// its sections off the output is the delayed input all the way through, so there is no click
+/// and nothing is out of line; a hard move would repeat or drop a latency's worth of a stem.
 #[test]
 fn the_multiband_moves_between_stems_without_a_click() {
-    if !TOOLS_ON_DEMAND {
-        println!("not run: it describes tools made on demand, and `stem_master::TOOLS_ON_DEMAND` is off");
-        return;
-    }
     let mut m = StemMaster::default();
     sections_off(&mut m, "mband");
     let (mut m, l, r) = ready_with(m, 60, 13);
@@ -344,10 +340,13 @@ fn the_multiband_moves_between_stems_without_a_click() {
     let level = db(&out_l[lat..], &l[..n]).max(db(&out_r[lat..], &r[..n]));
     println!("moved twice while playing: output against the delayed input {level:.1} dB");
     assert!(level < -120.0);
-    // The stems it touches did go out and come back, each time: for one latency (3009 samples,
-    // six blocks) and the fades; the first move, redirected after a block, took two rounds.
-    assert!(active[95] == 1.0 && active[104] == 0.0 && active[112] == 0.0 && active[120] == 1.0, "{:?}", &active[95..125]);
-    assert!(active[200] == 1.0 && active[303] == 0.0 && active[310] == 1.0 && *active.last().unwrap() == 1.0, "{:?}", &active[298..312]);
+    // The stems it touches were out of their chains from the block of the write, each time,
+    // until the multiband had run in on its new stem: its latency (3009 samples), 50 ms and a
+    // block, twelve blocks in all. The first move, redirected after a block, started again.
+    let back = |from: usize| from + active[from..].iter().position(|a| *a == 1.0).unwrap();
+    println!("  the stems it touches are unprocessed from block 100 to block {} and from block 300 to block {}", back(100), back(300));
+    assert!(active[99] == 1.0 && active[100..114].iter().all(|a| *a == 0.0) && back(100) <= 116, "{:?}", &active[95..125]);
+    assert!(active[299] == 1.0 && active[300..313].iter().all(|a| *a == 0.0) && back(300) <= 315 && *active.last().unwrap() == 1.0, "{:?}", &active[298..320]);
     // And the multiband does work on the stem it is on: a band gain on it is heard only there.
     let gain = m.params().iter().position(|d| d.id == "mbandB1Gain").unwrap();
     m.set_param(gain, -12.0);
@@ -544,21 +543,18 @@ fn null_through_latency_changes(out: &[f32], input: &[f32], latencies: &[usize])
     (mixed, worst)
 }
 
-/// A tool comes into its chain, and leaves it, while the host plays. The module's latency changes
-/// with it, once, and nothing steps: the stem the tool is on is in the residual while its chain
-/// changes, and every other path crosses over from its old delay to its new one. So with tools
-/// that only delay, the output is the input at the old latency, then for a moment a mixture of
-/// the input at the old and at the new latency, then the input at the new one.
+/// A tool comes into its chain, and leaves it, while the host plays. The module's latency moves
+/// in the block in which the switch is written, once, and nothing steps: every path crosses over
+/// from its old delay to its new one in 5 ms, and the stem the tool is on is heard unprocessed
+/// and in step while its chain changes. So with tools that only delay, the output is the input
+/// at the old latency, then for 5 ms a mixture of the input at the old and at the new latency,
+/// then the input at the new one.
 #[test]
 fn a_tool_comes_and_goes_without_a_step() {
-    if !TOOLS_ON_DEMAND {
-        println!("not run: it describes tools made on demand, and `stem_master::TOOLS_ON_DEMAND` is off");
-        return;
-    }
     let tools = vec![(VOCALS, DelayTool::boxed(700)), (DRUMS, DelayTool::boxed(300)), (DRUMS, DelayTool::boxed(1000))];
     let (mut m, l, r) = ready_with(StemMaster::with_tools(tools), 80, 17);
     let (mut out_l, mut out_r) = (l.clone(), r.clone());
-    let mut latencies = Vec::new();
+    let (mut latencies, mut active) = (Vec::new(), Vec::new());
     // On: drums 300 (latency 300), vocals 700 (700), drums 1000 (1300). Off: vocals (1300 still),
     // drums 1000 (300), drums 300 (0). Each while the one before is long through.
     let script = [(60, 1, 1.0), (140, 0, 1.0), (220, 2, 1.0), (300, 0, 0.0), (380, 2, 0.0), (460, 1, 0.0)];
@@ -569,20 +565,355 @@ fn a_tool_comes_and_goes_without_a_step() {
         m.set_transport(true, (k * BLOCK) as i64);
         m.process(x, y);
         latencies.push(m.latency());
+        active.push(view(&m)[VIEW_ACTIVE]);
     }
     assert_eq!(view(&m)[VIEW_ACTIVE], 1.0);
-    // The latency moved once per switch, to the longest chain of the tools that are on.
+    // The latency moved once per switch, to the longest chain of the tools that are on, and in
+    // the block in which the switch was written.
     let mut steps = latencies.clone();
     steps.dedup();
     assert_eq!(steps, [0, 300, 700, 1300, 300, 0], "the vocals' tool leaving changes nothing: the drums are longer");
+    let told: Vec<usize> = script.iter().map(|(block, ..)| latencies[*block]).collect();
+    assert_eq!(told, [300, 700, 1300, 1300, 300, 0], "each in the block of its write");
+    // The stem of the tool was out of its chain from that block on, and back once the chain had
+    // run in: the latency, 50 ms and a block.
+    for (block, ..) in script {
+        let back = block + active[block..].iter().position(|a| *a == 1.0).unwrap();
+        assert!(active[block - 1] == 1.0 && active[block] == 0.0 && back - block <= 10, "switch at block {block}: back at block {back}");
+    }
     let (mixed, worst) = null_through_latency_changes(&out_l, &l, &latencies);
     println!("six tools switched while playing, five changes of latency: {mixed} samples are a mixture of two latencies ({:.1} ms a change), all others the delayed input; largest error {worst:.1e}", mixed as f32 / 5.0 / RATE * 1000.0);
     assert!(worst <= 1e-6 && mixed > 0 && mixed <= 5 * 256, "{mixed} mixed samples");
 }
 
-/// A tool of the module itself is made only when it is switched on: the worker makes it, the
-/// audio thread takes it in, and its stem is let back in with it. A module with every tool off
-/// holds none. `prepare` makes the tools that are on at once, and drops the others.
+/// A tool changes its own latency while it runs, the two ways the real tools do it: telling the
+/// new latency at the write, before its audio has it, or telling it at its own switch, inside
+/// `process`. Either way its stem is heard unprocessed and in step while the tool is busy with
+/// itself, and when the stem is back in its chain the two tools after it, one keyed by the drum
+/// stem and one by the plugin's sidechain, get their keys at the sample the stem has there.
+#[test]
+fn a_tool_that_changes_its_latency_is_not_heard_meanwhile() {
+    for early in [true, false] {
+        let tools: Vec<(usize, Box<dyn Module>)> = vec![(BASS, Shifter::boxed(early, 180)), (BASS, Box::new(Ducker(10.0))), (BASS, Box::new(Ducker(10.0)))];
+        let mut m = start(StemMaster::with_tools(tools), RATE);
+        // Music with a kick every 3000 samples, and a sidechain with a burst every 4100.
+        let (mut l, mut r) = music(100 * PAGE, 27);
+        let mut side = vec![0.0f32; l.len()];
+        for at in (2000..l.len() - 100).step_by(3000) {
+            for j in 0..60 {
+                let kick = 0.9 * (std::f32::consts::TAU * j as f32 / 60.0).sin();
+                (l[at + j], r[at + j]) = (l[at + j] + kick, r[at + j] + kick);
+            }
+        }
+        (1000..side.len() - 100).step_by(4100).for_each(|at| side[at..at + 90].fill(1.0));
+        play(&mut m, &l, &r, 0);
+        wait_ready(&mut m, RATE, 100);
+        let solo = |m: &mut StemMaster, stem: usize| {
+            (0..STEMS).for_each(|s| m.set_param(stem_param(s, P_SOLO), f32::from(u8::from(s == stem))));
+            m.reset();
+            play(m, &l, &r, 0)
+        };
+        let (drums, bass) = (solo(&mut m, DRUMS), solo(&mut m, BASS));
+        let threshold = 0.6 * drums.0.iter().chain(&drums.1).fold(0.0f32, |a, v| a.max(v.abs()));
+        (0..3).for_each(|tool| switch(&mut m, tool, true));
+        let id = |m: &StemMaster, id: &str| m.params().iter().position(|d| d.id == id).unwrap();
+        m.set_param(id(&m, "tool0Delay"), 180.0);
+        m.set_param(id(&m, "tool1Threshold"), threshold);
+        m.set_param(m.tool_key(1).unwrap(), 2.0);
+        m.set_param(id(&m, "tool2Threshold"), 0.5);
+        m.set_param(m.tool_key(2).unwrap(), 0.0);
+        m.reset();
+        // The delay moves up, down, and up again while the stem is still out.
+        let script = [(60, 1000.0), (220, 60.0), (380, 2000.0), (384, 700.0)];
+        let (mut out_l, mut out_r) = (l.clone(), r.clone());
+        let (mut latencies, mut active) = (Vec::new(), Vec::new());
+        for (k, (x, y)) in out_l.chunks_mut(BLOCK).zip(out_r.chunks_mut(BLOCK)).enumerate() {
+            if let Some((_, delay)) = script.iter().find(|(block, _)| *block == k) {
+                m.set_param(id(&m, "tool0Delay"), *delay);
+            }
+            let at = k * BLOCK;
+            m.set_transport(true, at as i64);
+            m.process_keyed(x, y, &side[at..at + x.len()], &side[at..at + x.len()]);
+            latencies.push(m.latency());
+            active.push(view(&m)[VIEW_ACTIVE]);
+        }
+        // What the stem is at a sample of the output, through its tools and without them.
+        let pair = |late: usize, i: usize| -> ([f32; 2], [f32; 2]) {
+            let Some(at) = i.checked_sub(late) else { return ([0.0; 2], [0.0; 2]) };
+            let kick = drums.0[at].abs().max(drums.1[at].abs()) > threshold;
+            let gain = if kick { 0.5 } else { 1.0 } * if side[at] > 0.5 { 0.5 } else { 1.0 };
+            ([bass.0[at] * gain, bass.1[at] * gain], [bass.0[at], bass.1[at]])
+        };
+        let (mut ducked, mut unprocessed, mut worst) = (0, 0, 0.0f32);
+        for (k, (x, y)) in out_l.chunks(BLOCK).zip(out_r.chunks(BLOCK)).enumerate().skip(8) {
+            // Within three blocks of a write the tool fades out and every path crosses over from
+            // the latency before the write to the new one.
+            let busy = script.iter().rev().find(|(block, _)| (*block..*block + 3).contains(&k)).map(|(block, _)| latencies[block - 1]);
+            let steady = active[k] == 1.0 && active[k - 1] == 1.0;
+            for j in 0..x.len() {
+                let i = k * BLOCK + j;
+                let (through, plain) = pair(latencies[k], i);
+                let (before, before_plain) = pair(busy.unwrap_or(latencies[k]), i);
+                for (c, out) in [x[j], y[j]].into_iter().enumerate() {
+                    let allowed: &[f32] = match (busy.is_some(), steady) {
+                        (true, _) => &[0.0, through[c], plain[c], before[c], before_plain[c]],
+                        (false, true) => &[through[c]],
+                        (false, false) => &[through[c], plain[c]],
+                    };
+                    let (low, high) = allowed.iter().fold((f32::MAX, f32::MIN), |(low, high), v| (low.min(*v), high.max(*v)));
+                    let off = (low - out).max(out - high).max(0.0);
+                    assert!(off <= 1e-6, "early {early}, sample {i} (block {k}, active {}): {out} is not within {allowed:?}", active[k]);
+                    worst = worst.max(off);
+                }
+                ducked += usize::from(busy.is_none() && steady && through[0] != plain[0]);
+                unprocessed += usize::from(busy.is_none() && active[k] == 0.0);
+            }
+        }
+        // When the latency was told: at the write, or at the tool's own switch a block later.
+        let told: Vec<(usize, usize)> = latencies.windows(2).enumerate().filter(|(_, pair)| pair[0] != pair[1]).map(|(k, pair)| (k + 1, pair[1])).collect();
+        let back: Vec<usize> = active.windows(2).enumerate().filter(|(_, pair)| pair[0] < 1.0 && pair[1] == 1.0).map(|(k, _)| k + 1).collect();
+        println!("a delay that tells its latency {}: told (block, latency) {told:?}; back in its chain at blocks {back:?}; {unprocessed} samples unprocessed and in step, {ducked} ducked at the right sample, largest error {worst:.1e}", if early { "at the write" } else { "at its own switch" });
+        let late = usize::from(!early);
+        assert_eq!(told, [(60 + late, 1000), (220 + late, 60), (380 + late, 2000), (384 + late, 700)]);
+        assert!(back.len() == 3 && ducked > 1000 && unprocessed > 5000 && *active.last().unwrap() == 1.0);
+    }
+}
+
+/// The same with the tools themselves, each left so that it does nothing to its stem, and the
+/// setting of each that moves its latency written while the host plays: the PrecisionEQ's
+/// quality and the DynEQ's look-ahead (told at the write, the audio follows after the tool's own
+/// fade and, for the PrecisionEQ, its wait for a filter), the clipper's oversampling and the
+/// multiband's look-ahead and Zero Latency (told at the tool's own switch). Outside the moment
+/// in which the tool fades and every path crosses over, the output is the input, later by the
+/// latency told for the block, all the way: nothing is missing while the tool is busy with
+/// itself. Inside it, what is off is never more than the one stem.
+#[test]
+fn the_tools_change_their_own_latency_without_a_hole() {
+    let (mut m, l, r) = ready(125, 28);
+    m.set_offline(false);
+    let id = |m: &StemMaster, id: &str| m.params().iter().position(|d| d.id == id).unwrap_or_else(|| panic!("no parameter {id}"));
+    // A tool on its stem, what else is set, the setting that is written, how near the tool comes
+    // to its input when it is left alone (the clipper's filters at 8x are 5e-3 off), the block
+    // size, and the time a block is given (the PrecisionEQ's filter is designed on a thread: a
+    // host gives it 11 ms a block).
+    struct Case {
+        name: &'static str,
+        tool: usize,
+        stem: usize,
+        settings: &'static [(&'static str, f32)],
+        moving: &'static str,
+        tolerance: f32,
+        block: usize,
+        pause: u64,
+    }
+    let case = |name, tool, stem, moving, tolerance| Case { name, tool, stem, settings: &[], moving, tolerance, block: BLOCK, pause: 0 };
+    let cases = [
+        Case { pause: 2, ..case("PrecisionEQ, Linear Phase Quality", 12, VOCALS, "peqLinearPhaseQuality", 1e-6) },
+        case("DynEQ, Global Lookahead", 11, BASS, "deqLookaheadOn", 1e-6),
+        case("Clipper, Oversampling", 6, DRUMS, "drumClipOversampling", 1e-2),
+        Case { block: 64, ..case("Clipper, Oversampling, in blocks of 64", 6, DRUMS, "drumClipOversampling", 1e-2) },
+        Case { settings: &[("mbandB1CompOn", 1.0), ("mbandB1CompThreshold", 0.0)], ..case("Multiband, a compressor's Look-Ahead", 4, DRUMS, "mbandB1CompLookahead", 1e-6) },
+        case("Multiband, Zero Latency", 4, DRUMS, "mbandZeroLatency", 1e-6),
+    ];
+    sections_off(&mut m, "mband");
+    for Case { name, tool, stem, settings, moving, tolerance, block, pause } in cases {
+        // How large the stem is: what can be off while its tool fades.
+        (0..STEMS).for_each(|s| m.set_param(stem_param(s, P_SOLO), f32::from(u8::from(s == stem))));
+        m.reset();
+        let alone = play(&mut m, &l, &r, 0);
+        let peak = alone.0.iter().chain(&alone.1).fold(0.0f32, |a, v| a.max(v.abs()));
+        (0..STEMS).for_each(|s| m.set_param(stem_param(s, P_SOLO), 0.0));
+        settings.iter().for_each(|(pid, value)| m.set_param(id(&m, pid), *value));
+        switch(&mut m, tool, true);
+        let (index, d) = (id(&m, moving), m.params()[id(&m, moving)]);
+        m.set_param(index, d.default);
+        m.reset();
+        // Written at these samples, to its highest, its lowest and back.
+        let script = [(40 * BLOCK, d.max), (360 * BLOCK, d.min), (680 * BLOCK, d.default)];
+        let (mut out_l, mut out_r) = (l.clone(), r.clone());
+        let (mut latencies, mut active) = (Vec::new(), Vec::new());
+        for (k, (x, y)) in out_l.chunks_mut(block).zip(out_r.chunks_mut(block)).enumerate() {
+            if let Some((_, value)) = script.iter().find(|(at, _)| *at == k * block) {
+                m.set_param(index, *value);
+            }
+            m.set_transport(true, (k * block) as i64);
+            m.process(x, y);
+            latencies.push(m.latency());
+            active.push(view(&m)[VIEW_ACTIVE]);
+            std::thread::sleep(std::time::Duration::from_millis(pause));
+        }
+        let moves: Vec<usize> = (1..latencies.len()).filter(|k| latencies[*k] != latencies[*k - 1]).collect();
+        // From a write until two blocks (20 ms with small blocks) after the latency has moved
+        // for it, the tool fades and every path crosses over from the latency before the write.
+        let after = (2 * block).max((0.020 * RATE) as usize);
+        let windows: Vec<(usize, usize, usize)> = script.iter().map(|(at, _)| {
+            let last = moves.iter().copied().filter(|k| (*at..*at + 40 * BLOCK).contains(&(k * block))).max().map_or(*at, |k| k * block);
+            (*at, last + after, latencies[at / block - 1])
+        }).collect();
+        let (mut worst, mut worst_busy) = (0.0f32, 0.0f32);
+        for i in 8 * BLOCK..latencies.len() * block {
+            let k = i / block;
+            let busy = windows.iter().find(|(from, to, _)| (*from..*to).contains(&i)).map(|(.., before)| *before);
+            for (out, input) in [(&out_l, &l), (&out_r, &r)] {
+                let delayed = |late: usize| if i >= late { input[i - late] } else { 0.0 };
+                let (now, old) = (delayed(latencies[k]), delayed(busy.unwrap_or(latencies[k])));
+                let off = (now.min(old) - out[i]).max(out[i] - now.max(old)).max(0.0);
+                if busy.is_some() {
+                    worst_busy = worst_busy.max(off);
+                } else {
+                    assert!(off <= tolerance, "{name}: sample {i} (block {k}, latency {}, active {}): {} is not the delayed input {now}", latencies[k], active[k], out[i]);
+                    worst = worst.max(off);
+                }
+            }
+        }
+        let ms = |samples: usize| samples as f32 / RATE * 1000.0;
+        let told: Vec<(f32, usize)> = moves.iter().map(|k| (ms(k * block), latencies[*k])).collect();
+        let back: Vec<f32> = active.windows(2).enumerate().skip(8 * BLOCK / block).filter(|(_, pair)| pair[0] < 1.0 && pair[1] == 1.0).map(|(k, _)| ms((k + 1) * block)).collect();
+        let busy: Vec<f32> = windows.iter().map(|(from, to, _)| ms(to - from)).collect();
+        println!("{name}, written at {:.0?} ms: told (ms, latency) {told:.0?}; its stem back in its chain at {back:.0?} ms; outside {busy:.0?} ms after each write the output is the delayed input (largest error {worst:.1e}), inside off by at most {:.2} of the stem's peak", script.map(|(at, _)| ms(at)), worst_busy / peak);
+        assert!(!told.is_empty() && worst_busy <= peak && *active.last().unwrap() == 1.0 && busy.iter().all(|time| *time <= 150.0), "{name}");
+        m.set_param(index, d.default);
+        switch(&mut m, tool, false);
+    }
+}
+
+/// The review's own probe: the PrecisionEQ on the vocals with a second, keyed tool behind it (the
+/// compressor, following the drum stem), and the EQ's quality changed while the host plays.
+/// Before, the EQ told 8192 samples while its audio still had 2048, and the vocals and the key
+/// were out of step with everything else. Now: while the EQ changes, the vocals are the
+/// unprocessed stem at the new latency, and when they are back in their chain they are what a
+/// run with that quality from the start gives.
+#[test]
+fn a_keyed_tool_behind_the_precision_eq_stays_in_step_through_a_change_of_quality() {
+    let (mut m, l, r) = ready(125, 29);
+    m.set_offline(false);
+    let id = |m: &StemMaster, id: &str| m.params().iter().position(|d| d.id == id).unwrap_or_else(|| panic!("no parameter {id}"));
+    (0..STEMS).for_each(|s| m.set_param(stem_param(s, P_SOLO), f32::from(u8::from(s == VOCALS))));
+    m.reset();
+    let plain = play(&mut m, &l, &r, 0).0;
+    switch(&mut m, 12, true);
+    switch(&mut m, 0, true);
+    for (pid, value) in [("voxCompKeySource", 1.0), ("voxCompExtKey", 2.0), ("voxCompThreshold1", -40.0), ("voxCompRatio1", 8.0)] {
+        m.set_param(id(&m, pid), value);
+    }
+    let quality = id(&m, "peqLinearPhaseQuality");
+    // In real time: the EQ's filter thread needs the clock.
+    let run = |m: &mut StemMaster, script: &[(usize, f32)]| {
+        m.reset();
+        let (mut out_l, mut out_r) = (l.clone(), r.clone());
+        let (mut latencies, mut active) = (Vec::new(), Vec::new());
+        for (k, (x, y)) in out_l.chunks_mut(BLOCK).zip(out_r.chunks_mut(BLOCK)).enumerate() {
+            if let Some((_, value)) = script.iter().find(|(block, _)| *block == k) {
+                m.set_param(quality, *value);
+            }
+            m.set_transport(true, (k * BLOCK) as i64);
+            m.process(x, y);
+            latencies.push(m.latency());
+            active.push(view(m)[VIEW_ACTIVE]);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        (out_l, latencies, active)
+    };
+    let (medium, maximum) = (m.params()[quality].default, m.params()[quality].max);
+    m.set_param(quality, maximum);
+    let (reference, ..) = run(&mut m, &[]);
+    m.set_param(quality, medium);
+    let (out, latencies, active) = run(&mut m, &[(40, maximum)]);
+    let back = 41 + active[41..].iter().position(|a| *a == 1.0).expect("the vocals came back into their chain");
+    let late = latencies[40];
+    assert_eq!((latencies[39], late, *latencies.last().unwrap()), (m.latency() - (8192 - 2048), m.latency(), m.latency()), "told in the block of the write");
+    // While the EQ is busy with itself: the unprocessed vocals, at the latency that was told.
+    let unprocessed = db(&out[42 * BLOCK..(back - 1) * BLOCK], &plain[42 * BLOCK - late..(back - 1) * BLOCK - late]);
+    // Back in the chain, and the compressor's time constants given half a second: the run that
+    // had this quality from the start.
+    let from = (back + 44) * BLOCK;
+    let combined = db(&out[from..], &reference[from..]);
+    let pressed = db(&reference[from..], &plain[from - late..l.len() - late]);
+    println!("PrecisionEQ quality Medium to Maximum at block 40 with the compressor behind it, keyed by the drum stem: latency {} to {late} in that block; the vocals are the unprocessed stem until block {back} ({unprocessed:.1} dB from it), then the same as a run with Maximum from the start: {combined:.1} dB (the compressor itself moves the vocals by {pressed:.1} dB)", latencies[39]);
+    assert!(unprocessed < -120.0 && combined < -60.0 && pressed > -30.0, "{unprocessed:.1} dB, {combined:.1} dB, {pressed:.1} dB");
+}
+
+/// A tool that does something is faded in and out: its stem is the unprocessed stem until the
+/// tool has run in, then goes over to the tool's in 5 ms, and back in 5 ms from the block in
+/// which it is switched off. In between every sample lies between the two.
+#[test]
+fn a_tool_fades_into_its_stem_and_out_of_it() {
+    let (mut m, l, r) = ready_with(StemMaster::with_tools(vec![(BASS, GainTool::boxed(0.5))]), 40, 30);
+    switch(&mut m, 0, true);
+    let with = play(&mut m, &l, &r, 0);
+    switch(&mut m, 0, false);
+    let (mut out_l, mut out_r) = (l.clone(), r.clone());
+    let mut active = Vec::new();
+    for (k, (x, y)) in out_l.chunks_mut(BLOCK).zip(out_r.chunks_mut(BLOCK)).enumerate() {
+        match k {
+            60 => m.set_param(m.tool_on(0).unwrap(), 1.0),
+            200 => m.set_param(m.tool_on(0).unwrap(), 0.0),
+            _ => {}
+        }
+        m.set_transport(true, (k * BLOCK) as i64);
+        m.process(x, y);
+        active.push(view(&m)[VIEW_ACTIVE]);
+    }
+    let back = 60 + active[60..].iter().position(|a| *a == 1.0).unwrap();
+    let mut between = 0;
+    for (i, out) in out_l.iter().enumerate().skip(8 * BLOCK) {
+        let k = i / BLOCK;
+        let (low, high) = (l[i].min(with.0[i]), l[i].max(with.0[i]));
+        assert!(*out >= low - 1e-6 && *out <= high + 1e-6, "sample {i} (block {k}): {out} is not between {low} and {high}");
+        // Unprocessed until it is back, the tool's from the block after, unprocessed again
+        // from the block after the one in which it was switched off.
+        let want = if (back + 1..200).contains(&k) { with.0[i] } else { l[i] };
+        if k == back || k == 200 {
+            between += usize::from((out - l[i]).abs() > 1e-6 && (out - with.0[i]).abs() > 1e-6);
+        } else {
+            assert!((out - want).abs() <= 1e-6, "sample {i} (block {k}): {out}, not {want}");
+        }
+    }
+    println!("a gain on the bass, switched on at block 60: heard from block {back}, after {between} samples between the two for the way in and the way out");
+    assert!(back - 60 <= 7 && between > 300 && between <= 2 * 221, "{between} samples between");
+}
+
+/// Two switches that each move the latency, 64 samples apart, on and off again: the second
+/// waits for the crossfade of the first, so the output never steps. The music is a sine, on
+/// which a step from one latency to another would show as a jump.
+#[test]
+fn two_changes_of_latency_in_a_row_do_not_step() {
+    const SMALL: usize = 64;
+    let tools = vec![(DRUMS, DelayTool::boxed(300)), (VOCALS, DelayTool::boxed(1000))];
+    let mut m = start(StemMaster::with_tools(tools), RATE);
+    let sine: Vec<f32> = (0..60 * PAGE).map(|i| 0.5 * (std::f32::consts::TAU * 100.0 * i as f32 / RATE).sin()).collect();
+    play(&mut m, &sine, &sine, 0);
+    wait_ready(&mut m, RATE, 60);
+    m.reset();
+    let script = [(400, 0, 1.0), (401, 1, 1.0), (1400, 1, 0.0), (1401, 0, 0.0)];
+    let (mut out_l, mut out_r) = (sine.clone(), sine.clone());
+    let mut latencies = Vec::new();
+    for (k, (x, y)) in out_l.chunks_mut(SMALL).zip(out_r.chunks_mut(SMALL)).enumerate() {
+        if let Some((_, tool, on)) = script.iter().find(|(block, ..)| *block == k) {
+            m.set_param(m.tool_on(*tool).unwrap(), *on);
+        }
+        m.set_transport(true, (k * SMALL) as i64);
+        m.process(x, y);
+        latencies.push(m.latency());
+    }
+    // The steepest the sine itself is, and what a crossfade of 5 ms between two of its times adds.
+    let steepest = 0.5 * std::f32::consts::TAU * 100.0 / RATE + 2.0 * 0.5 / (0.005 * RATE);
+    let jump = out_l.windows(2).skip(8 * SMALL).map(|pair| (pair[1] - pair[0]).abs()).fold(0.0f32, f32::max);
+    println!("two switches 64 samples apart, on and off: latency {:?}; the largest step from one sample to the next is {jump:.4} (the sine and a crossfade allow {steepest:.4})", [latencies[399], latencies[400], latencies[401], latencies[1400], latencies[1401]]);
+    assert_eq!([latencies[399], latencies[400], latencies[401], latencies[1400], latencies[1401]], [0, 300, 1000, 300, 0]);
+    assert!(jump <= steepest * 1.01, "a step of {jump}");
+    // And at rest the output is the input, as late as the latency says.
+    for k in [300, 1000, latencies.len() - 1] {
+        let i = k * SMALL;
+        assert!((out_l[i] - if i >= latencies[k] { sine[i - latencies[k]] } else { 0.0 }).abs() <= 1e-6, "block {k}");
+    }
+}
+
+/// With tools made on demand (`TOOLS_ON_DEMAND`): a tool of the module itself is made only when
+/// it is switched on. The worker makes it, the audio thread takes it in, its latency is told
+/// from then on (which is why the constant is off), and its stem comes back into its chain with
+/// it. A module with every tool off holds none. `prepare` makes the tools that are on at once,
+/// and drops the others.
 #[test]
 fn a_tool_exists_only_once_it_is_switched_on() {
     if !TOOLS_ON_DEMAND {
@@ -617,9 +948,10 @@ fn a_tool_exists_only_once_it_is_switched_on() {
     let lat = latencies[live];
     println!("clipper switched on at block 40: made at block {arrived}, in its chain at block {live}, latency {lat}; switched off at block 240: out of its chain at block {left}");
     assert!(arrived >= 40 && live > arrived && left > 240 && lat > 2000);
-    // The latency moved twice, in the blocks in which the tool came and went.
-    assert!(latencies[..live].iter().all(|late| *late == 0) && latencies[live..left].iter().all(|late| *late == lat) && latencies[left..].iter().all(|late| *late == 0));
-    assert!(seen[live - 1].1 == 0.0 && seen[200].1 == 1.0 && seen[left - 1].1 == 0.0 && seen.last().unwrap().1 == 1.0, "the drums were shut while their chain changed, and only then");
+    // The latency moved twice: in the block in which the tool was there, and in the block in
+    // which it was switched off.
+    assert!(latencies[..arrived].iter().all(|late| *late == 0) && latencies[arrived..240].iter().all(|late| *late == lat) && latencies[240..].iter().all(|late| *late == 0));
+    assert!(seen[arrived - 1].1 == 1.0 && seen[live - 1].1 == 0.0 && seen[200].1 == 1.0 && seen[left - 1].1 == 0.0 && seen.last().unwrap().1 == 1.0, "the drums were out of their chain while it changed, and only then");
     assert_eq!((made(&m), m.tool_state(clip)), (1, (true, false)), "it stays made");
     // The clipper clips nothing here, so the output is the input all the way: at latency 0, at
     // the clipper's latency while it is in, at 0 again, with a short mixture at each change.
@@ -884,34 +1216,37 @@ fn the_dyn_eq_on_the_bass_is_keyed_by_the_sidechain_or_the_drums() {
 
 /// The PrecisionEQ designs its linear-phase filter on a thread of its own and is silent until it
 /// has it. On a stem that would be a hole in the stem, so the tool is run on silence when it is
-/// made and arrives ready: switched on while the host plays, flat, the output is the input all
-/// the way, at latency 0 and then at the EQ's, with only the short mixture where the latency moves.
+/// made, and its stem is heard unprocessed until it has run in: switched on while the host
+/// plays, flat, the output is the input all the way, at latency 0 and then at the EQ's, with
+/// only the short mixture where the latency moves, which is in the block of the write.
 #[test]
 fn the_precision_eq_arrives_ready() {
-    if !TOOLS_ON_DEMAND {
-        println!("not run: it describes tools made on demand, and `stem_master::TOOLS_ON_DEMAND` is off");
-        return;
-    }
-    let (mut m, l, r) = ready(120, 25);
-    m.set_offline(false);
-    let (mut out_l, mut out_r) = (l.clone(), r.clone());
-    let mut latencies = Vec::new();
-    for (k, (x, y)) in out_l.chunks_mut(BLOCK).zip(out_r.chunks_mut(BLOCK)).enumerate() {
-        if k == 40 {
-            m.set_param(m.tool_on(12).unwrap(), 1.0);
+    // In real time, and as fast as the test runs, which is what an offline render is to the
+    // EQ's filter thread: nothing here depends on when that thread delivers.
+    for pause in [2, 0] {
+        let (mut m, l, r) = ready(120, 25);
+        m.set_offline(pause == 0);
+        let (mut out_l, mut out_r) = (l.clone(), r.clone());
+        let mut latencies = Vec::new();
+        for (k, (x, y)) in out_l.chunks_mut(BLOCK).zip(out_r.chunks_mut(BLOCK)).enumerate() {
+            if k == 40 {
+                m.set_param(m.tool_on(12).unwrap(), 1.0);
+            }
+            m.set_transport(true, (k * BLOCK) as i64);
+            m.process(x, y);
+            latencies.push(m.latency());
+            std::thread::sleep(std::time::Duration::from_millis(pause));
         }
-        m.set_transport(true, (k * BLOCK) as i64);
-        m.process(x, y);
-        latencies.push(m.latency());
-        std::thread::sleep(std::time::Duration::from_millis(2));
+        let live = latencies.iter().position(|late| *late > 0).expect("the PrecisionEQ's latency was told");
+        println!("PrecisionEQ switched on at block 40, {} ms a block: latency {} from block {live}", pause, latencies[live]);
+        assert_eq!((latencies[live], *latencies.last().unwrap()), (2048, 2048));
+        assert!(TOOLS_ON_DEMAND || live == 40, "told in the block of the write");
+        assert_eq!(view(&m)[VIEW_ACTIVE], 1.0, "and it is in its chain");
+        let (mixed, worst) = null_through_latency_changes(&out_l, &l, &latencies);
+        let (_, worst_r) = null_through_latency_changes(&out_r, &r, &latencies);
+        println!("  {mixed} samples a mixture of two latencies, all others the delayed input; largest error {:.1e}", worst.max(worst_r));
+        assert!(mixed > 0 && mixed <= 256);
     }
-    let live = latencies.iter().position(|late| *late > 0).expect("the PrecisionEQ came into its chain");
-    println!("PrecisionEQ switched on at block 40: in its chain at block {live}, latency {}", latencies[live]);
-    assert_eq!((latencies[live], *latencies.last().unwrap()), (2048, 2048));
-    let (mixed, worst) = null_through_latency_changes(&out_l, &l, &latencies);
-    let (_, worst_r) = null_through_latency_changes(&out_r, &r, &latencies);
-    println!("  {mixed} samples a mixture of two latencies, all others the delayed input; largest error {:.1e}", worst.max(worst_r));
-    assert!(mixed > 0 && mixed <= 256);
 }
 
 /// The stem-aware Suppressor: with Unmask on, the stem it is on is ducked bin by bin where its

@@ -493,9 +493,9 @@ fn view_reports_state_and_errors() {
 fn the_latency_moves_only_with_a_write() {
     const RATE: f32 = 48_000.0;
     /// Parameters after whose write the tool itself tells a new latency more than 50 ms later:
-    /// the Multiband's Zero Latency switch (64 to 96 ms: it runs its new path in before it tells),
-    /// alone and among all its parameters. The same module does the same in the chain.
-    const LATE_BY_THE_TOOL: [&str; 3] = ["mbandZeroLatency", "mband with every parameter at its highest", "mband with every parameter at its lowest"];
+    /// the Multiband's Zero Latency switch (64 to 75 ms: it runs its new path in before it tells).
+    /// The same module does the same in the chain.
+    const LATE_BY_THE_TOOL: [&str; 1] = ["mbandZeroLatency"];
     let window = (0.050 * RATE) as usize;
     let two_seconds = 2 * RATE as usize / BLOCK;
     struct Run {

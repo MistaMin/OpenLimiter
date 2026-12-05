@@ -178,7 +178,9 @@ fn tool_memory() {
 }
 
 /// A tool switched on while the host plays in real time (512 samples every 10.7 ms): when it is
-/// made, when it is in its chain, and when it is heard (the crossover, its latency, the fade).
+/// made (at once, unless tools are made on demand), when it is in its chain, and when it is
+/// heard: after its chain has run in (the latency, 50 ms and a block; 0.75 s in place of the
+/// 50 ms for the PrecisionEQ) and the 5 ms fade.
 fn switch_times() {
     const BLOCK: usize = 512;
     let period = std::time::Duration::from_secs_f64(BLOCK as f64 / 48_000.0);
@@ -206,7 +208,9 @@ fn switch_times() {
             std::thread::sleep(period.saturating_sub(block.elapsed()));
         }
         let ms = |t: Option<std::time::Duration>| t.map_or(f64::NAN, |t| t.as_secs_f64() * 1000.0);
-        let heard = ms(live) + 10.0 + m.latency() as f64 / 48.0;
+        let run_in = if name.starts_with("peq") { 750.0 } else { 50.0 };
+        // The send is in no chain: its return only fades in.
+        let heard = ms(live) + 5.0 + if name.starts_with("voxVerb") { 0.0 } else { run_in + (BLOCK + m.latency()) as f64 / 48.0 };
         println!("{name:12} {:10.1} {:10.1} {heard:10.1} {:9}", ms(made), ms(live), m.latency());
     }
 }
