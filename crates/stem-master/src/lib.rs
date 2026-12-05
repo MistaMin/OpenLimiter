@@ -1261,7 +1261,7 @@ impl StemMaster {
                         }
                         tool.own_key
                     }
-                    other if tool.not_by_itself && other - 1 == stem => false,
+                    other if other > 0 && tool.not_by_itself && other - 1 == stem => false,
                     0 => {
                         let first = self.side_at.wrapping_sub(n + before);
                         for i in 0..n {
