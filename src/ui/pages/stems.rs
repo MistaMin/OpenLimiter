@@ -138,7 +138,7 @@ fn section_of(id: &str, prefix: &str) -> usize {
 /// Words that do not fit a 56 pt knob label, shortened without changing the parameter.
 fn shorten(name: &str) -> String {
     let mut s = name.trim().to_string();
-    let reps: [(&str, &str); 25] = [
+    let reps: [(&str, &str); 27] = [
         ("Auto Release Time", "Auto Rel"),
         ("Auto Release", "Auto Rel"),
         ("Center Frequency", "Center"),
@@ -164,6 +164,8 @@ fn shorten(name: &str) -> String {
         ("Filter Type", "Type"),
         ("Soft Knee", "Knee"),
         ("Window Parameter", "Window"),
+        ("Pre-Delay", "Pre-Dly"),
+        ("HF Damping", "HF Damp"),
     ];
     for (from, to) in reps {
         s = s.replace(from, to);
@@ -174,6 +176,10 @@ fn shorten(name: &str) -> String {
         }
     }
     s
+}
+
+fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    s.get(..prefix.len()).filter(|head| head.eq_ignore_ascii_case(prefix)).map(|_| &s[prefix.len()..])
 }
 
 fn param_label(tool: &Tool, view_band: Option<usize>, view_section: Option<usize>, p: &Param) -> String {
@@ -196,8 +202,12 @@ fn param_label(tool: &Tool, view_band: Option<usize>, view_section: Option<usize
     if tool.sections {
         if let Some(sec) = view_section {
             let names = ["Decomp", "Gate", "Comp", "Deexp", "Band"];
-            if let Some(rest) = s.strip_prefix(names[sec]) {
+            if let Some(rest) = strip_prefix_ci(s, names[sec]) {
                 s = rest.trim_start();
+            }
+            // The section's own switch names the section, not another "ON" under the tool's.
+            if s.eq_ignore_ascii_case("ON") {
+                return SECTION_LABELS[sec].to_string();
             }
         }
     }
@@ -748,7 +758,7 @@ impl Stems {
         let mut header = Vec::new();
         let at = |slot: usize| 120.0 + slot as f32 * 96.0;
         if let Some(on) = tool.on {
-            header.push(Cell::pill(cx.p(on), "ON", (at(slot), 650.0, 70.0, 22.0)).tip("The tool is in this stem's chain"));
+            header.push(Cell::pill(cx.p(on), &tool.name, (at(slot), 650.0, 70.0, 22.0)).tip("The tool is in this stem's chain"));
             slot += 1;
         }
         if let Some(stem) = tool.stem {
@@ -1016,6 +1026,59 @@ mod tests {
         for text in [s(STATE_READY, 0, 1, 1, 100), s(STATE_ERROR, ERROR_NO_MODEL, 0, 0, 0)] {
             assert!(!text.contains('…'), "{text}");
             assert!(!text.contains("..."), "{text}");
+        }
+    }
+
+    fn test_ctx(values: &[f32]) -> Ctx<'_> {
+        use crate::ui::page::Zones;
+        use crate::ui::theme::{theme, ThemeId};
+        Ctx { t: theme(ThemeId::Light), values, slot: None, base: 0, count: LAYOUT.count, zones: Zones::new(false), more: false, sample_rate: 48_000.0, key_present: false }
+    }
+
+    #[test]
+    fn section_and_tool_switches_read_differently() {
+        let values: Vec<f32> = INFO.params.iter().map(|p| p.default).collect();
+        let cx = test_ctx(&values);
+        let mb = LAYOUT.tools.iter().position(|t| t.prefix == "mband").expect("multiband");
+        for (section, expected) in SECTION_LABELS.iter().enumerate().take(4) {
+            let view = LAYOUT.tools[mb].views.iter().position(|v| v.section == Some(section)).expect("a section view");
+            let page = Stems { tool: mb, view, ..Stems::default() };
+            let cells = page.control_cells(&cx);
+            assert_eq!(cells[0].label, "MB", "the whole tool's switch names the tool");
+            assert!(cells.iter().any(|c| c.label == *expected), "the {expected} switch names its section");
+            assert!(cells.iter().all(|c| c.label != "ON"), "two switches must not both read ON");
+        }
+    }
+
+    #[test]
+    fn no_two_switches_on_one_view_both_read_on() {
+        let values: Vec<f32> = INFO.params.iter().map(|p| p.default).collect();
+        let cx = test_ctx(&values);
+        for (index, tool) in LAYOUT.tools.iter().enumerate() {
+            for view in 0..tool.views.len() {
+                let page = Stems { tool: index, view, ..Stems::default() };
+                let cells = page.control_cells(&cx);
+                let labels: Vec<&str> = cells.iter().map(|c| c.label.as_str()).collect();
+                assert!(!labels.iter().any(|l| l.eq_ignore_ascii_case("ON")), "tool={} view={view}: {labels:?}", tool.prefix);
+            }
+        }
+    }
+
+    #[test]
+    fn the_vocal_send_is_a_tool_on_the_vocal_strip() {
+        let values: Vec<f32> = INFO.params.iter().map(|p| p.default).collect();
+        let cx = test_ctx(&values);
+        let verb = LAYOUT.tools.iter().position(|t| t.prefix == "voxVerb").expect("the vocal send");
+        let tool = &LAYOUT.tools[verb];
+        assert_eq!(tool.name, "VVerb");
+        assert_eq!(tool.fixed_stem, 0, "vocals");
+        assert_eq!(tool.own.len(), 6);
+        let page = Stems { tool: verb, view: 0, ..Stems::default() };
+        let cells = page.control_cells(&cx);
+        assert_eq!(cells[0].label, "VVerb");
+        let labels: Vec<&str> = cells.iter().map(|c| c.label.as_str()).collect();
+        for label in ["Send", "Pre-Dly", "Type", "Time", "HF Damp", "Width"] {
+            assert!(labels.contains(&label), "missing {label}: {labels:?}");
         }
     }
 
