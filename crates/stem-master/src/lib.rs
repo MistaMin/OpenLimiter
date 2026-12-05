@@ -157,6 +157,17 @@ impl Tool {
         let wanted = self.on && self.module.is_some();
         !self.send && (wanted != self.live || (wanted && self.want != self.stem))
     }
+
+    /// A tool takes up a setting of its own while it runs, and tells the latency of it then.
+    /// One that is switched on and in no chain yet does not run: cleared, it tells the latency
+    /// of its settings at once, so that the figure moves in the block of the write (its switch,
+    /// or a parameter of its own while it waits for its chain) and not when it has run.
+    fn take_up(&mut self) {
+        if let (true, false, Some(module)) = (self.on, self.live, &mut self.module) {
+            module.reset();
+            self.clean = true;
+        }
+    }
 }
 
 /// Where a stem is in a change of its chain.
@@ -1299,6 +1310,7 @@ impl Module for StemMaster {
             // its chain, and leaves it, in `rearrange`.
             Target::ToolOn(tool) => {
                 self.tools[tool].on = on;
+                self.tools[tool].take_up();
                 self.order();
                 f32::from(u8::from(on))
             }
@@ -1317,6 +1329,7 @@ impl Module for StemMaster {
                     Some(module) => module.set_param(own, value),
                     None => tool.stale = tool.ordered,
                 }
+                tool.take_up();
                 value
             }
         };

@@ -489,6 +489,9 @@ fn view_reports_state_and_errors() {
 ///
 /// What a tool does on its own with one of its parameters is the tool's: the ones that tell
 /// their latency later than that are listed here by name, so that the list can only shrink.
+///
+/// Then the same for every parameter that moves the latency, with the blocks a host test is
+/// hardest with (`late_in_the_hardest_blocks`).
 #[test]
 fn the_latency_moves_only_with_a_write() {
     const RATE: f32 = 48_000.0;
@@ -496,6 +499,16 @@ fn the_latency_moves_only_with_a_write() {
     /// the Multiband's Zero Latency switch (64 to 75 ms: it runs its new path in before it tells).
     /// The same module does the same in the chain.
     const LATE_BY_THE_TOOL: [&str; 1] = ["mbandZeroLatency"];
+    /// The same in the hardest blocks. The Multiband's Zero Latency keeps its old figure when
+    /// the tool is cleared and tells the new one when its new path has run in; the clipper
+    /// tells a new figure at the start of the block after its fade, which is a block late when
+    /// that block is a large one. Both modules do the same in the chain.
+    const LATE_IN_THE_HARDEST_BLOCKS: [&str; 4] = [
+        "mbandZeroLatency written while its tool is off",
+        "mbandZeroLatency written right after the switch",
+        "drumClipAa written while its tool runs",
+        "drumClipOversampling written while its tool runs",
+    ];
     let window = (0.050 * RATE) as usize;
     let two_seconds = 2 * RATE as usize / BLOCK;
     struct Run {
@@ -532,7 +545,7 @@ fn the_latency_moves_only_with_a_write() {
         // A move that is known at the write counts as the write's.
         run.latency = m.latency();
     };
-    let mut late = Vec::new();
+    let (mut late, mut hardest) = (Vec::new(), Vec::new());
     for tool in 0..tool_count(&StemMaster::default()) {
         let mut m = StemMaster::default();
         m.prepare(RATE, BLOCK);
@@ -575,6 +588,7 @@ fn the_latency_moves_only_with_a_write() {
         assert_eq!(run.latency, 0, "{name}: off, it adds no latency");
         println!("{name}: latency {with_tool} when on; moved by {movers:?}");
         late.append(&mut run.late);
+        hardest.append(&mut late_in_the_hardest_blocks(tool, &movers));
     }
     late.iter().for_each(|line| println!("LATE {line}"));
     // The switches and the stems of the tools are the module's own: never late.
@@ -582,4 +596,66 @@ fn the_latency_moves_only_with_a_write() {
     let mut names: Vec<&str> = late.iter().map(|line| line.split(':').next().unwrap_or("")).collect();
     names.dedup();
     assert_eq!(names, LATE_BY_THE_TOOL, "parameters after which the latency moved later than 50 ms after the write");
+    hardest.iter().for_each(|line| println!("LATE IN THE HARDEST BLOCKS {line}"));
+    assert_eq!(hardest, LATE_IN_THE_HARDEST_BLOCKS, "parameters after which the latency moved a block late in the hardest blocks");
+}
+
+/// Where a host test is hardest on that promise: one sample right after a write, then the
+/// largest blocks the module was prepared for. A move of the latency is the write's in the block
+/// of the write and in the next, which starts where that one ends; a block later it is 85 ms
+/// after the write. For each parameter of a tool that moves the latency (`movers`), to both
+/// ends: written while the tool is off and the tool then switched on; written right after the
+/// switch, before the tool is in its chain; and written while the tool runs. Returns what moved
+/// a block late.
+///
+/// A tool takes up a setting of its own while it runs and tells the latency of it then. One
+/// that was off therefore told it only when it was back in its chain, which is a block after
+/// the switch at the earliest (the clipper's oversampling: 4096 samples after it). Now a tool
+/// that is switched on and in no chain yet is cleared at the write, and tells the latency of
+/// its settings there.
+fn late_in_the_hardest_blocks(tool: usize, movers: &[&str]) -> Vec<String> {
+    const LARGEST: usize = 4096;
+    /// Half a second: a tool has come into its chain or left it.
+    const SETTLE: [usize; 6] = [LARGEST; 6];
+    fn play(m: &mut StemMaster, frames: &mut usize, sizes: &[usize]) -> Vec<usize> {
+        let told = |size: &usize| {
+            m.set_transport(true, *frames as i64);
+            m.process(&mut vec![0.0; *size], &mut vec![0.0; *size]);
+            *frames += size;
+            m.latency()
+        };
+        sizes.iter().map(told).collect()
+    }
+    /// The writes, one sample, three of the largest blocks: did the latency move after the first two?
+    fn late(m: &mut StemMaster, frames: &mut usize, writes: &[(usize, f32)]) -> bool {
+        writes.iter().for_each(|(index, value)| m.set_param(*index, *value));
+        let told = play(m, frames, &[1, LARGEST, LARGEST, LARGEST]);
+        told[1..].windows(2).any(|pair| pair[0] != pair[1])
+    }
+    let mut m = StemMaster::default();
+    m.prepare(48_000.0, LARGEST);
+    let on = m.tool_on(tool).unwrap();
+    let (mut frames, mut found) = (0, Vec::new());
+    for id in movers {
+        let index = m.params().iter().position(|d| d.id == *id).unwrap();
+        let d = m.params()[index];
+        let mut orders = [false; 3];
+        for (value, other) in [(d.max, d.min), (d.min, d.max)] {
+            m.set_param(on, 0.0);
+            play(&mut m, &mut frames, &SETTLE);
+            m.set_param(index, value);
+            play(&mut m, &mut frames, &[LARGEST]);
+            orders[0] |= late(&mut m, &mut frames, &[(on, 1.0)]);
+            play(&mut m, &mut frames, &SETTLE);
+            orders[2] |= late(&mut m, &mut frames, &[(index, other)]);
+            m.set_param(on, 0.0);
+            play(&mut m, &mut frames, &SETTLE);
+            orders[1] |= late(&mut m, &mut frames, &[(on, 1.0), (index, value)]);
+        }
+        m.set_param(index, d.default);
+        play(&mut m, &mut frames, &SETTLE);
+        let names = ["written while its tool is off", "written right after the switch", "written while its tool runs"];
+        found.extend(names.iter().zip(orders).filter(|(_, late)| *late).map(|(order, _)| format!("{id} {order}")));
+    }
+    found
 }
