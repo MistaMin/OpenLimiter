@@ -346,7 +346,11 @@ impl Designer {
                     for s in &p.stages[..p.count] {
                         h *= stage_response(s, f, design_rate);
                     }
-                    if p.phase.abs() > 1.0e-6 {
+                    // A band's response is turned by its Phase: at 0 its magnitude alone is
+                    // left, which is the linear phase the band has when no band has a Phase.
+                    // The Mix mode alone takes a band at Phase 0 with its whole natural phase:
+                    // this part of its filter is the natural one.
+                    if p.phase.abs() > 1.0e-6 || r.target != Target::Mixed {
                         let mag = h.abs();
                         let rot = (p.phase as f64).clamp(-1.0, 1.0);
                         h = h.powf(rot) * mag.max(1.0e-12).powf(1.0 - rot);
