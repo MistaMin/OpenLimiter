@@ -1,0 +1,5 @@
+lsof: ['~/Library/Audio/Plug-Ins/CLAP/OpenLimiter.clap/Contents/MacOS/OpenLimiter', '/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/host-music.wav', '/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/host/shots/reaper.log', '/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/peaks/host-music.wav.reapeaks', '/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/tools']
+mband: /Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/host/shots/mband-now.png (1200x913)
+mband: /Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/host/shots/mband.png (1200x913)
+clip: /Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/host/shots/clip-now.png (1200x913)
+clip: /Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/host/shots/clip.png (1200x913)

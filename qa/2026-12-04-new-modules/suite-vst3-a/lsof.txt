@@ -1,0 +1,4 @@
+~/Library/Audio/Plug-Ins/VST3/OpenLimiter.vst3/Contents/MacOS/OpenLimiter
+/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules
+/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/suite-vst3-a/reaper.log
+/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/suite-vst3-a/testsignal.wav

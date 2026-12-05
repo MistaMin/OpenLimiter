@@ -1,0 +1,9 @@
+lsof: ['~/Library/Audio/Plug-Ins/VST3/OpenLimiter.vst3/Contents/MacOS/OpenLimiter', '/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/host-music.wav', '/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/host/stems-model-vst3/reaper.log', '/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/peaks/host-music.wav.reapeaks', '/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/tools']
+first pass (capture): difference to dry -999.0 dBFS, reported latency 0
+stems audible 6 s after the capture pass
+tools off: difference to dry -999.0 dBFS (dry peak -5.4), repeat -999.0 dBFS
+vocals solo: rms  -24.5 dBFS, engine stem  -24.5, difference -147.6 (SNR 123.1 dB); difference to the other engine stems: drums -20.7, bass -22.3, other -21.8
+drums  solo: rms  -22.9 dBFS, engine stem  -22.9, difference -147.4 (SNR 124.5 dB); difference to the other engine stems: vocals -20.7, bass -21.7, other -21.0
+bass   solo: rms  -26.2 dBFS, engine stem  -26.2, difference -148.6 (SNR 122.4 dB); difference to the other engine stems: vocals -22.3, drums -21.7, other -22.7
+other  solo: rms  -24.6 dBFS, engine stem  -24.6, difference -148.0 (SNR 123.4 dB); difference to the other engine stems: vocals -21.8, drums -21.0, bass -22.7
+sum of the four solos against dry: -64.0 dBFS

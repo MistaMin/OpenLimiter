@@ -56,7 +56,7 @@ fn parameter_table_is_sound() {
     assert_eq!(ids, ["vocalsLevel", "vocalsSolo", "vocalsMute", "drumsLevel", "drumsSolo", "drumsMute"]);
     assert_eq!((p[stem_param(OTHER, P_LEVEL)].id, p[stem_param(OTHER, P_LEVEL)].kind), ("otherLevel", Kind::Db));
     let on: Vec<&str> = (0..tool_count(&m)).map(|tool| p[m.tool_on(tool).unwrap()]).inspect(|d| assert!(d.kind == Kind::Toggle && d.default == 0.0)).map(|d| d.id).collect();
-    assert_eq!(on, ["voxCompOn", "voxSoneOn", "drumSoneOn", "drumRestoreOn", "mbandOn", "drumPunchOn", "drumClipOn", "bassOverOn", "drumOverOn", "voxOverOn", "suppOn", "deqOn", "peqOn"]);
+    assert_eq!(on, ["voxCompOn", "voxSoneOn", "drumSoneOn", "drumRestoreOn", "mbandOn", "drumPunchOn", "drumClipOn", "bassOverOn", "drumOverOn", "voxOverOn", "suppOn", "deqOn", "peqOn", "voxVerbOn"]);
     // Only the multiband can move; its stem follows its switch and starts on the drums. The
     // parameters before it keep their places: it is appended.
     assert_eq!((m.tool_on(4), m.tool_stem(4), m.tool_stem(0)), (Some(120), Some(121), None));
@@ -122,7 +122,7 @@ fn parameter_table_is_sound() {
     // The three first tools with a key input got their Ext Key choice after all of that: the
     // plugin's sidechain, which is what a module of the chain has, or one of the stems.
     assert_eq!([0, 3, 4].map(|tool| m.tool_key(tool)), [0, 1, 2].map(|k| Some(overtones_end + k)));
-    assert!([1, 2, 5, 6, 7, 8, 9, 12].iter().all(|tool| m.tool_key(*tool).is_none()), "tools without a key input have none");
+    assert!([1, 2, 5, 6, 7, 8, 9, 12, 13].iter().all(|tool| m.tool_key(*tool).is_none()), "tools without a key input have none");
     for (k, id, name) in [(0, "voxCompExtKey", "VComp Ext Key"), (1, "drumRestoreExtKey", "DRest Ext Key"), (2, "mbandExtKey", "MB Ext Key")] {
         let d = p[overtones_end + k];
         assert!((d.id, d.name, d.default) == (id, name, 0.0) && matches!(d.kind, Kind::Choice(labels) if labels == ["Sidechain", "Vocals", "Drums", "Bass", "Other"]));
@@ -140,7 +140,22 @@ fn parameter_table_is_sound() {
     // The Suppressor's Unmask came when the table already ended with the PrecisionEQ: it is last.
     let unmask = peq + 2 + precision_eq;
     assert!((p[unmask].id, p[unmask].name, p[unmask].kind, p[unmask].default) == ("suppUnmask", "Supp Unmask", Kind::Toggle, 0.0));
-    assert_eq!(p.len(), unmask + 1);
+    // Last, the reverb send of the vocals: its switch and six settings, gentle as they come.
+    assert_eq!((m.tool_on(13), m.tool_stem(13)), (Some(unmask + 1), None));
+    let send: Vec<(&str, &str, f32, f32, f32)> = p[unmask + 1..].iter().map(|d| (d.id, d.name, d.min, d.max, d.default)).collect();
+    assert_eq!(
+        send,
+        [
+            ("voxVerbOn", "VVerb On", 0.0, 1.0, 0.0),
+            ("voxVerbSend", "VVerb Send", -60.0, 0.0, -18.0),
+            ("voxVerbPreDelay", "VVerb Pre-Delay", 0.0, 200.0, 40.0),
+            ("voxVerbType", "VVerb Type", 0.0, 4.0, 0.0),
+            ("voxVerbTime", "VVerb Time", 200.0, 6000.0, 1400.0),
+            ("voxVerbDamping", "VVerb HF Damping", 500.0, 20_000.0, 6000.0),
+            ("voxVerbWidth", "VVerb Width", 0.0, 200.0, 100.0),
+        ]
+    );
+    assert!(matches!(p[unmask + 4].kind, Kind::Choice(labels) if labels == ["Plate", "Chamber", "Hall", "Room", "Ambience"]));
     let stems = |index: usize| match p[index].kind {
         Kind::Choice(labels) => (labels.to_vec(), labels[p[index].default as usize]),
         _ => panic!("{} is not a choice", p[index].id),
@@ -460,4 +475,187 @@ fn view_reports_state_and_errors() {
     m.process(&mut x, &mut y);
     assert!(x == l && y == r);
     assert_eq!(view(&m)[VIEW_ACTIVE], 0.0);
+}
+
+/// A host is told the latency a parameter brings when the parameter is written. For every tool,
+/// while the module runs: switched on, each of its parameters written to both ends, all of them
+/// at their highest and at their lowest, and switched off again, `latency()` moves only in the
+/// block of a write or in a block that starts within 50 ms after one (what the conformance kit
+/// allows a plugin that fades before it switches), and never later: after each of the larger
+/// steps the module plays on for two seconds.
+///
+/// With tools made on demand this fails, and not by luck: the 50 ms after a switch are played
+/// before the worker can have made the tool, and then it is given the time to arrive.
+///
+/// What a tool does on its own with one of its parameters is the tool's: the ones that tell
+/// their latency later than that are listed here by name, so that the list can only shrink.
+///
+/// Then the same for every parameter that moves the latency, with the blocks a host test is
+/// hardest with (`late_in_the_hardest_blocks`).
+#[test]
+fn the_latency_moves_only_with_a_write() {
+    const RATE: f32 = 48_000.0;
+    /// Parameters after whose write the tool itself tells a new latency more than 50 ms later:
+    /// the Multiband's Zero Latency switch (64 to 75 ms: it runs its new path in before it tells).
+    /// The same module does the same in the chain.
+    const LATE_BY_THE_TOOL: [&str; 1] = ["mbandZeroLatency"];
+    /// The same in the hardest blocks. The Multiband's Zero Latency keeps its old figure when
+    /// the tool is cleared and tells the new one when its new path has run in; the clipper
+    /// tells a new figure at the start of the block after its fade, which is a block late when
+    /// that block is a large one. Both modules do the same in the chain.
+    const LATE_IN_THE_HARDEST_BLOCKS: [&str; 4] = [
+        "mbandZeroLatency written while its tool is off",
+        "mbandZeroLatency written right after the switch",
+        "drumClipAa written while its tool runs",
+        "drumClipOversampling written while its tool runs",
+    ];
+    let window = (0.050 * RATE) as usize;
+    let two_seconds = 2 * RATE as usize / BLOCK;
+    struct Run {
+        frames: usize,
+        written: usize,
+        latency: usize,
+        blocks_since: usize,
+        late: Vec<String>,
+    }
+    let play = |m: &mut StemMaster, run: &mut Run, blocks: usize, what: &str| -> bool {
+        let mut moved = false;
+        for _ in 0..blocks {
+            m.set_transport(true, run.frames as i64);
+            m.process(&mut [0.0; BLOCK], &mut [0.0; BLOCK]);
+            let now = m.latency();
+            if now != run.latency {
+                if run.frames > run.written + window {
+                    run.late.push(format!("{what}: from {} to {now}, {:.0} ms after the write", run.latency, (run.frames - run.written) as f32 / RATE * 1000.0));
+                }
+                (run.latency, moved) = (now, true);
+            }
+            run.frames += BLOCK;
+            run.blocks_since += 1;
+            // Tools on demand: once the 50 ms are played, the worker gets the time to deliver.
+            if TOOLS_ON_DEMAND && run.blocks_since > window / BLOCK + 1 {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+        moved
+    };
+    let write = |m: &mut StemMaster, run: &mut Run, index: usize, value: f32| {
+        m.set_param(index, value);
+        (run.written, run.blocks_since) = (run.frames, 0);
+        // A move that is known at the write counts as the write's.
+        run.latency = m.latency();
+    };
+    let (mut late, mut hardest) = (Vec::new(), Vec::new());
+    for tool in 0..tool_count(&StemMaster::default()) {
+        let mut m = StemMaster::default();
+        m.prepare(RATE, BLOCK);
+        let on = m.tool_on(tool).unwrap();
+        let name = m.params()[on].id.trim_end_matches("On").to_string();
+        let own: Vec<usize> = (0..m.params().len()).filter(|index| *index != on && m.params()[*index].id.starts_with(&name)).collect();
+        let mut run = Run { frames: 0, written: 0, latency: m.latency(), blocks_since: 0, late: Vec::new() };
+        play(&mut m, &mut run, 8, &name);
+        write(&mut m, &mut run, on, 1.0);
+        play(&mut m, &mut run, two_seconds, &format!("{name}On"));
+        let with_tool = run.latency;
+        // Each parameter alone, to both ends and back: a tenth of a second after each write, two
+        // seconds after the last.
+        let mut movers = Vec::new();
+        for index in &own {
+            let d = m.params()[*index];
+            let before = run.latency;
+            let mut moves = false;
+            for value in [d.max, d.min, d.default] {
+                write(&mut m, &mut run, *index, value);
+                moves |= run.latency != before;
+                moves |= play(&mut m, &mut run, 10, d.id);
+            }
+            if moves {
+                movers.push(d.id);
+                play(&mut m, &mut run, two_seconds, d.id);
+            }
+        }
+        // All of them together, at their highest and at their lowest.
+        for end in 0..3 {
+            for index in &own {
+                let d = m.params()[*index];
+                write(&mut m, &mut run, *index, [d.max, d.min, d.default][end]);
+            }
+            play(&mut m, &mut run, two_seconds, &format!("{name} with every parameter at its {}", ["highest", "lowest", "default"][end]));
+        }
+        assert_eq!(run.latency, with_tool, "{name}: back at its defaults");
+        write(&mut m, &mut run, on, 0.0);
+        play(&mut m, &mut run, two_seconds, &format!("{name}On"));
+        assert_eq!(run.latency, 0, "{name}: off, it adds no latency");
+        println!("{name}: latency {with_tool} when on; moved by {movers:?}");
+        late.append(&mut run.late);
+        hardest.append(&mut late_in_the_hardest_blocks(tool, &movers));
+    }
+    late.iter().for_each(|line| println!("LATE {line}"));
+    // The switches and the stems of the tools are the module's own: never late.
+    assert!(!late.iter().any(|line| line.contains("On:") || line.contains("Stem:")), "a switch or a stem moved the latency late");
+    let mut names: Vec<&str> = late.iter().map(|line| line.split(':').next().unwrap_or("")).collect();
+    names.dedup();
+    assert_eq!(names, LATE_BY_THE_TOOL, "parameters after which the latency moved later than 50 ms after the write");
+    hardest.iter().for_each(|line| println!("LATE IN THE HARDEST BLOCKS {line}"));
+    assert_eq!(hardest, LATE_IN_THE_HARDEST_BLOCKS, "parameters after which the latency moved a block late in the hardest blocks");
+}
+
+/// Where a host test is hardest on that promise: one sample right after a write, then the
+/// largest blocks the module was prepared for. A move of the latency is the write's in the block
+/// of the write and in the next, which starts where that one ends; a block later it is 85 ms
+/// after the write. For each parameter of a tool that moves the latency (`movers`), to both
+/// ends: written while the tool is off and the tool then switched on; written right after the
+/// switch, before the tool is in its chain; and written while the tool runs. Returns what moved
+/// a block late.
+///
+/// A tool takes up a setting of its own while it runs and tells the latency of it then. One
+/// that was off therefore told it only when it was back in its chain, which is a block after
+/// the switch at the earliest (the clipper's oversampling: 4096 samples after it). Now a tool
+/// that is switched on and in no chain yet is cleared at the write, and tells the latency of
+/// its settings there.
+fn late_in_the_hardest_blocks(tool: usize, movers: &[&str]) -> Vec<String> {
+    const LARGEST: usize = 4096;
+    /// Half a second: a tool has come into its chain or left it.
+    const SETTLE: [usize; 6] = [LARGEST; 6];
+    fn play(m: &mut StemMaster, frames: &mut usize, sizes: &[usize]) -> Vec<usize> {
+        let told = |size: &usize| {
+            m.set_transport(true, *frames as i64);
+            m.process(&mut vec![0.0; *size], &mut vec![0.0; *size]);
+            *frames += size;
+            m.latency()
+        };
+        sizes.iter().map(told).collect()
+    }
+    /// The writes, one sample, three of the largest blocks: did the latency move after the first two?
+    fn late(m: &mut StemMaster, frames: &mut usize, writes: &[(usize, f32)]) -> bool {
+        writes.iter().for_each(|(index, value)| m.set_param(*index, *value));
+        let told = play(m, frames, &[1, LARGEST, LARGEST, LARGEST]);
+        told[1..].windows(2).any(|pair| pair[0] != pair[1])
+    }
+    let mut m = StemMaster::default();
+    m.prepare(48_000.0, LARGEST);
+    let on = m.tool_on(tool).unwrap();
+    let (mut frames, mut found) = (0, Vec::new());
+    for id in movers {
+        let index = m.params().iter().position(|d| d.id == *id).unwrap();
+        let d = m.params()[index];
+        let mut orders = [false; 3];
+        for (value, other) in [(d.max, d.min), (d.min, d.max)] {
+            m.set_param(on, 0.0);
+            play(&mut m, &mut frames, &SETTLE);
+            m.set_param(index, value);
+            play(&mut m, &mut frames, &[LARGEST]);
+            orders[0] |= late(&mut m, &mut frames, &[(on, 1.0)]);
+            play(&mut m, &mut frames, &SETTLE);
+            orders[2] |= late(&mut m, &mut frames, &[(index, other)]);
+            m.set_param(on, 0.0);
+            play(&mut m, &mut frames, &SETTLE);
+            orders[1] |= late(&mut m, &mut frames, &[(on, 1.0), (index, value)]);
+        }
+        m.set_param(index, d.default);
+        play(&mut m, &mut frames, &SETTLE);
+        let names = ["written while its tool is off", "written right after the switch", "written while its tool runs"];
+        found.extend(names.iter().zip(orders).filter(|(_, late)| *late).map(|(order, _)| format!("{id} {order}")));
+    }
+    found
 }

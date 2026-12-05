@@ -6,6 +6,10 @@ description = "Stereo streaming codec preview for OpenLimiter"
 
 [workspace]
 
+[features]
+default = []
+test-codec = []
+
 [dependencies]
 olm-api = { path = "../api" }
 libopus_sys = { version = "0.4.0", features = ["bundled", "static"] }

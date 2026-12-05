@@ -1,0 +1,4 @@
+input peak  -30.0 dBFS, zero latency false, latency 126: meter worst 170.4 dB, 47 of 375 blocks above 1 dB; output peak  -23.6 dBFS; rms out/in -0.44 dB
+input peak  -30.0 dBFS, zero latency true , latency   0: meter worst   2.3 dB, 68 of 375 blocks above 1 dB; output peak  -23.5 dBFS; rms out/in -0.00 dB
+input peak  -12.0 dBFS, zero latency false, latency 126: meter worst 188.4 dB, 47 of 375 blocks above 1 dB; output peak   -5.6 dBFS; rms out/in -0.44 dB
+input peak  -12.0 dBFS, zero latency true , latency   0: meter worst   2.3 dB, 68 of 375 blocks above 1 dB; output peak   -5.5 dBFS; rms out/in -0.00 dB

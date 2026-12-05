@@ -1,0 +1,16 @@
+lsof: ['~/Library/Audio/Plug-Ins/CLAP/OpenLimiter.clap/Contents/MacOS/OpenLimiter']
+rate 44100, dry peak -7.0 dBFS, impulse in dry (-21, 0), reported latency with every module off 0
+mband default                reported    487 samples | impulse first   -23, peak     1 | xcorr lag    84 | peak  -11.7 dBFS
+mband zero latency           reported      0 samples | impulse first   -23, peak     1 | xcorr lag    84 | peak  -11.1 dBFS
+mband 1 band, all off        reported    487 samples | impulse first   -21, peak     0 | xcorr lag     0 | peak   -7.0 dBFS | difference to dry -999.0 dBFS
+clip default                 reported    126 samples | impulse first   -21, peak     1 | xcorr lag    84 | peak  -10.2 dBFS
+clip oversampling max        reported    151 samples | impulse first   -21, peak     1 | xcorr lag    84 | peak  -10.2 dBFS
+clip zero latency            reported      0 samples | impulse first   -14, peak     4 | xcorr lag   -22 | peak  -11.6 dBFS
+codec Opus                   reported   5760 samples | impulse first   -79, peak     0 | xcorr lag     0 | peak   -7.7 dBFS
+codec Vorbis                 reported   5760 samples | impulse first  -122, peak     0 | xcorr lag     0 | peak   -9.2 dBFS
+codec MP3                    reported   5760 samples | impulse first  -264, peak     0 | xcorr lag     0 | peak   -7.8 dBFS
+codec AAC                    reported   5760 samples | impulse first   -63, peak     0 | xcorr lag     0 | peak   -9.4 dBFS
+stems no model, tools off    reported      0 samples | impulse first   -21, peak     0 | xcorr lag     0 | peak   -7.0 dBFS | difference to dry -999.0 dBFS
+stems no model, voxComp on   reported     87 samples | impulse first   -21, peak     0 | xcorr lag     0 | peak   -7.0 dBFS | difference to dry -999.0 dBFS
+stems no model, mband on     reported   3047 samples | impulse first   -21, peak     0 | xcorr lag     0 | peak   -7.0 dBFS | difference to dry -999.0 dBFS
+stems no model, all tools    reported   5310 samples | impulse first   -21, peak     0 | xcorr lag     0 | peak   -7.0 dBFS | difference to dry -999.0 dBFS

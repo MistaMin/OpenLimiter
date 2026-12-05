@@ -653,12 +653,26 @@ pub(super) struct Aac {
     delay: usize,
 }
 
+/// Media Foundation is started per thread, but the system encoder is a process-wide service;
+/// opening and measuring two AAC rates at once from the probe and the worker can wedge it. One
+/// open at a time; the measured delay is then cached, so the worker's open is cheap.
+static OPEN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 impl Aac {
     pub(super) fn new(bitrate: u32) -> Option<Self> {
-        let delay = cached_delay(bitrate)?;
+        let _open = OPEN.lock().unwrap_or_else(|poison| poison.into_inner());
+        // Build first: an unavailable rate must not pay for the delay measurement.
         let mut this = Self::build(bitrate)?;
-        this.delay = delay;
+        crate::codec::mark_measuring(3, bitrate);
+        this.delay = cached_delay(bitrate)?;
         Some(this)
+    }
+
+    /// Capability probe: build the transform pair without the expensive priming-delay
+    /// measurement. That is paid once, by `new`, when the rate is first actually used.
+    pub(super) fn probe(bitrate: u32) -> Option<Self> {
+        let _open = OPEN.lock().unwrap_or_else(|poison| poison.into_inner());
+        Self::build(bitrate)
     }
 
     fn build(bitrate: u32) -> Option<Self> {
@@ -671,6 +685,13 @@ impl Aac {
         let (encoder_in, encoder_out) = unsafe {
             set_input_type(encoder.0, pcm_in.0)?;
             set_output_type(encoder.0, aac_out.0)?;
+            // The transform may negotiate a different average rate; this choice is only
+            // available if it echoes the requested bytes per second.
+            let negotiated = get_output_current_type(encoder.0)?;
+            let chosen = get_uint32(negotiated.0, &MF_MT_AUDIO_AVG_BYTES_PER_SECOND);
+            if chosen != Some(bitrate.checked_mul(1000)? / 8) {
+                return None;
+            }
             (
                 get_input_stream_info(encoder.0)?,
                 get_output_stream_info(encoder.0)?,
@@ -885,13 +906,16 @@ const PROBE_MAX_DELAY: usize = 6 * AAC_FRAME_SAMPLES;
 
 /// Measure the round-trip delay once per bitrate for the life of the process.
 fn cached_delay(bitrate: u32) -> Option<usize> {
-    static DELAYS: [OnceLock<Option<usize>>; 5] = [const { OnceLock::new() }; 5];
+    static DELAYS: [OnceLock<Option<usize>>; 8] = [const { OnceLock::new() }; 8];
     let slot = match bitrate {
-        96 => Some(0),
-        128 => Some(1),
-        160 => Some(2),
-        192 => Some(3),
-        256 => Some(4),
+        48 => Some(0),
+        64 => Some(1),
+        96 => Some(2),
+        128 => Some(3),
+        160 => Some(4),
+        192 => Some(5),
+        256 => Some(6),
+        320 => Some(7),
         _ => None,
     };
     let compute = || {

@@ -45,7 +45,7 @@ fn realtime_calls_do_not_allocate_or_free() {
         module.view(&mut view);
     }
     module.set_param(P_CODEC, 3.0);
-    module.set_param(P_BITRATE, 2.0);
+    module.set_param(P_BITRATE, 5.0);
     module.set_param(P_MONITOR, 1.0);
     module.set_offline(true);
     module.set_zero_latency(true);
@@ -62,7 +62,7 @@ fn parameters_and_lifecycle() {
     module.set_param(P_BITRATE, 99.0);
     module.set_param(P_BITRATE, f32::NAN);
     module.set_param(usize::MAX, 1.0);
-    assert_eq!(module.param(P_BITRATE), Some(3.0));
+    assert_eq!(module.param(P_BITRATE), Some(7.0));
     module.process(&mut [f32::NAN], &mut []);
     let mut left = [f32::INFINITY];
     module.process(&mut left, &mut [0.0]);
@@ -87,7 +87,7 @@ fn parameters_and_lifecycle() {
         assert_eq!(module.latency(), 0);
         module.set_zero_latency(false);
         assert_eq!(module.latency(), latency);
-        assert_eq!(module.param(P_BITRATE), Some(3.0));
+        assert_eq!(module.param(P_BITRATE), Some(7.0));
     }
 }
 
@@ -121,6 +121,22 @@ fn fixture(index: usize, rate: f32, channel: usize) -> f32 {
             .zip([0.25, 0.21, 0.17, 0.12, 0.08])
             .map(|(f, a)| a * (t * f * std::f32::consts::TAU).sin())
             .sum::<f32>()
+}
+
+/// A low-band stereo fixture for measuring priming delay. A waveform correlation on high-frequency
+/// content can move by a sample when a low-rate codec changes phase; that is coding, not latency.
+fn alignment_fixture(index: usize, rate: f32, channel: usize) -> f32 {
+    let t = index as f32 / rate;
+    let frequencies = if channel == 0 {
+        [151.0, 293.0, 479.0, 937.0, 1409.0]
+    } else {
+        [211.0, 359.0, 631.0, 1097.0, 1637.0]
+    };
+    frequencies
+        .into_iter()
+        .zip([0.20, 0.17, 0.14, 0.11, 0.08])
+        .map(|(f, a)| a * (t * f * std::f32::consts::TAU).sin())
+        .sum::<f32>()
 }
 
 fn best_lag(dry: &[f32], decoded: &[f32], latency: usize, skip: usize) -> (i32, f64) {
@@ -163,12 +179,34 @@ fn offline_codec(
     let mut view = [0.0; VIEW_LEN];
     module.view(&mut view);
     assert_eq!(view[VIEW_AVAILABILITY + codec], 1.0);
+    assert_eq!(view[VIEW_RATE_AVAILABILITY + bitrate], 1.0);
     assert!(view[VIEW_TRUE_PEAK_DB] > -12.0, "{view:?}");
     assert!(left.iter().chain(&right).all(|s| s.is_finite()));
     assert!(left[..latency]
         .iter()
         .chain(&right[..latency])
         .all(|&s| s == 0.0));
+    (left, right)
+}
+
+fn offline_alignment(codec: usize, rate: f32, bitrate: usize) -> (Vec<f32>, Vec<f32>) {
+    let mut module = CodecPreview::default();
+    module.set_param(P_CODEC, codec as f32);
+    module.set_param(P_BITRATE, bitrate as f32);
+    module.set_offline(true);
+    module.prepare(rate, 257);
+    let latency = module.latency();
+    let mut left: Vec<_> = (0..(rate * 0.32) as usize + latency)
+        .map(|i| alignment_fixture(i, rate, 0))
+        .collect();
+    let mut right: Vec<_> = (0..left.len()).map(|i| alignment_fixture(i, rate, 1)).collect();
+    render(&mut module, &mut left, &mut right);
+    let mut view = [0.0; VIEW_LEN];
+    module.view(&mut view);
+    assert_eq!(view[VIEW_AVAILABILITY + codec], 1.0);
+    assert_eq!(view[VIEW_RATE_AVAILABILITY + bitrate], 1.0);
+    assert!(view[VIEW_TRUE_PEAK_DB] > -12.0, "{view:?}");
+    assert!(left.iter().chain(&right).all(|s| s.is_finite()));
     (left, right)
 }
 
@@ -194,10 +232,54 @@ fn assert_aligned(codec: usize, rate: f32, bitrate: usize) {
 #[test]
 fn opus_is_aligned_to_the_sample_across_rates_and_bitrates() {
     for rate in [22_050.0, 44_100.0, 48_000.0, 96_000.0, 192_000.0, 384_000.0] {
-        assert_aligned(0, rate, 1);
+        assert_aligned(0, rate, 3);
     }
-    for bitrate in [0, 2, 3] {
-        assert_aligned(0, 48_000.0, bitrate);
+    for (bitrate, kbps) in BITRATES_KBPS.iter().enumerate() {
+        let accepted = rate_accepts(0, bitrate);
+        if [96, 128, 192, 256].contains(kbps) {
+            assert!(accepted, "opus must accept the four legacy rates; {kbps} kb/s was refused");
+        }
+        if accepted {
+            if *kbps == 48 {
+                assert_aligned_low(0, 48_000.0, bitrate);
+            } else {
+                assert_aligned(0, 48_000.0, bitrate);
+            }
+        }
+    }
+}
+
+#[test]
+fn opus_48_alignment_is_stable_across_host_rates_channels_and_windows() {
+    for rate in [22_050.0, 44_100.0, 48_000.0, 96_000.0, 192_000.0, 384_000.0] {
+        let (left, right) = offline_alignment(0, rate, 0);
+        let latency = (rate * 0.12).round() as usize;
+        for (channel, decoded) in [left, right].into_iter().enumerate() {
+            let dry: Vec<_> = (0..decoded.len() - latency)
+                .map(|i| alignment_fixture(i, rate, channel))
+                .collect();
+            for start in [0.04, 0.15, 0.23] {
+                let skip = (rate * start) as usize;
+                let (lag, corr) = best_lag(&dry, &decoded, latency, skip);
+                assert!(corr > 0.85, "rate={rate} channel={channel} corr={corr}");
+                // The 48 kHz path is exact; above it the resampler can move the measured
+                // maximum by up to two samples even with the queried priming.
+                let limit = if rate <= 48_000.0 { 0 } else { 2 };
+                assert!(lag.abs() <= limit, "rate={rate} channel={channel} lag={lag}");
+            }
+        }
+    }
+}
+
+fn assert_aligned_low(codec: usize, rate: f32, bitrate: usize) {
+    let (left, right) = offline_alignment(codec, rate, bitrate);
+    let latency = (rate * 0.12).round() as usize;
+    for (channel, decoded) in [left, right].into_iter().enumerate() {
+        let dry: Vec<_> = (0..decoded.len() - latency)
+            .map(|i| alignment_fixture(i, rate, channel))
+            .collect();
+        let (lag, corr) = best_lag(&dry, &decoded, latency, (0.03 * rate) as usize);
+        assert!(corr > 0.9 && lag == 0, "codec={codec} rate={rate} bitrate={bitrate} channel={channel} lag={lag} corr={corr}");
     }
 }
 
@@ -205,8 +287,8 @@ fn opus_is_aligned_to_the_sample_across_rates_and_bitrates() {
 fn difference_is_decoded_minus_aligned_dry() {
     let rate = 48_000.0;
     let latency = 5760;
-    let (codec, _) = offline_codec(0, rate, 1, false);
-    let (difference, _) = offline_codec(0, rate, 1, true);
+    let (codec, _) = offline_codec(0, rate, 3, false);
+    let (difference, _) = offline_codec(0, rate, 3, true);
     for i in latency + 32..codec.len() {
         let dry = fixture(i - latency, rate, 0);
         assert!((difference[i] - (codec[i] - dry)).abs() < 1e-6);
@@ -216,19 +298,25 @@ fn difference_is_decoded_minus_aligned_dry() {
 #[test]
 fn vorbis_is_aligned_to_the_sample_across_rates_and_bitrates() {
     for rate in [22_050.0, 44_100.0, 48_000.0, 96_000.0, 192_000.0, 384_000.0] {
-        assert_aligned(1, rate, 1);
+        assert_aligned(1, rate, 3);
     }
-    for bitrate in [0, 2, 3] {
-        assert_aligned(1, 48_000.0, bitrate);
+    for (bitrate, kbps) in BITRATES_KBPS.iter().enumerate() {
+        let accepted = rate_accepts(1, bitrate);
+        if [96, 128, 192, 256].contains(kbps) {
+            assert!(accepted, "vorbis must accept the four legacy rates; {kbps} kb/s was refused");
+        }
+        if accepted {
+            assert_aligned(1, 48_000.0, bitrate);
+        }
     }
 }
 
-/// Whether the AAC backend on this machine accepts this bitrate choice. The
-/// shared list includes rates a system encoder may refuse: the Windows one
-/// takes only 96, 128, 160 and 192 kb/s.
-fn aac_accepts(bitrate: usize) -> bool {
+/// Whether this machine's backend for `codec` accepts this bitrate choice. The shared list
+/// includes rates a system encoder may refuse: the Windows AAC encoder takes only 96, 128, 160
+/// and 192 kb/s, and the macOS one refuses 48 kb/s.
+fn rate_accepts(codec: usize, bitrate: usize) -> bool {
     let mut module = CodecPreview::default();
-    module.set_param(P_CODEC, 3.0);
+    module.set_param(P_CODEC, codec as f32);
     module.set_param(P_BITRATE, bitrate as f32);
     module.set_offline(true);
     module.prepare(48_000.0, 257);
@@ -238,14 +326,18 @@ fn aac_accepts(bitrate: usize) -> bool {
     render(&mut module, &mut left, &mut right);
     let mut view = [0.0; VIEW_LEN];
     module.view(&mut view);
-    view[VIEW_AVAILABILITY + 3] > 0.5
+    view[VIEW_AVAILABILITY + codec] > 0.5 && view[VIEW_RATE_AVAILABILITY + bitrate] > 0.5
+}
+
+fn aac_accepts(bitrate: usize) -> bool {
+    rate_accepts(3, bitrate)
 }
 
 /// Whether AAC is tested on this machine. macOS always has the system encoder, so a missing
 /// AAC there is a fault and fails the test. Elsewhere it depends on what the system or user
 /// provides; CI can require it explicitly after installing a known provider.
 fn aac_here() -> bool {
-    let here = aac_accepts(1);
+    let here = aac_accepts(3);
     let required = cfg!(target_os = "macos")
         || std::env::var("CODEC_PREVIEW_EXPECT_AAC").is_ok_and(|value| value == "1");
     assert!(
@@ -271,7 +363,7 @@ fn assert_delayed_dry_when_unavailable(bitrate: usize) {
     render(&mut module, &mut left, &mut right);
     let mut view = [0.0; VIEW_LEN];
     module.view(&mut view);
-    assert_eq!(view[VIEW_AVAILABILITY + 3], 0.0);
+    assert_eq!(view[VIEW_RATE_AVAILABILITY + bitrate], 0.0);
     assert_eq!(left[latency + 22], 0.3);
     assert_eq!(right[latency + 263], -0.5);
     assert_eq!(view[VIEW_TRUE_PEAK_DB], -120.0);
@@ -284,17 +376,46 @@ fn aac_is_aligned_to_the_sample_across_rates_and_bitrates() {
         return;
     }
     for rate in [22_050.0, 44_100.0, 48_000.0, 96_000.0, 192_000.0, 384_000.0] {
-        assert_aligned(3, rate, 1);
+        assert_aligned(3, rate, 3);
     }
     for (bitrate, kbps) in BITRATES_KBPS.iter().enumerate() {
         let accepted = aac_accepts(bitrate);
-        // The macOS encoder takes the whole list: a refused bitrate there is a fault, not a skip.
-        assert!(
-            accepted || !cfg!(target_os = "macos"),
-            "AAC refused {kbps} kb/s on macOS"
-        );
+        // macOS must keep the four legacy rates. Elsewhere the provider decides: a Windows
+        // encoder may refuse 256 while accepting 128; that is exercised as delayed dry below.
+        if [96, 128, 192, 256].contains(kbps) {
+            assert!(accepted || !cfg!(target_os = "macos"), "AAC refused legacy {kbps} kb/s on macOS");
+        }
         if accepted {
             assert_aligned(3, 48_000.0, bitrate);
+        }
+    }
+}
+
+#[test]
+fn a_cold_offline_render_waits_for_the_probe() {
+    // A fresh process has no capability table yet. The first bounce must wait for it before
+    // deciding; a rate that will be unavailable must pass dry, not emit silence or a miss.
+    for (codec, bitrate) in [(0, 3), (1, 0), (3, 0)] {
+        let mut module = CodecPreview::default();
+        module.set_param(P_CODEC, codec as f32);
+        module.set_param(P_BITRATE, bitrate as f32);
+        module.set_offline(true);
+        module.prepare(48_000.0, 257);
+        let latency = module.latency();
+        let mut left: Vec<_> = (0..latency + 4096).map(|i| fixture(i, 48_000.0, 0)).collect();
+        let mut right: Vec<_> = (0..left.len()).map(|i| fixture(i, 48_000.0, 1)).collect();
+        render(&mut module, &mut left, &mut right);
+        let mut view = [0.0; VIEW_LEN];
+        module.view(&mut view);
+        assert_eq!(view[VIEW_OFFLINE_MISSED_FRAMES], 0.0, "codec={codec} bitrate={bitrate}");
+        let available = view[VIEW_AVAILABILITY + codec] != 0.0 && view[VIEW_RATE_AVAILABILITY + bitrate] != 0.0;
+        if available {
+            assert!(view[VIEW_TRUE_PEAK_DB] > -12.0, "codec={codec} bitrate={bitrate} {view:?}");
+        } else {
+            for i in latency..left.len() {
+                assert_eq!(left[i], fixture(i - latency, 48_000.0, 0), "codec={codec} bitrate={bitrate} left {i}");
+                assert_eq!(right[i], fixture(i - latency, 48_000.0, 1), "codec={codec} bitrate={bitrate} right {i}");
+            }
         }
     }
 }
@@ -311,10 +432,11 @@ fn unavailable_codec_uses_delayed_dry_without_reporting_late() {
 /// refuses. That choice reports unavailable rather than panicking or pretending.
 #[test]
 fn aac_rejects_a_bitrate_the_encoder_refuses_without_panicking() {
-    if aac_accepts(3) {
+    let bitrate = 6; // 256 kb/s, which the Windows encoder refuses.
+    if aac_accepts(bitrate) {
         return;
     }
-    assert_delayed_dry_when_unavailable(3);
+    assert_delayed_dry_when_unavailable(bitrate);
 }
 
 #[test]
@@ -340,10 +462,16 @@ fn offline_opus_is_independent_of_host_block_size() {
 #[test]
 fn mp3_is_aligned_to_the_sample_across_rates_and_bitrates() {
     for rate in [22_050.0, 44_100.0, 48_000.0, 96_000.0, 192_000.0, 384_000.0] {
-        assert_aligned(2, rate, 1);
+        assert_aligned(2, rate, 3);
     }
-    for bitrate in [0, 2, 3] {
-        assert_aligned(2, 48_000.0, bitrate);
+    for (bitrate, kbps) in BITRATES_KBPS.iter().enumerate() {
+        let accepted = rate_accepts(2, bitrate);
+        if [96, 128, 192, 256].contains(kbps) {
+            assert!(accepted, "mp3 must accept the four legacy rates; {kbps} kb/s was refused");
+        }
+        if accepted {
+            assert_aligned(2, 48_000.0, bitrate);
+        }
     }
 }
 

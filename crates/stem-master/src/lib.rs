@@ -12,12 +12,19 @@
 //! Without it the module passes its input through. It has no switch of its own: it works while
 //! it is processed, so the chain slot's On switch is the module's.
 //!
-//! A tool exists only once it is switched on. The worker thread makes and prepares it, the audio
-//! thread takes it in, and a chain changes (a tool comes, goes or moves) only while the stems it
-//! touches are faded out and their paths have run empty, so nothing of it is heard but the stems
-//! leaving and coming back. `prepare` makes the tools that are switched on then and there.
+//! The latency is the longest chain of the tools that are switched on, and it is told in the
+//! block in which a switch is written. A chain changes (a tool comes, goes, moves, or changes its
+//! own latency) while its stem is heard unprocessed and in step: the stem fades out of the chain
+//! as it was, every other path crosses over to the new latency, the chain as it will be runs in
+//! unheard, and the stem fades into it. With the residual the unprocessed stem is the input,
+//! later by the latency, so the output stays whole and in time all the way.
+//!
+//! `prepare` makes every tool (`TOOLS_ON_DEMAND` is off; on, the worker thread makes a tool when
+//! it is first switched on, and its latency is told only then).
 
+mod reverb;
 mod ring;
+mod store;
 mod supply;
 mod unmask;
 mod worker;
@@ -28,7 +35,9 @@ use std::sync::atomic::Ordering::{Acquire, Release};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
-use worker::{Arrival, Chunk, Make, Plan, ToolPlan, Update, Worker, CHUNK, FLOOR, MATCH};
+use worker::{Arrival, Chunk, Make, Plan, ToolPlan, Update, Worker, CHUNK, FLOOR, MATCH, WARM_S};
+use store::Mix;
+pub use store::{holding_place, Place, HOLDING_PLACE_LIMIT, KEPT_FAILED, KEPT_NOTHING, KEPT_ON_DISK};
 pub use worker::{ERROR_ENGINE, ERROR_NONE, ERROR_NO_MODEL, ERROR_STEM_NAMES, STATE_ANALYSING, STATE_CAPTURED, STATE_EMPTY, STATE_ERROR, STATE_READY};
 pub use supply::Door;
 
@@ -65,8 +74,20 @@ pub const VIEW_ERROR: usize = 4;
 /// 0..=1: how much of the stems went through the tools at the end of the last block (0 where the
 /// timeline is not covered or the input changed).
 pub const VIEW_ACTIVE: usize = 5;
-pub const VIEW_LEN: usize = 6;
+/// 1 while the plugin's sidechain reaches the module (the last block came with one), 0 without:
+/// a tool whose Ext Key is the sidechain then goes by its own detector, and the page says so.
+pub const VIEW_SIDECHAIN: usize = 6;
+/// Seconds of the timeline whose stems came from disk and not from an analysis of this object:
+/// read while it was prepared, or found by their content since. For the page ("restored").
+pub const VIEW_RESTORED_S: usize = 7;
+/// Whether what this object analysed is on disk: one of the `KEPT_*` values. `KEPT_FAILED` when a
+/// write failed (no room, a folder that cannot be written): the stems are then in memory only.
+pub const VIEW_KEPT: usize = 8;
+pub const VIEW_LEN: usize = 9;
 
+/// Stems of a page that came from disk and is not trusted yet are let in only where what plays
+/// has been, for this many samples in a row, the audio they were made from to the bit.
+const SAME_RUN: usize = 64;
 /// Samples per page of the timeline. Stems are stored, handed over and dropped in whole pages.
 const PAGE: usize = 4096;
 /// One page of stems, planar: stem, then channel, then sample.
@@ -80,11 +101,35 @@ const MAX_UPDATES: usize = 64;
 const GATE_S: f32 = 0.005;
 /// Averaging time of the comparison between the input and the sum of the stems.
 const DETECTOR_S: f32 = 0.010;
+/// The loudest sample the match detector takes as it is: 24 dB over full scale.
+const LOUD: f32 = 16.0;
 /// Longest tool chain latency that is still aligned: this time, and never fewer samples than
 /// `MIN_DELAY`, because some tools are as late in samples at every rate. With every tool on one
 /// stem at its latest setting the fixed tools need 0.37 s at 48 kHz.
 const MAX_DELAY_S: f32 = 0.5;
 const MIN_DELAY: usize = 1 << 15;
+/// Whether a tool is made only when it is first switched on (the worker makes it), or in
+/// `prepare`.
+///
+/// Off, because a host is told the latency a parameter brings in the block in which the
+/// parameter is written (the conformance kit allows 50 ms more), and a tool that is made later
+/// has no latency to tell until it is made: its latency then comes with no write near it. The
+/// price of off is memory: about 35 MB an instance with every tool made, against 3 MB.
+pub const TOOLS_ON_DEMAND: bool = false;
+
+/// How long a chain runs in, beyond the latency and one block, before it is heard again after a
+/// change: what a tool needs to fade back in after it was cleared or after it changed its own
+/// latency (the tools' own fades are 5 ms down and 5 ms up).
+///
+/// A tool that designs a filter on a thread of its own (`ToolSpec::warm`) is given `WARM_S`
+/// instead, and is not cleared when it comes into a chain. Cleared, it asks for its filter
+/// again and takes it the moment it comes, without what it was given before: the audio of that
+/// time is lost, and when that is depends on the clock, not on the samples. Left as it is, what
+/// it still holds has run out of it within `WARM_S`, a new filter is handed over without a gap,
+/// and after a change of its latency it waits at most 0.5 s for one: all counted in samples, so
+/// an offline render gets the same.
+const RUN_IN_S: f32 = 0.05;
+
 /// In an offline render the audio thread waits this long for a tool that was just switched on.
 const OFFLINE_BUDGET: Duration = Duration::from_secs(5);
 
@@ -106,21 +151,56 @@ struct Tool {
     stale: bool,
     /// Its state holds no audio: it was just made or reset.
     clean: bool,
+    /// The latency it told when its chain was last started: the chain is in step for that one.
+    told: usize,
     /// It has a key input, and what its external key is: 0 the plugin's sidechain, then the stems.
     keyed: bool,
     key: usize,
     /// It is given no key when its key is the stem it is on.
     not_by_itself: bool,
+    /// Without the plugin's sidechain it is handed its own stem as its key (`ToolSpec::own_key`).
+    own_key: bool,
+    /// It is a send: its stem does not pass through it. It is given what the stem gives out,
+    /// after the stem's tools and level, and what it returns is added to the sum.
+    send: bool,
+    /// How far a send's return is in: it fades in and out with the send's switch.
+    back: f32,
     /// The tool itself, once it is switched on for the first time since `prepare`.
     module: Option<Box<dyn Module>>,
 }
 
 impl Tool {
-    /// Its place in the chains is not what its switch and its stem ask for.
+    /// Its place in the chains is not what its switch and its stem ask for. A send is in no
+    /// chain: it comes and goes with a fade of its return alone.
     fn differs(&self) -> bool {
         let wanted = self.on && self.module.is_some();
-        wanted != self.live || (wanted && self.want != self.stem)
+        !self.send && (wanted != self.live || (wanted && self.want != self.stem))
     }
+
+    /// A tool takes up a setting of its own while it runs, and tells the latency of it then.
+    /// One that is switched on and in no chain yet does not run: cleared, it tells the latency
+    /// of its settings at once, so that the figure moves in the block of the write (its switch,
+    /// or a parameter of its own while it waits for its chain) and not when it has run.
+    fn take_up(&mut self) {
+        if let (true, false, Some(module)) = (self.on, self.live, &mut self.module) {
+            module.reset();
+            self.clean = true;
+        }
+    }
+}
+
+/// Where a stem is in a change of its chain.
+#[derive(Clone, Copy, PartialEq)]
+enum Phase {
+    /// Its chain is heard.
+    Steady,
+    /// Its chain as it was still runs and is heard, at the time it had, and fades into the stem
+    /// unprocessed (how far: 0 to 1). At 1 the chain is free to change.
+    Leaving(f32),
+    /// Only the unprocessed stem is heard, while its chain runs in.
+    Warming,
+    /// The unprocessed stem fades into its chain (how far: 0 to 1).
+    Entering(f32),
 }
 
 /// What a parameter of the table sets.
@@ -166,16 +246,23 @@ struct ToolSpec {
     /// The tool is silent until a thread of its own has designed its filters: it is run on
     /// silence when it is made, so that it arrives ready and its stem does not drop out.
     warm: bool,
-    /// Parameters of the tool, by id, that came after the table already ended with later tools:
-    /// they follow every block, at the end.
+    /// Parameters of the tool, by id, that came when the table already ended with later tools:
+    /// they follow the block of the tool `late_after`, which was the last one then.
     late: fn(&str) -> bool,
+    late_after: usize,
     /// The tool is given no key when its Ext Key names the stem it is on.
     not_by_itself: bool,
+    /// The tool takes its key as given: without one it would hear silence and do nothing. When
+    /// its Ext Key is the plugin's sidechain and there is none, it is handed its own stem, so
+    /// that it goes by its own detector, as the other tools do by themselves.
+    own_key: bool,
+    /// The tool is a send of its stem, not a part of its chain.
+    send: bool,
 }
 
 impl ToolSpec {
     fn new(place: u8, stem: usize, id: &str, name: &str, make: Make) -> Self {
-        Self { stem, moves: &[], id: id.into(), name: name.into(), make: Some(make), whole: None, place, held: |_| false, preset: &[], top: &[], keyed: false, warm: false, late: |_| false, not_by_itself: false }
+        Self { stem, moves: &[], id: id.into(), name: name.into(), make: Some(make), whole: None, place, held: |_| false, preset: &[], top: &[], keyed: false, warm: false, late: |_| false, late_after: usize::MAX, not_by_itself: false, own_key: false, send: false }
     }
 }
 
@@ -219,6 +306,12 @@ fn precision_eq_held(id: &str) -> bool {
         || matches!(id, "processingMode" | "mixCrossover" | "digitalPlus" | "ultraPrecision" | "oversample2x" | "inputGain" | "stereoWidth" | "sideGain" | "outputPan" | "drive" | "polarity" | "bypass")
 }
 const PRECISION_EQ: &[(&str, f32)] = &[("processingMode", 1.0)];
+
+/// The Suppressor on a stem starts with its Floor at -60 dB, the owner's choice by ear and by
+/// measure: with Unmask at full Depth the rest loses about 11 dB under a singer with the Floor
+/// at -80 dB, and about 5 dB, almost nothing of it above 4 kHz, at -60 dB. The chain's
+/// Suppressor keeps its own -80 dB.
+const SUPPRESSOR: &[(&str, f32)] = &[("floor", -60.0)];
 
 /// The Suppressor works on the vocals or on the rest, never on the drums: it smears transients.
 const SUPPRESSOR_STEMS: [usize; 2] = [VOCALS, OTHER];
@@ -280,7 +373,7 @@ fn fixed_tools() -> Vec<ToolSpec> {
     };
     let overtones: Make = || Box::<harmonics::Harmonics>::default();
     vec![
-        ToolSpec { keyed: true, ..ToolSpec::new(DYNAMICS, VOCALS, "voxComp", "VComp", || Box::<comp_dual::CompDual>::default()) },
+        ToolSpec { keyed: true, own_key: true, ..ToolSpec::new(DYNAMICS, VOCALS, "voxComp", "VComp", || Box::<comp_dual::CompDual>::default()) },
         ToolSpec::new(DYNAMICS, VOCALS, "voxSone", "VSone", || Box::<comp_sone::DualSone>::default()),
         ToolSpec::new(DYNAMICS, DRUMS, "drumSone", "DSone", || Box::<comp_sone::DualSone>::default()),
         ToolSpec { keyed: true, ..ToolSpec::new(DYNAMICS, DRUMS, "drumRestore", "DRest", || Box::<dyn_decompress::Decompressor>::default()) },
@@ -294,9 +387,11 @@ fn fixed_tools() -> Vec<ToolSpec> {
         // The Suppressor with Unmask. Its own stem as its key would have the stem turn itself down
         // wherever it sounds (Unmask), or look for its resonances in its own copy, which it does
         // without a key: so it is given none then.
-        ToolSpec { keyed: true, not_by_itself: true, late: |id| id == "unmask", moves: &SUPPRESSOR_STEMS, ..ToolSpec::new(CORRECTION, VOCALS, "supp", "Supp", || Box::<unmask::StemSuppressor>::default()) },
+        ToolSpec { keyed: true, not_by_itself: true, late: |id| id == "unmask", late_after: 12, moves: &SUPPRESSOR_STEMS, preset: SUPPRESSOR, ..ToolSpec::new(CORRECTION, VOCALS, "supp", "Supp", || Box::<unmask::StemSuppressor>::default()) },
         ToolSpec { keyed: true, moves: &ANY_STEM, held: dyn_eq_held, ..ToolSpec::new(CORRECTION + 1, BASS, "deq", "DEQ", || Box::<eq_dynamic::DynamicEq>::default()) },
         ToolSpec { warm: true, moves: &ANY_STEM, held: precision_eq_held, preset: PRECISION_EQ, ..ToolSpec::new(CORRECTION + 2, VOCALS, "peq", "PEQ", || Box::<eq_parametric::ParametricEq>::default()) },
+        // A touch of space on the vocals alone: a send, off as it comes.
+        ToolSpec { send: true, ..ToolSpec::new(PEAKS + 10, VOCALS, "voxVerb", "VVerb", || Box::<reverb::VocalReverb>::default()) },
     ]
 }
 
@@ -370,14 +465,15 @@ fn table(tools: &[ToolSpec]) -> Layout {
         for (index, desc) in own_params.iter().enumerate().filter(|(_, desc)| !(spec.held)(desc.id) && !(spec.late)(desc.id)) {
             offer(&mut descs, &mut targets, &mut params, tool, index, desc);
         }
+        // What earlier tools got when this tool's block was the end of the table.
+        for (earlier, spec) in tools.iter().enumerate().filter(|(_, spec)| spec.late_after == tool) {
+            for (index, desc) in own[earlier].iter().enumerate().filter(|(_, desc)| (spec.late)(desc.id) && !(spec.held)(desc.id)) {
+                offer(&mut descs, &mut targets, &mut params, earlier, index, desc);
+            }
+        }
     }
     if tools.len() <= FIRST_WITH_OWN_KEY {
         late_keys(&mut descs, &mut targets);
-    }
-    for (tool, spec) in tools.iter().enumerate() {
-        for (index, desc) in own[tool].iter().enumerate().filter(|(_, desc)| (spec.late)(desc.id) && !(spec.held)(desc.id)) {
-            offer(&mut descs, &mut targets, &mut params, tool, index, desc);
-        }
     }
     Layout { descs, targets, params }
 }
@@ -413,14 +509,16 @@ impl Delay {
             return;
         }
         match self.now {
-            Some(now) if now != delay => (self.from, self.blend) = (now, 0.0),
+            // A new delay waits for a crossfade that is still running, so two changes in a row
+            // are two crossfades and never a step.
+            Some(now) if now != delay && self.blend >= 1.0 => (self.from, self.blend, self.now) = (now, 0.0, Some(delay)),
             Some(_) => {}
-            None => self.blend = 1.0,
+            None => (self.blend, self.now) = (1.0, Some(delay)),
         }
-        self.now = Some(delay);
+        let now = self.now.unwrap_or(delay);
         for sample in samples {
             self.buffer[self.write & mask] = *sample;
-            let late = self.buffer[self.write.wrapping_sub(delay) & mask];
+            let late = self.buffer[self.write.wrapping_sub(now) & mask];
             *sample = if self.blend < 1.0 {
                 self.blend = (self.blend + step).min(1.0);
                 let old = self.buffer[self.write.wrapping_sub(self.from) & mask];
@@ -441,16 +539,40 @@ impl Delay {
 
 /// One stem as the timeline has it, from position `from` on: zero where the timeline has none,
 /// before its start and while the host does not play.
-fn read_stem(pages: &[Option<Page>], stem: usize, from: Option<i64>, left: &mut [f32], right: &mut [f32]) {
+/// The audio that the lent pages at these places were made from; not a number where a page is
+/// not lent, or there is none.
+fn read_mix(lent: &[Option<Mix>], from: Option<i64>, left: &mut [f32], right: &mut [f32]) {
+    left.fill(f32::NAN);
+    right.fill(f32::NAN);
+    let Some(from) = from else { return };
+    let n = left.len().min(right.len());
+    let mut done = usize::try_from(-from).unwrap_or(0).min(n);
+    while done < n {
+        let Some(at) = from.checked_add(done as i64).and_then(|at| usize::try_from(at).ok()) else { return };
+        let (offset, run) = (at % PAGE, (PAGE - at % PAGE).min(n - done));
+        if let Some(mix) = lent.get(at / PAGE).and_then(|slot| slot.as_deref()) {
+            for (k, frame) in mix[offset..offset + run].iter().enumerate() {
+                (left[done + k], right[done + k]) = (frame[0], frame[1]);
+            }
+        }
+        done += run;
+    }
+}
+
+/// One stem at these places of the timeline, zero where there is no page. With `not_lent`, also
+/// zero where the page is one of those.
+fn read_stem(pages: &[Option<Page>], not_lent: Option<&[Option<Mix>]>, stem: usize, from: Option<i64>, left: &mut [f32], right: &mut [f32]) {
     left.fill(0.0);
     right.fill(0.0);
     let Some(from) = from else { return };
     let n = left.len().min(right.len());
     let mut done = usize::try_from(-from).unwrap_or(0).min(n);
     while done < n {
-        let at = (from + done as i64) as usize;
+        // Past the last position there is, nothing: the sum must not wrap round to a page.
+        let Some(at) = from.checked_add(done as i64).and_then(|at| usize::try_from(at).ok()) else { return };
         let (offset, run) = (at % PAGE, (PAGE - at % PAGE).min(n - done));
-        if let Some(page) = pages.get(at / PAGE).and_then(|slot| slot.as_deref()) {
+        let lent = not_lent.is_some_and(|lent| lent.get(at / PAGE).is_some_and(Option::is_some));
+        if let Some(page) = pages.get(at / PAGE).and_then(|slot| slot.as_deref()).filter(|_| !lent) {
             left[done..done + run].copy_from_slice(&page[stem * 2 * PAGE + offset..][..run]);
             right[done..done + run].copy_from_slice(&page[(stem * 2 + 1) * PAGE + offset..][..run]);
         }
@@ -483,10 +605,15 @@ pub struct StemMaster {
     generation: u32,
     /// A tool that came for nothing, on its way back to the worker: the audio thread never frees.
     scrap: Option<Box<dyn Module>>,
-    /// Stems whose chain is about to change: they are held shut until that is done.
-    changing: [bool; STEMS],
-    /// How far each stem is let in: 0 while its chain changes.
-    hold: [f32; STEMS],
+    /// Where each stem is in a change of its chain.
+    phase: [Phase; STEMS],
+    /// The padding behind each stem's chain. It is kept while the stem leaves the chain.
+    pad: [usize; STEMS],
+    /// Samples each stem's chain has run since it was last changed, and how many it has to have
+    /// run, beyond the latency, before it is heard: what is behind its padding from before the
+    /// change is not the stem at the right time.
+    since: [usize; STEMS],
+    margin: [usize; STEMS],
     /// A block was processed since the audio state was last cleared, so a chain that changes
     /// is heard changing.
     running: bool,
@@ -508,6 +635,14 @@ pub struct StemMaster {
     ready_pages: usize,
     /// A replaced page the worker has not taken back yet (the audio thread never frees).
     trash: Option<Page>,
+    /// The audio each page from disk was made from, while the page is lent and not trusted
+    /// (`Update::Lend`); one that is done with, on its way back to the worker; and that audio
+    /// for the block at hand, not a number where no page is lent.
+    lent: Vec<Option<Mix>>,
+    mix_scrap: Option<Mix>,
+    proof: Vec<f32>,
+    /// How many samples in a row were, to the bit, the audio a lent page was made from.
+    same: usize,
     playing: bool,
     position: i64,
     offline: bool,
@@ -523,14 +658,19 @@ pub struct StemMaster {
     side_at: usize,
     /// One per stem channel, then one per residual channel.
     delays: [Delay; STEMS * 2 + 2],
-    /// Samples processed since the changing stems were shut, or since their chains were changed.
-    flushed: usize,
-    /// The chains of the changing stems are changed; the other paths are crossing over to their
-    /// new delay, and the stems stay shut until that is done.
-    crossing: bool,
+    /// One per stem channel: the stem as it goes into its tools, kept as late as the module. With
+    /// the residual it is the input, so a stem is heard from here while its chain changes.
+    raws: [Delay; STEMS * 2],
+    /// Scratch, `max_block` per channel: one stem out of `raws`.
+    raw: Vec<f32>,
     gate: f32,
     /// The gate in the last block that had stems, for the editor.
     active: f32,
+    /// The last block came with the plugin's sidechain.
+    sidechained: bool,
+    /// Where the stems are kept, and how many pages were read from there while preparing.
+    place: Place,
+    restored_pages: usize,
     err: f32,
     reference: f32,
 }
@@ -554,7 +694,7 @@ impl StemMaster {
         };
         let tool = |spec: ToolSpec| {
             let stem = spec.stem.min(STEMS - 1);
-            Tool { stem, want: stem, moves: spec.moves, on: false, live: false, ordered: false, stale: false, clean: true, keyed: spec.keyed, key: 0, not_by_itself: spec.not_by_itself, module: spec.whole }
+            Tool { stem, want: stem, moves: spec.moves, on: false, live: false, ordered: false, stale: false, clean: true, told: 0, keyed: spec.keyed, key: 0, not_by_itself: spec.not_by_itself, own_key: spec.own_key, send: spec.send, back: 0.0, module: spec.whole }
         };
         Self {
             table: &layout.descs,
@@ -565,8 +705,10 @@ impl StemMaster {
             plan: Arc::new(plan),
             generation: 0,
             scrap: None,
-            changing: [false; STEMS],
-            hold: [1.0; STEMS],
+            phase: [Phase::Steady; STEMS],
+            pad: [0; STEMS],
+            since: [usize::MAX; STEMS],
+            margin: [0; STEMS],
             running: false,
             zero_latency: false,
             level: [1.0; STEMS],
@@ -581,6 +723,10 @@ impl StemMaster {
             pages: Vec::new(),
             ready_pages: 0,
             trash: None,
+            lent: Vec::new(),
+            mix_scrap: None,
+            proof: Vec::new(),
+            same: 0,
             playing: false,
             position: 0,
             offline: false,
@@ -591,10 +737,13 @@ impl StemMaster {
             side: [Vec::new(), Vec::new()],
             side_at: 0,
             delays: Default::default(),
-            flushed: 0,
-            crossing: false,
+            raws: Default::default(),
+            raw: Vec::new(),
             gate: 0.0,
             active: 0.0,
+            sidechained: false,
+            place: Place::default(),
+            restored_pages: 0,
             err: 0.0,
             reference: 0.0,
         }
@@ -618,7 +767,7 @@ impl StemMaster {
     /// The tools of a stem in the order its chain runs them, on or off. Main thread only.
     #[doc(hidden)]
     pub fn chain(&self, stem: usize) -> Vec<usize> {
-        self.chain.iter().copied().filter(|tool| self.tools[*tool].stem == stem).collect()
+        self.chain.iter().copied().filter(|tool| self.tools[*tool].stem == stem && !self.tools[*tool].send).collect()
     }
 
     /// Whether a tool exists (it was switched on since `prepare`), and whether it runs in a chain.
@@ -652,6 +801,25 @@ impl StemMaster {
         }
     }
 
+    /// Where this instance keeps its stems on disk, and who it is (`Place`). Main thread only,
+    /// before `prepare`: the stems the place holds for this instance are read when the module
+    /// is prepared, and are in before the first block. Without a call nothing is kept on disk.
+    pub fn set_place(&mut self, place: Place) {
+        self.place = place;
+    }
+
+    /// The place as it is in use: with the identifier the instance has, once it is prepared.
+    /// This is what the session is to carry.
+    pub fn place(&self) -> &Place {
+        &self.place
+    }
+
+    /// Analyses this object has started. For tests and for the page's read-out.
+    #[doc(hidden)]
+    pub fn analyses(&self) -> u32 {
+        self.worker.as_ref().map_or(0, |worker| worker.shared.analyses.load(Acquire))
+    }
+
     /// Hands the module a stretch of the song whole, as its input will be at timeline `position`
     /// and at the prepared sample rate: the same store the capture fills, with no playback pass
     /// (an ARA audio source, mapped through its playback region). Main thread only, after
@@ -663,13 +831,7 @@ impl StemMaster {
     }
 
     fn chain_latency(&self, stem: usize) -> usize {
-        self.tools.iter().filter(|tool| tool.live && tool.stem == stem).filter_map(|tool| tool.module.as_ref()).map(|module| module.latency()).sum()
-    }
-
-    /// The latency once every tool that is made is where its switch and its stem ask for.
-    fn latency_ahead(&self) -> usize {
-        let chain = |stem: usize| self.tools.iter().filter(|tool| tool.on && tool.want == stem).filter_map(|tool| tool.module.as_ref()).map(|module| module.latency()).sum();
-        (0..STEMS).map(chain).max().unwrap_or(0)
+        self.tools.iter().filter(|tool| tool.live && !tool.send && tool.stem == stem).filter_map(|tool| tool.module.as_ref()).map(|module| module.latency()).sum()
     }
 
     /// Asks the worker for every tool that is switched on and not made yet.
@@ -722,82 +884,129 @@ impl StemMaster {
         }
     }
 
+    /// In an offline render a block waits for the page at its place while the worker still reads
+    /// this instance's pages from disk: a bounce does not run ahead of stems that are on their
+    /// way. Never in real time.
+    fn await_pages(&mut self) {
+        let Some(page) = self.playing.then(|| usize::try_from(self.position).ok()).flatten().map(|at| at / PAGE) else { return };
+        let deadline = Instant::now() + OFFLINE_BUDGET;
+        let loading = |worker: &Option<Worker>| worker.as_ref().is_some_and(|worker| worker.shared.loading.load(Acquire) > 0);
+        while self.pages.get(page).is_some_and(Option::is_none) && loading(&self.worker) && Instant::now() < deadline {
+            // rt-lint: allow(RT-4) offline render only: waiting is what makes the render repeatable
+            std::thread::sleep(Duration::from_micros(200));
+            self.poll();
+        }
+    }
+
     /// Puts every tool where its switch and its stem ask for, at once: for when nothing is heard.
     fn settle(&mut self) {
         for tool in &mut self.tools {
             (tool.stem, tool.live) = (tool.want, tool.on && tool.module.is_some());
+            tool.told = tool.module.as_ref().map_or(0, |module| module.latency());
+            tool.back = f32::from(u8::from(tool.live));
         }
-        (self.changing, self.hold, self.flushed, self.crossing) = ([false; STEMS], [1.0; STEMS], 0, false);
+        (self.phase, self.since) = ([Phase::Steady; STEMS], [usize::MAX; STEMS]);
     }
 
-    /// The stems the tools that are out of place touch: where each runs now and where it will run.
-    fn out_of_place(&mut self) -> [bool; STEMS] {
+    /// The stems whose chain is not what it should be: a tool is to come into it, leave it or
+    /// move (where it runs now and where it will run), or a tool in it tells another latency
+    /// than the chain was started with.
+    fn touched(&mut self) -> [bool; STEMS] {
         let mut stems = [false; STEMS];
         for tool in &mut self.tools {
-            if !tool.differs() {
+            if tool.differs() {
+                stems[tool.stem] |= tool.live;
+                stems[tool.want] |= tool.on && tool.module.is_some();
+            } else if !tool.live {
                 // A tool that is in no chain follows its stem parameter at once.
-                if !tool.live {
-                    tool.stem = tool.want;
-                }
-                continue;
+                tool.stem = tool.want;
+            } else if !tool.send && tool.module.as_ref().is_some_and(|module| module.latency() != tool.told) {
+                stems[tool.stem] = true;
             }
-            stems[tool.stem] |= tool.live;
-            stems[tool.want] |= tool.on && tool.module.is_some();
         }
         stems
     }
 
-    /// A tool comes into a chain, leaves it or moves only while the stems it touches are shut:
-    /// they fade out, their paths run empty, the change is made, the other paths cross over to
-    /// the module's new latency, and the stems fade back in. Meanwhile those stems are in the
-    /// residual, so the output stays whole and in time.
-    fn rearrange(&mut self, n: usize) {
+    /// A chain changes without the latency waiting for it. The latency a switch brings is told
+    /// in the block of the switch (`latency` goes by the switches) and every path that does not
+    /// change crosses over to it in 5 ms. A stem whose chain is to change (a tool comes, goes or
+    /// moves, or a tool in it changed its own latency) is heard unprocessed and in step
+    /// meanwhile: it fades out of the chain as it was in the same 5 ms, the chain is changed and
+    /// runs in unheard, and the stem fades into it. With the residual the unprocessed stem is
+    /// the input, later by the latency, so the output stays whole and in time all the way.
+    fn rearrange(&mut self) {
         if !self.running {
             self.settle();
             return;
         }
-        if !self.changing.contains(&true) {
-            (self.changing, self.flushed, self.crossing) = (self.out_of_place(), 0, false);
-            return;
+        // A send is in no chain: it follows its switch at once, and its return fades.
+        for tool in self.tools.iter_mut().filter(|tool| tool.send) {
+            tool.live = tool.on && tool.module.is_some();
         }
-        if (0..STEMS).any(|stem| self.changing[stem] && self.hold[stem] > 0.0) {
-            return;
+        let latency = self.latency();
+        // A stem is heard through its chain while the chain is what the switches ask for and has
+        // run long enough for the latency: its padding reaches back that far.
+        for (stem, touched) in self.touched().into_iter().enumerate() {
+            let sound = !touched && self.since[stem] >= latency + self.margin[stem];
+            self.phase[stem] = match self.phase[stem] {
+                Phase::Steady if !sound => {
+                    // Not heard yet, the unprocessed stem takes a new latency at once: the stem
+                    // then goes from its chain at the old time to itself at the new one in the
+                    // crossfade every other path makes.
+                    for line in self.raws[stem * 2..stem * 2 + 2].iter_mut().filter(|line| line.blend >= 1.0) {
+                        line.now = Some(latency);
+                    }
+                    Phase::Leaving(0.0)
+                }
+                Phase::Entering(far) if !sound => Phase::Leaving(1.0 - far),
+                Phase::Leaving(far) if far >= 1.0 => Phase::Warming,
+                other => other,
+            };
         }
-        if self.crossing {
-            // The delays take as long as a fade to cross over. Then the stems come back, but
-            // for those that the next change needs shut as well.
-            if self.flushed as f32 <= GATE_S * self.rate {
-                self.flushed += n;
-            } else {
-                (self.changing, self.flushed, self.crossing) = (self.out_of_place(), 0, false);
-            }
-            return;
-        }
-        // One latency after the last of them is shut, nothing of them is left on its way out.
-        // And a longer latency plays the last stretch of the other paths again, from further
-        // back: the stems must have been shut, and so in the residual, for all of that stretch.
-        if self.flushed <= self.latency().max(self.latency_ahead()) {
-            self.flushed += n;
-            return;
-        }
-        for tool in &mut self.tools {
+        // A tool changes its place once no stem it touches is heard through its chain, and a
+        // chain that changed starts its run again.
+        let (quick, slow) = ((RUN_IN_S * self.rate) as usize + self.max_block, (WARM_S * self.rate) as usize + self.max_block);
+        let phase = self.phase;
+        let unheard = |stem: usize| phase[stem] == Phase::Warming;
+        let mut restart = [None; STEMS];
+        for (index, tool) in self.tools.iter_mut().enumerate() {
             let wanted = tool.on && tool.module.is_some();
-            if tool.differs() && (!tool.live || self.changing[tool.stem]) && (!wanted || self.changing[tool.want]) {
-                // A tool that comes back into a chain starts from silence, not from where it left.
-                if let (true, false, Some(module)) = (wanted, tool.clean, &mut tool.module) {
+            let own = if self.plan.tools.get(index).is_some_and(|plan| plan.warm) { slow } else { quick };
+            if tool.differs() {
+                if (tool.live && !unheard(tool.stem)) || (wanted && !unheard(tool.want)) {
+                    continue;
+                }
+                // A tool that comes into a chain starts from silence, not from where it left.
+                if let (true, false, false, Some(module)) = (wanted, tool.clean, own == slow, &mut tool.module) {
                     module.reset();
                     tool.clean = true;
                 }
+                if tool.live {
+                    restart[tool.stem] = restart[tool.stem].max(Some(quick));
+                }
+                if wanted {
+                    restart[tool.want] = restart[tool.want].max(Some(own));
+                }
                 (tool.stem, tool.live) = (tool.want, wanted);
+            } else if tool.live && !tool.send && unheard(tool.stem) && tool.module.as_ref().is_some_and(|module| module.latency() != tool.told) {
+                // The tool changed its own latency. When its audio has it is the tool's affair.
+                restart[tool.stem] = restart[tool.stem].max(Some(own));
             }
         }
-        for stem in 0..STEMS {
-            if self.changing[stem] {
-                self.delays[stem * 2].clear();
-                self.delays[stem * 2 + 1].clear();
+        for tool in self.tools.iter_mut().filter(|tool| tool.live && !tool.send && restart[tool.stem].is_some()) {
+            tool.told = tool.module.as_ref().map_or(0, |module| module.latency());
+        }
+        for (stem, margin) in restart.into_iter().enumerate() {
+            if let Some(margin) = margin {
+                (self.since[stem], self.margin[stem]) = (0, margin);
             }
         }
-        (self.flushed, self.crossing) = (0, true);
+        // A chain that is what the switches ask for and has run in is heard again.
+        for (stem, touched) in self.touched().into_iter().enumerate() {
+            if self.phase[stem] == Phase::Warming && !touched && self.since[stem] >= latency + self.margin[stem] {
+                self.phase[stem] = Phase::Entering(0.0);
+            }
+        }
     }
 
     fn run(&mut self, left: &mut [f32], right: &mut [f32], side: Option<(&[f32], &[f32])>) {
@@ -811,11 +1020,19 @@ impl StemMaster {
             self.await_tools();
         }
         self.poll();
+        if self.offline {
+            self.await_pages();
+        }
         let n = left.len().min(right.len());
         let side = side.filter(|(l, r)| l.len() >= n && r.len() >= n);
         let mut start = 0;
         while start < n {
-            let end = (start + self.max_block).min(n);
+            let mut end = (start + self.max_block).min(n);
+            // A block that starts before the timeline does (pre-roll) and runs into it is cut at
+            // position 0: from there on its samples are captured and looked up like any others.
+            if self.playing && self.position < 0 {
+                end = end.min(start.saturating_add(usize::try_from(self.position.unsigned_abs()).unwrap_or(usize::MAX)));
+            }
             self.block(&mut left[start..end], &mut right[start..end], side.map(|(l, r)| (&l[start..end], &r[start..end])));
             start = end;
         }
@@ -841,10 +1058,26 @@ impl StemMaster {
                     return;
                 }
             }
-            let (index, page) = match worker.updates.pop() {
-                Some(Update::Put(index, page)) => (index, Some(page)),
-                Some(Update::Drop(index)) => (index, None),
+            // The audio of a lent page that is done with goes back to where it can be freed.
+            if let Some(mix) = self.mix_scrap.take() {
+                if let Err(mix) = worker.mixes.push(mix) {
+                    self.mix_scrap = Some(mix);
+                    return;
+                }
+            }
+            let (index, page, mix) = match worker.updates.pop() {
+                Some(Update::Put(index, page)) => (index, Some(page), None),
+                Some(Update::Lend(index, page, mix)) => (index, Some(page), Some(mix)),
+                Some(Update::Drop(index)) => (index, None, None),
+                Some(Update::Trust(index)) => {
+                    self.mix_scrap = self.lent.get_mut(index).and_then(Option::take);
+                    continue;
+                }
                 None => return,
+            };
+            self.mix_scrap = match self.lent.get_mut(index) {
+                Some(slot) => std::mem::replace(slot, mix),
+                None => mix,
             };
             match self.pages.get_mut(index) {
                 Some(slot) => {
@@ -891,15 +1124,16 @@ impl StemMaster {
         // as its stem is there. Without one, silence is kept.
         let side_mask = self.side[0].len().wrapping_sub(1);
         let sidechain = side.is_some() && !self.side[0].is_empty();
+        self.sidechained = sidechain;
         if !self.side[0].is_empty() {
             for i in 0..n {
                 let at = self.side_at.wrapping_add(i) & side_mask;
-                (self.side[0][at], self.side[1][at]) = side.map_or((0.0, 0.0), |(l, r)| (l[i], r[i]));
+                let clean = |v: f32| if v.is_finite() { v } else { 0.0 };
+                (self.side[0][at], self.side[1][at]) = side.map_or((0.0, 0.0), |(l, r)| (clean(l[i]), clean(r[i])));
             }
             self.side_at = self.side_at.wrapping_add(n);
         }
-        // shortcut: a block that starts before timeline position 0 (pre-roll) is not captured or
-        // looked up as a whole; split it at 0 if hosts with pre-roll need its last samples.
+        // Before position 0 (pre-roll) there is no timeline: nothing is captured or looked up.
         let position = self.playing.then(|| u64::try_from(self.position).ok()).flatten();
         match position {
             Some(position) => self.capture(left, right, position),
@@ -910,11 +1144,14 @@ impl StemMaster {
         let from = position.map(|position| position as i64);
         for stem in 0..STEMS {
             let (l, r) = self.stems[stem * 2 * mb..(stem * 2 + 2) * mb].split_at_mut(mb);
-            read_stem(&self.pages, stem, from, &mut l[..n], &mut r[..n]);
+            read_stem(&self.pages, None, stem, from, &mut l[..n], &mut r[..n]);
         }
+        // Where a page is lent (it came from disk and is not trusted yet): the audio it was made from.
+        let (proof_l, proof_r) = self.proof.split_at_mut(mb);
+        read_mix(&self.lent, from, &mut proof_l[..n], &mut proof_r[..n]);
 
-        // A chain changes only while the stems it touches are shut.
-        self.rearrange(n);
+        // The tools take their places, as far as that can be done unheard.
+        self.rearrange();
 
         // Stems are used only while they add up to the input; the gate fades them otherwise.
         // The residual is the input minus exactly what goes into the tools.
@@ -922,34 +1159,52 @@ impl StemMaster {
         let k = 1.0 / (DETECTOR_S * self.rate);
         self.active = 0.0;
         for i in 0..n {
-            let x = [left[i], right[i]];
+            // What is not a number is not audio: it is not compared, not kept in a delay line and
+            // not passed on. (The worker takes that stretch of the timeline back.)
+            let finite = left[i].is_finite() && right[i].is_finite();
+            let x = [left[i], right[i]].map(|v| if v.is_finite() { v } else { 0.0 });
             let mut frame = [[0.0f32; 2]; STEMS];
             for (stem, values) in frame.iter_mut().enumerate() {
                 *values = [self.stems[stem * 2 * mb + i], self.stems[(stem * 2 + 1) * mb + i]];
             }
+            // Stems of a lent page are in only where what plays is the audio they were made
+            // from, to the bit: not on the average over some milliseconds, as for a page that
+            // was analysed here or is trusted, but for this very sample. At the first sample
+            // that is other audio there are no stems and the gate is shut, at once.
+            // One sample that happens to be the same proves nothing: only after `SAME_RUN` of
+            // them in a row is it that audio.
+            let lent = !self.proof[i].is_nan();
+            self.same = if lent && left[i] == self.proof[i] && right[i] == self.proof[mb + i] { self.same.saturating_add(1) } else { 0 };
+            let other_audio = lent && self.same < SAME_RUN;
+            if other_audio {
+                frame = [[0.0; 2]; STEMS];
+            }
             let sum = |f: &[[f32; 2]; STEMS], c: usize| ((f[0][c] + f[1][c]) + f[2][c]) + f[3][c];
             let present = frame.iter().flatten().any(|v| *v != 0.0);
-            if present && x[0].is_finite() && x[1].is_finite() {
-                let d = [x[0] - sum(&frame, 0), x[1] - sum(&frame, 1)];
+            if present && finite {
+                // The detector hears nothing louder than `LOUD`. The square of an absurd sample
+                // is infinite, the averages are then not numbers, and the gate would stay shut
+                // for good; bounded, it is shut as long as for any other mismatch.
+                let heard = |v: f32| v.clamp(-LOUD, LOUD);
+                let (x, stems) = (x.map(heard), [heard(sum(&frame, 0)), heard(sum(&frame, 1))]);
+                let d = [x[0] - stems[0], x[1] - stems[1]];
                 self.err += k * (d[0] * d[0] + d[1] * d[1] - self.err);
                 self.reference += k * (x[0] * x[0] + x[1] * x[1] - self.reference);
             }
             let matched = self.err <= MATCH * self.reference + FLOOR;
-            self.gate = if matched { (self.gate + step).min(1.0) } else { (self.gate - step).max(0.0) };
-            let mut least = self.gate;
+            self.gate = match (other_audio, matched) {
+                (true, _) => 0.0,
+                (false, true) => (self.gate + step).min(1.0),
+                (false, false) => (self.gate - step).max(0.0),
+            };
             for (stem, values) in frame.iter_mut().enumerate() {
-                // A stem whose chain is changing is held shut on top of the gate.
-                let to = if self.changing[stem] { 0.0 } else { 1.0 };
-                self.hold[stem] += (to - self.hold[stem]).clamp(-step, step);
-                let gain = self.gate * self.hold[stem];
-                least = least.min(gain);
                 for (c, value) in values.iter_mut().enumerate() {
-                    *value *= gain;
+                    *value *= self.gate;
                     self.stems[(stem * 2 + c) * mb + i] = *value;
                 }
             }
             if present {
-                self.active = least;
+                self.active = self.gate;
             }
             self.residual[i] = x[0] - sum(&frame, 0);
             self.residual[mb + i] = x[1] - sum(&frame, 1);
@@ -962,25 +1217,44 @@ impl StemMaster {
             self.reference = 0.0;
         }
 
-        // Each stem through the tools that are on, padded to the longest chain, then its level.
-        let latencies: [usize; STEMS] = std::array::from_fn(|stem| self.chain_latency(stem));
-        let latency = latencies.iter().copied().max().unwrap_or(0);
+        // Each stem through the tools that are in its chain, padded to the latency, then its
+        // level. The latency is what the switches ask for: told at once, and every path is
+        // padded to it.
+        let latency = self.latency();
         let targets = self.gain_targets();
-        for (stem, own) in latencies.into_iter().enumerate() {
+        let gate = self.gate;
+        for (stem, target) in targets.into_iter().take(STEMS).enumerate() {
+            let own = self.chain_latency(stem);
             let (l, r) = self.stems[stem * 2 * mb..(stem * 2 + 2) * mb].split_at_mut(mb);
             let (l, r) = (&mut l[..n], &mut r[..n]);
+            // The stem as it goes into its tools, as late as the module.
+            let (raw_l, raw_r) = self.raw.split_at_mut(mb);
+            let (raw_l, raw_r) = (&mut raw_l[..n], &mut raw_r[..n]);
+            raw_l.copy_from_slice(l);
+            raw_r.copy_from_slice(r);
+            self.raws[stem * 2].process(raw_l, latency, step);
+            self.raws[stem * 2 + 1].process(raw_r, latency, step);
             // How late the stem is where the next tool runs: the latency of the tools before it.
             let mut before = 0;
             for index in &self.chain {
-                let Some(tool) = self.tools.get_mut(*index).filter(|tool| tool.live && tool.stem == stem) else { continue };
+                let Some(tool) = self.tools.get_mut(*index).filter(|tool| tool.live && !tool.send && tool.stem == stem) else { continue };
                 let Some(module) = &mut tool.module else { continue };
                 let (key_l, key_r) = self.key.split_at_mut(mb);
                 let (key_l, key_r) = (&mut key_l[..n], &mut key_r[..n]);
                 // A tool's external key is as late as its stem is at the tool, so the two are in step.
                 let key = match tool.key {
                     _ if !tool.keyed => false,
-                    // The plugin's sidechain. Without one the tool is on its own, as a module of the chain is.
-                    0 if !sidechain || before + n > side_mask => false,
+                    // The plugin's sidechain. Without one the tool goes by its own detector, as a
+                    // module of the chain goes by its own input: most tools do that themselves
+                    // when they are given no key, and one that takes its key as given is handed
+                    // its own stem.
+                    0 if !sidechain || before + n > side_mask => {
+                        if tool.own_key {
+                            key_l.copy_from_slice(l);
+                            key_r.copy_from_slice(r);
+                        }
+                        tool.own_key
+                    }
                     other if tool.not_by_itself && other - 1 == stem => false,
                     0 => {
                         let first = self.side_at.wrapping_sub(n + before);
@@ -991,8 +1265,13 @@ impl StemMaster {
                         true
                     }
                     // A stem as it was separated, before its own tools and level.
+                    // Not one the gate does not let in: stems that are not the input's are no key.
                     other => {
-                        read_stem(&self.pages, (other - 1).min(STEMS - 1), from.map(|from| from - before as i64), key_l, key_r);
+                        // Not from a page that is only lent: what it is of is not known yet.
+                        read_stem(&self.pages, Some(&self.lent), (other - 1).min(STEMS - 1), from.map(|from| from - before as i64), key_l, key_r);
+                        if gate < 1.0 {
+                            key_l.iter_mut().chain(key_r.iter_mut()).for_each(|v| *v *= gate);
+                        }
                         true
                     }
                 };
@@ -1004,10 +1283,49 @@ impl StemMaster {
                 tool.clean = false;
                 before += module.latency();
             }
-            self.delays[stem * 2].process(l, latency - own, step);
-            self.delays[stem * 2 + 1].process(r, latency - own, step);
-            fade(l, self.gains[stem], targets[stem], step);
-            self.gains[stem] = fade(r, self.gains[stem], targets[stem], step);
+            // A tool that changed its latency while it ran (a setting of its own, taken up after
+            // its own fade) has moved the stem's time under the padding: the stem leaves its
+            // chain from this block on.
+            if before != own {
+                self.phase[stem] = match self.phase[stem] {
+                    Phase::Steady => Phase::Leaving(0.0),
+                    Phase::Entering(far) => Phase::Leaving(1.0 - far),
+                    other => other,
+                };
+            }
+            // A stem that leaves its chain keeps that chain's time until it is out of it.
+            if !matches!(self.phase[stem], Phase::Leaving(_)) {
+                self.pad[stem] = latency.saturating_sub(own);
+            }
+            self.delays[stem * 2].process(l, self.pad[stem], step);
+            self.delays[stem * 2 + 1].process(r, self.pad[stem], step);
+            self.since[stem] = self.since[stem].saturating_add(n);
+            self.phase[stem] = match self.phase[stem] {
+                Phase::Steady => Phase::Steady,
+                Phase::Leaving(mut far) => {
+                    for i in 0..n {
+                        far = (far + step).min(1.0);
+                        l[i] += (raw_l[i] - l[i]) * far;
+                        r[i] += (raw_r[i] - r[i]) * far;
+                    }
+                    Phase::Leaving(far)
+                }
+                Phase::Warming => {
+                    l.copy_from_slice(raw_l);
+                    r.copy_from_slice(raw_r);
+                    Phase::Warming
+                }
+                Phase::Entering(mut far) => {
+                    for i in 0..n {
+                        far = (far + step).min(1.0);
+                        l[i] = raw_l[i] + (l[i] - raw_l[i]) * far;
+                        r[i] = raw_r[i] + (r[i] - raw_r[i]) * far;
+                    }
+                    if far >= 1.0 { Phase::Steady } else { Phase::Entering(far) }
+                }
+            };
+            fade(l, self.gains[stem], target, step);
+            self.gains[stem] = fade(r, self.gains[stem], target, step);
         }
         let (residual_l, residual_r) = self.residual.split_at_mut(mb);
         let (residual_l, residual_r) = (&mut residual_l[..n], &mut residual_r[..n]);
@@ -1017,13 +1335,44 @@ impl StemMaster {
         self.gains[STEMS] = fade(residual_r, self.gains[STEMS], targets[STEMS], step);
 
         // The same order of additions as in the residual, so untouched stems cancel exactly.
-        for (c, out) in [left, right].into_iter().enumerate() {
+        for (c, out) in [&mut *left, &mut *right].into_iter().enumerate() {
             for (i, out) in out.iter_mut().enumerate() {
                 let s = |stem: usize| self.stems[(stem * 2 + c) * mb + i];
                 *out = (((s(0) + s(1)) + s(2)) + s(3)) + self.residual[c * mb + i];
             }
         }
-        if position.is_some() {
+        // The sends: what a stem gives out, after its tools, its padding and its level, goes into
+        // the send, and what the send returns is added to the sum. A send that is off is not run
+        // and adds nothing, so the sum is then what it was, bit for bit.
+        for tool in self.tools.iter_mut().filter(|tool| tool.send) {
+            let to = f32::from(u8::from(tool.live));
+            let Some(module) = tool.module.as_mut().filter(|_| to > 0.0 || tool.back > 0.0) else { continue };
+            let (send_l, send_r) = self.key.split_at_mut(mb);
+            let (send_l, send_r) = (&mut send_l[..n], &mut send_r[..n]);
+            send_l.copy_from_slice(&self.stems[tool.stem * 2 * mb..][..n]);
+            send_r.copy_from_slice(&self.stems[(tool.stem * 2 + 1) * mb..][..n]);
+            module.process(send_l, send_r);
+            tool.clean = false;
+            for i in 0..n {
+                tool.back += (to - tool.back).clamp(-step, step);
+                left[i] += send_l[i] * tool.back;
+                right[i] += send_r[i] * tool.back;
+            }
+            // Switched off and faded out: what was still ringing in it is dropped.
+            if to == 0.0 && tool.back == 0.0 {
+                module.reset();
+                tool.clean = true;
+            }
+        }
+        // How much of the stems went through their tools: nothing of a stem that is heard unprocessed.
+        let heard = |phase: &Phase| match *phase {
+            Phase::Steady => 1.0,
+            Phase::Leaving(far) => 1.0 - far,
+            Phase::Warming => 0.0,
+            Phase::Entering(far) => far,
+        };
+        self.active *= self.phase.iter().map(heard).fold(1.0, f32::min);
+        if self.playing {
             self.position = self.position.saturating_add(n as i64);
         }
         self.running = true;
@@ -1041,9 +1390,28 @@ impl Module for StemMaster {
         if self.worker.is_none() || rate != self.rate {
             self.worker = None;
             self.pages = (0..(MAX_TIMELINE_S * f64::from(rate)) as usize / PAGE).map(|_| None).collect();
-            (self.ready_pages, self.trash) = (0, None);
+            self.lent = self.pages.iter().map(|_| None).collect();
+            (self.trash, self.mix_scrap) = (None, None);
             self.chunk = Some(Chunk { position: 0, len: 0, frames: [[0.0; 2]; CHUNK] });
-            self.worker = Worker::start(f64::from(rate), self.pages.len(), self.model.clone(), Arc::clone(&self.plan));
+            // The stems this instance has on disk are read here, before the first block, so that
+            // a new object for an instance that was analysed starts with its stems in place:
+            // within a budget of bytes and of time, and what is left the worker reads. Each
+            // page comes with the audio it was made from and is lent, not trusted (`lent`).
+            let mut disk = store::Disk::open(&self.place, rate.round() as u32, self.model.as_deref(), self.pages.len());
+            let lent = disk.as_mut().map(|disk| disk.restore(0, store::PREPARE_BYTES, store::PREPARE_TIME)).unwrap_or_default();
+            let mut restored = Vec::with_capacity(lent.len());
+            for store::Lent { index, page, mix, .. } in lent {
+                if let (Some(slot), Some(proof)) = (self.pages.get_mut(index), self.lent.get_mut(index)) {
+                    let audio: Box<[[f32; 2]]> = mix.clone();
+                    restored.push((index, audio));
+                    (*slot, *proof) = (Some(page), Some(mix));
+                }
+            }
+            (self.ready_pages, self.restored_pages) = (restored.len(), restored.len());
+            if let Some(disk) = &disk {
+                self.place.identifier = Some(disk.identifier);
+            }
+            self.worker = Worker::start(f64::from(rate), self.pages.len(), self.model.clone(), Arc::clone(&self.plan), disk, restored);
             self.door.open(self.worker.as_ref());
         }
         self.rate = rate;
@@ -1051,8 +1419,10 @@ impl Module for StemMaster {
         self.stems = vec![0.0; STEMS * 2 * self.max_block];
         self.residual = vec![0.0; 2 * self.max_block];
         self.key = vec![0.0; 2 * self.max_block];
+        self.raw = vec![0.0; 2 * self.max_block];
+        self.proof = vec![f32::NAN; 2 * self.max_block];
         let delay = ((MAX_DELAY_S * rate) as usize).max(MIN_DELAY).next_power_of_two();
-        for line in &mut self.delays {
+        for line in self.delays.iter_mut().chain(&mut self.raws) {
             *line = Delay { buffer: vec![0.0; delay], ..Delay::default() };
         }
         self.side = [vec![0.0; delay], vec![0.0; delay]];
@@ -1065,7 +1435,7 @@ impl Module for StemMaster {
         for (index, tool) in self.tools.iter_mut().enumerate() {
             (tool.ordered, tool.stale, tool.clean) = (false, false, true);
             if self.plan.tools.get(index).is_some_and(|plan| plan.make.is_some()) {
-                tool.module = if tool.on { self.plan.make(index, rate) } else { None };
+                tool.module = if tool.on || !TOOLS_ON_DEMAND { self.plan.make(index, rate) } else { None };
             } else if let Some(module) = &mut tool.module {
                 module.prepare(rate, self.max_block);
             }
@@ -1075,17 +1445,19 @@ impl Module for StemMaster {
 
     /// Clears the audio state. The captured timeline and its stems stay.
     fn reset(&mut self) {
-        for line in &mut self.delays {
+        for line in self.delays.iter_mut().chain(&mut self.raws) {
             line.clear();
         }
         self.side.iter_mut().for_each(|line| line.fill(0.0));
-        (self.gate, self.active, self.err, self.reference) = (0.0, 0.0, 0.0, 0.0);
+        (self.gate, self.active, self.err, self.reference, self.same) = (0.0, 0.0, 0.0, 0.0, 0);
         // Nothing is heard now: every tool that is made takes its place at once.
         self.settle();
         self.running = false;
         self.gains = self.gain_targets();
-        for tool in &mut self.tools {
-            if let Some(module) = &mut tool.module {
+        for (index, tool) in self.tools.iter_mut().enumerate() {
+            // A tool with a filter thread that is in no chain is left as it is (`RUN_IN_S`).
+            let spared = !tool.live && self.plan.tools.get(index).is_some_and(|plan| plan.warm);
+            if let (false, Some(module)) = (spared, &mut tool.module) {
                 module.reset();
                 tool.clean = true;
             }
@@ -1116,6 +1488,7 @@ impl Module for StemMaster {
             // its chain, and leaves it, in `rearrange`.
             Target::ToolOn(tool) => {
                 self.tools[tool].on = on;
+                self.tools[tool].take_up();
                 self.order();
                 f32::from(u8::from(on))
             }
@@ -1134,6 +1507,7 @@ impl Module for StemMaster {
                     Some(module) => module.set_param(own, value),
                     None => tool.stale = tool.ordered,
                 }
+                tool.take_up();
                 value
             }
         };
@@ -1142,15 +1516,20 @@ impl Module for StemMaster {
         if let Some(mirror) = self.plan.values.get(index) {
             mirror.store(value.to_bits(), Release);
         }
-        // While nothing is heard a switch or a stem applies at once, and `latency()` with it.
+        // While nothing is heard a switch or a stem applies at once. Otherwise `latency()` tells
+        // it at once and `rearrange` brings the chain there.
         if !self.running && matches!(target, Target::ToolOn(_) | Target::ToolStem(_)) {
             self.settle();
         }
     }
 
-    /// The longest chain of tools that are running; every stem and the residual are padded to it.
+    /// The longest chain of the tools that are switched on (and made), each on the stem its
+    /// parameter names: what the switches ask for, told in the block in which they are written.
+    /// Every stem and the residual are padded to it; a chain that is still on its way there is
+    /// not heard meanwhile.
     fn latency(&self) -> usize {
-        (0..STEMS).map(|stem| self.chain_latency(stem)).max().unwrap_or(0)
+        let chain = |stem: usize| self.tools.iter().filter(|tool| tool.on && !tool.send && tool.want == stem).filter_map(|tool| tool.module.as_ref()).map(|module| module.latency()).sum();
+        (0..STEMS).map(chain).max().unwrap_or(0)
     }
 
     fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
@@ -1194,6 +1573,10 @@ impl Module for StemMaster {
         }
         values[VIEW_READY_S] = seconds((self.ready_pages * PAGE) as u64);
         values[VIEW_ACTIVE] = self.active;
+        values[VIEW_SIDECHAIN] = f32::from(u8::from(self.sidechained));
+        let found = self.worker.as_ref().map_or(0, |worker| worker.shared.found.load(Acquire) as usize);
+        values[VIEW_RESTORED_S] = seconds(((self.restored_pages + found) * PAGE) as u64);
+        values[VIEW_KEPT] = self.worker.as_ref().map_or(KEPT_NOTHING, |worker| worker.shared.kept.load(Acquire)) as f32;
         let len = out.len().min(VIEW_LEN);
         out[..len].copy_from_slice(&values[..len]);
         len

@@ -338,7 +338,13 @@ impl ParametricEq {
         }
         if let Some(lp) = self.lp.as_mut() {
             lp.reset();
-            lp.force_resubmit();
+            // The filter in use stays when it is the one for the settings. Asked for again, the
+            // very same filter would be designed once more and handed over at a moment the clock
+            // chooses: that rounds the last bit differently from pass to pass, and it is work
+            // for nothing. Only a filter that is not there, or is on its way, is asked for.
+            if !lp.is_current() {
+                lp.force_resubmit();
+            }
         }
         for d in self.dry_delay.iter_mut() {
             d.fill(0.0);
@@ -484,6 +490,14 @@ impl ParametricEq {
                 latched_now = true;
             } else {
                 hold_silent = true;
+            }
+        }
+        // No filter of the kind that is wanted and no wait running: after a reset, or with a
+        // quality set while the module did not run. The plain delay is heard meanwhile, so the
+        // filter that comes is blended in from it, as after a wait that ran out.
+        if linear && self.kernel_wait == 0 {
+            if let Some(lp) = self.lp.as_mut().filter(|lp| !lp.has_kernel(order, causal)) {
+                lp.blend_from_dry();
             }
         }
         self.engine.set_digital_plus(self.v(P_DIGITAL_PLUS) as usize);
@@ -706,8 +720,19 @@ impl Module for ParametricEq {
         self.values[index] = v;
     }
 
-    /// Host samples for the current settings. The audio follows after its fade.
+    /// Host samples the audio has. A setting that moves the latency is taken up after the
+    /// module's own fade, and the new figure is told when that fade has run out, in step with
+    /// the audio and never ahead of it: a host, or a chain that pads other paths against this
+    /// figure, would otherwise line them up with audio that is not there yet. From the end of
+    /// the block in which the fade ran out nothing at the old latency comes any more, so the
+    /// new figure is told from there: 5 ms after the write whatever the block sizes. Before the
+    /// first block after `prepare` or `reset` there is no audio to be ahead of: it is the
+    /// latency of the settings.
     fn latency(&self) -> usize {
+        let faded_out = self.fade.pending && self.fade.gain <= 0.0;
+        if self.primed && !faded_out {
+            return self.host_latency(self.reported, self.oversampling);
+        }
         let params = self.states();
         let c = self.wanted_config(&params);
         let os = self.v(P_OVERSAMPLE2X) > 0.5;

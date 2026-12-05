@@ -78,6 +78,11 @@ pub(super) struct Vorbis {
 
 impl Vorbis {
     pub(super) fn new(bitrate: u32) -> Option<Self> {
+        // The managed encoder accepts low nominal rates but then stops returning packets
+        // (48 kb/s was observed to hang). Refuse what the library cannot encode here.
+        if bitrate < 64 {
+            return None;
+        }
         let mut codec = Self {
             encoder: Stream::new(),
             decoder: Stream::new(),

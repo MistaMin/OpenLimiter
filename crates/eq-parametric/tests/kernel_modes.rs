@@ -176,5 +176,9 @@ fn same_length_edits_crossfade() {
     println!("quiet {quiet:.4} loud {loud_rms:.4} transition step {worst:.4} loud step {loud_step:.4}");
     assert!(loud_rms > quiet * 2.0 && worst < (loud_step * 3.0).max(0.05));
     set(&mut m, "linearPhaseQuality", 1.0);
+    // The module tells the latency its audio has, so the new figure comes with the module's own
+    // switch, a fade and a block after the write. (This assertion read it straight after the
+    // write: it pinned a report that ran ahead of the audio.)
+    render(&mut m, 1024);
     assert_eq!(m.latency(), 2048);
 }

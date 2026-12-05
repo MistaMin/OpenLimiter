@@ -1,0 +1,42 @@
+[w0 23:52:53] ready, 3375 parameters
+[w1 23:52:55] ready, 3375 parameters
+[w1 23:52:56] stems ready after 1 s
+[w2 23:52:59] ready, 3375 parameters
+[w0 23:53:02] stems ready after 9 s
+[w3 23:53:03] ready, 3375 parameters
+[w2 23:53:05] stems ready after 6 s
+[w3 23:53:09] stems ready after 6 s
+[w1 23:53:37] stems-mix 3369-3369: 1 params, 1 suspect, 1 dead, 42 s
+[w0 23:53:41] stems-mix 2657-2668: 12 params, 0 suspect, 0 dead, 49 s
+[w1 23:53:41] stems ready after 1 s
+[w0 23:53:43] stems ready after 1 s
+[w1 23:53:53] stems-voxComp-on 2669-2669: 1 params, 1 suspect, 0 dead, 15 s
+[w1 23:53:57] stems ready after 1 s
+[w1 23:54:00] stems-voxSone-on 2715-2715: 1 params, 0 suspect, 0 dead, 7 s
+[w1 23:54:02] stems ready after 1 s
+[w3 23:54:33] stems-voxComp 2710-2714: 5 params, 5 suspect, 0 dead, 90 s
+[w0 23:54:36] stems-voxSone 2716-2734: 19 params, 0 suspect, 0 dead, 54 s
+[w0 23:54:37] stems ready after 1 s
+[w3 23:54:42] stems ready after 1 s
+[w3 23:54:52] stems-drumSone-on 2735-2735: 1 params, 1 suspect, 0 dead, 18 s
+[w1 23:54:53] stems-drumSone 2736-2754: 19 params, 0 suspect, 0 dead, 53 s
+[w1 23:54:54] stems ready after 1 s
+[w3 23:54:57] stems ready after 1 s
+[w3 23:55:10] stems-drumRestore-on 2755-2755: 1 params, 1 suspect, 0 dead, 18 s
+[w3 23:55:16] stems ready after 1 s
+[w0 23:55:26] stems-drumRestore 2756-2776: 21 params, 0 suspect, 0 dead, 51 s
+[w0 23:55:28] stems ready after 1 s
+[w2 23:58:11] stems-voxComp 2670-2709: 40 params, 35 suspect, 1 dead, 311 s
+[w2 23:58:18] stems ready after 2 s
+[w1 23:59:35] stems-mband 2778-2817: 40 params, 21 suspect, 0 dead, 282 s
+[w1 23:59:44] stems ready after 2 s
+[w3 00:02:21] stems-mband 2818-2857: 40 params, 23 suspect, 5 dead, 432 s
+[w3 00:02:31] stems ready after 3 s
+[w0 00:03:24] stems-mband 2858-2897: 40 params, 35 suspect, 11 dead, 478 s
+[w0 00:03:33] stems ready after 2 s
+[w2 00:05:22] stems-mband 2898-2937: 40 params, 24 suspect, 2 dead, 431 s
+[w2 00:05:30] stems ready after 1 s
+[w0 00:09:10] stems-mband 3018-3057: 40 params, 25 suspect, 2 dead, 345 s
+[w0 00:09:18] stems ready after 1 s
+[w3 00:10:26] stems-mband 2978-3017: 40 params, 32 suspect, 6 dead, 485 s
+[w3 00:10:36] stems ready after 2 s

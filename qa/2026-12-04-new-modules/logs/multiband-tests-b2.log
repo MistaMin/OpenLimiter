@@ -1,0 +1,39 @@
+ 0:18  up 13:31, 19 users, load averages: 265.85 238.89 192.69
+     Running tests/contract.rs (target/release/deps/contract-63626ef717a71e9a)
+test parameter_table_and_layout_are_sound ... ok
+test parameters_clamp_round_and_survive_prepare_and_reset ... ok
+test external_key_ducks_the_selected_compressor ... ok
+test short_key_processes_every_frame ... ok
+test view_exposes_crossover_levels_and_section_activity ... ok
+test zero_latency_removes_all_delay ... ok
+test latency_matches_the_first_impulse_sample_for_one_to_six_bands ... ok
+test prepare_with_a_bad_sample_rate_falls_back_to_48k ... ok
+test reset_matches_a_fresh_pass_and_process_before_prepare_is_safe ... ok
+test nan_and_infinity_in_input_and_key_do_not_poison_state ... ok
+test sample_rates_from_22050_to_384000_work ... ok
+test block_size_does_not_change_the_result ... ok
+test no_allocation_in_audio_path_calls ... ok
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+     Running tests/regressions.rs (target/release/deps/regressions-053252d1fd5c6431)
+test live_band_count_switch_has_no_silence ... ok
+test latency_changes_in_the_middle_of_the_cross_fade ... ok
+test switches_that_pile_up_keep_sounding ... ok
+test live_switches_keep_sounding_with_every_section_and_with_linear_phase ... ok
+test live_switches_keep_sounding_at_44100 ... ok
+test live_switches_keep_sounding_at_48000 ... ok
+test live_switches_keep_sounding_at_96000 has been running for over 60 seconds
+test live_switches_keep_sounding_at_96000 ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 61.04s
+     Running tests/contract.rs (target/release/deps/contract-a9bcc483473f727f)
+test parameter_table ... ok
+test every_parameter_at_min_max_default ... ok
+test audio_path_does_not_allocate ... ok
+test block_size_does_not_change_the_output ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.88s
+     Running tests/contract.rs (target/release/deps/contract-2dbe2c4ced72615d)
+test parameter_table ... ok
+test every_parameter_at_min_max_default ... ok
+test audio_path_does_not_allocate ... ok
+test block_size_does_not_change_the_output ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s
+ 0:19  up 13:32, 19 users, load averages: 283.37 250.90 201.66

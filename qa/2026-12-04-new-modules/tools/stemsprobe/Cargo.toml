@@ -1,0 +1,17 @@
+[package]
+name = "stemsprobe"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+# src-b2 is not committed: it is `git archive fcc0ec1` of this repository, unpacked there, with the
+# deps/ links to the SDK and GoodLookin DRI.
+[dependencies]
+olm-api = { path = "../../src-b2/crates/api" }
+stem-master = { path = "../../src-b2/crates/stem-master" }
+hound = "3"
+
+[profile.release]
+opt-level = 3

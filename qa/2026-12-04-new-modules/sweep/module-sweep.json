@@ -1,0 +1,4938 @@
+{
+ "fx": "CLAP: OpenLimiter (OpenGrid)",
+ "seconds": 2.0,
+ "workers": 4,
+ "minutes": 22.6,
+ "hostParams": 3374,
+ "params": [
+  {
+   "group": "mband",
+   "index": 1981,
+   "id": "mband.input",
+   "diffDb": -1.5,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 1982,
+   "id": "mband.output",
+   "diffDb": -0.6,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 1983,
+   "id": "mband.zeroLatency",
+   "diffDb": -36.1,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 1984,
+   "id": "mband.bandCount",
+   "diffDb": -6.3,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 1985,
+   "id": "mband.xoverSlope",
+   "diffDb": -1.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 1986,
+   "id": "mband.xover1",
+   "diffDb": -3.2,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 1987,
+   "id": "mband.xover2",
+   "diffDb": -4.3,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 1988,
+   "id": "mband.xover3",
+   "diffDb": -5.7,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 1989,
+   "id": "mband.xover4",
+   "diffDb": -32.9,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 1990,
+   "id": "mband.xover5",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 1991,
+   "id": "mband.limit.on",
+   "diffDb": -25.3,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 1992,
+   "id": "mband.limit.threshold",
+   "diffDb": -2.2,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 1993,
+   "id": "mband.limit.ceiling",
+   "diffDb": -7.6,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 1994,
+   "id": "mband.limit.attack",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 1995,
+   "id": "mband.limit.release",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 1996,
+   "id": "mband.limit.stereoLink",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 1997,
+   "id": "mband.limit.clean",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 1998,
+   "id": "mband.limit.bassHold",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 1999,
+   "id": "mband.limit.autoAttack",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2000,
+   "id": "mband.limit.autoRelease",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2001,
+   "id": "mband.b1.gain",
+   "diffDb": -0.8,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2002,
+   "id": "mband.b1.solo",
+   "diffDb": -8.5,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2003,
+   "id": "mband.b1.mute",
+   "diffDb": -15.0,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2004,
+   "id": "mband.b1.bypass",
+   "diffDb": -20.7,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2005,
+   "id": "mband.b1.gate.on",
+   "diffDb": -49.2,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2006,
+   "id": "mband.b1.gate.mode",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2007,
+   "id": "mband.b1.gate.threshold",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2008,
+   "id": "mband.b1.gate.ratio",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2009,
+   "id": "mband.b1.gate.range",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2010,
+   "id": "mband.b1.gate.knee",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2011,
+   "id": "mband.b1.gate.hysteresis",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2012,
+   "id": "mband.b1.gate.attack",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2013,
+   "id": "mband.b1.gate.hold",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2014,
+   "id": "mband.b1.gate.release",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2015,
+   "id": "mband.b1.gate.detector",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2016,
+   "id": "mband.b1.gate.rmsWindow",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2017,
+   "id": "mband.b1.gate.lookahead",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2018,
+   "id": "mband.b1.gate.stereoLink",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2019,
+   "id": "mband.b1.gate.keySource",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2020,
+   "id": "mband.b1.gate.keyHighPass",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2021,
+   "id": "mband.b1.gate.keyLowPass",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2022,
+   "id": "mband.b1.gate.autoAttack",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2023,
+   "id": "mband.b1.gate.autoRelease",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2024,
+   "id": "mband.b1.gate.keyBoostFreq",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2025,
+   "id": "mband.b1.gate.keyBoost",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2026,
+   "id": "mband.b1.gate.keyBoostQ",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2027,
+   "id": "mband.b1.comp.on",
+   "diffDb": -20.7,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2028,
+   "id": "mband.b1.comp.threshold",
+   "diffDb": -15.7,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2029,
+   "id": "mband.b1.comp.ratio",
+   "diffDb": -20.7,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2030,
+   "id": "mband.b1.comp.knee",
+   "diffDb": -36.3,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2031,
+   "id": "mband.b1.comp.attack",
+   "diffDb": -22.5,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2032,
+   "id": "mband.b1.comp.release",
+   "diffDb": -27.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2033,
+   "id": "mband.b1.comp.detector",
+   "diffDb": -28.5,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2034,
+   "id": "mband.b1.comp.rmsWindow",
+   "diffDb": -50.1,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2035,
+   "id": "mband.b1.comp.lookahead",
+   "diffDb": -35.6,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2036,
+   "id": "mband.b1.comp.stereoLink",
+   "diffDb": -32.2,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2037,
+   "id": "mband.b1.comp.keySource",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2038,
+   "id": "mband.b1.comp.keyHighPass",
+   "diffDb": -20.7,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2039,
+   "id": "mband.b1.comp.keyLowPass",
+   "diffDb": -52.2,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2040,
+   "id": "mband.b1.comp.makeup",
+   "diffDb": -0.8,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2041,
+   "id": "mband.b1.comp.mix",
+   "diffDb": -20.7,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2042,
+   "id": "mband.b1.comp.autoAttack",
+   "diffDb": -31.1,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2043,
+   "id": "mband.b1.comp.autoRelease",
+   "diffDb": -46.9,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2044,
+   "id": "mband.b1.comp.keyBoostFreq",
+   "diffDb": -95.1,
+   "audio": "CONDITIONAL",
+   "state": 4
+  },
+  {
+   "group": "mband",
+   "index": 2045,
+   "id": "mband.b1.comp.keyBoost",
+   "diffDb": -43.0,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2046,
+   "id": "mband.b1.comp.keyBoostQ",
+   "diffDb": -74.7,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2047,
+   "id": "mband.b1.deexp.on",
+   "diffDb": -52.1,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2048,
+   "id": "mband.b1.deexp.threshold",
+   "diffDb": -3.0,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2049,
+   "id": "mband.b1.deexp.ratio",
+   "diffDb": -13.4,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2050,
+   "id": "mband.b1.deexp.range",
+   "diffDb": -13.4,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2051,
+   "id": "mband.b1.deexp.knee",
+   "diffDb": -48.5,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2052,
+   "id": "mband.b1.deexp.floor",
+   "diffDb": -8.7,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2053,
+   "id": "mband.b1.deexp.attack",
+   "diffDb": -13.4,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2054,
+   "id": "mband.b1.deexp.hold",
+   "diffDb": -49.3,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2055,
+   "id": "mband.b1.deexp.release",
+   "diffDb": -16.1,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2056,
+   "id": "mband.b1.deexp.detector",
+   "diffDb": -14.5,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2057,
+   "id": "mband.b1.deexp.detectorWindow",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2058,
+   "id": "mband.b1.deexp.lookahead",
+   "diffDb": -27.9,
+   "audio": "CONDITIONAL",
+   "state": 4
+  },
+  {
+   "group": "mband",
+   "index": 2059,
+   "id": "mband.b1.deexp.stereoLink",
+   "diffDb": -27.1,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2060,
+   "id": "mband.b1.deexp.keySource",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2061,
+   "id": "mband.b1.deexp.keyHighPass",
+   "diffDb": -17.8,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2062,
+   "id": "mband.b1.deexp.keyLowPass",
+   "diffDb": -46.1,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2063,
+   "id": "mband.b1.deexp.mix",
+   "diffDb": -17.8,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2064,
+   "id": "mband.b1.deexp.autoAttack",
+   "diffDb": -25.1,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2065,
+   "id": "mband.b1.deexp.autoRelease",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2066,
+   "id": "mband.b1.deexp.keyBoostFreq",
+   "diffDb": -72.7,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2067,
+   "id": "mband.b1.deexp.keyBoost",
+   "diffDb": -56.8,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2068,
+   "id": "mband.b1.deexp.keyBoostQ",
+   "diffDb": -55.0,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2069,
+   "id": "mband.b1.decomp.on",
+   "diffDb": -20.1,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2070,
+   "id": "mband.b1.decomp.threshold",
+   "diffDb": -53.8,
+   "audio": "CONDITIONAL",
+   "state": 1
+  },
+  {
+   "group": "mband",
+   "index": 2071,
+   "id": "mband.b1.decomp.ratio",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2072,
+   "id": "mband.b1.decomp.range",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2073,
+   "id": "mband.b1.decomp.knee",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2074,
+   "id": "mband.b1.decomp.attack",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2075,
+   "id": "mband.b1.decomp.release",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2076,
+   "id": "mband.b1.decomp.detector",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2077,
+   "id": "mband.b1.decomp.detectorWindow",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2078,
+   "id": "mband.b1.decomp.transientCrest",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2079,
+   "id": "mband.b1.decomp.lookahead",
+   "diffDb": -72.8,
+   "audio": "CONDITIONAL",
+   "state": 4
+  },
+  {
+   "group": "mband",
+   "index": 2080,
+   "id": "mband.b1.decomp.stereoLink",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2081,
+   "id": "mband.b1.decomp.keySource",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2082,
+   "id": "mband.b1.decomp.keyHighPass",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2083,
+   "id": "mband.b1.decomp.keyLowPass",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2084,
+   "id": "mband.b1.decomp.mix",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2085,
+   "id": "mband.b1.decomp.ceilingOn",
+   "diffDb": -17.7,
+   "audio": "CONDITIONAL",
+   "state": 1
+  },
+  {
+   "group": "mband",
+   "index": 2086,
+   "id": "mband.b1.decomp.ceiling",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2087,
+   "id": "mband.b1.decomp.ceilingType",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2088,
+   "id": "mband.b1.decomp.trim",
+   "diffDb": -15.3,
+   "audio": "CONDITIONAL",
+   "state": 1
+  },
+  {
+   "group": "mband",
+   "index": 2089,
+   "id": "mband.b1.decomp.match",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2090,
+   "id": "mband.b1.decomp.matchTarget",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2091,
+   "id": "mband.b1.decomp.autoAttack",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2092,
+   "id": "mband.b1.decomp.autoRelease",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2093,
+   "id": "mband.b1.decomp.keyBoostFreq",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2094,
+   "id": "mband.b1.decomp.keyBoost",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2095,
+   "id": "mband.b1.decomp.keyBoostQ",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2096,
+   "id": "mband.b2.gain",
+   "diffDb": -1.0,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2097,
+   "id": "mband.b2.solo",
+   "diffDb": -9.6,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2098,
+   "id": "mband.b2.mute",
+   "diffDb": -14.5,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2099,
+   "id": "mband.b2.bypass",
+   "diffDb": -18.9,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2100,
+   "id": "mband.b2.gate.on",
+   "diffDb": -31.3,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2101,
+   "id": "mband.b2.gate.mode",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2102,
+   "id": "mband.b2.gate.threshold",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2103,
+   "id": "mband.b2.gate.ratio",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2104,
+   "id": "mband.b2.gate.range",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2105,
+   "id": "mband.b2.gate.knee",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2106,
+   "id": "mband.b2.gate.hysteresis",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2107,
+   "id": "mband.b2.gate.attack",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2108,
+   "id": "mband.b2.gate.hold",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2109,
+   "id": "mband.b2.gate.release",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2110,
+   "id": "mband.b2.gate.detector",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2111,
+   "id": "mband.b2.gate.rmsWindow",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2112,
+   "id": "mband.b2.gate.lookahead",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2113,
+   "id": "mband.b2.gate.stereoLink",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2114,
+   "id": "mband.b2.gate.keySource",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2115,
+   "id": "mband.b2.gate.keyHighPass",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2116,
+   "id": "mband.b2.gate.keyLowPass",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2117,
+   "id": "mband.b2.gate.autoAttack",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2118,
+   "id": "mband.b2.gate.autoRelease",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2119,
+   "id": "mband.b2.gate.keyBoostFreq",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2120,
+   "id": "mband.b2.gate.keyBoost",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2121,
+   "id": "mband.b2.gate.keyBoostQ",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2122,
+   "id": "mband.b2.comp.on",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2123,
+   "id": "mband.b2.comp.threshold",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2124,
+   "id": "mband.b2.comp.ratio",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2125,
+   "id": "mband.b2.comp.knee",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2126,
+   "id": "mband.b2.comp.attack",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2127,
+   "id": "mband.b2.comp.release",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2128,
+   "id": "mband.b2.comp.detector",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2129,
+   "id": "mband.b2.comp.rmsWindow",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2130,
+   "id": "mband.b2.comp.lookahead",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2131,
+   "id": "mband.b2.comp.stereoLink",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2132,
+   "id": "mband.b2.comp.keySource",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2133,
+   "id": "mband.b2.comp.keyHighPass",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2134,
+   "id": "mband.b2.comp.keyLowPass",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2135,
+   "id": "mband.b2.comp.makeup",
+   "diffDb": 1.1,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2136,
+   "id": "mband.b2.comp.mix",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2137,
+   "id": "mband.b2.comp.autoAttack",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2138,
+   "id": "mband.b2.comp.autoRelease",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2139,
+   "id": "mband.b2.comp.keyBoostFreq",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2140,
+   "id": "mband.b2.comp.keyBoost",
+   "diffDb": -3.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2141,
+   "id": "mband.b2.comp.keyBoostQ",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2142,
+   "id": "mband.b2.deexp.on",
+   "diffDb": -58.7,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2143,
+   "id": "mband.b2.deexp.threshold",
+   "diffDb": -21.9,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2144,
+   "id": "mband.b2.deexp.ratio",
+   "diffDb": -28.8,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2145,
+   "id": "mband.b2.deexp.range",
+   "diffDb": -27.6,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2146,
+   "id": "mband.b2.deexp.knee",
+   "diffDb": -39.3,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2147,
+   "id": "mband.b2.deexp.floor",
+   "diffDb": -28.8,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2148,
+   "id": "mband.b2.deexp.attack",
+   "diffDb": -30.5,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2149,
+   "id": "mband.b2.deexp.hold",
+   "diffDb": -81.5,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2150,
+   "id": "mband.b2.deexp.release",
+   "diffDb": -74.1,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2151,
+   "id": "mband.b2.deexp.detector",
+   "diffDb": -28.9,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2152,
+   "id": "mband.b2.deexp.detectorWindow",
+   "diffDb": -29.8,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2153,
+   "id": "mband.b2.deexp.lookahead",
+   "diffDb": -56.6,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2154,
+   "id": "mband.b2.deexp.stereoLink",
+   "diffDb": -49.8,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2155,
+   "id": "mband.b2.deexp.keySource",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2156,
+   "id": "mband.b2.deexp.keyHighPass",
+   "diffDb": -21.9,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2157,
+   "id": "mband.b2.deexp.keyLowPass",
+   "diffDb": -48.6,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2158,
+   "id": "mband.b2.deexp.mix",
+   "diffDb": -22.6,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2159,
+   "id": "mband.b2.deexp.autoAttack",
+   "diffDb": -44.1,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2160,
+   "id": "mband.b2.deexp.autoRelease",
+   "diffDb": -93.3,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2161,
+   "id": "mband.b2.deexp.keyBoostFreq",
+   "diffDb": -82.7,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2162,
+   "id": "mband.b2.deexp.keyBoost",
+   "diffDb": -88.3,
+   "audio": "CONDITIONAL",
+   "state": 5
+  },
+  {
+   "group": "mband",
+   "index": 2163,
+   "id": "mband.b2.deexp.keyBoostQ",
+   "diffDb": -84.3,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2164,
+   "id": "mband.b2.decomp.on",
+   "diffDb": -23.2,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2165,
+   "id": "mband.b2.decomp.threshold",
+   "diffDb": -16.1,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2166,
+   "id": "mband.b2.decomp.ratio",
+   "diffDb": -29.9,
+   "audio": "CONDITIONAL",
+   "state": 1
+  },
+  {
+   "group": "mband",
+   "index": 2167,
+   "id": "mband.b2.decomp.range",
+   "diffDb": -18.6,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2168,
+   "id": "mband.b2.decomp.knee",
+   "diffDb": -26.2,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2169,
+   "id": "mband.b2.decomp.attack",
+   "diffDb": -25.5,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2170,
+   "id": "mband.b2.decomp.release",
+   "diffDb": -24.8,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2171,
+   "id": "mband.b2.decomp.detector",
+   "diffDb": -22.3,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2172,
+   "id": "mband.b2.decomp.detectorWindow",
+   "diffDb": -28.3,
+   "audio": "CONDITIONAL",
+   "state": 5
+  },
+  {
+   "group": "mband",
+   "index": 2173,
+   "id": "mband.b2.decomp.transientCrest",
+   "diffDb": -16.0,
+   "audio": "CONDITIONAL",
+   "state": 5
+  },
+  {
+   "group": "mband",
+   "index": 2174,
+   "id": "mband.b2.decomp.lookahead",
+   "diffDb": -42.0,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2175,
+   "id": "mband.b2.decomp.stereoLink",
+   "diffDb": -43.1,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2176,
+   "id": "mband.b2.decomp.keySource",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2177,
+   "id": "mband.b2.decomp.keyHighPass",
+   "diffDb": -16.4,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2178,
+   "id": "mband.b2.decomp.keyLowPass",
+   "diffDb": -21.4,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2179,
+   "id": "mband.b2.decomp.mix",
+   "diffDb": -18.6,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2180,
+   "id": "mband.b2.decomp.ceilingOn",
+   "diffDb": -13.8,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2181,
+   "id": "mband.b2.decomp.ceiling",
+   "diffDb": -32.8,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2182,
+   "id": "mband.b2.decomp.ceilingType",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2183,
+   "id": "mband.b2.decomp.trim",
+   "diffDb": -23.6,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2184,
+   "id": "mband.b2.decomp.match",
+   "diffDb": -26.5,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2185,
+   "id": "mband.b2.decomp.matchTarget",
+   "diffDb": -38.4,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2186,
+   "id": "mband.b2.decomp.autoAttack",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2187,
+   "id": "mband.b2.decomp.autoRelease",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2188,
+   "id": "mband.b2.decomp.keyBoostFreq",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2189,
+   "id": "mband.b2.decomp.keyBoost",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2190,
+   "id": "mband.b2.decomp.keyBoostQ",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2191,
+   "id": "mband.b3.gain",
+   "diffDb": -1.6,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2192,
+   "id": "mband.b3.solo",
+   "diffDb": -8.6,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2193,
+   "id": "mband.b3.mute",
+   "diffDb": -16.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2194,
+   "id": "mband.b3.bypass",
+   "diffDb": -19.6,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2195,
+   "id": "mband.b3.gate.on",
+   "diffDb": -29.2,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2196,
+   "id": "mband.b3.gate.mode",
+   "diffDb": -81.0,
+   "audio": "CONDITIONAL",
+   "state": 1
+  },
+  {
+   "group": "mband",
+   "index": 2197,
+   "id": "mband.b3.gate.threshold",
+   "diffDb": -1.0,
+   "audio": "CONDITIONAL",
+   "state": 1
+  },
+  {
+   "group": "mband",
+   "index": 2198,
+   "id": "mband.b3.gate.ratio",
+   "diffDb": -30.2,
+   "audio": "CONDITIONAL",
+   "state": 4
+  },
+  {
+   "group": "mband",
+   "index": 2199,
+   "id": "mband.b3.gate.range",
+   "diffDb": -0.6,
+   "audio": "CONDITIONAL",
+   "state": 1
+  },
+  {
+   "group": "mband",
+   "index": 2200,
+   "id": "mband.b3.gate.knee",
+   "diffDb": -37.3,
+   "audio": "CONDITIONAL",
+   "state": 4
+  },
+  {
+   "group": "mband",
+   "index": 2201,
+   "id": "mband.b3.gate.hysteresis",
+   "diffDb": -34.8,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2202,
+   "id": "mband.b3.gate.attack",
+   "diffDb": -0.6,
+   "audio": "CONDITIONAL",
+   "state": 1
+  },
+  {
+   "group": "mband",
+   "index": 2203,
+   "id": "mband.b3.gate.hold",
+   "diffDb": -21.2,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2204,
+   "id": "mband.b3.gate.release",
+   "diffDb": -52.8,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2205,
+   "id": "mband.b3.gate.detector",
+   "diffDb": -12.3,
+   "audio": "CONDITIONAL",
+   "state": 1
+  },
+  {
+   "group": "mband",
+   "index": 2206,
+   "id": "mband.b3.gate.rmsWindow",
+   "diffDb": -12.9,
+   "audio": "CONDITIONAL",
+   "state": 1
+  },
+  {
+   "group": "mband",
+   "index": 2207,
+   "id": "mband.b3.gate.lookahead",
+   "diffDb": -43.9,
+   "audio": "CONDITIONAL",
+   "state": 1
+  },
+  {
+   "group": "mband",
+   "index": 2208,
+   "id": "mband.b3.gate.stereoLink",
+   "diffDb": -80.4,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2209,
+   "id": "mband.b3.gate.keySource",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2210,
+   "id": "mband.b3.gate.keyHighPass",
+   "diffDb": -69.7,
+   "audio": "CONDITIONAL",
+   "state": 1
+  },
+  {
+   "group": "mband",
+   "index": 2211,
+   "id": "mband.b3.gate.keyLowPass",
+   "diffDb": -43.3,
+   "audio": "CONDITIONAL",
+   "state": 1
+  },
+  {
+   "group": "mband",
+   "index": 2212,
+   "id": "mband.b3.gate.autoAttack",
+   "diffDb": -19.8,
+   "audio": "CONDITIONAL",
+   "state": 1
+  },
+  {
+   "group": "mband",
+   "index": 2213,
+   "id": "mband.b3.gate.autoRelease",
+   "diffDb": -64.1,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2214,
+   "id": "mband.b3.gate.keyBoostFreq",
+   "diffDb": -83.7,
+   "audio": "CONDITIONAL",
+   "state": 1
+  },
+  {
+   "group": "mband",
+   "index": 2215,
+   "id": "mband.b3.gate.keyBoost",
+   "diffDb": -83.7,
+   "audio": "CONDITIONAL",
+   "state": 1
+  },
+  {
+   "group": "mband",
+   "index": 2216,
+   "id": "mband.b3.gate.keyBoostQ",
+   "diffDb": -62.9,
+   "audio": "CONDITIONAL",
+   "state": 1
+  },
+  {
+   "group": "mband",
+   "index": 2217,
+   "id": "mband.b3.comp.on",
+   "diffDb": -19.6,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2218,
+   "id": "mband.b3.comp.threshold",
+   "diffDb": -16.6,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2219,
+   "id": "mband.b3.comp.ratio",
+   "diffDb": -19.6,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2220,
+   "id": "mband.b3.comp.knee",
+   "diffDb": -34.3,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2221,
+   "id": "mband.b3.comp.attack",
+   "diffDb": -24.1,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2222,
+   "id": "mband.b3.comp.release",
+   "diffDb": -29.9,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2223,
+   "id": "mband.b3.comp.detector",
+   "diffDb": -23.2,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2224,
+   "id": "mband.b3.comp.rmsWindow",
+   "diffDb": -37.1,
+   "audio": "CONDITIONAL",
+   "state": 4
+  },
+  {
+   "group": "mband",
+   "index": 2225,
+   "id": "mband.b3.comp.lookahead",
+   "diffDb": -42.8,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2226,
+   "id": "mband.b3.comp.stereoLink",
+   "diffDb": -37.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2227,
+   "id": "mband.b3.comp.keySource",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2228,
+   "id": "mband.b3.comp.keyHighPass",
+   "diffDb": -20.1,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2229,
+   "id": "mband.b3.comp.keyLowPass",
+   "diffDb": -19.6,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2230,
+   "id": "mband.b3.comp.makeup",
+   "diffDb": -1.6,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2231,
+   "id": "mband.b3.comp.mix",
+   "diffDb": -19.6,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2232,
+   "id": "mband.b3.comp.autoAttack",
+   "diffDb": -42.1,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2233,
+   "id": "mband.b3.comp.autoRelease",
+   "diffDb": -42.2,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2234,
+   "id": "mband.b3.comp.keyBoostFreq",
+   "diffDb": -35.2,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2235,
+   "id": "mband.b3.comp.keyBoost",
+   "diffDb": -17.8,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2236,
+   "id": "mband.b3.comp.keyBoostQ",
+   "diffDb": -35.1,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2237,
+   "id": "mband.b3.deexp.on",
+   "diffDb": -49.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2238,
+   "id": "mband.b3.deexp.threshold",
+   "diffDb": -42.5,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2239,
+   "id": "mband.b3.deexp.ratio",
+   "diffDb": -40.9,
+   "audio": "CONDITIONAL",
+   "state": 4
+  },
+  {
+   "group": "mband",
+   "index": 2240,
+   "id": "mband.b3.deexp.range",
+   "diffDb": -40.9,
+   "audio": "CONDITIONAL",
+   "state": 4
+  },
+  {
+   "group": "mband",
+   "index": 2241,
+   "id": "mband.b3.deexp.knee",
+   "diffDb": -47.2,
+   "audio": "CONDITIONAL",
+   "state": 4
+  },
+  {
+   "group": "mband",
+   "index": 2242,
+   "id": "mband.b3.deexp.floor",
+   "diffDb": -88.7,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2243,
+   "id": "mband.b3.deexp.attack",
+   "diffDb": -41.6,
+   "audio": "CONDITIONAL",
+   "state": 4
+  },
+  {
+   "group": "mband",
+   "index": 2244,
+   "id": "mband.b3.deexp.hold",
+   "diffDb": -84.3,
+   "audio": "CONDITIONAL",
+   "state": 4
+  },
+  {
+   "group": "mband",
+   "index": 2245,
+   "id": "mband.b3.deexp.release",
+   "diffDb": -78.5,
+   "audio": "CONDITIONAL",
+   "state": 4
+  },
+  {
+   "group": "mband",
+   "index": 2246,
+   "id": "mband.b3.deexp.detector",
+   "diffDb": -40.9,
+   "audio": "CONDITIONAL",
+   "state": 4
+  },
+  {
+   "group": "mband",
+   "index": 2247,
+   "id": "mband.b3.deexp.detectorWindow",
+   "diffDb": -40.9,
+   "audio": "CONDITIONAL",
+   "state": 4
+  },
+  {
+   "group": "mband",
+   "index": 2248,
+   "id": "mband.b3.deexp.lookahead",
+   "diffDb": -90.1,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2249,
+   "id": "mband.b3.deexp.stereoLink",
+   "diffDb": -57.9,
+   "audio": "CONDITIONAL",
+   "state": 4
+  },
+  {
+   "group": "mband",
+   "index": 2250,
+   "id": "mband.b3.deexp.keySource",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2251,
+   "id": "mband.b3.deexp.keyHighPass",
+   "diffDb": -37.2,
+   "audio": "CONDITIONAL",
+   "state": 4
+  },
+  {
+   "group": "mband",
+   "index": 2252,
+   "id": "mband.b3.deexp.keyLowPass",
+   "diffDb": -35.9,
+   "audio": "CONDITIONAL",
+   "state": 4
+  },
+  {
+   "group": "mband",
+   "index": 2253,
+   "id": "mband.b3.deexp.mix",
+   "diffDb": -40.9,
+   "audio": "CONDITIONAL",
+   "state": 4
+  },
+  {
+   "group": "mband",
+   "index": 2254,
+   "id": "mband.b3.deexp.autoAttack",
+   "diffDb": -49.9,
+   "audio": "CONDITIONAL",
+   "state": 4
+  },
+  {
+   "group": "mband",
+   "index": 2255,
+   "id": "mband.b3.deexp.autoRelease",
+   "diffDb": -95.7,
+   "audio": "CONDITIONAL",
+   "state": 4
+  },
+  {
+   "group": "mband",
+   "index": 2256,
+   "id": "mband.b3.deexp.keyBoostFreq",
+   "diffDb": -89.6,
+   "audio": "CONDITIONAL",
+   "state": 4
+  },
+  {
+   "group": "mband",
+   "index": 2257,
+   "id": "mband.b3.deexp.keyBoost",
+   "diffDb": -77.7,
+   "audio": "CONDITIONAL",
+   "state": 4
+  },
+  {
+   "group": "mband",
+   "index": 2258,
+   "id": "mband.b3.deexp.keyBoostQ",
+   "diffDb": -43.2,
+   "audio": "CONDITIONAL",
+   "state": 4
+  },
+  {
+   "group": "mband",
+   "index": 2259,
+   "id": "mband.b3.decomp.on",
+   "diffDb": -29.7,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2260,
+   "id": "mband.b3.decomp.threshold",
+   "diffDb": -46.9,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2261,
+   "id": "mband.b3.decomp.ratio",
+   "diffDb": -40.2,
+   "audio": "CONDITIONAL",
+   "state": 5
+  },
+  {
+   "group": "mband",
+   "index": 2262,
+   "id": "mband.b3.decomp.range",
+   "diffDb": -49.2,
+   "audio": "CONDITIONAL",
+   "state": 5
+  },
+  {
+   "group": "mband",
+   "index": 2263,
+   "id": "mband.b3.decomp.knee",
+   "diffDb": -49.2,
+   "audio": "CONDITIONAL",
+   "state": 5
+  },
+  {
+   "group": "mband",
+   "index": 2264,
+   "id": "mband.b3.decomp.attack",
+   "diffDb": -62.2,
+   "audio": "CONDITIONAL",
+   "state": 5
+  },
+  {
+   "group": "mband",
+   "index": 2265,
+   "id": "mband.b3.decomp.release",
+   "diffDb": -84.1,
+   "audio": "CONDITIONAL",
+   "state": 5
+  },
+  {
+   "group": "mband",
+   "index": 2266,
+   "id": "mband.b3.decomp.detector",
+   "diffDb": -37.7,
+   "audio": "CONDITIONAL",
+   "state": 5
+  },
+  {
+   "group": "mband",
+   "index": 2267,
+   "id": "mband.b3.decomp.detectorWindow",
+   "diffDb": -45.0,
+   "audio": "CONDITIONAL",
+   "state": 5
+  },
+  {
+   "group": "mband",
+   "index": 2268,
+   "id": "mband.b3.decomp.transientCrest",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2269,
+   "id": "mband.b3.decomp.lookahead",
+   "diffDb": -64.1,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2270,
+   "id": "mband.b3.decomp.stereoLink",
+   "diffDb": -75.8,
+   "audio": "CONDITIONAL",
+   "state": 5
+  },
+  {
+   "group": "mband",
+   "index": 2271,
+   "id": "mband.b3.decomp.keySource",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2272,
+   "id": "mband.b3.decomp.keyHighPass",
+   "diffDb": -43.0,
+   "audio": "CONDITIONAL",
+   "state": 5
+  },
+  {
+   "group": "mband",
+   "index": 2273,
+   "id": "mband.b3.decomp.keyLowPass",
+   "diffDb": -49.2,
+   "audio": "CONDITIONAL",
+   "state": 5
+  },
+  {
+   "group": "mband",
+   "index": 2274,
+   "id": "mband.b3.decomp.mix",
+   "diffDb": -47.1,
+   "audio": "CONDITIONAL",
+   "state": 5
+  },
+  {
+   "group": "mband",
+   "index": 2275,
+   "id": "mband.b3.decomp.ceilingOn",
+   "diffDb": -31.7,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2276,
+   "id": "mband.b3.decomp.ceiling",
+   "diffDb": -36.8,
+   "audio": "CONDITIONAL",
+   "state": 5
+  },
+  {
+   "group": "mband",
+   "index": 2277,
+   "id": "mband.b3.decomp.ceilingType",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2278,
+   "id": "mband.b3.decomp.trim",
+   "diffDb": -19.2,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2279,
+   "id": "mband.b3.decomp.match",
+   "diffDb": -10.3,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2280,
+   "id": "mband.b3.decomp.matchTarget",
+   "diffDb": -33.7,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2281,
+   "id": "mband.b3.decomp.autoAttack",
+   "diffDb": -78.2,
+   "audio": "CONDITIONAL",
+   "state": 5
+  },
+  {
+   "group": "mband",
+   "index": 2282,
+   "id": "mband.b3.decomp.autoRelease",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2283,
+   "id": "mband.b3.decomp.keyBoostFreq",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2284,
+   "id": "mband.b3.decomp.keyBoost",
+   "diffDb": -97.3,
+   "audio": "CONDITIONAL",
+   "state": 5
+  },
+  {
+   "group": "mband",
+   "index": 2285,
+   "id": "mband.b3.decomp.keyBoostQ",
+   "diffDb": -77.3,
+   "audio": "CONDITIONAL",
+   "state": 5
+  },
+  {
+   "group": "mband",
+   "index": 2286,
+   "id": "mband.b4.gain",
+   "diffDb": -0.3,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2287,
+   "id": "mband.b4.solo",
+   "diffDb": -10.1,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2288,
+   "id": "mband.b4.mute",
+   "diffDb": -12.0,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2289,
+   "id": "mband.b4.bypass",
+   "diffDb": -19.3,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2290,
+   "id": "mband.b4.gate.on",
+   "diffDb": -18.0,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2291,
+   "id": "mband.b4.gate.mode",
+   "diffDb": -84.4,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2292,
+   "id": "mband.b4.gate.threshold",
+   "diffDb": -17.7,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2293,
+   "id": "mband.b4.gate.ratio",
+   "diffDb": -41.2,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2294,
+   "id": "mband.b4.gate.range",
+   "diffDb": 3.1,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2295,
+   "id": "mband.b4.gate.knee",
+   "diffDb": -84.4,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2296,
+   "id": "mband.b4.gate.hysteresis",
+   "diffDb": -84.3,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2297,
+   "id": "mband.b4.gate.attack",
+   "diffDb": -23.0,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2298,
+   "id": "mband.b4.gate.hold",
+   "diffDb": -26.2,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2299,
+   "id": "mband.b4.gate.release",
+   "diffDb": -17.1,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2300,
+   "id": "mband.b4.gate.detector",
+   "diffDb": -41.7,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "mband",
+   "index": 2301,
+   "id": "mband.b4.gate.rmsWindow",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2302,
+   "id": "mband.b4.gate.lookahead",
+   "diffDb": -56.3,
+   "audio": "CONDITIONAL",
+   "state": 4
+  },
+  {
+   "group": "mband",
+   "index": 2303,
+   "id": "mband.b4.gate.stereoLink",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2304,
+   "id": "mband.b4.gate.keySource",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2305,
+   "id": "mband.b4.gate.keyHighPass",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2306,
+   "id": "mband.b4.gate.keyLowPass",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2307,
+   "id": "mband.b4.gate.autoAttack",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2308,
+   "id": "mband.b4.gate.autoRelease",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2309,
+   "id": "mband.b4.gate.keyBoostFreq",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2310,
+   "id": "mband.b4.gate.keyBoost",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2311,
+   "id": "mband.b4.gate.keyBoostQ",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2312,
+   "id": "mband.b4.comp.on",
+   "diffDb": -19.3,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2313,
+   "id": "mband.b4.comp.threshold",
+   "diffDb": -15.6,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2314,
+   "id": "mband.b4.comp.ratio",
+   "diffDb": -19.3,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2315,
+   "id": "mband.b4.comp.knee",
+   "diffDb": -32.1,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2316,
+   "id": "mband.b4.comp.attack",
+   "diffDb": -19.0,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2317,
+   "id": "mband.b4.comp.release",
+   "diffDb": -23.6,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2318,
+   "id": "mband.b4.comp.detector",
+   "diffDb": -19.8,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2319,
+   "id": "mband.b4.comp.rmsWindow",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2320,
+   "id": "mband.b4.comp.lookahead",
+   "diffDb": -27.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2321,
+   "id": "mband.b4.comp.stereoLink",
+   "diffDb": -29.4,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2322,
+   "id": "mband.b4.comp.keySource",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2323,
+   "id": "mband.b4.comp.keyHighPass",
+   "diffDb": -44.6,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2324,
+   "id": "mband.b4.comp.keyLowPass",
+   "diffDb": -19.3,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2325,
+   "id": "mband.b4.comp.makeup",
+   "diffDb": -0.3,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2326,
+   "id": "mband.b4.comp.mix",
+   "diffDb": -19.3,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2327,
+   "id": "mband.b4.comp.autoAttack",
+   "diffDb": -25.1,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2328,
+   "id": "mband.b4.comp.autoRelease",
+   "diffDb": -48.7,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2329,
+   "id": "mband.b4.comp.keyBoostFreq",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2330,
+   "id": "mband.b4.comp.keyBoost",
+   "diffDb": -26.0,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2331,
+   "id": "mband.b4.comp.keyBoostQ",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2332,
+   "id": "mband.b4.deexp.on",
+   "diffDb": -41.5,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2333,
+   "id": "mband.b4.deexp.threshold",
+   "diffDb": -30.4,
+   "audio": "CONDITIONAL",
+   "state": 1
+  },
+  {
+   "group": "mband",
+   "index": 2334,
+   "id": "mband.b4.deexp.ratio",
+   "diffDb": -30.4,
+   "audio": "CONDITIONAL",
+   "state": 1
+  },
+  {
+   "group": "mband",
+   "index": 2335,
+   "id": "mband.b4.deexp.range",
+   "diffDb": -19.1,
+   "audio": "CONDITIONAL",
+   "state": 1
+  },
+  {
+   "group": "mband",
+   "index": 2336,
+   "id": "mband.b4.deexp.knee",
+   "diffDb": -36.1,
+   "audio": "CONDITIONAL",
+   "state": 1
+  },
+  {
+   "group": "mband",
+   "index": 2337,
+   "id": "mband.b4.deexp.floor",
+   "diffDb": -30.4,
+   "audio": "CONDITIONAL",
+   "state": 1
+  },
+  {
+   "group": "mband",
+   "index": 2338,
+   "id": "mband.b4.deexp.attack",
+   "diffDb": -32.3,
+   "audio": "CONDITIONAL",
+   "state": 1
+  },
+  {
+   "group": "mband",
+   "index": 2339,
+   "id": "mband.b4.deexp.hold",
+   "diffDb": -54.3,
+   "audio": "CONDITIONAL",
+   "state": 1
+  },
+  {
+   "group": "mband",
+   "index": 2340,
+   "id": "mband.b4.deexp.release",
+   "diffDb": -32.7,
+   "audio": "CONDITIONAL",
+   "state": 1
+  },
+  {
+   "group": "mband",
+   "index": 2341,
+   "id": "mband.b4.deexp.detector",
+   "diffDb": -17.9,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2342,
+   "id": "mband.b4.deexp.detectorWindow",
+   "diffDb": -17.9,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2343,
+   "id": "mband.b4.deexp.lookahead",
+   "diffDb": -18.4,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2344,
+   "id": "mband.b4.deexp.stereoLink",
+   "diffDb": -26.7,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2345,
+   "id": "mband.b4.deexp.keySource",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2346,
+   "id": "mband.b4.deexp.keyHighPass",
+   "diffDb": -59.8,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2347,
+   "id": "mband.b4.deexp.keyLowPass",
+   "diffDb": -18.3,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2348,
+   "id": "mband.b4.deexp.mix",
+   "diffDb": -11.1,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2349,
+   "id": "mband.b4.deexp.autoAttack",
+   "diffDb": -20.4,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2350,
+   "id": "mband.b4.deexp.autoRelease",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2351,
+   "id": "mband.b4.deexp.keyBoostFreq",
+   "diffDb": -20.4,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2352,
+   "id": "mband.b4.deexp.keyBoost",
+   "diffDb": -18.8,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2353,
+   "id": "mband.b4.deexp.keyBoostQ",
+   "diffDb": -20.4,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2354,
+   "id": "mband.b4.decomp.on",
+   "diffDb": -14.0,
+   "audio": "ok"
+  },
+  {
+   "group": "mband",
+   "index": 2355,
+   "id": "mband.b4.decomp.threshold",
+   "diffDb": -13.3,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2356,
+   "id": "mband.b4.decomp.ratio",
+   "diffDb": -13.3,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2357,
+   "id": "mband.b4.decomp.range",
+   "diffDb": -13.3,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2358,
+   "id": "mband.b4.decomp.knee",
+   "diffDb": -55.8,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2359,
+   "id": "mband.b4.decomp.attack",
+   "diffDb": -16.7,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2360,
+   "id": "mband.b4.decomp.release",
+   "diffDb": -25.2,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2361,
+   "id": "mband.b4.decomp.detector",
+   "diffDb": -13.5,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2362,
+   "id": "mband.b4.decomp.detectorWindow",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2363,
+   "id": "mband.b4.decomp.transientCrest",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2364,
+   "id": "mband.b4.decomp.lookahead",
+   "diffDb": -16.8,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2365,
+   "id": "mband.b4.decomp.stereoLink",
+   "diffDb": -28.3,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2366,
+   "id": "mband.b4.decomp.keySource",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2367,
+   "id": "mband.b4.decomp.keyHighPass",
+   "diffDb": -36.7,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2368,
+   "id": "mband.b4.decomp.keyLowPass",
+   "diffDb": -13.3,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2369,
+   "id": "mband.b4.decomp.mix",
+   "diffDb": -13.3,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2370,
+   "id": "mband.b4.decomp.ceilingOn",
+   "diffDb": -43.4,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2371,
+   "id": "mband.b4.decomp.ceiling",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2372,
+   "id": "mband.b4.decomp.ceilingType",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2373,
+   "id": "mband.b4.decomp.trim",
+   "diffDb": -1.2,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2374,
+   "id": "mband.b4.decomp.match",
+   "diffDb": -13.3,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2375,
+   "id": "mband.b4.decomp.matchTarget",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2376,
+   "id": "mband.b4.decomp.autoAttack",
+   "diffDb": -15.7,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2377,
+   "id": "mband.b4.decomp.autoRelease",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2378,
+   "id": "mband.b4.decomp.keyBoostFreq",
+   "diffDb": -17.6,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2379,
+   "id": "mband.b4.decomp.keyBoost",
+   "diffDb": -14.9,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2380,
+   "id": "mband.b4.decomp.keyBoostQ",
+   "diffDb": -16.7,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "mband",
+   "index": 2381,
+   "id": "mband.b5.gain",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2382,
+   "id": "mband.b5.solo",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2383,
+   "id": "mband.b5.mute",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2384,
+   "id": "mband.b5.bypass",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2385,
+   "id": "mband.b5.gate.on",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2386,
+   "id": "mband.b5.gate.mode",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2387,
+   "id": "mband.b5.gate.threshold",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2388,
+   "id": "mband.b5.gate.ratio",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2389,
+   "id": "mband.b5.gate.range",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2390,
+   "id": "mband.b5.gate.knee",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2391,
+   "id": "mband.b5.gate.hysteresis",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2392,
+   "id": "mband.b5.gate.attack",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2393,
+   "id": "mband.b5.gate.hold",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2394,
+   "id": "mband.b5.gate.release",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2395,
+   "id": "mband.b5.gate.detector",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2396,
+   "id": "mband.b5.gate.rmsWindow",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2397,
+   "id": "mband.b5.gate.lookahead",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2398,
+   "id": "mband.b5.gate.stereoLink",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2399,
+   "id": "mband.b5.gate.keySource",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2400,
+   "id": "mband.b5.gate.keyHighPass",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2401,
+   "id": "mband.b5.gate.keyLowPass",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2402,
+   "id": "mband.b5.gate.autoAttack",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2403,
+   "id": "mband.b5.gate.autoRelease",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2404,
+   "id": "mband.b5.gate.keyBoostFreq",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2405,
+   "id": "mband.b5.gate.keyBoost",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2406,
+   "id": "mband.b5.gate.keyBoostQ",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2407,
+   "id": "mband.b5.comp.on",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2408,
+   "id": "mband.b5.comp.threshold",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2409,
+   "id": "mband.b5.comp.ratio",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2410,
+   "id": "mband.b5.comp.knee",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2411,
+   "id": "mband.b5.comp.attack",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2412,
+   "id": "mband.b5.comp.release",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2413,
+   "id": "mband.b5.comp.detector",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2414,
+   "id": "mband.b5.comp.rmsWindow",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2415,
+   "id": "mband.b5.comp.lookahead",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2416,
+   "id": "mband.b5.comp.stereoLink",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2417,
+   "id": "mband.b5.comp.keySource",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2418,
+   "id": "mband.b5.comp.keyHighPass",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2419,
+   "id": "mband.b5.comp.keyLowPass",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2420,
+   "id": "mband.b5.comp.makeup",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2421,
+   "id": "mband.b5.comp.mix",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2422,
+   "id": "mband.b5.comp.autoAttack",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2423,
+   "id": "mband.b5.comp.autoRelease",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2424,
+   "id": "mband.b5.comp.keyBoostFreq",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2425,
+   "id": "mband.b5.comp.keyBoost",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2426,
+   "id": "mband.b5.comp.keyBoostQ",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2427,
+   "id": "mband.b5.deexp.on",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2428,
+   "id": "mband.b5.deexp.threshold",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2429,
+   "id": "mband.b5.deexp.ratio",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2430,
+   "id": "mband.b5.deexp.range",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2431,
+   "id": "mband.b5.deexp.knee",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2432,
+   "id": "mband.b5.deexp.floor",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2433,
+   "id": "mband.b5.deexp.attack",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2434,
+   "id": "mband.b5.deexp.hold",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2435,
+   "id": "mband.b5.deexp.release",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2436,
+   "id": "mband.b5.deexp.detector",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2437,
+   "id": "mband.b5.deexp.detectorWindow",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2438,
+   "id": "mband.b5.deexp.lookahead",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2439,
+   "id": "mband.b5.deexp.stereoLink",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2440,
+   "id": "mband.b5.deexp.keySource",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2441,
+   "id": "mband.b5.deexp.keyHighPass",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2442,
+   "id": "mband.b5.deexp.keyLowPass",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2443,
+   "id": "mband.b5.deexp.mix",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2444,
+   "id": "mband.b5.deexp.autoAttack",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2445,
+   "id": "mband.b5.deexp.autoRelease",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2446,
+   "id": "mband.b5.deexp.keyBoostFreq",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2447,
+   "id": "mband.b5.deexp.keyBoost",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2448,
+   "id": "mband.b5.deexp.keyBoostQ",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2449,
+   "id": "mband.b5.decomp.on",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2450,
+   "id": "mband.b5.decomp.threshold",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2451,
+   "id": "mband.b5.decomp.ratio",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2452,
+   "id": "mband.b5.decomp.range",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2453,
+   "id": "mband.b5.decomp.knee",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2454,
+   "id": "mband.b5.decomp.attack",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2455,
+   "id": "mband.b5.decomp.release",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2456,
+   "id": "mband.b5.decomp.detector",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2457,
+   "id": "mband.b5.decomp.detectorWindow",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2458,
+   "id": "mband.b5.decomp.transientCrest",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2459,
+   "id": "mband.b5.decomp.lookahead",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2460,
+   "id": "mband.b5.decomp.stereoLink",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2461,
+   "id": "mband.b5.decomp.keySource",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2462,
+   "id": "mband.b5.decomp.keyHighPass",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2463,
+   "id": "mband.b5.decomp.keyLowPass",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2464,
+   "id": "mband.b5.decomp.mix",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2465,
+   "id": "mband.b5.decomp.ceilingOn",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2466,
+   "id": "mband.b5.decomp.ceiling",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2467,
+   "id": "mband.b5.decomp.ceilingType",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2468,
+   "id": "mband.b5.decomp.trim",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2469,
+   "id": "mband.b5.decomp.match",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2470,
+   "id": "mband.b5.decomp.matchTarget",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2471,
+   "id": "mband.b5.decomp.autoAttack",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2472,
+   "id": "mband.b5.decomp.autoRelease",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2473,
+   "id": "mband.b5.decomp.keyBoostFreq",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2474,
+   "id": "mband.b5.decomp.keyBoost",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2475,
+   "id": "mband.b5.decomp.keyBoostQ",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2476,
+   "id": "mband.b6.gain",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2477,
+   "id": "mband.b6.solo",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2478,
+   "id": "mband.b6.mute",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2479,
+   "id": "mband.b6.bypass",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2480,
+   "id": "mband.b6.gate.on",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2481,
+   "id": "mband.b6.gate.mode",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2482,
+   "id": "mband.b6.gate.threshold",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2483,
+   "id": "mband.b6.gate.ratio",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2484,
+   "id": "mband.b6.gate.range",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2485,
+   "id": "mband.b6.gate.knee",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2486,
+   "id": "mband.b6.gate.hysteresis",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2487,
+   "id": "mband.b6.gate.attack",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2488,
+   "id": "mband.b6.gate.hold",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2489,
+   "id": "mband.b6.gate.release",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2490,
+   "id": "mband.b6.gate.detector",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2491,
+   "id": "mband.b6.gate.rmsWindow",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2492,
+   "id": "mband.b6.gate.lookahead",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2493,
+   "id": "mband.b6.gate.stereoLink",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2494,
+   "id": "mband.b6.gate.keySource",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2495,
+   "id": "mband.b6.gate.keyHighPass",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2496,
+   "id": "mband.b6.gate.keyLowPass",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2497,
+   "id": "mband.b6.gate.autoAttack",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2498,
+   "id": "mband.b6.gate.autoRelease",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2499,
+   "id": "mband.b6.gate.keyBoostFreq",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2500,
+   "id": "mband.b6.gate.keyBoost",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2501,
+   "id": "mband.b6.gate.keyBoostQ",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2502,
+   "id": "mband.b6.comp.on",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2503,
+   "id": "mband.b6.comp.threshold",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2504,
+   "id": "mband.b6.comp.ratio",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2505,
+   "id": "mband.b6.comp.knee",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2506,
+   "id": "mband.b6.comp.attack",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2507,
+   "id": "mband.b6.comp.release",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2508,
+   "id": "mband.b6.comp.detector",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2509,
+   "id": "mband.b6.comp.rmsWindow",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2510,
+   "id": "mband.b6.comp.lookahead",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2511,
+   "id": "mband.b6.comp.stereoLink",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2512,
+   "id": "mband.b6.comp.keySource",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2513,
+   "id": "mband.b6.comp.keyHighPass",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2514,
+   "id": "mband.b6.comp.keyLowPass",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2515,
+   "id": "mband.b6.comp.makeup",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2516,
+   "id": "mband.b6.comp.mix",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2517,
+   "id": "mband.b6.comp.autoAttack",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2518,
+   "id": "mband.b6.comp.autoRelease",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2519,
+   "id": "mband.b6.comp.keyBoostFreq",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2520,
+   "id": "mband.b6.comp.keyBoost",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2521,
+   "id": "mband.b6.comp.keyBoostQ",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2522,
+   "id": "mband.b6.deexp.on",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2523,
+   "id": "mband.b6.deexp.threshold",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2524,
+   "id": "mband.b6.deexp.ratio",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2525,
+   "id": "mband.b6.deexp.range",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2526,
+   "id": "mband.b6.deexp.knee",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2527,
+   "id": "mband.b6.deexp.floor",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2528,
+   "id": "mband.b6.deexp.attack",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2529,
+   "id": "mband.b6.deexp.hold",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2530,
+   "id": "mband.b6.deexp.release",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2531,
+   "id": "mband.b6.deexp.detector",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2532,
+   "id": "mband.b6.deexp.detectorWindow",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2533,
+   "id": "mband.b6.deexp.lookahead",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2534,
+   "id": "mband.b6.deexp.stereoLink",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2535,
+   "id": "mband.b6.deexp.keySource",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2536,
+   "id": "mband.b6.deexp.keyHighPass",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2537,
+   "id": "mband.b6.deexp.keyLowPass",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2538,
+   "id": "mband.b6.deexp.mix",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2539,
+   "id": "mband.b6.deexp.autoAttack",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2540,
+   "id": "mband.b6.deexp.autoRelease",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2541,
+   "id": "mband.b6.deexp.keyBoostFreq",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2542,
+   "id": "mband.b6.deexp.keyBoost",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2543,
+   "id": "mband.b6.deexp.keyBoostQ",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2544,
+   "id": "mband.b6.decomp.on",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2545,
+   "id": "mband.b6.decomp.threshold",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2546,
+   "id": "mband.b6.decomp.ratio",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2547,
+   "id": "mband.b6.decomp.range",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2548,
+   "id": "mband.b6.decomp.knee",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2549,
+   "id": "mband.b6.decomp.attack",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2550,
+   "id": "mband.b6.decomp.release",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2551,
+   "id": "mband.b6.decomp.detector",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2552,
+   "id": "mband.b6.decomp.detectorWindow",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2553,
+   "id": "mband.b6.decomp.transientCrest",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2554,
+   "id": "mband.b6.decomp.lookahead",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2555,
+   "id": "mband.b6.decomp.stereoLink",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2556,
+   "id": "mband.b6.decomp.keySource",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2557,
+   "id": "mband.b6.decomp.keyHighPass",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2558,
+   "id": "mband.b6.decomp.keyLowPass",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2559,
+   "id": "mband.b6.decomp.mix",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2560,
+   "id": "mband.b6.decomp.ceilingOn",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2561,
+   "id": "mband.b6.decomp.ceiling",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2562,
+   "id": "mband.b6.decomp.ceilingType",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2563,
+   "id": "mband.b6.decomp.trim",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2564,
+   "id": "mband.b6.decomp.match",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2565,
+   "id": "mband.b6.decomp.matchTarget",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2566,
+   "id": "mband.b6.decomp.autoAttack",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2567,
+   "id": "mband.b6.decomp.autoRelease",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2568,
+   "id": "mband.b6.decomp.keyBoostFreq",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2569,
+   "id": "mband.b6.decomp.keyBoost",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2570,
+   "id": "mband.b6.decomp.keyBoostQ",
+   "diffDb": -240.0,
+   "audio": "DEAD"
+  },
+  {
+   "group": "mband",
+   "index": 2571,
+   "id": "mband.on",
+   "diffDb": -2.3,
+   "audio": "ok"
+  },
+  {
+   "group": "clip",
+   "index": 2573,
+   "id": "clip.input",
+   "diffDb": -1.7,
+   "audio": "ok"
+  },
+  {
+   "group": "clip",
+   "index": 2574,
+   "id": "clip.output",
+   "diffDb": -0.6,
+   "audio": "ok"
+  },
+  {
+   "group": "clip",
+   "index": 2575,
+   "id": "clip.zeroLatency",
+   "diffDb": -5.3,
+   "audio": "ok"
+  },
+  {
+   "group": "clip",
+   "index": 2576,
+   "id": "clip.bandCount",
+   "diffDb": -1.6,
+   "audio": "ok"
+  },
+  {
+   "group": "clip",
+   "index": 2577,
+   "id": "clip.xoverSlope",
+   "diffDb": 1.1,
+   "audio": "ok"
+  },
+  {
+   "group": "clip",
+   "index": 2578,
+   "id": "clip.xover1",
+   "diffDb": -1.2,
+   "audio": "ok"
+  },
+  {
+   "group": "clip",
+   "index": 2579,
+   "id": "clip.xover2",
+   "diffDb": -1.3,
+   "audio": "ok"
+  },
+  {
+   "group": "clip",
+   "index": 2580,
+   "id": "clip.xover3",
+   "diffDb": -3.1,
+   "audio": "ok"
+  },
+  {
+   "group": "clip",
+   "index": 2581,
+   "id": "clip.xover4",
+   "diffDb": -11.6,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "clip",
+   "index": 2582,
+   "id": "clip.xover5",
+   "diffDb": -11.6,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "clip",
+   "index": 2583,
+   "id": "clip.algorithm",
+   "diffDb": -43.8,
+   "audio": "ok"
+  },
+  {
+   "group": "clip",
+   "index": 2584,
+   "id": "clip.shape",
+   "diffDb": -30.7,
+   "audio": "ok"
+  },
+  {
+   "group": "clip",
+   "index": 2585,
+   "id": "clip.character",
+   "diffDb": -49.8,
+   "audio": "CONDITIONAL",
+   "state": 5
+  },
+  {
+   "group": "clip",
+   "index": 2586,
+   "id": "clip.blend",
+   "diffDb": -38.6,
+   "audio": "CONDITIONAL",
+   "state": 1
+  },
+  {
+   "group": "clip",
+   "index": 2587,
+   "id": "clip.mix",
+   "diffDb": -28.0,
+   "audio": "CONDITIONAL",
+   "state": 1
+  },
+  {
+   "group": "clip",
+   "index": 2588,
+   "id": "clip.singleDrive",
+   "diffDb": -32.5,
+   "audio": "CONDITIONAL",
+   "state": 1
+  },
+  {
+   "group": "clip",
+   "index": 2589,
+   "id": "clip.singleCeiling",
+   "diffDb": -36.8,
+   "audio": "CONDITIONAL",
+   "state": 1
+  },
+  {
+   "group": "clip",
+   "index": 2590,
+   "id": "clip.outCeilingOn",
+   "diffDb": -25.0,
+   "audio": "ok"
+  },
+  {
+   "group": "clip",
+   "index": 2591,
+   "id": "clip.outCeiling",
+   "diffDb": -4.9,
+   "audio": "ok"
+  },
+  {
+   "group": "clip",
+   "index": 2592,
+   "id": "clip.aa",
+   "diffDb": -52.2,
+   "audio": "CONDITIONAL",
+   "state": 3
+  },
+  {
+   "group": "clip",
+   "index": 2593,
+   "id": "clip.oversampling",
+   "diffDb": -44.7,
+   "audio": "ok"
+  },
+  {
+   "group": "clip",
+   "index": 2594,
+   "id": "clip.curveDraw",
+   "diffDb": -36.5,
+   "audio": "ok"
+  },
+  {
+   "group": "clip",
+   "index": 2595,
+   "id": "clip.curve1",
+   "diffDb": -17.3,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "clip",
+   "index": 2596,
+   "id": "clip.curve2",
+   "diffDb": -19.8,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "clip",
+   "index": 2597,
+   "id": "clip.curve3",
+   "diffDb": -19.6,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "clip",
+   "index": 2598,
+   "id": "clip.curve4",
+   "diffDb": -19.6,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "clip",
+   "index": 2599,
+   "id": "clip.curve5",
+   "diffDb": -19.3,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "clip",
+   "index": 2600,
+   "id": "clip.curve6",
+   "diffDb": -18.8,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "clip",
+   "index": 2601,
+   "id": "clip.curve7",
+   "diffDb": -20.7,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "clip",
+   "index": 2602,
+   "id": "clip.curve8",
+   "diffDb": -21.7,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "clip",
+   "index": 2603,
+   "id": "clip.curve9",
+   "diffDb": -22.2,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "clip",
+   "index": 2604,
+   "id": "clip.curve10",
+   "diffDb": -22.4,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "clip",
+   "index": 2605,
+   "id": "clip.curve11",
+   "diffDb": -21.9,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "clip",
+   "index": 2606,
+   "id": "clip.curve12",
+   "diffDb": -20.9,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "clip",
+   "index": 2607,
+   "id": "clip.curve13",
+   "diffDb": -25.2,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "clip",
+   "index": 2608,
+   "id": "clip.curve14",
+   "diffDb": -20.2,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "clip",
+   "index": 2609,
+   "id": "clip.curve15",
+   "diffDb": -22.9,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "clip",
+   "index": 2610,
+   "id": "clip.curve16",
+   "diffDb": -18.5,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "clip",
+   "index": 2611,
+   "id": "clip.allDrive",
+   "diffDb": -1.7,
+   "audio": "ok"
+  },
+  {
+   "group": "clip",
+   "index": 2612,
+   "id": "clip.allCeiling",
+   "diffDb": -9.6,
+   "audio": "ok"
+  },
+  {
+   "group": "clip",
+   "index": 2613,
+   "id": "clip.allGain",
+   "diffDb": -1.7,
+   "audio": "ok"
+  },
+  {
+   "group": "clip",
+   "index": 2614,
+   "id": "clip.b1.drive",
+   "diffDb": -0.9,
+   "audio": "ok"
+  },
+  {
+   "group": "clip",
+   "index": 2615,
+   "id": "clip.b1.ceiling",
+   "diffDb": -13.9,
+   "audio": "ok"
+  },
+  {
+   "group": "clip",
+   "index": 2616,
+   "id": "clip.b1.gain",
+   "diffDb": 1.0,
+   "audio": "ok"
+  },
+  {
+   "group": "clip",
+   "index": 2617,
+   "id": "clip.b1.solo",
+   "diffDb": -5.8,
+   "audio": "ok"
+  },
+  {
+   "group": "clip",
+   "index": 2618,
+   "id": "clip.b1.mute",
+   "diffDb": -11.6,
+   "audio": "ok"
+  },
+  {
+   "group": "clip",
+   "index": 2619,
+   "id": "clip.b1.bypass",
+   "diffDb": -41.0,
+   "audio": "CONDITIONAL",
+   "state": 1
+  },
+  {
+   "group": "clip",
+   "index": 2620,
+   "id": "clip.b2.drive",
+   "diffDb": -0.9,
+   "audio": "ok"
+  },
+  {
+   "group": "clip",
+   "index": 2621,
+   "id": "clip.b2.ceiling",
+   "diffDb": -11.2,
+   "audio": "ok"
+  },
+  {
+   "group": "clip",
+   "index": 2622,
+   "id": "clip.b2.gain",
+   "diffDb": 1.2,
+   "audio": "ok"
+  },
+  {
+   "group": "clip",
+   "index": 2623,
+   "id": "clip.b2.solo",
+   "diffDb": -6.4,
+   "audio": "ok"
+  },
+  {
+   "group": "clip",
+   "index": 2624,
+   "id": "clip.b2.mute",
+   "diffDb": -9.4,
+   "audio": "ok"
+  },
+  {
+   "group": "clip",
+   "index": 2625,
+   "id": "clip.b2.bypass",
+   "diffDb": -21.3,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "clip",
+   "index": 2626,
+   "id": "clip.b3.drive",
+   "diffDb": -0.9,
+   "audio": "ok"
+  },
+  {
+   "group": "clip",
+   "index": 2627,
+   "id": "clip.b3.ceiling",
+   "diffDb": -13.2,
+   "audio": "ok"
+  },
+  {
+   "group": "clip",
+   "index": 2628,
+   "id": "clip.b3.gain",
+   "diffDb": 0.5,
+   "audio": "ok"
+  },
+  {
+   "group": "clip",
+   "index": 2629,
+   "id": "clip.b3.solo",
+   "diffDb": -5.6,
+   "audio": "ok"
+  },
+  {
+   "group": "clip",
+   "index": 2630,
+   "id": "clip.b3.mute",
+   "diffDb": -11.0,
+   "audio": "ok"
+  },
+  {
+   "group": "clip",
+   "index": 2631,
+   "id": "clip.b3.bypass",
+   "diffDb": -18.9,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "clip",
+   "index": 2632,
+   "id": "clip.b4.drive",
+   "diffDb": -0.0,
+   "audio": "ok"
+  },
+  {
+   "group": "clip",
+   "index": 2633,
+   "id": "clip.b4.ceiling",
+   "diffDb": -12.8,
+   "audio": "ok"
+  },
+  {
+   "group": "clip",
+   "index": 2634,
+   "id": "clip.b4.gain",
+   "diffDb": 0.2,
+   "audio": "ok"
+  },
+  {
+   "group": "clip",
+   "index": 2635,
+   "id": "clip.b4.solo",
+   "diffDb": -6.8,
+   "audio": "ok"
+  },
+  {
+   "group": "clip",
+   "index": 2636,
+   "id": "clip.b4.mute",
+   "diffDb": -9.8,
+   "audio": "ok"
+  },
+  {
+   "group": "clip",
+   "index": 2637,
+   "id": "clip.b4.bypass",
+   "diffDb": -22.4,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "clip",
+   "index": 2638,
+   "id": "clip.b5.drive",
+   "diffDb": -32.7,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "clip",
+   "index": 2639,
+   "id": "clip.b5.ceiling",
+   "diffDb": -21.8,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "clip",
+   "index": 2640,
+   "id": "clip.b5.gain",
+   "diffDb": -14.4,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "clip",
+   "index": 2641,
+   "id": "clip.b5.solo",
+   "diffDb": -16.8,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "clip",
+   "index": 2642,
+   "id": "clip.b5.mute",
+   "diffDb": -31.2,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "clip",
+   "index": 2643,
+   "id": "clip.b5.bypass",
+   "diffDb": -31.6,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "clip",
+   "index": 2644,
+   "id": "clip.b6.drive",
+   "diffDb": -20.1,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "clip",
+   "index": 2645,
+   "id": "clip.b6.ceiling",
+   "diffDb": -16.9,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "clip",
+   "index": 2646,
+   "id": "clip.b6.gain",
+   "diffDb": -14.3,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "clip",
+   "index": 2647,
+   "id": "clip.b6.solo",
+   "diffDb": -16.3,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "clip",
+   "index": 2648,
+   "id": "clip.b6.mute",
+   "diffDb": -16.8,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "clip",
+   "index": 2649,
+   "id": "clip.b6.bypass",
+   "diffDb": -17.4,
+   "audio": "CONDITIONAL",
+   "state": 2
+  },
+  {
+   "group": "clip",
+   "index": 2650,
+   "id": "clip.on",
+   "diffDb": -1.5,
+   "audio": "ok"
+  },
+  {
+   "group": "codec",
+   "index": 2652,
+   "id": "codec.codec",
+   "diffDb": -8.5,
+   "audio": "ok"
+  },
+  {
+   "group": "codec",
+   "index": 2653,
+   "id": "codec.bitrate",
+   "diffDb": -9.6,
+   "audio": "ok"
+  },
+  {
+   "group": "codec",
+   "index": 2654,
+   "id": "codec.monitor",
+   "diffDb": -3.8,
+   "audio": "ok"
+  },
+  {
+   "group": "codec",
+   "index": 2655,
+   "id": "codec.on",
+   "diffDb": -10.0,
+   "audio": "ok"
+  }
+ ]
+}

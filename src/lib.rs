@@ -156,6 +156,10 @@ fn stem_module(shared: Option<&Arc<Shared>>) -> stem_master::StemMaster {
     }
     if let Some(path) = std::env::var_os("OPENLIMITER_STEM_MODEL") {
         module.set_model(std::path::Path::new(&path));
+        // Its stems are kept in the holding place, so that the next plugin object a host builds
+        // for this instance (for a render) starts with them. Only with a model: without one
+        // nothing is analysed, and nothing on disk is touched.
+        module.set_place(stem_master::Place { home: stem_master::holding_place(), ..Default::default() });
     }
     module
 }
@@ -393,6 +397,9 @@ static LAYOUTS: &[IoConfig] = &[
 impl Drop for OpenLimiter {
     fn drop(&mut self) {
         ui::pops::close_all(&self.shared);
+        if self.probe_owned {
+            codec_preview::probe_release();
+        }
     }
 }
 
@@ -417,6 +424,7 @@ pub struct OpenLimiter {
     shared: Arc<Shared>,
     /// Stem Mastering's ARA feed.
     ara: ara::Feed,
+    probe_owned: bool,
 }
 
 impl Default for OpenLimiter {
@@ -436,6 +444,7 @@ impl Default for OpenLimiter {
             sample_rate: 48_000.0,
             ara: ara::Feed::new(shared.clone()),
             shared,
+            probe_owned: false,
         };
         // The dither's own default word length differs from the plugin's.
         for i in 0..LAYOUT.dither_count {
@@ -603,6 +612,10 @@ impl Plugin for OpenLimiter {
     }
 
     fn prepare(&mut self, sample_rate: f32, max_block: usize, channels: usize) {
+        if !self.probe_owned {
+            codec_preview::probe_acquire();
+            self.probe_owned = true;
+        }
         self.sample_rate = sample_rate;
         self.max_block = max_block.max(1);
         self.chain.prepare(sample_rate, self.max_block);

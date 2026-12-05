@@ -1,0 +1,790 @@
+//! Stems on disk, so that they outlive the plugin object that made them.
+//!
+//! Two kinds of file in a folder. **Stem files** are written once and never changed: the pages
+//! one analysis handed on, each with the key of the audio it was made from, a checksum, that
+//! audio itself, and three of the four stems as 16-bit samples against a scale of their own (the
+//! fourth, "other", is the audio less the three, here and wherever the page is read). **A list**
+//! for each instance, named by the instance's identifier, says which page of which stem file
+//! belongs where on the timeline, with the checksum of the page it means.
+//!
+//! Three rules hold here, because a session's folder sits in a user's project.
+//!
+//! 1. **Nothing is deleted that is not the store's own.** A file is removed only when it was
+//!    recognised as a stem file or a list of this store, complete: by its name and by what is
+//!    in it. A damaged file, a file of another version, a file that is still being written and
+//!    anything else in a folder is left alone, whatever the size limit says. Only the holding
+//!    place is kept to a limit at all: in a session's folder nothing is ever removed here.
+//! 2. **Nothing read from disk is used before it is checked.** A file is asked for its kind and
+//!    length before it is opened and is read in bounded pieces; counts and lengths must agree to
+//!    the byte; every scale, every sample code, every decoded sample and the audio a page names
+//!    must be a finite number; and the stems belong to a model by a hash of the whole of it.
+//! 3. **Stems from disk are never heard over audio they were not made from.** A page comes with
+//!    the audio it was made from (`Lent`), and the audio thread lets its stems in, sample by
+//!    sample, only where what plays is that audio to the bit, until the worker has seen the page's
+//!    audio captured and has judged it as it judges its own.
+//!
+//! None of this is the audio thread's work: files are read while the module is prepared, within
+//! a budget, and by the worker; they are written by the worker.
+
+use crate::{Page, OTHER, PAGE, STEMS};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime};
+use std::{fs, io};
+
+pub(crate) type Key = [u8; 32];
+/// The audio a page was made from.
+pub(crate) type Mix = Box<[[f32; 2]; PAGE]>;
+
+const STEMS_MARK: &[u8; 4] = b"OLST";
+const LIST_MARK: &[u8; 4] = b"OLSL";
+const VERSION: u32 = 2;
+/// The most pages a stem file holds: what one analysis hands on at the most.
+pub(crate) const FILE_PAGES: usize = 512;
+/// The stems that are kept as samples. The last one, "other", is the audio less these.
+const KEPT: usize = STEMS - 1;
+const _: () = assert!(OTHER == KEPT, "the stem that is not kept is the last one");
+/// A page in a stem file after its key and checksum: the audio, a scale for each kept stem, the samples.
+const BODY: usize = PAGE * 2 * 4 + KEPT * 4 + KEPT * 2 * PAGE * 2;
+const SLOT: usize = 32 + 8 + BODY;
+const STEMS_HEAD: usize = 12;
+/// A list: mark, version, rate, model, count; then the entries; then the hash of all before.
+const LIST_HEAD: usize = 48;
+/// An entry: the page's place on the timeline, its key, its stem file, its slot there, its checksum.
+const ENTRY: usize = 4 + 32 + 32 + 4 + 8;
+/// What the holding place may hold of the store's own files. Past it, those unused for the
+/// longest time go first.
+pub const HOLDING_PLACE_LIMIT: u64 = 4 << 30;
+/// A file that was used this recently stays, whatever the limit says: another instance or
+/// another host may be about to open it.
+const FRESH: Duration = Duration::from_secs(60);
+/// What `prepare` may spend on reading stems: so many bytes of stem files, and so long. What is
+/// left arrives from the worker.
+pub(crate) const PREPARE_BYTES: u64 = 96 << 20;
+pub(crate) const PREPARE_TIME: Duration = Duration::from_millis(150);
+/// A model of at most this many bytes is hashed where it is asked for; a larger one by the worker.
+const SMALL_MODEL: u64 = 16 << 20;
+/// No stem has a peak like this: sixteen bits against it would not be audio.
+const MOST_SCALE: f32 = 1024.0;
+
+/// Where an instance keeps its stems, and who it is. The host of this module says it before
+/// `prepare`; later the session carries `folder` and `identifier` (the session's data without
+/// ARA, the ARA document and audio source with it: the module does not know which). With no
+/// `home` nothing is kept on disk at all.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Place {
+    /// The holding place: a folder on this computer that is always there (`holding_place`).
+    /// Everything is kept here until the session has a folder of its own.
+    pub home: Option<PathBuf>,
+    /// The session's folder, once the user has chosen one.
+    pub folder: Option<PathBuf>,
+    /// The instance's identifier. Without one, a new object takes the list that was used last
+    /// in `home`: its stems are let in only where they are what plays.
+    pub identifier: Option<[u8; 12]>,
+}
+
+/// The holding place for this user: the system's cache folder.
+pub fn holding_place() -> Option<PathBuf> {
+    let var = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
+    if cfg!(target_os = "macos") {
+        var("HOME").map(|home| home.join("Library/Caches/OpenLimiter/stems"))
+    } else if cfg!(windows) {
+        var("LOCALAPPDATA").map(|data| data.join("OpenLimiter").join("stems"))
+    } else {
+        var("XDG_CACHE_HOME").or_else(|| var("HOME").map(|home| home.join(".cache"))).map(|cache| cache.join("openlimiter/stems"))
+    }
+}
+
+pub(crate) fn hash(parts: &[&[u8]]) -> Key {
+    let mut hasher = Sha256::new();
+    parts.iter().for_each(|part| hasher.update(part));
+    hasher.finalize().into()
+}
+
+/// A checksum of a page as it is in its file: against a file that was cut short or changed on
+/// disk, which is all it is for (a page's key and a file's name are SHA-256). Eight bytes at a
+/// time, because reading a song's stems back must not take as long as hashing them does: half
+/// a second for four minutes, against a twentieth with this.
+pub(crate) fn checksum(bytes: &[u8]) -> [u8; 8] {
+    let mut sum = bytes.len() as u64;
+    for word in bytes.chunks(8) {
+        let mut whole = [0u8; 8];
+        whole[..word.len()].copy_from_slice(word);
+        sum = (sum ^ u64::from_le_bytes(whole)).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29);
+    }
+    sum.to_le_bytes()
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn word(bytes: &[u8], at: usize) -> Option<u32> {
+    bytes.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+/// The length of what is at `path` when it is an ordinary file of at most `most` bytes. Asked
+/// before anything is opened: a pipe at a file's name would hold the open, and a file of the
+/// wrong kind must not cost the memory of its size.
+fn ordinary(path: &Path, most: u64) -> Option<u64> {
+    let data = fs::metadata(path).ok()?;
+    (data.is_file() && data.len() <= most).then_some(data.len())
+}
+
+/// The whole of an ordinary file of at most `most` bytes, and not a byte more should it grow.
+fn read_whole(path: &Path, most: u64) -> Option<Vec<u8>> {
+    let len = ordinary(path, most)?;
+    let mut bytes = Vec::with_capacity(len as usize);
+    fs::File::open(path).ok()?.take(most + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= most).then_some(bytes)
+}
+
+/// The hash of a whole ordinary file, in pieces.
+fn hash_file(path: &Path, hasher: &mut Sha256) -> Option<()> {
+    ordinary(path, u64::MAX)?;
+    let mut file = fs::File::open(path).ok()?;
+    let mut piece = vec![0u8; 1 << 16];
+    loop {
+        match file.read(&mut piece).ok()? {
+            0 => return Some(()),
+            n => hasher.update(&piece[..n]),
+        }
+    }
+}
+
+/// The files a model is: its graph, and every file beside the graph that the graph names (a
+/// graph with external weights holds their file's name). With each its length and when it was
+/// last changed, which is what a remembered identity is good for.
+fn model_files(path: &Path) -> Option<Vec<(PathBuf, u64, SystemTime)>> {
+    let stamp = |path: &Path| fs::metadata(path).ok().filter(fs::Metadata::is_file).and_then(|data| Some((path.to_path_buf(), data.len(), data.modified().ok()?)));
+    let mut files = vec![stamp(path)?];
+    // The graph is read to look for names only when it is small enough to be one with weights
+    // beside it; one that holds its own weights names no other file.
+    if let (Some(graph), Some(dir)) = (read_whole(path, SMALL_MODEL), path.parent()) {
+        let mut beside: Vec<PathBuf> = fs::read_dir(dir).map(|read| read.flatten().map(|entry| entry.path()).collect()).unwrap_or_default();
+        beside.sort();
+        for other in beside.iter().filter(|other| other.as_path() != path) {
+            let named = other.file_name().and_then(|name| name.to_str()).filter(|name| name.len() >= 4).is_some_and(|name| graph.windows(name.len()).any(|window| window == name.as_bytes()));
+            if named {
+                files.extend(stamp(other));
+            }
+        }
+    }
+    Some(files)
+}
+
+/// The identities that were worked out in this process, by the files they were worked out from.
+type Remembered = Vec<(Vec<(PathBuf, u64, SystemTime)>, Key)>;
+static IDENTITIES: Mutex<Remembered> = Mutex::new(Vec::new());
+
+/// What tells one model from another: the SHA-256 of the whole of its graph and of every file of
+/// weights the graph names. `wait` false gives it only when it is remembered or the model is
+/// small: hashing a large model is the worker's work, not `prepare`'s.
+pub(crate) fn model_identity(path: &Path, wait: bool) -> Option<Key> {
+    let files = model_files(path)?;
+    if let Some(known) = IDENTITIES.lock().ok().and_then(|known| known.iter().find(|(of, _)| *of == files).map(|(_, key)| *key)) {
+        return Some(known);
+    }
+    if !wait && files.iter().map(|file| file.1).sum::<u64>() > SMALL_MODEL {
+        return None;
+    }
+    let mut hasher = Sha256::new();
+    for (file, _, _) in &files {
+        hasher.update(file.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default().as_bytes());
+        hash_file(file, &mut hasher)?;
+    }
+    let key: Key = hasher.finalize().into();
+    if let Ok(mut known) = IDENTITIES.lock() {
+        known.retain(|(of, _)| of.first().map(|file| &file.0) != files.first().map(|file| &file.0));
+        known.push((files, key));
+    }
+    Some(key)
+}
+
+/// The key of a page: the audio it is made from, sample for sample, at this rate, by this model.
+pub(crate) fn page_key(audio: &[[f32; 2]], rate: u32, model: &Key) -> Key {
+    let mut bytes = Vec::with_capacity(audio.len() * 8);
+    audio.iter().flatten().for_each(|sample| bytes.extend_from_slice(&sample.to_le_bytes()));
+    hash(&[&bytes, &rate.to_le_bytes(), model])
+}
+
+/// The stem that is not kept: the audio less the kept ones, added up as the audio thread adds
+/// them. One place, so that a page is the same wherever it is made.
+fn finish(page: &mut Page, mix: &[[f32; 2]]) -> bool {
+    let (kept, other) = page.split_at_mut(KEPT * 2 * PAGE);
+    for (channel, rest) in other.chunks_mut(PAGE).enumerate() {
+        for (i, sample) in rest.iter_mut().enumerate() {
+            let sum = (0..KEPT).fold(0.0f32, |sum, stem| sum + kept[(stem * 2 + channel) * PAGE + i]);
+            *sample = mix[i][channel] - sum;
+        }
+    }
+    page.iter().all(|sample| sample.is_finite())
+}
+
+/// A page as it is kept: the audio it was made from, and each kept stem as 16-bit samples
+/// against that stem's largest sample in the page, so that a quiet stem beside a loud one keeps
+/// all sixteen bits and a sample over full scale is not clipped. `page` is made what the file
+/// gives back: the object that analysed and every object after it play the very same stems.
+/// `None` when the page or its audio is not all finite numbers: such a page is not kept.
+pub(crate) fn pack(page: &mut Page, mix: &[[f32; 2]]) -> Option<Vec<u8>> {
+    if mix.len() != PAGE || !mix.iter().flatten().chain(page.iter()).all(|sample| sample.is_finite()) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(BODY);
+    mix.iter().flatten().for_each(|sample| out.extend_from_slice(&sample.to_le_bytes()));
+    let scales: Vec<f32> = page.chunks(2 * PAGE).take(KEPT).map(|stem| stem.iter().fold(0.0f32, |peak, sample| peak.max(sample.abs())).clamp(f32::MIN_POSITIVE, MOST_SCALE)).collect();
+    scales.iter().for_each(|scale| out.extend_from_slice(&scale.to_le_bytes()));
+    for (stem, scale) in page.chunks_mut(2 * PAGE).take(KEPT).zip(&scales) {
+        let step = scale / 32767.0;
+        for sample in stem {
+            let kept = (*sample / step).round().clamp(-32767.0, 32767.0) as i16;
+            out.extend_from_slice(&kept.to_le_bytes());
+            *sample = f32::from(kept) * step;
+        }
+    }
+    finish(page, mix).then_some(out)
+}
+
+/// The page and the audio it was made from, out of a slot's body; `None` unless every part of
+/// it is what `pack` writes: a finite audio, scales a stem can have, no sample code the writer
+/// never uses, and four finite stems at the end.
+fn unpack(body: &[u8]) -> Option<(Page, Mix)> {
+    if body.len() != BODY {
+        return None;
+    }
+    let (audio, rest) = body.split_at(PAGE * 2 * 4);
+    let (scales, samples) = rest.split_at(KEPT * 4);
+    let mix: Vec<[f32; 2]> = audio.chunks(8).map(|frame| [f32::from_le_bytes([frame[0], frame[1], frame[2], frame[3]]), f32::from_le_bytes([frame[4], frame[5], frame[6], frame[7]])]).collect();
+    if !mix.iter().flatten().all(|sample| sample.is_finite()) {
+        return None;
+    }
+    let mut page = Vec::with_capacity(STEMS * 2 * PAGE);
+    for (scale, stem) in scales.chunks(4).zip(samples.chunks(2 * PAGE * 2)) {
+        let scale = f32::from_le_bytes([scale[0], scale[1], scale[2], scale[3]]);
+        if !(scale > 0.0 && scale <= MOST_SCALE) {
+            return None;
+        }
+        let step = scale / 32767.0;
+        for pair in stem.chunks(2) {
+            let code = i16::from_le_bytes([pair[0], pair[1]]);
+            if code == i16::MIN {
+                return None;
+            }
+            page.push(f32::from(code) * step);
+        }
+    }
+    page.resize(STEMS * 2 * PAGE, 0.0);
+    let mut page = Page::try_from(page.into_boxed_slice()).ok()?;
+    let mix = Mix::try_from(mix.into_boxed_slice()).ok()?;
+    finish(&mut page, &mix[..]).then_some((page, mix))
+}
+
+/// Writes `bytes` as `name` in `dir`: under a name no other writer has, on disk before it is
+/// renamed. A writer that is stopped before the rename leaves that other name behind, which
+/// nothing reads and nothing here removes.
+fn put(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let temporary = dir.join(format!("{name}.{}.part", hex(&new_identifier()[..8])));
+    let written = (|| {
+        let mut file = fs::File::options().write(true).create_new(true).open(&temporary)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        fs::rename(&temporary, dir.join(name))
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    written
+}
+
+/// One page of a list: its key, the stem file it is in and its slot there, and the checksum of
+/// its body in that file, so that the list means this very page and no other with its key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Entry {
+    pub(crate) key: Key,
+    pub(crate) file: Key,
+    pub(crate) slot: u32,
+    pub(crate) sum: [u8; 8],
+}
+
+/// A page of an analysis on its way to disk: its place, its key, its stems, the audio it is of.
+pub(crate) struct Fresh<'a> {
+    pub(crate) index: usize,
+    pub(crate) key: Key,
+    pub(crate) page: &'a mut Page,
+    pub(crate) mix: &'a [[f32; 2]],
+}
+
+fn stems_path(dir: &Path, file: &Key) -> PathBuf {
+    dir.join(format!("{}.stems", hex(file)))
+}
+
+/// Writes pages as a stem file and returns, for each page that could be kept, its entry. Each
+/// such page is made what the file holds, written or not. The file's name is the hash of its
+/// pages' keys and checksums: another separation of the same audio is another file, and a file
+/// with this name holds exactly this.
+pub(crate) fn write_stems(dir: &Path, pages: &mut [Fresh]) -> (Vec<(usize, Entry)>, io::Result<()>) {
+    let mut bytes = vec![0u8; STEMS_HEAD];
+    let mut entries = Vec::new();
+    for fresh in pages.iter_mut().take(FILE_PAGES) {
+        let Some(body) = pack(fresh.page, fresh.mix) else { continue };
+        let sum = checksum(&body);
+        entries.push((fresh.index, Entry { key: fresh.key, file: [0; 32], slot: entries.len() as u32, sum }));
+        bytes.extend_from_slice(&fresh.key);
+        bytes.extend_from_slice(&sum);
+        bytes.extend_from_slice(&body);
+    }
+    bytes[..4].copy_from_slice(STEMS_MARK);
+    bytes[4..8].copy_from_slice(&VERSION.to_le_bytes());
+    bytes[8..12].copy_from_slice(&(entries.len() as u32).to_le_bytes());
+    let name = hash(&entries.iter().flat_map(|(_, entry)| [&entry.key[..], &entry.sum[..]]).collect::<Vec<_>>());
+    entries.iter_mut().for_each(|(_, entry)| entry.file = name);
+    let written = if entries.is_empty() { Ok(()) } else { put(dir, &format!("{}.stems", hex(&name)), &bytes) };
+    (entries, written)
+}
+
+/// How many pages the stem file at `path` holds when it is one of this store's, complete: its
+/// mark, its version, a count a writer can have written, and exactly the length that goes with it.
+fn stems_count(path: &Path) -> Option<usize> {
+    let len = ordinary(path, (STEMS_HEAD + FILE_PAGES * SLOT) as u64)?;
+    let mut head = [0u8; STEMS_HEAD];
+    fs::File::open(path).ok()?.read_exact(&mut head).ok()?;
+    let count = word(&head, 8)? as usize;
+    (&head[..4] == STEMS_MARK && word(&head, 4)? == VERSION && (1..=FILE_PAGES).contains(&count) && len == (STEMS_HEAD + count * SLOT) as u64).then_some(count)
+}
+
+/// The pages of a stem file that `wanted` names, in that order, each with the audio it was made
+/// from; `None` for one that is not there, is not the very page the entry means, or is not all
+/// finite numbers. Only the wanted slots are read, each by its place in the file. A file that
+/// is not this store's, or not whole, gives nothing: it is left as it is.
+pub(crate) fn read_stems(dir: &Path, file: &Key, wanted: &[Entry]) -> Vec<Option<(Page, Mix)>> {
+    let path = stems_path(dir, file);
+    let none = || wanted.iter().map(|_| None).collect();
+    let Some(count) = stems_count(&path) else { return none() };
+    let Ok(mut source) = fs::File::open(&path) else { return none() };
+    let mut slot = vec![0u8; SLOT];
+    let pages = wanted
+        .iter()
+        .map(|entry| {
+            if entry.slot as usize >= count {
+                return None;
+            }
+            source.seek(SeekFrom::Start((STEMS_HEAD + entry.slot as usize * SLOT) as u64)).ok()?;
+            source.read_exact(&mut slot).ok()?;
+            let (named, rest) = slot.split_at(32);
+            let (sum, body) = rest.split_at(8);
+            (named == entry.key && sum == entry.sum && sum == checksum(body)).then(|| unpack(body)).flatten()
+        })
+        .collect();
+    // Used now: the last to go when the holding place is over its limit.
+    let _ = fs::File::options().write(true).open(&path).and_then(|file| file.set_modified(SystemTime::now()));
+    pages
+}
+
+/// A list as it is on disk: the rate and the model its stems belong to, and its pages by their
+/// place on the timeline.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct List {
+    pub(crate) rate: u32,
+    pub(crate) model: Key,
+    pub(crate) entries: BTreeMap<usize, Entry>,
+}
+
+pub(crate) fn list_path(dir: &Path, identifier: &[u8; 12]) -> PathBuf {
+    dir.join(format!("{}.list", hex(identifier)))
+}
+
+fn list_bytes(list: &List) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(LIST_HEAD + list.entries.len() * ENTRY + 32);
+    bytes.extend_from_slice(LIST_MARK);
+    bytes.extend_from_slice(&VERSION.to_le_bytes());
+    bytes.extend_from_slice(&list.rate.to_le_bytes());
+    bytes.extend_from_slice(&list.model);
+    bytes.extend_from_slice(&(list.entries.len() as u32).to_le_bytes());
+    for (index, entry) in &list.entries {
+        bytes.extend_from_slice(&(*index as u32).to_le_bytes());
+        bytes.extend_from_slice(&entry.key);
+        bytes.extend_from_slice(&entry.file);
+        bytes.extend_from_slice(&entry.slot.to_le_bytes());
+        bytes.extend_from_slice(&entry.sum);
+    }
+    let sum = hash(&[&bytes]);
+    bytes.extend_from_slice(&sum);
+    bytes
+}
+
+/// Writes the list of the instance `identifier`. The list that is on disk under that name is
+/// read first, and its pages at places this list neither has nor gave up (`gone`) are kept:
+/// two objects with one identifier then add to each other's list and do not replace it.
+pub(crate) fn write_list(dir: &Path, identifier: &[u8; 12], list: &List, gone: &BTreeSet<usize>, pages: usize) -> io::Result<()> {
+    let mut joined = list.clone();
+    if let Some(there) = read_list(&list_path(dir, identifier), pages).filter(|there| there.rate == list.rate && there.model == list.model) {
+        for (index, entry) in there.entries {
+            if !gone.contains(&index) {
+                joined.entries.entry(index).or_insert(entry);
+            }
+        }
+    }
+    put(dir, &format!("{}.list", hex(identifier)), &list_bytes(&joined))?;
+    remember(dir, list_path(dir, identifier));
+    Ok(())
+}
+
+/// The list at `path` for a timeline of `pages` pages; `None` unless it is one of this store's
+/// and whole: its mark, its version, a hash that is right, exactly as many entries as it says and
+/// as its length holds, each at a place of its own inside the timeline, in a slot a stem file
+/// can have, and no two of them the same page of the same file (a list cannot make one page on
+/// disk into a timeline's worth of pages in memory).
+pub(crate) fn read_list(path: &Path, pages: usize) -> Option<List> {
+    let bytes = read_whole(path, (LIST_HEAD + pages.min(u32::MAX as usize) * ENTRY + 32) as u64)?;
+    let (body, sum) = bytes.split_at_checked(bytes.len().checked_sub(32)?)?;
+    if body.get(..4)? != LIST_MARK || word(body, 4)? != VERSION || sum != hash(&[body]) {
+        return None;
+    }
+    let (rate, model, count) = (word(body, 8)?, Key::try_from(body.get(12..44)?).ok()?, word(body, 44)? as usize);
+    let entries = body.get(LIST_HEAD..)?;
+    if count > pages || entries.len() != count.checked_mul(ENTRY)? {
+        return None;
+    }
+    let mut list = List { rate, model, entries: BTreeMap::new() };
+    let mut slots = BTreeSet::new();
+    for entry in entries.chunks(ENTRY) {
+        let (index, slot) = (word(entry, 0)? as usize, word(entry, 68)?);
+        let entry = Entry { key: Key::try_from(&entry[4..36]).ok()?, file: Key::try_from(&entry[36..68]).ok()?, slot, sum: <[u8; 8]>::try_from(&entry[72..80]).ok()? };
+        if index >= pages || slot as usize >= FILE_PAGES || !slots.insert((entry.file, slot)) || list.entries.insert(index, entry).is_some() {
+            return None;
+        }
+    }
+    Some(list)
+}
+
+/// The list that was used last in each holding place, in this process: the first one a new
+/// object without an identifier looks at (the object a host builds in place of another for a
+/// render).
+static LAST: Mutex<Vec<(PathBuf, PathBuf)>> = Mutex::new(Vec::new());
+
+fn remember(home: &Path, list: PathBuf) {
+    if let Ok(mut last) = LAST.lock() {
+        last.retain(|(place, _)| place != home);
+        last.push((home.to_path_buf(), list));
+    }
+}
+
+/// The files of `dir` that end in `ending`, the newest first.
+fn newest(dir: &Path, ending: &str) -> Vec<(SystemTime, u64, PathBuf)> {
+    let Ok(read) = fs::read_dir(dir) else { return Vec::new() };
+    let mut files: Vec<(SystemTime, u64, PathBuf)> = read
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().ends_with(ending))
+        .filter_map(|entry| entry.metadata().ok().filter(fs::Metadata::is_file).and_then(|data| Some((data.modified().ok()?, data.len(), entry.path()))))
+        .collect();
+    files.sort_by_key(|file| std::cmp::Reverse(file.0));
+    files
+}
+
+/// True when `name` is `digits` hexadecimal digits and then `ending`.
+fn named(path: &Path, digits: usize, ending: &str) -> bool {
+    path.file_name().and_then(|name| name.to_str()).and_then(|name| name.strip_suffix(ending)).is_some_and(|stem| stem.len() == digits && stem.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()))
+}
+
+/// Keeps the store's own files in the holding place to `limit` bytes: those unused for the
+/// longest time go first. Only a file that was recognised as a stem file or a list of this
+/// store, whole, by its name and by what is in it, is counted and can go; not one of `held`
+/// (what an open instance uses), not one that was used in the last minute. Everything else in
+/// the folder is not looked at twice. A file that could not be removed is still there and still
+/// counted. Returns the bytes the store's own files take afterwards.
+pub(crate) fn sweep(home: &Path, limit: u64, held: &BTreeSet<PathBuf>, pages: usize) -> u64 {
+    let own = |path: &Path| (named(path, 64, ".stems") && stems_count(path).is_some()) || (named(path, 24, ".list") && read_list(path, pages).is_some());
+    let mut files: Vec<(SystemTime, u64, PathBuf)> = newest(home, "").into_iter().filter(|file| own(&file.2)).collect();
+    let mut total: u64 = files.iter().map(|file| file.1).sum();
+    let now = SystemTime::now();
+    while total > limit {
+        let Some((used, len, path)) = files.pop() else { break };
+        let fresh = now.duration_since(used).map_or(true, |since| since < FRESH);
+        if !fresh && !held.contains(&path) && fs::remove_file(&path).is_ok() {
+            total -= len;
+        }
+    }
+    total
+}
+
+/// A page that came from disk: its place on the timeline, its stems, and the audio it was made
+/// from. `proven` when that audio is known to be what is at its place (it was found by the key
+/// of audio that was just captured there); else the audio thread proves it sample by sample.
+pub(crate) struct Lent {
+    pub(crate) index: usize,
+    pub(crate) page: Page,
+    pub(crate) mix: Mix,
+    pub(crate) proven: bool,
+}
+
+/// Whether what an instance analysed is on disk: for the page's read-out.
+pub const KEPT_NOTHING: u32 = 0;
+pub const KEPT_ON_DISK: u32 = 1;
+pub const KEPT_FAILED: u32 = 2;
+
+/// Pages of other lists by their key, and when the folders they were read from last changed.
+type Others = (HashMap<Key, Entry>, Vec<Option<SystemTime>>);
+
+/// An instance's stems on disk: where they are, which list is its own, and what the list says.
+pub(crate) struct Disk {
+    home: PathBuf,
+    folder: Option<PathBuf>,
+    pub(crate) identifier: [u8; 12],
+    /// The model's file, and its identity once that is worked out (`identify`).
+    model: PathBuf,
+    pub(crate) list: List,
+    identified: bool,
+    /// The page table's length: no page of a list is beyond it.
+    pages: usize,
+    /// The list is not what is on disk under this instance's name; places it gave up since it
+    /// was written; and when writing may be tried again after it failed.
+    dirty: bool,
+    gone: BTreeSet<usize>,
+    again: Option<Instant>,
+    /// Pages the list names that are still to be read, with whether their audio is known to be
+    /// at their place.
+    waiting: BTreeMap<usize, (Entry, bool)>,
+    /// The place came with an identifier: the list is the instance's own, by name.
+    named: bool,
+    /// The pages it started with are another list's, taken without an identifier.
+    pub(crate) taken: bool,
+    /// Pages of other lists in these folders, by key, and what the folders looked like then.
+    others: Option<Others>,
+    pub(crate) kept: u32,
+}
+
+impl Disk {
+    /// Opens the instance's place for stems at `rate` made by the model at `model`, for a
+    /// timeline of `pages` pages. Reads lists at the most, and those only when the model's
+    /// identity is to hand; `restore` reads stems, and `identify` finishes what was put off.
+    pub(crate) fn open(place: &Place, rate: u32, model: Option<&Path>, pages: usize) -> Option<Self> {
+        let (home, model) = (place.home.clone()?, model?.to_path_buf());
+        let mut disk = Self {
+            home,
+            folder: place.folder.clone().filter(|folder| folder.is_dir()),
+            identifier: place.identifier.unwrap_or_else(new_identifier),
+            model,
+            list: List { rate, model: [0; 32], entries: BTreeMap::new() },
+            identified: false,
+            pages,
+            dirty: false,
+            gone: BTreeSet::new(),
+            again: None,
+            waiting: BTreeMap::new(),
+            named: place.identifier.is_some(),
+            taken: false,
+            others: None,
+            kept: KEPT_NOTHING,
+        };
+        disk.identify(false);
+        Some(disk)
+    }
+
+    /// Works out the model's identity, if it is not known yet, and finds the instance's list:
+    /// its own by its identifier, from the session's folder and the holding place joined, the
+    /// newer over the older; without an identifier the list used last here in this process, or
+    /// else the newest that is for this rate and model. `wait`: hash a large model now (the
+    /// worker's call). True when the identity is known.
+    pub(crate) fn identify(&mut self, wait: bool) -> bool {
+        if self.identified {
+            return true;
+        }
+        let named = self.named;
+        let Some(model) = model_identity(&self.model, wait) else { return false };
+        (self.list.model, self.identified) = (model, true);
+        let fits = |list: &List| list.rate == self.list.rate && list.model == model;
+        let found = if named {
+            let mut lists: Vec<(SystemTime, List)> = self.dirs().filter_map(|dir| {
+                let path = list_path(dir, &self.identifier);
+                Some((fs::metadata(&path).ok()?.modified().ok()?, read_list(&path, self.pages).filter(fits)?))
+            }).collect();
+            lists.sort_by_key(|list| list.0);
+            lists.into_iter().map(|list| list.1).reduce(|mut older, newer| {
+                older.entries.extend(newer.entries);
+                older
+            })
+        } else {
+            let last = LAST.lock().ok().and_then(|last| last.iter().find(|(place, _)| *place == self.home).map(|(_, list)| list.clone()));
+            let found = last.into_iter().chain(newest(&self.home, ".list").into_iter().map(|file| file.2)).find_map(|path| Some((read_list(&path, self.pages).filter(fits)?, path)));
+            found.map(|(list, path)| {
+                remember(&self.home, path);
+                list
+            })
+        };
+        if let Some(found) = found {
+            self.taken = !named && !found.entries.is_empty();
+            self.waiting = found.entries.into_iter().map(|(index, entry)| (index, (entry, false))).collect();
+        }
+        true
+    }
+
+    /// Where files are looked for: the session's folder first, then the holding place.
+    fn dirs(&self) -> impl Iterator<Item = &Path> {
+        self.folder.as_deref().into_iter().chain([self.home.as_path()])
+    }
+
+    /// How many pages the list names that are still to be read.
+    pub(crate) fn waiting(&self) -> usize {
+        self.waiting.len()
+    }
+
+    /// The same for the audio thread's question whether pages are on their way: as long as the
+    /// model's identity is not worked out, they may be.
+    pub(crate) fn pending(&self) -> u32 {
+        if self.identified { self.waiting.len().min(u32::MAX as usize) as u32 } else { u32::MAX }
+    }
+
+    /// Nothing of the list that was taken is this instance's: none of it waits or is kept.
+    pub(crate) fn give_back(&mut self) {
+        self.waiting.clear();
+        self.list.entries.clear();
+        (self.taken, self.dirty) = (false, false);
+    }
+
+    /// Reads pages that are waiting, from the place `from` on (then from the start), until
+    /// `bytes` of stem files are read or `time` has passed; at least one stem file's worth when
+    /// there is any. A page that cannot be read, or is not what its entry means, is no longer
+    /// waiting and is not in the list: it is analysed again when its audio plays.
+    pub(crate) fn restore(&mut self, from: usize, bytes: u64, time: Duration) -> Vec<Lent> {
+        let (begun, mut read, mut lent) = (Instant::now(), 0u64, Vec::new());
+        while let Some(first) = self.waiting.range(from..).next().or_else(|| self.waiting.iter().next()).map(|(index, _)| *index) {
+            let file = self.waiting[&first].0.file;
+            // One file at a time, each read once: its pages that are waiting, the nearest first.
+            let room = ((bytes.saturating_sub(read)) as usize / SLOT).max(1);
+            let wanted: Vec<(usize, Entry, bool)> = self.waiting.range(first..).chain(self.waiting.range(..first)).filter(|(_, (entry, _))| entry.file == file).take(room).map(|(index, (entry, proven))| (*index, *entry, *proven)).collect();
+            let entries: Vec<Entry> = wanted.iter().map(|(_, entry, _)| *entry).collect();
+            let pages = self.dirs().map(|dir| read_stems(dir, &file, &entries)).find(|pages| pages.iter().any(Option::is_some)).unwrap_or_else(|| entries.iter().map(|_| None).collect());
+            for ((index, entry, proven), page) in wanted.into_iter().zip(pages) {
+                self.waiting.remove(&index);
+                match page {
+                    Some((page, mix)) => {
+                        self.list.entries.insert(index, entry);
+                        lent.push(Lent { index, page, mix, proven });
+                    }
+                    None => self.dirty |= self.list.entries.remove(&index).is_some(),
+                }
+                read += SLOT as u64;
+            }
+            if read >= bytes || begun.elapsed() >= time {
+                break;
+            }
+        }
+        lent
+    }
+
+    /// Keeps the pages of one analysis. They are made what the file holds, written or not.
+    pub(crate) fn keep(&mut self, pages: &mut [Fresh]) {
+        if !self.identified {
+            return;
+        }
+        let dir = self.folder.clone().unwrap_or_else(|| self.home.clone());
+        let (mut entries, mut written) = write_stems(&dir, pages);
+        // The session's folder cannot be written (read-only, a drive gone): the holding place can.
+        if written.is_err() && self.folder.is_some() {
+            (entries, written) = write_stems(&self.home, pages);
+        }
+        if written.is_ok() {
+            for (index, entry) in entries {
+                self.list.entries.insert(index, entry);
+                self.gone.remove(&index);
+            }
+            self.dirty = true;
+            self.sweep();
+        }
+        self.kept = if written.is_ok() { KEPT_ON_DISK } else { KEPT_FAILED };
+    }
+
+    /// The page at `index` is no longer this instance's.
+    pub(crate) fn forget(&mut self, index: usize) {
+        self.waiting.remove(&index);
+        if self.list.entries.remove(&index).is_some() {
+            self.gone.insert(index);
+            self.dirty = true;
+        }
+    }
+
+    /// Writes the list if it changed: where the stems go, and in the holding place when that is
+    /// another folder and cannot be written. After a failure it waits a second before it tries
+    /// again. The worker calls it between its other work, and when it ends.
+    pub(crate) fn flush(&mut self) {
+        if !self.dirty || !self.identified || self.again.is_some_and(|again| Instant::now() < again) {
+            return;
+        }
+        let dir = self.folder.clone().unwrap_or_else(|| self.home.clone());
+        let written = write_list(&dir, &self.identifier, &self.list, &self.gone, self.pages).or_else(|_| write_list(&self.home, &self.identifier, &self.list, &self.gone, self.pages));
+        self.dirty = written.is_err();
+        if written.is_ok() {
+            self.gone.clear();
+            self.again = None;
+        } else {
+            (self.again, self.kept) = (Some(Instant::now() + Duration::from_secs(1)), KEPT_FAILED);
+        }
+    }
+
+    /// Looks the pages `keys` (place, key) up in the other lists of these folders: those that
+    /// were made from the very same audio wait to be read from now on, as proven. The other
+    /// lists are read again when a folder has changed since. Returns how many were found.
+    pub(crate) fn find(&mut self, keys: &[(usize, Key)]) -> usize {
+        if !self.identified {
+            return 0;
+        }
+        let looks: Vec<Option<SystemTime>> = self.dirs().map(|dir| fs::metadata(dir).ok().and_then(|data| data.modified().ok())).collect();
+        if self.others.as_ref().is_none_or(|(_, then)| *then != looks) {
+            let own = list_path(&self.home, &self.identifier).file_name().map(|name| name.to_os_string());
+            let (rate, model) = (self.list.rate, self.list.model);
+            let mut others = HashMap::new();
+            // The newest list first, and the first entry for a key stays.
+            let mut lists: Vec<(SystemTime, u64, PathBuf)> = self.dirs().flat_map(|dir| newest(dir, ".list")).filter(|file| file.2.file_name().map(|name| name.to_os_string()) != own).collect();
+            lists.sort_by_key(|file| std::cmp::Reverse(file.0));
+            for list in lists.iter().filter_map(|file| read_list(&file.2, self.pages)).filter(|list| list.rate == rate && list.model == model) {
+                for entry in list.entries.into_values() {
+                    others.entry(entry.key).or_insert(entry);
+                }
+            }
+            self.others = Some((others, looks));
+        }
+        let Some((others, _)) = &self.others else { return 0 };
+        let mut found = 0;
+        for (index, key) in keys {
+            if let Some(entry) = others.get(key) {
+                self.waiting.insert(*index, (*entry, true));
+                found += 1;
+            }
+        }
+        found
+    }
+
+    /// Another model: nothing of the list is this instance's any more. The identity is worked
+    /// out again, and the list for it found.
+    pub(crate) fn remodel(&mut self, model: &Path) {
+        let all: Vec<usize> = self.list.entries.keys().copied().collect();
+        all.into_iter().for_each(|index| self.forget(index));
+        (self.model, self.identified, self.others, self.taken) = (model.to_path_buf(), false, None, false);
+        self.waiting.clear();
+        // What was given up was the other model's: this model's list on disk is not touched by it.
+        (self.gone, self.dirty) = (BTreeSet::new(), false);
+    }
+
+    /// Keeps the holding place to its limit. Never the session's folder.
+    pub(crate) fn sweep(&self) -> u64 {
+        let mut held: BTreeSet<PathBuf> = self.list.entries.values().chain(self.waiting.values().map(|(entry, _)| entry)).map(|entry| stems_path(&self.home, &entry.file)).collect();
+        held.insert(list_path(&self.home, &self.identifier));
+        sweep(&self.home, HOLDING_PLACE_LIMIT, &held, self.pages)
+    }
+}
+
+/// An identifier for a new instance: nothing about it matters but that no other has it.
+fn new_identifier() -> [u8; 12] {
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |since| since.as_nanos());
+    let here = &COUNT as *const AtomicU64 as usize;
+    let unique = hash(&[&now.to_le_bytes(), &std::process::id().to_le_bytes(), &COUNT.fetch_add(1, Relaxed).to_le_bytes(), &here.to_le_bytes()]);
+    let mut identifier = [0; 12];
+    identifier.copy_from_slice(&unique[..12]);
+    identifier
+}

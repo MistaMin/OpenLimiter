@@ -1,0 +1,17 @@
+# Plugin QA: AU: OpenLimiter (OpenGrid)
+
+| Check | Status | Detail |
+|---|---|---|
+| loads | PASS | AU: OpenLimiter (OpenGrid), 3374 parameters |
+| finite output | PASS | peak -3.5 dBFS |
+| not silent | PASS | rms -14.9 dBFS |
+| deterministic render | PASS | repeat differs by -240.0 dB |
+| editor opens | PASS | 1200x913, 12.3% animates by itself |
+| every parameter is shown in the GUI | PASS |  |
+| state survives save and reopen | PASS |  |
+| editor reopens | PASS | 5 close/open cycles |
+
+| # | Parameter | Context | Audio | Visual |
+|---|---|---|---|---|
+| 0 | Gain L |  | -  | ok (1.016%) |
+| 1 | Gain R |  | -  | ok (0.032%) |

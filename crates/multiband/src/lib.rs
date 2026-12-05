@@ -121,6 +121,25 @@ impl Delay {
         self.pos = (self.pos + 1) % n;
         out
     }
+
+    /// Keeps `x` without reading: for a line that is read with `past`.
+    #[inline]
+    fn keep(&mut self, x: f32) {
+        if let Some(slot) = self.buf.get_mut(self.pos) {
+            *slot = x;
+            self.pos = (self.pos + 1) % self.buf.len();
+        }
+    }
+
+    /// The sample kept `back` samples ago: 1 is the newest.
+    #[inline]
+    fn past(&self, back: usize) -> f32 {
+        let n = self.buf.len();
+        if n == 0 {
+            return 0.0;
+        }
+        self.buf[(self.pos + n - back.min(n)) % n]
+    }
 }
 
 struct Section {
@@ -177,6 +196,10 @@ struct Path {
     crossover: Crossover,
     /// The linear-phase crossover, when it takes the place of `crossover` (`set_linear_phase`).
     linear: Option<Box<LinearCrossover>>,
+    /// The key from outside as it came, kept as long as the linear-phase split and a band's
+    /// sections can make a band late, and whether the block before had one.
+    key: [Delay; 2],
+    keyed: bool,
     bands: [BandState; MAX_BANDS],
     limiter: Section,
     zero: bool,
@@ -197,6 +220,7 @@ struct Scratch {
     band_dry_l: Vec<f32>,
     band_dry_r: Vec<f32>,
     sec_dry: [Vec<f32>; 2],
+    key: [Vec<f32>; 2],
     section_view: [f32; 16],
 }
 
@@ -283,6 +307,8 @@ impl Path {
         Self {
             crossover: Crossover::default(),
             linear: None,
+            key: Default::default(),
+            keyed: false,
             bands: std::array::from_fn(|_| BandState::new()),
             limiter: Section::new(Box::new(dynamics::Limiter::default())),
             zero: false,
@@ -353,6 +379,19 @@ impl Path {
         self.limiter.fade = if self.limiter.on { 1.0 } else { 0.0 };
     }
 
+    /// The key's lines hold a block, the delay of the linear-phase split and the most a band's
+    /// sections add to it. Allocates.
+    fn size_key(&mut self, sample_rate: f32, max_block: usize) {
+        let len = self.linear.as_ref().map_or(0, |linear| linear.latency() + max_latency_samples(sample_rate) + max_block + 2);
+        self.key.iter_mut().for_each(|line| line.alloc(len));
+        self.keyed = false;
+    }
+
+    fn clear_key(&mut self) {
+        self.key.iter_mut().for_each(Delay::clear);
+        self.keyed = false;
+    }
+
     fn prepare(&mut self, sample_rate: f32, max_block: usize) {
         let dry_len = max_latency_samples(sample_rate) + 2;
         self.crossover.prepare(sample_rate);
@@ -360,6 +399,7 @@ impl Path {
             linear.prepare(sample_rate);
             linear.set_topology(self.bands_active, self.slope_active);
         }
+        self.size_key(sample_rate, max_block);
         for band in &mut self.bands {
             for section in &mut band.sections {
                 section.module.prepare(sample_rate, max_block);
@@ -384,6 +424,7 @@ impl Path {
         if let Some(linear) = &mut self.linear {
             linear.reset();
         }
+        self.clear_key();
         for band in &mut self.bands {
             for section in &mut band.sections {
                 section.module.reset();
@@ -429,6 +470,7 @@ impl Path {
         if let Some(linear) = &mut self.linear {
             linear.set_topology(self.bands_active, self.slope_active);
         }
+        self.clear_key();
         for band in &mut self.bands {
             for section in &mut band.sections {
                 section.module.set_zero_latency(self.zero);
@@ -480,6 +522,23 @@ impl Path {
             Some(linear) => linear.split_block(left, right, &mut scratch.band_l, &mut scratch.band_r),
             None => self.crossover.split_block_no_ref(left, right, &mut scratch.band_l, &mut scratch.band_r),
         }
+        // The bands of the linear-phase split are late by its delay, and a band is later still
+        // behind each of its sections. A key from outside is kept, so that every section can be
+        // given it as late as its band is there: or the band would react that long before the
+        // event that keys it.
+        let split = self.linear.as_ref().map(|linear| linear.latency());
+        match (split, key) {
+            (Some(_), Some([key_left, key_right])) => {
+                for (x, y) in key_left.iter().zip(key_right) {
+                    self.key[0].keep(*x);
+                    self.key[1].keep(*y);
+                }
+                self.keyed = true;
+            }
+            // The key stopped: what the lines hold must not be played into a later one.
+            (Some(_), None) if self.keyed => self.clear_key(),
+            _ => {}
+        }
 
         let max_band_lat = self.max_band_latency();
         let [sum_l, sum_r] = &mut self.out;
@@ -528,9 +587,13 @@ impl Path {
                     band.align[0].clear();
                     band.align[1].clear();
                 }
+                // How late the band is where the next section runs: the latency of those before.
+                let mut before = 0;
                 for section_index in BAND_CHAIN {
                     let section = &mut band.sections[section_index];
                     let latency = section.module.latency();
+                    let here = before;
+                    before += latency;
                     if !section.on && section.fade <= 0.0 {
                         for i in 0..n {
                             band_left[i] = section.dry[0].push(band_left[i], latency);
@@ -544,9 +607,18 @@ impl Path {
                     }
                     scratch.sec_dry[0][..n].copy_from_slice(band_left);
                     scratch.sec_dry[1][..n].copy_from_slice(band_right);
-                    match key {
-                        Some([key_left, key_right]) => section.module.process_keyed(band_left, band_right, key_left, key_right),
-                        None => section.module.process_keyed(band_left, band_right, &scratch.sec_dry[0][..n], &scratch.sec_dry[1][..n]),
+                    match (key, split) {
+                        (Some(_), Some(split)) => {
+                            // Block sample `i` was kept `n - i` samples ago.
+                            let back = n + split + here;
+                            let [late_left, late_right] = &mut scratch.key;
+                            for (i, (x, y)) in late_left[..n].iter_mut().zip(late_right[..n].iter_mut()).enumerate() {
+                                (*x, *y) = (self.key[0].past(back - i), self.key[1].past(back - i));
+                            }
+                            section.module.process_keyed(band_left, band_right, &late_left[..n], &late_right[..n]);
+                        }
+                        (Some([key_left, key_right]), None) => section.module.process_keyed(band_left, band_right, key_left, key_right),
+                        (None, _) => section.module.process_keyed(band_left, band_right, &scratch.sec_dry[0][..n], &scratch.sec_dry[1][..n]),
                     }
                     let target = if section.on { 1.0 } else { 0.0 };
                     for i in 0..n {
@@ -675,6 +747,9 @@ impl Multiband {
                 linear.set_topology(path.bands_active, path.slope_active);
                 linear
             });
+            if self.max_block > 0 {
+                path.size_key(self.sample_rate, self.max_block);
+            }
         }
     }
 
@@ -891,6 +966,7 @@ impl Module for Multiband {
             band_dry_l: buffer(),
             band_dry_r: buffer(),
             sec_dry: [buffer(), buffer()],
+            key: [buffer(), buffer()],
             section_view: [0.0; 16],
         };
 

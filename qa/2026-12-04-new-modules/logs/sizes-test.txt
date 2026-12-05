@@ -1,0 +1,3 @@
+OpenLimiter.vst3 69320 KB, x86_64 arm64, Signature=adhoc
+OpenLimiter.component 69228 KB, x86_64 arm64, Signature=adhoc
+OpenLimiter.clap 68480 KB, x86_64 arm64, Signature=adhoc

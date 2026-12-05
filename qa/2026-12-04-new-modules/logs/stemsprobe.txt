@@ -1,0 +1,9 @@
+pass 1 done after 0.0 s (48000 Hz, 10.0 s of audio)
+   0.0 s  state 1 error 0 progress 0.0 captured 0.0 s ready 0.0 s
+   0.2 s  state 2 error 0 progress 0.0 captured 10.0 s ready 0.0 s
+   0.4 s  state 3 error 0 progress 0.0 captured 10.0 s ready 0.0 s
+   5.1 s  state 4 error 0 progress 1.0 captured 10.0 s ready 0.0 s
+   5.1 s  final: state 4 error 0 ready 0.0 s
+vocals solo, same positions  (start       0): output rms   -24.2 dBFS (input -17.6)
+vocals solo, counting on     (start  960000): output rms  -300.0 dBFS (input -17.6)
+vocals solo, same positions  (start       0): output rms   -24.2 dBFS (input -17.6)

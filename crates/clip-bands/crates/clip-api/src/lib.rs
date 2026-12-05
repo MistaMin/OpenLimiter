@@ -52,6 +52,12 @@ pub trait ClipEngine: Send {
     /// exactly the engine's linear response. Engines that cannot do this ignore it.
     fn set_twin(&mut self, _on: bool) {}
 
+    /// The gain the static curve applies to `x` at the current settings (0..=1; 1 = linear).
+    /// For metering only: read-only, never allocates, and must not advance any state.
+    fn static_gain(&self, _x: f32) -> f32 {
+        1.0
+    }
+
     /// A drawn curve (`shaper::CURVE_POINTS` outputs, 0..=1 of the ceiling) in place of the
     /// algorithm's own, or `None` for the algorithm's curve. Never allocates.
     fn set_custom(&mut self, _points: Option<&[f32]>) {}

@@ -298,7 +298,28 @@ pub(super) struct Aac {
 impl Aac {
     pub(super) fn new(bitrate: u32) -> Option<Self> {
         let encoder = Converter::new(&PCM_FORMAT, &AAC_FORMAT)?;
+        // Ask the converter, rather than setting a rate it may silently clamp. `aebr` is
+        // kAudioConverterApplicableEncodeBitRates: AudioValueRange in bits per second. (`abrt` is
+        // the decoder-side enum, not this.)
+        if let Some(ranges) = encoder.property(*b"aebr") {
+            let target = f64::from(bitrate) * 1000.0;
+            let applicable = ranges.as_chunks::<16>().0.iter().any(|range| {
+                let low = f64::from_ne_bytes(range[..8].try_into().unwrap_or([0; 8]));
+                let high = f64::from_ne_bytes(range[8..].try_into().unwrap_or([0; 8]));
+                (low..=high).contains(&target)
+            });
+            if !applicable {
+                return None;
+            }
+        }
         encoder.set(*b"brat", &(bitrate * 1000).to_ne_bytes())?;
+        // Read the configured rate back: a converter that answers with another rate has not made
+        // this choice, and the module must say unavailable rather than substitute silently.
+        let chosen = encoder.property(*b"brat")?;
+        let chosen = u32::from_ne_bytes(chosen.get(..4)?.try_into().ok()?);
+        if chosen != bitrate * 1000 {
+            return None;
+        }
         let decoder = Converter::new(&AAC_FORMAT, &PCM_FORMAT)?;
         if let Some(cookie) = encoder.property(*b"cmgc") {
             if !cookie.is_empty() {

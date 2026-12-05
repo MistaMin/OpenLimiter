@@ -1,0 +1,72 @@
+{
+ "fx": "VST3: OpenLimiter (OpenGrid)",
+ "checks": [
+  {
+   "check": "loads",
+   "status": "PASS",
+   "detail": "VST3: OpenLimiter (OpenGrid), 3375 parameters"
+  },
+  {
+   "check": "finite output",
+   "status": "PASS",
+   "detail": "peak -3.5 dBFS"
+  },
+  {
+   "check": "not silent",
+   "status": "PASS",
+   "detail": "rms -14.9 dBFS"
+  },
+  {
+   "check": "deterministic render",
+   "status": "PASS",
+   "detail": "repeat differs by -240.0 dB"
+  },
+  {
+   "check": "editor opens",
+   "status": "PASS",
+   "detail": "1200x913, 7.5% animates by itself"
+  },
+  {
+   "check": "every parameter is shown in the GUI",
+   "status": "PASS",
+   "detail": ""
+  },
+  {
+   "check": "state survives save and reopen",
+   "status": "PASS",
+   "detail": ""
+  },
+  {
+   "check": "editor reopens",
+   "status": "PASS",
+   "detail": "5 close/open cycles"
+  }
+ ],
+ "params": [
+  {
+   "index": 0,
+   "name": "Gain L",
+   "ident": "0:0",
+   "default": 0.5,
+   "context": "",
+   "visualChange": 1.551,
+   "visual": "ok"
+  },
+  {
+   "index": 1,
+   "name": "Gain R",
+   "ident": "1:1",
+   "default": 0.5,
+   "context": "",
+   "visualChange": 0.567,
+   "visual": "ok"
+  }
+ ],
+ "info": {
+  "fx": 0,
+  "numParams": 3375,
+  "latency": "0",
+  "name": "VST3: OpenLimiter (OpenGrid)"
+ },
+ "failed": []
+}

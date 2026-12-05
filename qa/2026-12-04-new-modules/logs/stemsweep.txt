@@ -1,0 +1,46 @@
+ 0:16  up 13:29, 19 users, load averages: 227.54 218.21 178.62
+712 params, 88200 samples at 44100 Hz, stems ready after 11 s
+tool voxComp      changes: vocals 5/6, drums 0/6, bass 0/6, other 0/6 -> only its own stem
+tool voxSone      changes: vocals 6/6, drums 0/6, bass 0/6, other 0/6 -> only its own stem
+tool drumSone     changes: vocals 0/6, drums 6/6, bass 0/6, other 0/6 -> only its own stem
+tool drumRestore  changes: vocals 0/6, drums 6/6, bass 0/6, other 0/6 -> only its own stem
+tool mband        changes: vocals 0/6, drums 6/6, bass 0/6, other 0/6 -> only its own stem
+100 of 712 parameters, 288 renders
+200 of 712 parameters, 435 renders
+300 of 712 parameters, 584 renders
+400 of 712 parameters, 735 renders
+500 of 712 parameters, 886 renders
+600 of 712 parameters, 1052 renders
+700 of 712 parameters, 1225 renders
+group drumRestore: 1 dead after the retries
+group mband.B1Comp: 1 dead after the retries
+group mband.B1Decomp: 3 dead after the retries
+group mband.B1Deexp: 1 dead after the retries
+group mband.B1Gate: 1 dead after the retries
+group mband.B2Comp: 1 dead after the retries
+group mband.B2Decomp: 2 dead after the retries
+group mband.B2Deexp: 1 dead after the retries
+group mband.B2Gate: 1 dead after the retries
+group mband.B3Comp: 1 dead after the retries
+group mband.B3Decomp: 2 dead after the retries
+group mband.B3Deexp: 1 dead after the retries
+group mband.B3Gate: 1 dead after the retries
+group mband.B4Comp: 1 dead after the retries
+group mband.B4Decomp: 1 dead after the retries
+group mband.B4Deexp: 1 dead after the retries
+group mband.B4Gate: 1 dead after the retries
+group mband.B5: 0 dead after the retries
+group mband.B5Comp: 1 dead after the retries
+group mband.B5Decomp: 5 dead after the retries
+group mband.B5Deexp: 1 dead after the retries
+group mband.B5Gate: 1 dead after the retries
+group mband.B6: 0 dead after the retries
+group mband.B6Comp: 1 dead after the retries
+group mband.B6Decomp: 2 dead after the retries
+group mband.B6Deexp: 1 dead after the retries
+group mband.B6Gate: 1 dead after the retries
+group mband.Limit: 0 dead after the retries
+group voxComp: 3 dead after the retries
+acts 462, conditional 213, DEAD 37 of 712 (7734 renders, 4392 s)
+exit 0
+ 1:29  up 14:42, 19 users, load averages: 71.50 114.54 177.91

@@ -1,0 +1,534 @@
+//! The store's three rules and the faults an independent review found in its first form
+//! (`design/p0/review-stem-store.md`), each as the reviewer reproduced it, turned round: what was
+//! observed there must not happen here. The store is taken in by its source, as the review did.
+#[allow(dead_code)]
+#[path = "../src/store.rs"]
+mod store;
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+use std::collections::BTreeSet;
+use std::fs;
+use std::io::{Seek, SeekFrom, Write};
+use std::path::PathBuf;
+use std::time::{Duration, SystemTime};
+use store::*;
+
+const STEMS: usize = 4;
+const PAGE: usize = 4096;
+const OTHER: usize = 3;
+type Page = Box<[f32; STEMS * 2 * PAGE]>;
+/// The page table of these tests.
+const PAGES: usize = 64;
+/// A page in a stem file, and where its parts begin in a file of one page.
+const SLOT: usize = 32 + 8 + PAGE * 8 + 12 + 3 * 2 * PAGE * 2;
+const BODY_AT: usize = 12 + 32 + 8;
+const SCALES_AT: usize = BODY_AT + PAGE * 8;
+
+/// The largest single allocation of this thread since it was last set to 0.
+struct CountLargest;
+thread_local! { static MAX_ALLOC: Cell<usize> = const { Cell::new(0) }; }
+unsafe impl GlobalAlloc for CountLargest {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let _ = MAX_ALLOC.try_with(|max| max.set(max.get().max(layout.size())));
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+#[global_allocator]
+static ALLOC: CountLargest = CountLargest;
+
+fn largest_allocation(work: impl FnOnce()) -> usize {
+    MAX_ALLOC.with(|max| max.set(0));
+    work();
+    MAX_ALLOC.with(Cell::get)
+}
+
+struct Scratch(PathBuf);
+impl Scratch {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("stem-store-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+    fn model(&self) -> PathBuf {
+        let model = self.0.join("model");
+        if !model.exists() {
+            fs::write(&model, b"model fixture").unwrap();
+        }
+        model
+    }
+    fn disk(&self, id: Option<[u8; 12]>) -> Disk {
+        let place = Place { home: Some(self.0.join("home")), folder: None, identifier: id };
+        Disk::open(&place, 48_000, Some(&self.model()), PAGES).unwrap()
+    }
+    fn home(&self) -> PathBuf {
+        self.0.join("home")
+    }
+}
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A page whose four stems are `levels`, and the audio they add up to.
+fn page(levels: [f32; STEMS]) -> (Page, Vec<[f32; 2]>) {
+    let samples: Vec<f32> = (0..STEMS * 2 * PAGE).map(|i| levels[i / (2 * PAGE)]).collect();
+    (samples.into_boxed_slice().try_into().unwrap(), vec![[levels.iter().sum(); 2]; PAGE])
+}
+
+/// Keeps one page at `index` under `key`; returns it as it was made by being kept.
+fn keep(disk: &mut Disk, index: usize, key: Key, levels: [f32; STEMS]) -> Page {
+    let (mut page, mix) = page(levels);
+    disk.keep(&mut [Fresh { index, key, page: &mut page, mix: &mix }]);
+    page
+}
+
+fn stems_files(dir: &std::path::Path) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = fs::read_dir(dir).unwrap().flatten().map(|entry| entry.path()).filter(|path| path.to_string_lossy().ends_with(".stems")).collect();
+    files.sort();
+    files
+}
+
+/// Rule 2. A file of the wrong kind is asked for its length before it is opened and costs no
+/// memory of its size. (Observed: 75,497,472 bytes allocated in each reader for a 72 MiB file.)
+#[test]
+fn a_file_of_the_wrong_kind_costs_no_memory() {
+    let dir = Scratch::new("size");
+    let length = 72 << 20;
+    let list = list_path(&dir.0, &[1; 12]);
+    fs::File::create(&list).unwrap().set_len(length).unwrap();
+    let stem = dir.0.join(format!("{}.stems", "00".repeat(32)));
+    fs::File::create(&stem).unwrap().set_len(length).unwrap();
+    let entry = Entry { key: [0; 32], file: [0; 32], slot: 0, sum: [0; 8] };
+    let for_list = largest_allocation(|| assert!(read_list(&list, PAGES).is_none()));
+    let for_stems = largest_allocation(|| assert!(read_stems(&dir.0, &[0; 32], &[entry])[0].is_none()));
+    println!("a 72 MiB file at a list's name: largest allocation {for_list} bytes; at a stem file's name: {for_stems} bytes");
+    assert!(for_list < 1 << 16 && for_stems < 1 << 20, "{for_list}, {for_stems}");
+}
+
+/// Rule 2. A pipe at a stem file's name or at the model's path does not hold the reader.
+/// (Observed: a child that opened either was still blocked after 300 ms.)
+#[cfg(unix)]
+#[test]
+fn pipe_probe_child() {
+    let Some(dir) = std::env::var_os("STEM_STORE_PIPE_DIR").map(PathBuf::from) else { return };
+    let pipe = dir.join(format!("{}.stems", "00".repeat(32)));
+    if std::env::var_os("STEM_STORE_PIPE_IS_MODEL").is_some() {
+        let place = Place { home: Some(dir.join("home")), folder: None, identifier: None };
+        assert!(Disk::open(&Place::default(), 48_000, Some(&pipe), PAGES).is_none());
+        Disk::open(&place, 48_000, Some(&pipe), PAGES).unwrap().identify(true);
+    } else {
+        read_stems(&dir, &[0; 32], &[Entry { key: [1; 32], file: [0; 32], slot: 0, sum: [0; 8] }]);
+    }
+    fs::write(dir.join("done"), b"done").unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_pipe_at_a_files_name_does_not_hold_the_reader() {
+    use std::process::{Command, Stdio};
+    for as_model in [false, true] {
+        let dir = Scratch::new(if as_model { "pipe-model" } else { "pipe" });
+        assert!(Command::new("mkfifo").arg(dir.0.join(format!("{}.stems", "00".repeat(32)))).status().unwrap().success());
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command.args(["--exact", "pipe_probe_child"]).env("STEM_STORE_PIPE_DIR", &dir.0).stdout(Stdio::null());
+        if as_model {
+            command.env("STEM_STORE_PIPE_IS_MODEL", "1");
+        }
+        let mut reader = command.spawn().unwrap();
+        let begun = std::time::Instant::now();
+        while reader.try_wait().unwrap().is_none() && begun.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let held = reader.try_wait().unwrap().is_none();
+        if held {
+            reader.kill().unwrap();
+        }
+        reader.wait().unwrap();
+        assert!(!held && dir.0.join("done").exists(), "the reader was held by a pipe (as the model: {as_model})");
+    }
+}
+
+/// Rule 2. A list is taken only whole and as it says: exactly the entries it declares, each at
+/// a place of its own inside the timeline. (Observed: a list declaring 4,294,967,295 entries
+/// with one entry and a trailing byte was read as one entry.)
+#[test]
+fn a_list_is_taken_only_whole_and_as_it_says() {
+    let dir = Scratch::new("fields");
+    let id = [1; 12];
+    let mut disk = dir.disk(Some(id));
+    keep(&mut disk, 0, [2; 32], [0.25; 4]);
+    keep(&mut disk, 5, [3; 32], [0.25; 4]);
+    disk.flush();
+    let list = list_path(&dir.home(), &id);
+    let original = fs::read(&list).unwrap();
+    assert_eq!(read_list(&list, PAGES).unwrap().entries.len(), 2);
+    let rewrite = |change: &dyn Fn(&mut Vec<u8>)| {
+        let mut body = original[..original.len() - 32].to_vec();
+        change(&mut body);
+        let digest = hash(&[&body]);
+        body.extend_from_slice(&digest);
+        fs::write(&list, body).unwrap();
+        read_list(&list, PAGES)
+    };
+    assert!(rewrite(&|_| ()).is_some(), "the list as it was written");
+    assert!(rewrite(&|body| { body[44..48].copy_from_slice(&u32::MAX.to_le_bytes()); body.push(0x55) }).is_none(), "a count it does not hold, and a byte too many");
+    assert!(rewrite(&|body| body.push(0x55)).is_none(), "a byte too many");
+    assert!(rewrite(&|body| body[44..48].copy_from_slice(&1u32.to_le_bytes())).is_none(), "fewer entries declared than are there");
+    assert!(rewrite(&|body| body[4..8].copy_from_slice(&1u32.to_le_bytes())).is_none(), "another version");
+    assert!(rewrite(&|body| body[48 + 80..48 + 84].copy_from_slice(&0u32.to_le_bytes())).is_none(), "two entries at one place");
+    assert!(rewrite(&|body| body[48..52].copy_from_slice(&(PAGES as u32).to_le_bytes())).is_none(), "a place beyond the timeline");
+    // One page of one file at two places: a list must not make a timeline's worth of memory out
+    // of one page on disk. (Read from the source in the review: about 13.8 GB for two hours.)
+    assert!(rewrite(&|body| { let first = body[48 + 4..48 + 80].to_vec(); body[48 + 84..48 + 160].copy_from_slice(&first) }).is_none(), "the same page of the same file twice");
+    assert!(rewrite(&|body| body[48 + 68..48 + 72].copy_from_slice(&(FILE_PAGES as u32).to_le_bytes())).is_none(), "a slot no stem file has");
+    for len in [0, 3, 11, 48, original.len() - 1] {
+        fs::write(&list, &original[..len]).unwrap();
+        assert!(read_list(&list, PAGES).is_none(), "cut at {len}");
+    }
+    fs::write(&list, &original).unwrap();
+    assert!(read_list(&list, 1).is_none(), "more entries than the timeline has pages");
+}
+
+/// Rule 2. A page is refused unless every part of it is what the writer writes. (Observed: a
+/// scale of f32::MAX with the sample code i16::MIN, under a matching checksum, came out as minus
+/// infinity and went into the page table.)
+#[test]
+fn a_page_no_writer_wrote_is_refused() {
+    let dir = Scratch::new("scale");
+    let (mut first, mix) = page([0.25, 0.125, 0.5, 0.0625]);
+    let (entries, written) = write_stems(&dir.0, &mut [Fresh { index: 0, key: [1; 32], page: &mut first, mix: &mix }]);
+    written.unwrap();
+    let entry = entries[0].1;
+    let file = stems_files(&dir.0).pop().unwrap();
+    let original = fs::read(&file).unwrap();
+    assert_eq!(original.len(), 12 + SLOT);
+    let read = |change: &dyn Fn(&mut Vec<u8>)| {
+        let mut bytes = original.clone();
+        change(&mut bytes);
+        let sum = checksum(&bytes[BODY_AT..]);
+        bytes[44..52].copy_from_slice(&sum);
+        fs::write(&file, &bytes).unwrap();
+        read_stems(&dir.0, &entry.file, &[Entry { sum, ..entry }]).pop().flatten()
+    };
+    let (page, audio) = read(&|_| ()).expect("the page as it was written");
+    assert!(page[..] == first[..] && audio[..] == mix[..], "what is read is what was kept, and the audio it was made from");
+    assert!(read(&|bytes| bytes[SCALES_AT..SCALES_AT + 4].copy_from_slice(&f32::MAX.to_le_bytes())).is_none(), "a scale no stem has");
+    assert!(read(&|bytes| bytes[SCALES_AT..SCALES_AT + 4].copy_from_slice(&f32::NAN.to_le_bytes())).is_none(), "a scale that is not a number");
+    assert!(read(&|bytes| bytes[SCALES_AT..SCALES_AT + 4].copy_from_slice(&(-1.0f32).to_le_bytes())).is_none(), "a scale under zero");
+    assert!(read(&|bytes| bytes[SCALES_AT + 12..SCALES_AT + 14].copy_from_slice(&i16::MIN.to_le_bytes())).is_none(), "a sample code the writer never uses");
+    assert!(read(&|bytes| bytes[BODY_AT..BODY_AT + 4].copy_from_slice(&f32::INFINITY.to_le_bytes())).is_none(), "audio that is not a number");
+    // The entry's own checksum is part of what it means: the same file under another sum is not it.
+    fs::write(&file, &original).unwrap();
+    assert!(read_stems(&dir.0, &entry.file, &[Entry { sum: [9; 8], ..entry }])[0].is_none());
+    // A file that is cut short, or is another kind or version, gives nothing and is left alone.
+    for len in [0, 3, 11, 12, 52, original.len() - 1] {
+        fs::write(&file, &original[..len]).unwrap();
+        assert!(read_stems(&dir.0, &entry.file, &[entry])[0].is_none() && file.exists(), "cut at {len}");
+    }
+    for (offset, bad) in [(0, *b"test"), (4, 3u32.to_le_bytes()), (8, u32::MAX.to_le_bytes())] {
+        let mut bytes = original.clone();
+        bytes[offset..offset + 4].copy_from_slice(&bad);
+        fs::write(&file, bytes).unwrap();
+        assert!(read_stems(&dir.0, &entry.file, &[entry])[0].is_none() && file.exists(), "another mark, version or count");
+    }
+}
+
+/// What is kept comes back to the bit, with the audio it was made from; each kept stem is within
+/// half a step of sixteen bits of its own peak, and the four add up to the audio.
+#[test]
+fn a_page_comes_back_as_it_was_kept() {
+    let dir = Scratch::new("page");
+    let mut state = 7u32;
+    let mut noise = move |level: f32| {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        (state as f32 / u32::MAX as f32 - 0.5) * level
+    };
+    // Each stem at a level of its own, one of them over full scale.
+    let original: Page = (0..STEMS * 2 * PAGE).map(|i| noise([3.0, 0.5, 0.01, 0.2][i / (2 * PAGE)])).collect::<Vec<f32>>().into_boxed_slice().try_into().unwrap();
+    let mix: Vec<[f32; 2]> = (0..PAGE).map(|i| [0, 1].map(|c| (0..STEMS).map(|stem| original[(stem * 2 + c) * PAGE + i]).sum())).collect();
+    let mut kept = original.clone();
+    let (entries, written) = write_stems(&dir.0, &mut [Fresh { index: 3, key: [7; 32], page: &mut kept, mix: &mix }]);
+    written.unwrap();
+    let (read, audio) = read_stems(&dir.0, &entries[0].1.file, &[entries[0].1]).pop().flatten().unwrap();
+    assert!(read[..] == kept[..] && audio[..] == mix[..]);
+    for (stem, (now, was)) in kept.chunks(2 * PAGE).zip(original.chunks(2 * PAGE)).enumerate().take(3) {
+        let peak = was.iter().fold(0.0f32, |peak, v| peak.max(v.abs()));
+        let worst = now.iter().zip(was).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+        assert!(worst <= peak / 65_534.0 * 1.01, "stem {stem}: {worst} off at a peak of {peak}");
+    }
+    let off = (0..PAGE).map(|i| ((0..STEMS).fold(0.0f32, |sum, stem| sum + kept[stem * 2 * PAGE + i]) - mix[i][0]).abs()).fold(0.0f32, f32::max);
+    assert!(off < 1e-6, "the four stems add up to the audio: {off}");
+}
+
+/// Rule 2. A model is told from another by the whole of it, and by the files beside it that it
+/// names. (Observed: a byte changed in the middle of a model kept its tag.)
+#[test]
+fn a_model_is_told_apart_by_the_whole_of_it() {
+    let dir = Scratch::new("model");
+    let path = dir.0.join("graph");
+    let mut file = fs::File::create(&path).unwrap();
+    file.set_len(192 << 10).unwrap();
+    file.write_all(b"the graph names weights.bin as its weights").unwrap();
+    fs::write(dir.0.join("weights.bin"), vec![3u8; 4096]).unwrap();
+    fs::write(dir.0.join("unrelated"), b"not named").unwrap();
+    let first = model_identity(&path, true).unwrap();
+    assert_eq!(model_identity(&path, false), Some(first), "remembered");
+    file.seek(SeekFrom::Start(96 << 10)).unwrap();
+    file.write_all(&[1]).unwrap();
+    file.sync_all().unwrap();
+    let second = model_identity(&path, true).unwrap();
+    assert_ne!(second, first, "a byte in the middle of the graph");
+    fs::write(dir.0.join("unrelated"), b"changed").unwrap();
+    assert_eq!(model_identity(&path, true), Some(second), "a file the graph does not name is not the model");
+    fs::write(dir.0.join("weights.bin"), vec![4u8; 4096]).unwrap();
+    assert_ne!(model_identity(&path, true), Some(second), "the weights the graph names");
+}
+
+/// Rule 1. The sweep removes only files it has recognised as the store's own, whole, by name and
+/// by what is in them. (Observed: it removed notes.txt and a file that was still being written,
+/// and counted a removal that failed as done.)
+#[test]
+fn the_sweep_removes_only_what_is_the_stores_own_and_whole() {
+    let dir = Scratch::new("sweep");
+    let home = dir.home();
+    let mut disk = dir.disk(Some([1; 12]));
+    keep(&mut disk, 0, [2; 32], [0.25; 4]);
+    keep(&mut disk, 1, [3; 32], [0.5, 0.25, 0.25, 0.0]);
+    disk.flush();
+    let own = stems_files(&home);
+    assert_eq!(own.len(), 2);
+    let note = home.join("notes.txt");
+    let part = home.join(format!("{}.stems.0123456789abcdef.part", "ff".repeat(32)));
+    let like_ours = home.join(format!("{}.stems", "ab".repeat(32)));
+    let cut_short = home.join(format!("{}.stems", "cd".repeat(32)));
+    let bad_list = home.join(format!("{}.list", "ef".repeat(12)));
+    let folder = home.join("a folder");
+    fs::write(&note, b"note").unwrap();
+    fs::write(&part, b"being written").unwrap();
+    fs::write(&like_ours, [0u8; 8]).unwrap();
+    fs::write(&cut_short, &fs::read(&own[0]).unwrap()[..1000]).unwrap();
+    fs::write(&bad_list, b"OLSL not a list").unwrap();
+    fs::create_dir(&folder).unwrap();
+    let old = SystemTime::now() - Duration::from_secs(600);
+    for path in fs::read_dir(&home).unwrap().flatten().map(|entry| entry.path()).filter(|path| path.is_file()) {
+        fs::File::options().write(true).open(&path).unwrap().set_modified(old).unwrap();
+    }
+    // What an open instance holds stays, whatever the limit.
+    let held: BTreeSet<PathBuf> = [own[0].clone()].into();
+    let left = sweep(&home, 0, &held, PAGES);
+    assert!(own[0].exists() && !own[1].exists(), "its own file that is held stays; its own file that is not goes");
+    assert!(!list_path(&home, &[1; 12]).exists(), "its own list goes with the limit at 0");
+    for other in [&note, &part, &like_ours, &cut_short, &bad_list, &folder] {
+        assert!(other.exists(), "{} is not the store's own, whole: it stays", other.display());
+    }
+    assert_eq!(left, fs::metadata(&own[0]).unwrap().len(), "what is left of its own is counted");
+    // A file that was used a moment ago stays as well.
+    fs::File::options().write(true).open(&own[0]).unwrap().set_modified(SystemTime::now()).unwrap();
+    assert_eq!(sweep(&home, 0, &BTreeSet::new(), PAGES), left);
+    assert!(own[0].exists());
+}
+
+/// Rule 1. A removal that fails is not counted as done. (Observed: 72 bytes left against a
+/// budget of 8.)
+#[cfg(unix)]
+#[test]
+fn a_removal_that_fails_is_not_counted() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Scratch::new("sweep-fail");
+    let home = dir.home();
+    let mut disk = dir.disk(Some([1; 12]));
+    keep(&mut disk, 0, [2; 32], [0.25; 4]);
+    let file = stems_files(&home).pop().unwrap();
+    fs::File::options().write(true).open(&file).unwrap().set_modified(SystemTime::now() - Duration::from_secs(600)).unwrap();
+    fs::set_permissions(&home, fs::Permissions::from_mode(0o555)).unwrap();
+    let left = sweep(&home, 0, &BTreeSet::new(), PAGES);
+    fs::set_permissions(&home, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(file.exists());
+    assert_eq!(left, fs::metadata(&file).unwrap().len(), "the file is still there and still counted");
+}
+
+/// Another separation of the same audio is another file, and a list restores the very page it
+/// named. (Observed: the second replaced the first under one name; the first object played 0.25
+/// for a sample and a reopened one 0.5.)
+#[test]
+fn another_separation_of_the_same_audio_is_another_file() {
+    let dir = Scratch::new("replace");
+    let id = [1; 12];
+    let mut first = dir.disk(Some(id));
+    let kept = keep(&mut first, 0, [1; 32], [0.25, 0.25, 0.25, 0.25]);
+    first.flush();
+    let mut second = dir.disk(Some([2; 12]));
+    keep(&mut second, 0, [1; 32], [0.5, 0.0, 0.25, 0.25]);
+    second.flush();
+    assert_eq!(stems_files(&dir.home()).len(), 2, "two files");
+    let mut reopened = dir.disk(Some(id));
+    let lent = reopened.restore(0, u64::MAX, Duration::from_secs(5));
+    assert_eq!(lent.len(), 1);
+    assert!(lent[0].page[..] == kept[..] && (lent[0].page[0] - 0.25).abs() < 1e-6, "the first list restores the first separation");
+}
+
+/// Two objects with one identifier add to each other's list. (Observed: after one wrote page 0
+/// and the other page 1, the list held only page 1.) What one of them gave up stays given up.
+#[test]
+fn two_objects_with_one_identifier_add_to_each_others_list() {
+    let dir = Scratch::new("writers");
+    let id = [4; 12];
+    let (mut a, mut b) = (dir.disk(Some(id)), dir.disk(Some(id)));
+    keep(&mut a, 0, [2; 32], [0.25; 4]);
+    keep(&mut b, 1, [3; 32], [0.25; 4]);
+    a.flush();
+    b.flush();
+    let list = || read_list(&list_path(&dir.home(), &id), PAGES).unwrap().entries.keys().copied().collect::<Vec<_>>();
+    assert_eq!(list(), [0, 1]);
+    b.forget(1);
+    keep(&mut b, 2, [5; 32], [0.25; 4]);
+    b.flush();
+    assert_eq!(list(), [0, 2], "what was given up is not brought back by the list on disk");
+}
+
+/// A list that is gone does not hide an older one. (Observed: with the list used last removed,
+/// an object without an identifier restored nothing though an older list was there.)
+#[test]
+fn a_list_that_is_gone_does_not_hide_an_older_one() {
+    let dir = Scratch::new("last");
+    let mut older = dir.disk(Some([1; 12]));
+    let kept = keep(&mut older, 0, [2; 32], [0.25; 4]);
+    older.flush();
+    let mut latest = dir.disk(Some([3; 12]));
+    keep(&mut latest, 0, [4; 32], [0.5, 0.25, 0.125, 0.0]);
+    latest.flush();
+    fs::remove_file(list_path(&dir.home(), &[3; 12])).unwrap();
+    let mut anonymous = dir.disk(None);
+    let lent = anonymous.restore(0, u64::MAX, Duration::from_secs(5));
+    assert!(lent.len() == 1 && lent[0].page[..] == kept[..] && !lent[0].proven, "the older list is taken, as lent pages");
+}
+
+/// A lookup by content sees a list that was written since it last looked. (Observed: an
+/// existing index missed a newly published list.)
+#[test]
+fn a_lookup_sees_a_list_that_was_written_since() {
+    let dir = Scratch::new("index");
+    let mut reader = dir.disk(Some([1; 12]));
+    let key = [2; 32];
+    assert_eq!(reader.find(&[(4, key)]), 0);
+    let mut writer = dir.disk(Some([3; 12]));
+    let kept = keep(&mut writer, 0, key, [0.25; 4]);
+    writer.flush();
+    assert_eq!(reader.find(&[(4, key)]), 1);
+    let lent = reader.restore(0, u64::MAX, Duration::from_secs(5));
+    assert!(lent.len() == 1 && lent[0].index == 4 && lent[0].proven && lent[0].page[..] == kept[..], "found by its key: proven, at the place that was asked for");
+}
+
+/// Stems for another rate or another model are not taken.
+#[test]
+fn stems_for_another_rate_or_model_are_not_taken() {
+    let dir = Scratch::new("rate-model");
+    let id = [1; 12];
+    let mut disk = dir.disk(Some(id));
+    keep(&mut disk, 0, [2; 32], [0.25; 4]);
+    disk.flush();
+    let place = Place { home: Some(dir.home()), folder: None, identifier: Some(id) };
+    let other = dir.0.join("other-model");
+    fs::write(&other, b"another model").unwrap();
+    assert_eq!(Disk::open(&place, 48_000, Some(&dir.model()), PAGES).unwrap().waiting(), 1);
+    for (rate, model) in [(44_100, dir.model()), (48_000, other)] {
+        assert_eq!(Disk::open(&place, rate, Some(&model), PAGES).unwrap().waiting(), 0);
+    }
+    // And after a change of model in an open place nothing of the old one is its own.
+    let mut open = Disk::open(&place, 48_000, Some(&dir.model()), PAGES).unwrap();
+    assert_eq!(open.restore(0, u64::MAX, Duration::from_secs(5)).len(), 1);
+    open.remodel(&dir.0.join("other-model"));
+    assert!(open.identify(true) && open.waiting() == 0 && open.list.entries.is_empty());
+    assert_eq!(open.find(&[(0, [2; 32])]), 0, "nor found by content");
+}
+
+/// With a session folder that cannot be written, what went to the holding place is found again.
+/// (Observed: the holding place's list held pages 0 and 1, and a reopened place took the
+/// session folder's older list with page 0 alone.)
+#[cfg(unix)]
+#[test]
+fn a_read_only_session_folder_does_not_hide_what_went_to_the_holding_place() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Scratch::new("fallback");
+    let folder = dir.0.join("session");
+    fs::create_dir(&folder).unwrap();
+    let id = [1; 12];
+    let place = Place { home: Some(dir.home()), folder: Some(folder.clone()), identifier: Some(id) };
+    let open = || Disk::open(&place, 48_000, Some(&dir.model()), PAGES).unwrap();
+    let mut disk = open();
+    keep(&mut disk, 0, [2; 32], [0.25; 4]);
+    disk.flush();
+    assert_eq!(disk.kept, KEPT_ON_DISK);
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+    keep(&mut disk, 1, [3; 32], [0.25; 4]);
+    disk.flush();
+    let mut reopened = open();
+    let restored: Vec<usize> = reopened.restore(0, u64::MAX, Duration::from_secs(5)).iter().map(|lent| lent.index).collect();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(restored, [0, 1]);
+}
+
+/// A write that fails is told. (Observed: with a file where the holding place should be, the
+/// analysis was usable and nothing said that it was not kept.)
+#[test]
+fn a_write_that_fails_is_told() {
+    let dir = Scratch::new("failed-write");
+    fs::write(dir.home(), b"an ordinary file where the folder should be").unwrap();
+    let mut disk = dir.disk(None);
+    let (mut made, mix) = page([0.25; 4]);
+    let was = made.clone();
+    disk.keep(&mut [Fresh { index: 0, key: [2; 32], page: &mut made, mix: &mix }]);
+    assert_eq!(disk.kept, KEPT_FAILED);
+    assert!(made[..3 * 2 * PAGE].iter().zip(&was[..]).all(|(a, b)| (a - b).abs() < 1e-5), "the page is still good to play");
+}
+
+/// One page of a large stem file is read by its place, not the file. (Read from the source in
+/// the review: looking pages up one by one read the whole file each time.)
+#[test]
+fn a_page_is_read_by_its_place_not_the_whole_file() {
+    let dir = Scratch::new("offset");
+    let made: Vec<(Page, Vec<[f32; 2]>)> = (0..48).map(|k| page([0.25, 0.01 * k as f32, 0.125, 0.0])).collect();
+    let mut pages: Vec<Page> = made.iter().map(|(page, _)| page.clone()).collect();
+    let mut fresh: Vec<Fresh> = pages.iter_mut().zip(&made).enumerate().map(|(k, (page, (_, mix)))| Fresh { index: k, key: [k as u8; 32], page, mix }).collect();
+    let (entries, written) = write_stems(&dir.0, &mut fresh);
+    written.unwrap();
+    drop(fresh);
+    let entry = entries[40].1;
+    let mut read = None;
+    let largest = largest_allocation(|| read = read_stems(&dir.0, &entry.file, &[entry]).pop().flatten());
+    println!("one page of a file of 48 pages ({} bytes): largest allocation {largest} bytes", 12 + 48 * SLOT);
+    assert!(read.unwrap().0[..] == pages[40][..]);
+    assert!(largest < 3 * SLOT, "{largest}");
+}
+
+/// Reading back keeps to its budget: so many bytes a call, the nearest pages first, the rest
+/// stays waiting.
+#[test]
+fn a_restore_keeps_to_its_budget() {
+    let dir = Scratch::new("budget");
+    let id = [1; 12];
+    let mut disk = dir.disk(Some(id));
+    let made: Vec<(Page, Vec<[f32; 2]>)> = (0..16).map(|k| page([0.25, 0.01 * k as f32, 0.125, 0.0])).collect();
+    let mut pages: Vec<Page> = made.iter().map(|(page, _)| page.clone()).collect();
+    let mut fresh: Vec<Fresh> = pages.iter_mut().zip(&made).enumerate().map(|(k, (page, (_, mix)))| Fresh { index: k, key: [k as u8; 32], page, mix }).collect();
+    disk.keep(&mut fresh);
+    drop(fresh);
+    disk.flush();
+    let mut reopened = dir.disk(Some(id));
+    assert_eq!(reopened.waiting(), 16);
+    let first: Vec<usize> = reopened.restore(10, (4 * SLOT) as u64, Duration::from_secs(5)).iter().map(|lent| lent.index).collect();
+    assert_eq!((first, reopened.waiting()), (vec![10, 11, 12, 13], 12), "four pages' worth, from the place that was asked for");
+    let rest = reopened.restore(10, u64::MAX, Duration::from_secs(5));
+    assert_eq!((rest.len(), reopened.waiting()), (12, 0));
+    // With no room and no time at all, one page at the least, so that a call always gets on.
+    let mut again = dir.disk(Some(id));
+    assert!(!again.restore(0, 1, Duration::ZERO).is_empty());
+}

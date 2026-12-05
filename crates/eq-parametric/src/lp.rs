@@ -346,13 +346,22 @@ impl Designer {
                     for s in &p.stages[..p.count] {
                         h *= stage_response(s, f, design_rate);
                     }
-                    if p.phase.abs() > 1.0e-6 {
+                    // A band's response is turned by its Phase: at 0 its magnitude alone is
+                    // left, which is the linear phase the band has when no band has a Phase.
+                    // The Mix mode alone takes a band at Phase 0 with its whole natural phase:
+                    // this part of its filter is the natural one.
+                    if p.phase.abs() > 1.0e-6 || r.target != Target::Mixed {
                         let mag = h.abs();
                         let rot = (p.phase as f64).clamp(-1.0, 1.0);
                         h = h.powf(rot) * mag.max(1.0e-12).powf(1.0 - rot);
                     }
-                    let route = band_matrix(1.0, p.placement, p.pan);
-                    let (bll, blr, brl, brr) = (h * route.ll, h * route.lr, h * route.rl, h * route.rr);
+                    // The band's matrix is affine in its gain, so with a complex response it is
+                    // the matrix at gain 0 plus the response times what gain 1 adds to it. (The
+                    // matrix at gain 1 alone is the identity for every placement and pan: with
+                    // it the band worked on the whole stereo signal whatever they said.)
+                    let (none, unit) = (band_matrix(0.0, p.placement, p.pan), band_matrix(1.0, p.placement, p.pan));
+                    let part = |none: f64, unit: f64| h * (unit - none) + none;
+                    let (bll, blr, brl, brr) = (part(none.ll, unit.ll), part(none.lr, unit.lr), part(none.rl, unit.rl), part(none.rr, unit.rr));
                     let nll = bll * ll + blr * rl;
                     let nlr = bll * lr + blr * rr;
                     let nrl = brl * ll + brr * rl;
@@ -536,6 +545,12 @@ impl LpEngine {
         self.submit_pending = true;
     }
 
+    /// True when the kernel in use was designed from the request that was submitted last and
+    /// nothing waits to be submitted: the worker has nothing to do for these settings.
+    pub fn is_current(&self) -> bool {
+        !self.submit_pending && self.current_hash() != 0 && self.current_hash() == self.last_hash
+    }
+
     /// Clears the convolution state; the next kernel is taken at once, without a hand-off.
     pub fn reset(&mut self) {
         for o in self.overlap.iter_mut().chain(self.overlap_retire.iter_mut()) {
@@ -663,6 +678,10 @@ impl LpEngine {
             r[..count].copy_from_slice(&dry[1][..count]);
             return;
         }
+        // Audio has passed through this kernel: one that comes now is handed over like any
+        // later one. Taken at once it would start without what the engine was given since
+        // the reset, and that audio would be lost.
+        self.hard_next = false;
         // SAFETY: owned by this engine; not freed while installed.
         let cur = unsafe { &*self.current };
         Self::convolve(&self.ffts, cur, &mut self.time, &mut self.freq, &l[..count], &r[..count], &mut self.overlap, &mut self.acc);

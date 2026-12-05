@@ -1265,6 +1265,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
+name = "sp9ce-engine"
+version = "1.1.0-beta"
+
+[[package]]
 name = "stem-master"
 version = "0.1.0"
 dependencies = [
@@ -1278,7 +1282,9 @@ dependencies = [
  "multiband",
  "olm-api",
  "reso-suppress",
+ "sha2",
  "shaper",
+ "sp9ce-engine",
  "stems",
 ]
 

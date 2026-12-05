@@ -1,0 +1,282 @@
+//! Stems on disk: a new object for an instance that was analysed starts with its stems in place,
+//! another instance on the same audio finds them by their content, and neither a damaged file
+//! nor other audio at the same place does more harm than an analysis.
+mod common;
+use common::*;
+use olm_api::Module;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+use stem_master::*;
+
+const PAGES: usize = 40;
+
+/// An empty folder of the test's own to keep stems in.
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("stem-master-disk-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
+}
+
+fn files(dir: &Path, ending: &str) -> Vec<PathBuf> {
+    let read = std::fs::read_dir(dir).map(|read| read.flatten().map(|entry| entry.path()).collect::<Vec<_>>()).unwrap_or_default();
+    read.into_iter().filter(|path| path.to_string_lossy().ends_with(ending)).collect()
+}
+
+/// An object that has analysed `PAGES` pages of music and written its list: what it played with
+/// the vocals 12 dB down, the music, and its identifier.
+fn analysed(home: &Path, seed: u64) -> (Vec<f32>, Vec<f32>, Vec<f32>, [u8; 12]) {
+    let mut first = StemMaster::default();
+    first.set_place(Place { home: Some(home.to_path_buf()), ..Place::default() });
+    let (mut first, l, r) = ready_with(first, PAGES, seed);
+    assert!(first.analyses() >= 1 && view(&first)[VIEW_RESTORED_S] == 0.0, "the first object analyses");
+    level(&mut first, VOCALS, -12.0);
+    first.reset();
+    let out = play(&mut first, &l, &r, 0).0;
+    let identifier = first.place().identifier.expect("a prepared object has an identifier");
+    // The worker writes the list between its other work.
+    let begun = Instant::now();
+    while files(home, ".list").is_empty() {
+        assert!(begun.elapsed() < Duration::from_secs(10), "no list was written");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    (out, l, r, identifier)
+}
+
+/// What a host does for a render: the plugin object goes, a new one is built, prepared, and run
+/// offline from its first block. The new object has its stems before that block, read while it
+/// was prepared, and plays sample for sample what the object before it played: with the
+/// identifier the session will give it, and without one, through the list used last.
+#[test]
+fn a_new_object_has_its_stems_before_its_first_block_and_analyses_nothing() {
+    let home = scratch("render");
+    let (reference, l, r, identifier) = analysed(&home, 41);
+    let all = (PAGES * PAGE) as f32 / RATE;
+    let mut renders = Vec::new();
+    for known in [true, false] {
+        let mut next = StemMaster::default();
+        next.set_place(Place { home: Some(home.clone()), identifier: known.then_some(identifier), ..Place::default() });
+        let begun = Instant::now();
+        let mut next = start(next, RATE);
+        let prepared = begun.elapsed();
+        let v = view(&next);
+        assert!((v[VIEW_READY_S] - all).abs() < 1e-3 && (v[VIEW_RESTORED_S] - all).abs() < 1e-3, "before any block: {v:?}");
+        level(&mut next, VOCALS, -12.0);
+        next.reset();
+        // The first block alone, then the rest.
+        let (mut x, mut y) = (l.clone(), r.clone());
+        next.set_transport(true, 0);
+        next.process(&mut x[..BLOCK], &mut y[..BLOCK]);
+        let (in_use, heard) = (view(&next)[VIEW_ACTIVE], x[..BLOCK].iter().zip(&l).position(|(out, input)| out != input));
+        for (k, (a, b)) in x.chunks_mut(BLOCK).zip(y.chunks_mut(BLOCK)).enumerate().skip(1) {
+            next.set_transport(true, (k * BLOCK) as i64);
+            next.process(a, b);
+        }
+        println!(
+            "a new object {}: prepared in {:.0} ms with {all:.1} s of stems; in its first block of {BLOCK} samples the stems are heard from sample {heard:?} and are {:.0} % in use at its end; analyses {}",
+            if known { "with its identifier" } else { "without one (the list used last)" },
+            prepared.as_secs_f64() * 1000.0,
+            in_use * 100.0,
+            next.analyses()
+        );
+        assert_eq!(next.analyses(), 0, "nothing is analysed again");
+        assert!(heard.is_some_and(|at| at < BLOCK) && in_use == 1.0, "the stems are in use in the first block");
+        // From the second block on, sample for sample what the object that analysed played. (In
+        // the first, a page from disk is let in after 64 samples that are its audio to the bit.)
+        assert!(x[BLOCK..] == reference[BLOCK..], "the new object plays what the one before it played");
+        renders.push(x);
+    }
+    assert!(renders[0] == renders[1], "and two new objects play the same from their first sample: two renders null");
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// Another instance, with an identifier of its own, on the same audio: its worker finds the
+/// stems on disk by their content when it has captured the audio, and analyses nothing.
+#[test]
+fn another_instance_on_the_same_audio_finds_the_stems_by_their_content() {
+    let home = scratch("content");
+    let (reference, l, r, _) = analysed(&home, 42);
+    let mut other = StemMaster::default();
+    other.set_place(Place { home: Some(home.clone()), identifier: Some([7; 12]), ..Place::default() });
+    let mut other = start(other, RATE);
+    assert_eq!(view(&other)[VIEW_RESTORED_S], 0.0, "it has no list of its own");
+    play(&mut other, &l, &r, 0);
+    wait_ready(&mut other, RATE, PAGES);
+    let v = view(&other);
+    assert_eq!(other.analyses(), 0, "found, not analysed");
+    assert!((v[VIEW_RESTORED_S] - (PAGES * PAGE) as f32 / RATE).abs() < 1e-3, "{v:?}");
+    level(&mut other, VOCALS, -12.0);
+    other.reset();
+    assert!(play(&mut other, &l, &r, 0).0 == reference, "the same stems, sample for sample");
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// Other audio where the list's stems belong: they are not heard at all (the output is the
+/// input), and the new audio is analysed.
+#[test]
+fn stems_of_other_audio_are_not_heard_and_the_new_audio_is_analysed() {
+    let home = scratch("other");
+    analysed(&home, 43);
+    let mut next = StemMaster::default();
+    next.set_place(Place { home: Some(home.clone()), ..Place::default() });
+    let mut next = start(next, RATE);
+    assert!(view(&next)[VIEW_RESTORED_S] > 0.0, "the list used last was taken");
+    level(&mut next, VOCALS, -12.0);
+    let (l, r) = music(PAGES * PAGE, 44);
+    // Four pages of the other audio are enough: the whole list goes, not only what was played over.
+    let few = 4 * PAGE;
+    let out = play(&mut next, &l[..few], &r[..few], 0);
+    assert!(out.0 == l[..few] && out.1 == r[..few], "stems that are not what plays stay out");
+    wait_ready(&mut next, RATE, 4);
+    assert!(next.analyses() >= 1, "the new audio is analysed");
+    let out = play(&mut next, &l, &r, 0);
+    assert!(out.0[few..] == l[few..], "and nothing of the other list is left behind it");
+    wait_ready(&mut next, RATE, PAGES);
+    next.reset();
+    assert!(play(&mut next, &l, &r, 0).0 != l, "and then its own stems are in use");
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// A page that was damaged on disk is not taken, its file is left as it is (the store removes
+/// nothing it has not recognised as its own, whole), and it costs an analysis and nothing else.
+#[test]
+fn a_damaged_page_costs_an_analysis_and_nothing_else() {
+    let home = scratch("damaged");
+    let (reference, l, r, identifier) = analysed(&home, 45);
+    let stems = files(&home, ".stems");
+    assert!(!stems.is_empty());
+    for path in &stems {
+        let mut bytes = std::fs::read(path).unwrap();
+        let middle = bytes.len() / 2;
+        bytes[middle] ^= 0x40;
+        std::fs::write(path, &bytes).unwrap();
+    }
+    let mut next = StemMaster::default();
+    next.set_place(Place { home: Some(home.clone()), identifier: Some(identifier), ..Place::default() });
+    let mut next = start(next, RATE);
+    let restored = view(&next)[VIEW_RESTORED_S];
+    assert!(restored < (PAGES * PAGE) as f32 / RATE, "the damaged pages are not taken: {restored} s");
+    assert_eq!(files(&home, ".stems").len(), stems.len(), "and their files are left alone");
+    play(&mut next, &l, &r, 0);
+    wait_ready(&mut next, RATE, PAGES);
+    assert!(next.analyses() >= 1);
+    level(&mut next, VOCALS, -12.0);
+    next.reset();
+    // Analysed again: the same stems but for where the engine's runs began this time.
+    let apart = db(&play(&mut next, &l, &r, 0).0, &reference);
+    println!("after damage on disk the pages are analysed again: {apart:.1} dB from what the first object played");
+    assert!(apart < -40.0, "{apart:.1} dB");
+}
+
+/// Rule 3, as the review reproduced it: after a stretch that is the audio the stems were made
+/// from, the next block is other audio (here digital silence, and then other music from the
+/// middle of a block). Not one frame of the stems is heard over it: the output is the input.
+/// (Observed: 220 frames in a row, up to 0.093, with the vocals 12 dB down.)
+#[test]
+fn stems_from_disk_are_not_heard_over_other_audio_not_for_one_frame() {
+    for known in [false, true] {
+        let home = scratch(if known { "edit-known" } else { "edit" });
+        let (_, l, r, identifier) = analysed(&home, 46);
+        let mut next = StemMaster::default();
+        next.set_place(Place { home: Some(home.clone()), identifier: known.then_some(identifier), ..Place::default() });
+        let mut next = start(next, RATE);
+        assert!(view(&next)[VIEW_RESTORED_S] > 0.0);
+        level(&mut next, VOCALS, -12.0);
+        next.reset();
+        let cut = 2 * PAGE;
+        play(&mut next, &l[..cut], &r[..cut], 0);
+        assert_eq!(view(&next)[VIEW_ACTIVE], 1.0, "the stems are in use over their own audio");
+        // The next block is digital silence.
+        let silence = [0.0; BLOCK];
+        let (out_l, out_r) = play(&mut next, &silence, &silence, cut as i64);
+        let ringing = out_l.iter().zip(&out_r).filter(|(a, b)| **a != 0.0 || **b != 0.0).count();
+        assert_eq!(ringing, 0, "with its identifier: {known}: {ringing} frames of the stems over silence");
+        // Their own audio again, and then other music from sample 100 of a block on.
+        let at = cut + BLOCK;
+        play(&mut next, &l[at..at + 8 * BLOCK], &r[at..at + 8 * BLOCK], at as i64);
+        assert!(view(&next)[VIEW_ACTIVE] > 0.0, "back in use over their own audio");
+        let (other_l, other_r) = music(PAGES * PAGE, 47);
+        let from = at + 8 * BLOCK;
+        let (mut x, mut y) = (l[from..from + BLOCK].to_vec(), r[from..from + BLOCK].to_vec());
+        x[100..].copy_from_slice(&other_l[100..BLOCK]);
+        y[100..].copy_from_slice(&other_r[100..BLOCK]);
+        let (out_l, out_r) = play(&mut next, &x, &y, from as i64);
+        assert!(out_l[100..] == x[100..] && out_r[100..] == y[100..], "with its identifier: {known}: from the first sample of other audio the output is the input");
+        assert!(out_l[..100] != x[..100], "and up to it the stems were in use");
+        // One sample that happens to be the same lets nothing in: other music with a sample of the old in it.
+        let from = from + BLOCK;
+        let (mut x, mut y) = (other_l[from..from + BLOCK].to_vec(), other_r[from..from + BLOCK].to_vec());
+        (x[200], y[200]) = (l[from + 200], r[from + 200]);
+        let (out_l, out_r) = play(&mut next, &x, &y, from as i64);
+        assert!(out_l == x && out_r == y, "a single sample that is the same proves nothing");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+}
+
+/// A page from disk is trusted once its audio was captured whole and is what it was made from.
+/// Until then its stems are in only where the audio is the same to the bit: a chain that adds a
+/// little noise has them from its second pass, not its first.
+#[test]
+fn a_page_from_disk_is_trusted_once_its_audio_was_captured() {
+    let home = scratch("trust");
+    let (_, l, r, identifier) = analysed(&home, 48);
+    let mut next = StemMaster::default();
+    next.set_place(Place { home: Some(home.clone()), identifier: Some(identifier), ..Place::default() });
+    let mut next = start(next, RATE);
+    level(&mut next, VOCALS, -12.0);
+    next.reset();
+    // The same music with a little of something else in it: 80 dB under it.
+    let (n, _) = music(PAGES * PAGE, 49);
+    let noisy = |x: &[f32]| x.iter().zip(&n).map(|(x, n)| x + 1e-4 * n).collect::<Vec<f32>>();
+    let (nl, nr) = (noisy(&l), noisy(&r));
+    let first = play(&mut next, &nl, &nr, 0);
+    assert!(first.0 == nl && first.1 == nr, "not the audio to the bit: the stems stay out");
+    wait_ready(&mut next, RATE, PAGES);
+    assert_eq!(next.analyses(), 0, "the worker finds the audio to be what the pages were made from, near enough: nothing is analysed");
+    next.reset();
+    let second = play(&mut next, &nl, &nr, 0);
+    assert!(second.0 != nl && view(&next)[VIEW_ACTIVE] == 1.0, "trusted: in use, by the guard every page has");
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// Another model: nothing that the model before made is taken, by its list or by content.
+/// (Observed: after a change to a three-stem model, 0.743 s were restored under the first
+/// model's name, with no analysis and no error.)
+#[test]
+fn another_model_takes_nothing_of_the_one_before() {
+    let home = scratch("model-change");
+    let (_, l, r, _) = analysed(&home, 50);
+    let mut next = StemMaster::default();
+    next.set_place(Place { home: Some(home.clone()), identifier: Some([4; 12]), ..Place::default() });
+    let mut next = start(next, RATE);
+    assert_eq!(view(&next)[VIEW_RESTORED_S], 0.0);
+    next.set_model(&model().with_file_name("toy3.onnx"));
+    play(&mut next, &l, &r, 0);
+    let begun = Instant::now();
+    while view(&next)[VIEW_ERROR] == ERROR_NONE as f32 && next.analyses() == 0 {
+        assert!(begun.elapsed() < Duration::from_secs(20), "the other model was not tried: {:?}", view(&next));
+        next.set_transport(false, 0);
+        next.process(&mut [0.0; 16], &mut [0.0; 16]);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let v = view(&next);
+    println!("after a change of model: restored {} s, analyses {}, error {}", v[VIEW_RESTORED_S], next.analyses(), v[VIEW_ERROR]);
+    assert_eq!(v[VIEW_RESTORED_S], 0.0, "nothing of the model before");
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// A holding place that cannot be written: the analysis is used from memory as before, and the
+/// view says that it is not kept. (Observed: nothing said so.)
+#[test]
+fn stems_that_could_not_be_kept_are_told() {
+    let home = scratch("failed-write");
+    std::fs::write(&home, b"an ordinary file where the folder should be").unwrap();
+    let mut first = StemMaster::default();
+    first.set_place(Place { home: Some(home.clone()), ..Place::default() });
+    let (mut first, l, r) = ready_with(first, 8, 51);
+    level(&mut first, VOCALS, -12.0);
+    first.reset();
+    assert!(play(&mut first, &l, &r, 0).0 != l, "the stems are in use");
+    let v = view(&first);
+    assert_eq!((v[VIEW_ERROR], v[VIEW_KEPT]), (ERROR_NONE as f32, KEPT_FAILED as f32));
+    let _ = std::fs::remove_file(&home);
+}

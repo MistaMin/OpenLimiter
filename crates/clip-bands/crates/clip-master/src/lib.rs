@@ -411,6 +411,14 @@ impl ClipEngine for Master {
     fn latency(&self) -> usize {
         36 + 5 + 2 + 1 + FORECAST_DELAY
     }
+
+    fn static_gain(&self, x: f32) -> f32 {
+        if !x.is_finite() || x.abs() < 1e-9 {
+            return 1.0;
+        }
+        let ctl = self.coefficients();
+        (ctl.clip(x) / x).abs().clamp(0.0, 1.0)
+    }
     fn process(&mut self, l: &mut [f32], r: &mut [f32]) {
         if l.is_empty() || r.is_empty() {
             return;

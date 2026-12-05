@@ -1,0 +1,53 @@
+suite-au-a exit 0
+suite-vst3-a exit 0
+suite-clap-b exit 0
+suite-vst3-b exit 0
+suite-au-b exit 0
+== suite-au-a
+PASS     loads AU: OpenLimiter (OpenGrid), 3374 parameters
+PASS     finite output peak -3.5 dBFS
+PASS     not silent rms -14.9 dBFS
+PASS     deterministic render repeat differs by -240.0 dB
+SKIPPED  editor opens visual checks disabled
+PASS     state survives save and reopen 
+PASS     editor reopens 5 close/open cycles
+~/Library/Audio/Plug-Ins/Components/OpenLimiter.component/Contents/MacOS/OpenLimiter
+== suite-vst3-a
+PASS     loads VST3: OpenLimiter (OpenGrid), 3375 parameters
+PASS     finite output peak -3.5 dBFS
+PASS     not silent rms -14.9 dBFS
+PASS     deterministic render repeat differs by -240.0 dB
+SKIPPED  editor opens visual checks disabled
+PASS     state survives save and reopen 
+PASS     editor reopens 5 close/open cycles
+~/Library/Audio/Plug-Ins/VST3/OpenLimiter.vst3/Contents/MacOS/OpenLimiter
+== suite-clap-b
+PASS     loads CLAP: OpenLimiter (OpenGrid), 3374 parameters
+PASS     finite output peak -3.5 dBFS
+PASS     not silent rms -14.9 dBFS
+PASS     deterministic render repeat differs by -240.0 dB
+PASS     editor opens 1200x913, 7.5% animates by itself
+PASS     every parameter is shown in the GUI 
+PASS     state survives save and reopen 
+PASS     editor reopens 5 close/open cycles
+~/Library/Audio/Plug-Ins/CLAP/OpenLimiter.clap/Contents/MacOS/OpenLimiter
+== suite-vst3-b
+PASS     loads VST3: OpenLimiter (OpenGrid), 3375 parameters
+PASS     finite output peak -3.5 dBFS
+PASS     not silent rms -14.9 dBFS
+PASS     deterministic render repeat differs by -240.0 dB
+PASS     editor opens 1200x913, 7.5% animates by itself
+PASS     every parameter is shown in the GUI 
+PASS     state survives save and reopen 
+PASS     editor reopens 5 close/open cycles
+~/Library/Audio/Plug-Ins/VST3/OpenLimiter.vst3/Contents/MacOS/OpenLimiter
+== suite-au-b
+PASS     loads AU: OpenLimiter (OpenGrid), 3374 parameters
+PASS     finite output peak -3.5 dBFS
+PASS     not silent rms -14.9 dBFS
+PASS     deterministic render repeat differs by -240.0 dB
+PASS     editor opens 1200x913, 12.3% animates by itself
+PASS     every parameter is shown in the GUI 
+PASS     state survives save and reopen 
+PASS     editor reopens 5 close/open cycles
+~/Library/Audio/Plug-Ins/Components/OpenLimiter.component/Contents/MacOS/OpenLimiter

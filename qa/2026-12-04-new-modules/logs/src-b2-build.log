@@ -1,0 +1,163 @@
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling autocfg v1.5.1
+   Compiling libm v0.2.16
+   Compiling cfg-if v1.0.5
+   Compiling libc v0.2.191
+   Compiling zerocopy v0.8.63
+   Compiling olm-api v0.1.0 (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/crates/api)
+   Compiling find-msvc-tools v0.1.17
+   Compiling shlex v2.0.1
+   Compiling serde_core v1.0.229
+   Compiling serde v1.0.229
+   Compiling version_check v0.9.5
+   Compiling cc v1.13.0
+   Compiling num-traits v0.2.19
+   Compiling anyhow v1.0.105
+   Compiling memchr v2.8.3
+   Compiling strength_reduce v0.2.4
+   Compiling syn v2.0.119
+   Compiling syn v3.0.10
+   Compiling matrixmultiply v0.3.11
+   Compiling rawpointer v0.2.1
+   Compiling log v0.4.35
+   Compiling either v1.19.0
+   Compiling rustversion v1.0.23
+   Compiling scopeguard v1.2.0
+   Compiling smallvec v1.16.6
+   Compiling same-file v1.0.6
+   Compiling foldhash v0.2.0
+   Compiling parking_lot_core v0.10.0
+   Compiling hashbrown v0.16.1
+   Compiling walkdir v2.5.1
+   Compiling num-integer v0.1.47
+   Compiling num-complex v0.4.6
+   Compiling lock_api v0.5.0
+   Compiling transpose v0.2.3
+   Compiling primal-check v0.3.4
+   Compiling nom v8.0.0
+   Compiling typeid v1.0.3
+   Compiling rustfft v6.4.1
+   Compiling zmij v1.0.23
+   Compiling serde_derive v1.0.229
+   Compiling ndarray v0.17.2
+   Compiling parking_lot v0.13.0
+   Compiling itertools v0.15.0
+   Compiling downcast-rs v2.0.2
+   Compiling lazy_static v1.5.1
+   Compiling minijinja v3.1.0
+   Compiling inventory v0.3.25
+   Compiling rustix v1.1.6
+   Compiling erased-serde v0.4.11
+   Compiling serde_json v1.0.154
+   Compiling maplit v1.0.2
+   Compiling dyn-clone v1.0.20
+   Compiling dyn-hash v1.0.0
+   Compiling rapidhash v4.5.1
+   Compiling errno v0.3.15
+   Compiling zerocopy-derive v0.8.63
+   Compiling derive-new v0.7.0
+   Compiling byteorder v1.5.1
+   Compiling crossbeam-utils v0.8.23
+   Compiling filetime v0.2.30
+   Compiling bit-vec v0.10.2
+   Compiling bitflags v2.13.2
+   Compiling string-interner v0.20.0
+   Compiling nom-language v0.1.0
+   Compiling itoa v1.0.19
+   Compiling pastey v0.2.3
+   Compiling bit-set v0.11.1
+   Compiling metrics v0.24.6
+   Compiling anymap3 v1.1.0
+   Compiling crossbeam-epoch v0.9.21
+   Compiling xattr v1.7.0
+   Compiling generic-array v0.14.7
+   Compiling ahash v0.8.12
+   Compiling getrandom v0.4.3
+   Compiling rand_core v0.10.1
+   Compiling crossbeam-deque v0.8.8
+   Compiling tar v0.4.46
+   Compiling typenum v1.20.1
+   Compiling rayon-core v1.13.0
+   Compiling simd-adler32 v0.3.10
+   Compiling once_cell v1.21.4
+   Compiling chacha20 v0.10.2
+   Compiling openplugin-core v1.0.0-beta (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/deps/OpenPluginSDK/crates/openplugin-core)
+   Compiling allocator-api2 v0.2.21
+   Compiling rand v0.10.4
+   Compiling ogg_next_sys v0.1.5
+   Compiling eq-core v0.1.0 (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/crates/eq-core)
+   Compiling ttf-parser v0.20.0
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling half v2.7.1
+   Compiling tract-data v0.23.11
+   Compiling hashbrown v0.14.5
+   Compiling prost-derive v0.14.6
+   Compiling rayon v1.12.0
+   Compiling rand_distr v0.6.0
+   Compiling fontdue v0.8.0
+   Compiling num-bigint v0.4.8
+   Compiling cmake v0.1.58
+   Compiling multiband-dynamics v0.1.0 (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/crates/multiband/crates/dynamics)
+   Compiling goodlookindri v0.2.1 (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/deps/OpenPluginSDK/crates/goodlookindri)
+   Compiling bytes v1.12.2
+   Compiling float-ord v0.3.2
+   Compiling tract-linalg v0.23.11
+   Compiling pkg-config v0.3.34
+   Compiling prost v0.14.6
+   Compiling digest v0.10.7
+   Compiling realfft v3.5.1
+   Compiling cpufeatures v0.2.17
+   Compiling memmap2 v0.9.12
+   Compiling libopus_sys v0.4.0
+   Compiling num-rational v0.4.2
+   Compiling aotuv_lancer_vorbis_sys v0.1.6
+   Compiling clip-api v0.1.0 (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/crates/clip-bands/crates/clip-api)
+   Compiling openplugin-testing v1.0.0-beta (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/deps/OpenPluginSDK/crates/openplugin-testing)
+   Compiling rubato v0.16.2
+   Compiling goodlookindri-shell v0.2.1 (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/deps/OpenPluginSDK/crates/goodlookindri/shell)
+   Compiling openplugin-dri v1.0.0-beta (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/deps/OpenPluginSDK/crates/openplugin-dri)
+   Compiling clip-master v0.1.0 (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/crates/clip-bands/crates/clip-master)
+   Compiling sha2 v0.10.9
+   Compiling multiband-dyn-deexpand v0.1.0 (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/crates/multiband/crates/dyn-deexpand)
+   Compiling multiband-dyn-decompress v0.1.0 (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/crates/multiband/crates/dyn-decompress)
+   Compiling openplugin-host v1.0.0-beta (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/deps/OpenPluginSDK/crates/openplugin-host)
+   Compiling multiband v0.1.0 (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/crates/multiband)
+   Compiling clip v0.1.0 (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/crates/clip-bands/crates/clip)
+   Compiling openplugin-targets v1.0.0-beta (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/deps/OpenPluginSDK/crates/openplugin-targets)
+   Compiling openplugin-dsp v1.0.0-beta (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/deps/OpenPluginSDK/crates/openplugin-dsp)
+   Compiling dyn-decompress v0.1.0 (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/crates/dyn-decompress)
+   Compiling comp-sone v0.1.0 (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/crates/comp-sone)
+   Compiling comp-dual v0.1.0 (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/crates/comp-dual)
+   Compiling rusty_mp3 v1.2.3
+   Compiling clip-bands v0.1.0 (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/crates/clip-bands)
+   Compiling eq-dynamic v0.1.0 (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/crates/eq-dynamic)
+   Compiling eq-parametric v0.1.0 (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/crates/eq-parametric)
+   Compiling reso-suppress v0.1.0 (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/crates/reso-suppress)
+   Compiling limiter-modes v0.1.0 (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/crates/limiter-modes)
+   Compiling openplugin v1.0.0-beta (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/deps/OpenPluginSDK/crates/openplugin)
+   Compiling limiter-wall v0.1.0 (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/crates/limiter-wall)
+   Compiling requantiser v0.1.0 (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/crates/requantiser)
+   Compiling comp-bands v0.1.0 (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/crates/comp-bands)
+   Compiling shaper v0.1.0 (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/crates/shaper)
+   Compiling harmonics v0.1.0 (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/crates/harmonics)
+   Compiling tone-six v0.1.0 (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/crates/tone-six)
+   Compiling limiter-clear v0.1.0 (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/crates/limiter-clear)
+   Compiling dyn-deexpand v0.1.0 (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/crates/dyn-deexpand)
+   Compiling limiter-smart v0.1.0 (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/crates/limiter-smart)
+   Compiling codec-preview v0.1.0 (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/crates/codec-preview)
+   Compiling comp-harmonic v0.1.0 (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/crates/comp-harmonic)
+   Compiling tract-core v0.23.11
+   Compiling tract-nnef v0.23.11
+   Compiling tract-hir v0.23.11
+   Compiling tract-extra v0.23.11
+   Compiling tract-transformers v0.23.11
+   Compiling tract-onnx-opl v0.23.11
+   Compiling tract-onnx v0.23.11
+   Compiling stems v0.1.0 (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/crates/stems)
+   Compiling stem-master v0.1.0 (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2/crates/stem-master)
+   Compiling openlimiter v1.0.4-beta (/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/src-b2)
+    Finished `release` profile [optimized] target(s) in 5m 40s
+  Executable unittests src/lib.rs (target/release/deps/openlimiter-8a412cedbdc2a736)

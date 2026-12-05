@@ -1,0 +1,2 @@
+installed Fri Dec  4 21:31:28 CET 2026
+installed Fri Dec  4 22:46:25 CET 2026 from dist (build 2, fcc0ec1), after owner approval

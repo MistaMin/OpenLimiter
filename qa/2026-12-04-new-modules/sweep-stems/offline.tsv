@@ -1,0 +1,713 @@
+index	id	result	state
+0	vocalsLevel	acts	
+1	vocalsSolo	acts	
+2	vocalsMute	acts	
+3	drumsLevel	acts	
+4	drumsSolo	acts	
+5	drumsMute	acts	
+6	bassLevel	acts	
+7	bassSolo	acts	
+8	bassMute	acts	
+9	otherLevel	acts	
+10	otherSolo	acts	
+11	otherMute	acts	
+12	voxCompOn	conditional	state 1
+13	voxCompInputGain	acts	
+14	voxCompOutputGain	acts	
+15	voxCompLimiterGain	acts	
+16	voxCompLimiterOn	conditional	state 1
+17	voxCompLimiterType	conditional	state 3
+18	voxCompBandSolo	conditional	state 1
+19	voxCompChannelMode	conditional	state 1
+20	voxCompGangedSet	conditional	state 4
+21	voxCompAutoMakeup	conditional	state 1
+22	voxCompLookahead	conditional	state 6
+23	voxCompDetector	conditional	state 6
+24	voxCompRmsTime	conditional	state 18
+25	voxCompKeySource	conditional	state 2
+26	voxCompKeyLink	conditional	state 6
+27	voxCompKeyFilter	DEAD	
+28	voxCompParallelMode	conditional	state 1
+29	voxCompParallelMix	conditional	state 2
+30	voxCompFilterType1	conditional	state 1
+31	voxCompBandwidth1	conditional	state 1
+32	voxCompCenterFreq1	conditional	state 1
+33	voxCompAttack1	conditional	state 10
+34	voxCompReleaseDelay1	conditional	state 10
+35	voxCompReleaseFast1	conditional	state 16
+36	voxCompReleaseAverage1	DEAD	
+37	voxCompReleaseSlow1	DEAD	
+38	voxCompAutoRelease1	conditional	state 16
+39	voxCompAutoReleaseTime1	conditional	state 35
+40	voxCompSoftKnee1	conditional	state 10
+41	voxCompThreshold1	acts	
+42	voxCompRatio1	conditional	state 3
+43	voxCompMakeup1	acts	
+44	voxCompFilterType2	conditional	state 1
+45	voxCompBandwidth2	conditional	state 1
+46	voxCompCenterFreq2	conditional	state 1
+47	voxCompAttack2	conditional	state 6
+48	voxCompReleaseDelay2	conditional	state 6
+49	voxCompReleaseFast2	conditional	state 6
+50	voxCompReleaseAverage2	conditional	state 6
+51	voxCompReleaseSlow2	conditional	state 6
+52	voxCompAutoRelease2	conditional	state 6
+53	voxCompAutoReleaseTime2	conditional	state 36
+54	voxCompSoftKnee2	conditional	state 6
+55	voxCompThreshold2	conditional	state 3
+56	voxCompRatio2	conditional	state 3
+57	voxCompMakeup2	conditional	state 1
+58	voxSoneOn	acts	
+59	voxSoneDetector	acts	
+60	voxSoneMode	acts	
+61	voxSoneThreshold	acts	
+62	voxSoneMix	acts	
+63	voxSoneOutput	acts	
+64	voxSoneSlowOn	acts	
+65	voxSoneSlowRatio	acts	
+66	voxSoneSlowAttack	acts	
+67	voxSoneSlowRelease	acts	
+68	voxSoneSlowWindow	acts	
+69	voxSoneFastOn	acts	
+70	voxSoneFastCrest	acts	
+71	voxSoneFastRatio	acts	
+72	voxSoneFastAttack	acts	
+73	voxSoneFastRelease	acts	
+74	voxSoneFastLookahead	acts	
+75	voxSoneInput	acts	
+76	voxSoneAutoGain	acts	
+77	voxSoneDelta	acts	
+78	drumSoneOn	acts	
+79	drumSoneDetector	acts	
+80	drumSoneMode	acts	
+81	drumSoneThreshold	acts	
+82	drumSoneMix	acts	
+83	drumSoneOutput	acts	
+84	drumSoneSlowOn	acts	
+85	drumSoneSlowRatio	acts	
+86	drumSoneSlowAttack	acts	
+87	drumSoneSlowRelease	acts	
+88	drumSoneSlowWindow	acts	
+89	drumSoneFastOn	acts	
+90	drumSoneFastCrest	acts	
+91	drumSoneFastRatio	acts	
+92	drumSoneFastAttack	acts	
+93	drumSoneFastRelease	acts	
+94	drumSoneFastLookahead	acts	
+95	drumSoneInput	acts	
+96	drumSoneAutoGain	acts	
+97	drumSoneDelta	acts	
+98	drumRestoreOn	acts	
+99	drumRestoreThreshold	acts	
+100	drumRestoreRatio	acts	
+101	drumRestoreRange	acts	
+102	drumRestoreKnee	acts	
+103	drumRestoreAttack	acts	
+104	drumRestoreRelease	acts	
+105	drumRestoreDetector	acts	
+106	drumRestoreDetectorWindow	conditional	state 1
+107	drumRestoreTransientCrest	conditional	state 1
+108	drumRestoreLookahead	acts	
+109	drumRestoreStereoLink	acts	
+110	drumRestoreKeySource	DEAD	
+111	drumRestoreKeyHighPass	acts	
+112	drumRestoreKeyLowPass	acts	
+113	drumRestoreMix	acts	
+114	drumRestoreCeilingOn	conditional	state 8
+115	drumRestoreCeiling	acts	
+116	drumRestoreCeilingType	conditional	state 13
+117	drumRestoreTrim	acts	
+118	drumRestoreMatch	acts	
+119	drumRestoreMatchTarget	conditional	state 1
+120	mbandOn	acts	
+121	mbandStem	acts	
+122	mbandInput	acts	
+123	mbandOutput	acts	
+124	mbandZeroLatency	acts	
+125	mbandBandCount	acts	
+126	mbandXoverSlope	acts	
+127	mbandXover1	acts	
+128	mbandXover2	acts	
+129	mbandXover3	acts	
+130	mbandXover4	acts	
+131	mbandXover5	acts	
+132	mbandLimitOn	acts	
+133	mbandLimitThreshold	acts	
+134	mbandLimitCeiling	acts	
+135	mbandLimitAttack	conditional	state 1
+136	mbandLimitRelease	conditional	state 2
+137	mbandLimitStereoLink	conditional	state 1
+138	mbandLimitClean	conditional	state 1
+139	mbandLimitBassHold	conditional	state 1
+140	mbandLimitAutoAttack	conditional	state 1
+141	mbandLimitAutoRelease	conditional	state 2
+142	mbandB1Gain	acts	
+143	mbandB1Solo	acts	
+144	mbandB1Mute	acts	
+145	mbandB1Bypass	acts	
+146	mbandB1GateOn	acts	
+147	mbandB1GateMode	acts	
+148	mbandB1GateThreshold	acts	
+149	mbandB1GateRatio	conditional	state 2
+150	mbandB1GateRange	acts	
+151	mbandB1GateKnee	conditional	state 9
+152	mbandB1GateHysteresis	acts	
+153	mbandB1GateAttack	acts	
+154	mbandB1GateHold	acts	
+155	mbandB1GateRelease	acts	
+156	mbandB1GateDetector	acts	
+157	mbandB1GateRmsWindow	conditional	state 3
+158	mbandB1GateLookahead	acts	
+159	mbandB1GateStereoLink	acts	
+160	mbandB1GateKeySource	DEAD	
+161	mbandB1GateKeyHighPass	acts	
+162	mbandB1GateKeyLowPass	acts	
+163	mbandB1GateAutoAttack	acts	
+164	mbandB1GateAutoRelease	acts	
+165	mbandB1GateKeyBoostFreq	conditional	state 3
+166	mbandB1GateKeyBoost	acts	
+167	mbandB1GateKeyBoostQ	conditional	state 3
+168	mbandB1CompOn	acts	
+169	mbandB1CompThreshold	acts	
+170	mbandB1CompRatio	acts	
+171	mbandB1CompKnee	acts	
+172	mbandB1CompAttack	acts	
+173	mbandB1CompRelease	acts	
+174	mbandB1CompDetector	acts	
+175	mbandB1CompRmsWindow	conditional	state 1
+176	mbandB1CompLookahead	acts	
+177	mbandB1CompStereoLink	acts	
+178	mbandB1CompKeySource	DEAD	
+179	mbandB1CompKeyHighPass	acts	
+180	mbandB1CompKeyLowPass	acts	
+181	mbandB1CompMakeup	acts	
+182	mbandB1CompMix	acts	
+183	mbandB1CompAutoAttack	acts	
+184	mbandB1CompAutoRelease	acts	
+185	mbandB1CompKeyBoostFreq	conditional	state 1
+186	mbandB1CompKeyBoost	acts	
+187	mbandB1CompKeyBoostQ	conditional	state 1
+188	mbandB1DeexpOn	acts	
+189	mbandB1DeexpThreshold	acts	
+190	mbandB1DeexpRatio	acts	
+191	mbandB1DeexpRange	acts	
+192	mbandB1DeexpKnee	acts	
+193	mbandB1DeexpFloor	acts	
+194	mbandB1DeexpAttack	acts	
+195	mbandB1DeexpHold	acts	
+196	mbandB1DeexpRelease	acts	
+197	mbandB1DeexpDetector	acts	
+198	mbandB1DeexpDetectorWindow	acts	
+199	mbandB1DeexpLookahead	acts	
+200	mbandB1DeexpStereoLink	acts	
+201	mbandB1DeexpKeySource	DEAD	
+202	mbandB1DeexpKeyHighPass	acts	
+203	mbandB1DeexpKeyLowPass	acts	
+204	mbandB1DeexpMix	acts	
+205	mbandB1DeexpAutoAttack	acts	
+206	mbandB1DeexpAutoRelease	acts	
+207	mbandB1DeexpKeyBoostFreq	conditional	state 8
+208	mbandB1DeexpKeyBoost	acts	
+209	mbandB1DeexpKeyBoostQ	conditional	state 1
+210	mbandB1DecompOn	acts	
+211	mbandB1DecompThreshold	acts	
+212	mbandB1DecompRatio	acts	
+213	mbandB1DecompRange	acts	
+214	mbandB1DecompKnee	acts	
+215	mbandB1DecompAttack	acts	
+216	mbandB1DecompRelease	acts	
+217	mbandB1DecompDetector	acts	
+218	mbandB1DecompDetectorWindow	conditional	state 6
+219	mbandB1DecompTransientCrest	conditional	state 6
+220	mbandB1DecompLookahead	acts	
+221	mbandB1DecompStereoLink	acts	
+222	mbandB1DecompKeySource	DEAD	
+223	mbandB1DecompKeyHighPass	acts	
+224	mbandB1DecompKeyLowPass	acts	
+225	mbandB1DecompMix	acts	
+226	mbandB1DecompCeilingOn	DEAD	
+227	mbandB1DecompCeiling	conditional	state 21
+228	mbandB1DecompCeilingType	DEAD	
+229	mbandB1DecompTrim	acts	
+230	mbandB1DecompMatch	acts	
+231	mbandB1DecompMatchTarget	conditional	state 6
+232	mbandB1DecompAutoAttack	acts	
+233	mbandB1DecompAutoRelease	acts	
+234	mbandB1DecompKeyBoostFreq	conditional	state 34
+235	mbandB1DecompKeyBoost	acts	
+236	mbandB1DecompKeyBoostQ	conditional	state 34
+237	mbandB2Gain	acts	
+238	mbandB2Solo	acts	
+239	mbandB2Mute	acts	
+240	mbandB2Bypass	acts	
+241	mbandB2GateOn	acts	
+242	mbandB2GateMode	acts	
+243	mbandB2GateThreshold	acts	
+244	mbandB2GateRatio	conditional	state 1
+245	mbandB2GateRange	acts	
+246	mbandB2GateKnee	conditional	state 12
+247	mbandB2GateHysteresis	acts	
+248	mbandB2GateAttack	acts	
+249	mbandB2GateHold	acts	
+250	mbandB2GateRelease	acts	
+251	mbandB2GateDetector	acts	
+252	mbandB2GateRmsWindow	conditional	state 12
+253	mbandB2GateLookahead	acts	
+254	mbandB2GateStereoLink	acts	
+255	mbandB2GateKeySource	DEAD	
+256	mbandB2GateKeyHighPass	acts	
+257	mbandB2GateKeyLowPass	acts	
+258	mbandB2GateAutoAttack	acts	
+259	mbandB2GateAutoRelease	acts	
+260	mbandB2GateKeyBoostFreq	conditional	state 7
+261	mbandB2GateKeyBoost	acts	
+262	mbandB2GateKeyBoostQ	conditional	state 7
+263	mbandB2CompOn	acts	
+264	mbandB2CompThreshold	acts	
+265	mbandB2CompRatio	acts	
+266	mbandB2CompKnee	acts	
+267	mbandB2CompAttack	acts	
+268	mbandB2CompRelease	acts	
+269	mbandB2CompDetector	acts	
+270	mbandB2CompRmsWindow	conditional	state 8
+271	mbandB2CompLookahead	acts	
+272	mbandB2CompStereoLink	acts	
+273	mbandB2CompKeySource	DEAD	
+274	mbandB2CompKeyHighPass	acts	
+275	mbandB2CompKeyLowPass	acts	
+276	mbandB2CompMakeup	acts	
+277	mbandB2CompMix	acts	
+278	mbandB2CompAutoAttack	acts	
+279	mbandB2CompAutoRelease	acts	
+280	mbandB2CompKeyBoostFreq	conditional	state 8
+281	mbandB2CompKeyBoost	acts	
+282	mbandB2CompKeyBoostQ	conditional	state 8
+283	mbandB2DeexpOn	acts	
+284	mbandB2DeexpThreshold	acts	
+285	mbandB2DeexpRatio	acts	
+286	mbandB2DeexpRange	acts	
+287	mbandB2DeexpKnee	acts	
+288	mbandB2DeexpFloor	acts	
+289	mbandB2DeexpAttack	acts	
+290	mbandB2DeexpHold	acts	
+291	mbandB2DeexpRelease	acts	
+292	mbandB2DeexpDetector	acts	
+293	mbandB2DeexpDetectorWindow	acts	
+294	mbandB2DeexpLookahead	acts	
+295	mbandB2DeexpStereoLink	acts	
+296	mbandB2DeexpKeySource	DEAD	
+297	mbandB2DeexpKeyHighPass	acts	
+298	mbandB2DeexpKeyLowPass	acts	
+299	mbandB2DeexpMix	acts	
+300	mbandB2DeexpAutoAttack	acts	
+301	mbandB2DeexpAutoRelease	acts	
+302	mbandB2DeexpKeyBoostFreq	conditional	state 5
+303	mbandB2DeexpKeyBoost	acts	
+304	mbandB2DeexpKeyBoostQ	conditional	state 5
+305	mbandB2DecompOn	acts	
+306	mbandB2DecompThreshold	acts	
+307	mbandB2DecompRatio	acts	
+308	mbandB2DecompRange	acts	
+309	mbandB2DecompKnee	acts	
+310	mbandB2DecompAttack	acts	
+311	mbandB2DecompRelease	acts	
+312	mbandB2DecompDetector	acts	
+313	mbandB2DecompDetectorWindow	conditional	state 6
+314	mbandB2DecompTransientCrest	conditional	state 17
+315	mbandB2DecompLookahead	acts	
+316	mbandB2DecompStereoLink	acts	
+317	mbandB2DecompKeySource	DEAD	
+318	mbandB2DecompKeyHighPass	acts	
+319	mbandB2DecompKeyLowPass	acts	
+320	mbandB2DecompMix	acts	
+321	mbandB2DecompCeilingOn	conditional	state 4
+322	mbandB2DecompCeiling	conditional	state 22
+323	mbandB2DecompCeilingType	DEAD	
+324	mbandB2DecompTrim	acts	
+325	mbandB2DecompMatch	acts	
+326	mbandB2DecompMatchTarget	conditional	state 7
+327	mbandB2DecompAutoAttack	acts	
+328	mbandB2DecompAutoRelease	acts	
+329	mbandB2DecompKeyBoostFreq	conditional	state 6
+330	mbandB2DecompKeyBoost	acts	
+331	mbandB2DecompKeyBoostQ	conditional	state 4
+332	mbandB3Gain	acts	
+333	mbandB3Solo	acts	
+334	mbandB3Mute	acts	
+335	mbandB3Bypass	acts	
+336	mbandB3GateOn	acts	
+337	mbandB3GateMode	acts	
+338	mbandB3GateThreshold	acts	
+339	mbandB3GateRatio	conditional	state 2
+340	mbandB3GateRange	acts	
+341	mbandB3GateKnee	conditional	state 2
+342	mbandB3GateHysteresis	acts	
+343	mbandB3GateAttack	acts	
+344	mbandB3GateHold	acts	
+345	mbandB3GateRelease	acts	
+346	mbandB3GateDetector	acts	
+347	mbandB3GateRmsWindow	conditional	state 1
+348	mbandB3GateLookahead	acts	
+349	mbandB3GateStereoLink	acts	
+350	mbandB3GateKeySource	DEAD	
+351	mbandB3GateKeyHighPass	acts	
+352	mbandB3GateKeyLowPass	acts	
+353	mbandB3GateAutoAttack	acts	
+354	mbandB3GateAutoRelease	acts	
+355	mbandB3GateKeyBoostFreq	conditional	state 1
+356	mbandB3GateKeyBoost	acts	
+357	mbandB3GateKeyBoostQ	conditional	state 1
+358	mbandB3CompOn	acts	
+359	mbandB3CompThreshold	acts	
+360	mbandB3CompRatio	acts	
+361	mbandB3CompKnee	acts	
+362	mbandB3CompAttack	acts	
+363	mbandB3CompRelease	acts	
+364	mbandB3CompDetector	acts	
+365	mbandB3CompRmsWindow	conditional	state 7
+366	mbandB3CompLookahead	acts	
+367	mbandB3CompStereoLink	acts	
+368	mbandB3CompKeySource	DEAD	
+369	mbandB3CompKeyHighPass	acts	
+370	mbandB3CompKeyLowPass	acts	
+371	mbandB3CompMakeup	acts	
+372	mbandB3CompMix	acts	
+373	mbandB3CompAutoAttack	acts	
+374	mbandB3CompAutoRelease	acts	
+375	mbandB3CompKeyBoostFreq	conditional	state 7
+376	mbandB3CompKeyBoost	acts	
+377	mbandB3CompKeyBoostQ	conditional	state 7
+378	mbandB3DeexpOn	acts	
+379	mbandB3DeexpThreshold	acts	
+380	mbandB3DeexpRatio	acts	
+381	mbandB3DeexpRange	acts	
+382	mbandB3DeexpKnee	acts	
+383	mbandB3DeexpFloor	acts	
+384	mbandB3DeexpAttack	acts	
+385	mbandB3DeexpHold	acts	
+386	mbandB3DeexpRelease	acts	
+387	mbandB3DeexpDetector	acts	
+388	mbandB3DeexpDetectorWindow	acts	
+389	mbandB3DeexpLookahead	acts	
+390	mbandB3DeexpStereoLink	acts	
+391	mbandB3DeexpKeySource	DEAD	
+392	mbandB3DeexpKeyHighPass	acts	
+393	mbandB3DeexpKeyLowPass	acts	
+394	mbandB3DeexpMix	acts	
+395	mbandB3DeexpAutoAttack	acts	
+396	mbandB3DeexpAutoRelease	acts	
+397	mbandB3DeexpKeyBoostFreq	conditional	state 1
+398	mbandB3DeexpKeyBoost	acts	
+399	mbandB3DeexpKeyBoostQ	conditional	state 1
+400	mbandB3DecompOn	acts	
+401	mbandB3DecompThreshold	acts	
+402	mbandB3DecompRatio	acts	
+403	mbandB3DecompRange	acts	
+404	mbandB3DecompKnee	acts	
+405	mbandB3DecompAttack	acts	
+406	mbandB3DecompRelease	acts	
+407	mbandB3DecompDetector	conditional	state 3
+408	mbandB3DecompDetectorWindow	conditional	state 3
+409	mbandB3DecompTransientCrest	conditional	state 3
+410	mbandB3DecompLookahead	acts	
+411	mbandB3DecompStereoLink	acts	
+412	mbandB3DecompKeySource	DEAD	
+413	mbandB3DecompKeyHighPass	acts	
+414	mbandB3DecompKeyLowPass	acts	
+415	mbandB3DecompMix	acts	
+416	mbandB3DecompCeilingOn	conditional	state 5
+417	mbandB3DecompCeiling	conditional	state 3
+418	mbandB3DecompCeilingType	DEAD	
+419	mbandB3DecompTrim	acts	
+420	mbandB3DecompMatch	acts	
+421	mbandB3DecompMatchTarget	conditional	state 19
+422	mbandB3DecompAutoAttack	acts	
+423	mbandB3DecompAutoRelease	acts	
+424	mbandB3DecompKeyBoostFreq	conditional	state 11
+425	mbandB3DecompKeyBoost	acts	
+426	mbandB3DecompKeyBoostQ	conditional	state 11
+427	mbandB4Gain	acts	
+428	mbandB4Solo	acts	
+429	mbandB4Mute	acts	
+430	mbandB4Bypass	acts	
+431	mbandB4GateOn	acts	
+432	mbandB4GateMode	acts	
+433	mbandB4GateThreshold	acts	
+434	mbandB4GateRatio	conditional	state 1
+435	mbandB4GateRange	acts	
+436	mbandB4GateKnee	conditional	state 17
+437	mbandB4GateHysteresis	conditional	state 9
+438	mbandB4GateAttack	acts	
+439	mbandB4GateHold	conditional	state 2
+440	mbandB4GateRelease	conditional	state 9
+441	mbandB4GateDetector	acts	
+442	mbandB4GateRmsWindow	conditional	state 9
+443	mbandB4GateLookahead	acts	
+444	mbandB4GateStereoLink	acts	
+445	mbandB4GateKeySource	DEAD	
+446	mbandB4GateKeyHighPass	acts	
+447	mbandB4GateKeyLowPass	acts	
+448	mbandB4GateAutoAttack	acts	
+449	mbandB4GateAutoRelease	conditional	state 9
+450	mbandB4GateKeyBoostFreq	conditional	state 7
+451	mbandB4GateKeyBoost	acts	
+452	mbandB4GateKeyBoostQ	conditional	state 3
+453	mbandB4CompOn	acts	
+454	mbandB4CompThreshold	acts	
+455	mbandB4CompRatio	acts	
+456	mbandB4CompKnee	acts	
+457	mbandB4CompAttack	acts	
+458	mbandB4CompRelease	acts	
+459	mbandB4CompDetector	acts	
+460	mbandB4CompRmsWindow	conditional	state 11
+461	mbandB4CompLookahead	acts	
+462	mbandB4CompStereoLink	acts	
+463	mbandB4CompKeySource	DEAD	
+464	mbandB4CompKeyHighPass	acts	
+465	mbandB4CompKeyLowPass	acts	
+466	mbandB4CompMakeup	acts	
+467	mbandB4CompMix	acts	
+468	mbandB4CompAutoAttack	acts	
+469	mbandB4CompAutoRelease	acts	
+470	mbandB4CompKeyBoostFreq	conditional	state 11
+471	mbandB4CompKeyBoost	acts	
+472	mbandB4CompKeyBoostQ	conditional	state 11
+473	mbandB4DeexpOn	acts	
+474	mbandB4DeexpThreshold	acts	
+475	mbandB4DeexpRatio	acts	
+476	mbandB4DeexpRange	acts	
+477	mbandB4DeexpKnee	acts	
+478	mbandB4DeexpFloor	acts	
+479	mbandB4DeexpAttack	acts	
+480	mbandB4DeexpHold	acts	
+481	mbandB4DeexpRelease	acts	
+482	mbandB4DeexpDetector	acts	
+483	mbandB4DeexpDetectorWindow	acts	
+484	mbandB4DeexpLookahead	acts	
+485	mbandB4DeexpStereoLink	acts	
+486	mbandB4DeexpKeySource	DEAD	
+487	mbandB4DeexpKeyHighPass	acts	
+488	mbandB4DeexpKeyLowPass	acts	
+489	mbandB4DeexpMix	acts	
+490	mbandB4DeexpAutoAttack	acts	
+491	mbandB4DeexpAutoRelease	acts	
+492	mbandB4DeexpKeyBoostFreq	conditional	state 5
+493	mbandB4DeexpKeyBoost	acts	
+494	mbandB4DeexpKeyBoostQ	conditional	state 5
+495	mbandB4DecompOn	acts	
+496	mbandB4DecompThreshold	acts	
+497	mbandB4DecompRatio	acts	
+498	mbandB4DecompRange	acts	
+499	mbandB4DecompKnee	acts	
+500	mbandB4DecompAttack	acts	
+501	mbandB4DecompRelease	acts	
+502	mbandB4DecompDetector	conditional	state 2
+503	mbandB4DecompDetectorWindow	conditional	state 2
+504	mbandB4DecompTransientCrest	conditional	state 2
+505	mbandB4DecompLookahead	acts	
+506	mbandB4DecompStereoLink	acts	
+507	mbandB4DecompKeySource	DEAD	
+508	mbandB4DecompKeyHighPass	acts	
+509	mbandB4DecompKeyLowPass	acts	
+510	mbandB4DecompMix	acts	
+511	mbandB4DecompCeilingOn	conditional	state 2
+512	mbandB4DecompCeiling	conditional	state 7
+513	mbandB4DecompCeilingType	conditional	state 29
+514	mbandB4DecompTrim	acts	
+515	mbandB4DecompMatch	acts	
+516	mbandB4DecompMatchTarget	conditional	state 13
+517	mbandB4DecompAutoAttack	acts	
+518	mbandB4DecompAutoRelease	acts	
+519	mbandB4DecompKeyBoostFreq	conditional	state 2
+520	mbandB4DecompKeyBoost	acts	
+521	mbandB4DecompKeyBoostQ	conditional	state 2
+522	mbandB5Gain	acts	
+523	mbandB5Solo	acts	
+524	mbandB5Mute	acts	
+525	mbandB5Bypass	conditional	state 1
+526	mbandB5GateOn	acts	
+527	mbandB5GateMode	acts	
+528	mbandB5GateThreshold	acts	
+529	mbandB5GateRatio	conditional	state 2
+530	mbandB5GateRange	acts	
+531	mbandB5GateKnee	conditional	state 5
+532	mbandB5GateHysteresis	acts	
+533	mbandB5GateAttack	acts	
+534	mbandB5GateHold	acts	
+535	mbandB5GateRelease	acts	
+536	mbandB5GateDetector	acts	
+537	mbandB5GateRmsWindow	conditional	state 1
+538	mbandB5GateLookahead	acts	
+539	mbandB5GateStereoLink	acts	
+540	mbandB5GateKeySource	DEAD	
+541	mbandB5GateKeyHighPass	acts	
+542	mbandB5GateKeyLowPass	acts	
+543	mbandB5GateAutoAttack	acts	
+544	mbandB5GateAutoRelease	acts	
+545	mbandB5GateKeyBoostFreq	conditional	state 5
+546	mbandB5GateKeyBoost	acts	
+547	mbandB5GateKeyBoostQ	conditional	state 4
+548	mbandB5CompOn	conditional	state 2
+549	mbandB5CompThreshold	acts	
+550	mbandB5CompRatio	conditional	state 3
+551	mbandB5CompKnee	acts	
+552	mbandB5CompAttack	conditional	state 3
+553	mbandB5CompRelease	conditional	state 3
+554	mbandB5CompDetector	conditional	state 3
+555	mbandB5CompRmsWindow	conditional	state 39
+556	mbandB5CompLookahead	conditional	state 3
+557	mbandB5CompStereoLink	conditional	state 3
+558	mbandB5CompKeySource	DEAD	
+559	mbandB5CompKeyHighPass	conditional	state 3
+560	mbandB5CompKeyLowPass	conditional	state 3
+561	mbandB5CompMakeup	acts	
+562	mbandB5CompMix	conditional	state 1
+563	mbandB5CompAutoAttack	conditional	state 3
+564	mbandB5CompAutoRelease	conditional	state 3
+565	mbandB5CompKeyBoostFreq	conditional	state 3
+566	mbandB5CompKeyBoost	conditional	state 3
+567	mbandB5CompKeyBoostQ	conditional	state 3
+568	mbandB5DeexpOn	acts	
+569	mbandB5DeexpThreshold	acts	
+570	mbandB5DeexpRatio	acts	
+571	mbandB5DeexpRange	acts	
+572	mbandB5DeexpKnee	acts	
+573	mbandB5DeexpFloor	acts	
+574	mbandB5DeexpAttack	acts	
+575	mbandB5DeexpHold	acts	
+576	mbandB5DeexpRelease	acts	
+577	mbandB5DeexpDetector	acts	
+578	mbandB5DeexpDetectorWindow	acts	
+579	mbandB5DeexpLookahead	acts	
+580	mbandB5DeexpStereoLink	acts	
+581	mbandB5DeexpKeySource	DEAD	
+582	mbandB5DeexpKeyHighPass	acts	
+583	mbandB5DeexpKeyLowPass	acts	
+584	mbandB5DeexpMix	acts	
+585	mbandB5DeexpAutoAttack	acts	
+586	mbandB5DeexpAutoRelease	acts	
+587	mbandB5DeexpKeyBoostFreq	conditional	state 1
+588	mbandB5DeexpKeyBoost	acts	
+589	mbandB5DeexpKeyBoostQ	conditional	state 1
+590	mbandB5DecompOn	conditional	state 1
+591	mbandB5DecompThreshold	acts	
+592	mbandB5DecompRatio	conditional	state 1
+593	mbandB5DecompRange	conditional	state 8
+594	mbandB5DecompKnee	acts	
+595	mbandB5DecompAttack	conditional	state 11
+596	mbandB5DecompRelease	conditional	state 28
+597	mbandB5DecompDetector	conditional	state 8
+598	mbandB5DecompDetectorWindow	conditional	state 28
+599	mbandB5DecompTransientCrest	conditional	state 28
+600	mbandB5DecompLookahead	conditional	state 12
+601	mbandB5DecompStereoLink	conditional	state 11
+602	mbandB5DecompKeySource	DEAD	
+603	mbandB5DecompKeyHighPass	conditional	state 8
+604	mbandB5DecompKeyLowPass	conditional	state 11
+605	mbandB5DecompMix	conditional	state 8
+606	mbandB5DecompCeilingOn	conditional	state 11
+607	mbandB5DecompCeiling	conditional	state 1
+608	mbandB5DecompCeilingType	DEAD	
+609	mbandB5DecompTrim	acts	
+610	mbandB5DecompMatch	conditional	state 8
+611	mbandB5DecompMatchTarget	conditional	state 8
+612	mbandB5DecompAutoAttack	conditional	state 11
+613	mbandB5DecompAutoRelease	DEAD	
+614	mbandB5DecompKeyBoostFreq	DEAD	
+615	mbandB5DecompKeyBoost	DEAD	
+616	mbandB5DecompKeyBoostQ	conditional	state 11
+617	mbandB6Gain	acts	
+618	mbandB6Solo	acts	
+619	mbandB6Mute	acts	
+620	mbandB6Bypass	conditional	state 1
+621	mbandB6GateOn	acts	
+622	mbandB6GateMode	acts	
+623	mbandB6GateThreshold	acts	
+624	mbandB6GateRatio	conditional	state 2
+625	mbandB6GateRange	acts	
+626	mbandB6GateKnee	conditional	state 10
+627	mbandB6GateHysteresis	acts	
+628	mbandB6GateAttack	acts	
+629	mbandB6GateHold	acts	
+630	mbandB6GateRelease	acts	
+631	mbandB6GateDetector	acts	
+632	mbandB6GateRmsWindow	conditional	state 6
+633	mbandB6GateLookahead	acts	
+634	mbandB6GateStereoLink	acts	
+635	mbandB6GateKeySource	DEAD	
+636	mbandB6GateKeyHighPass	acts	
+637	mbandB6GateKeyLowPass	acts	
+638	mbandB6GateAutoAttack	acts	
+639	mbandB6GateAutoRelease	acts	
+640	mbandB6GateKeyBoostFreq	conditional	state 14
+641	mbandB6GateKeyBoost	acts	
+642	mbandB6GateKeyBoostQ	conditional	state 6
+643	mbandB6CompOn	conditional	state 1
+644	mbandB6CompThreshold	acts	
+645	mbandB6CompRatio	conditional	state 1
+646	mbandB6CompKnee	acts	
+647	mbandB6CompAttack	conditional	state 1
+648	mbandB6CompRelease	conditional	state 1
+649	mbandB6CompDetector	conditional	state 1
+650	mbandB6CompRmsWindow	conditional	state 1
+651	mbandB6CompLookahead	conditional	state 27
+652	mbandB6CompStereoLink	conditional	state 1
+653	mbandB6CompKeySource	DEAD	
+654	mbandB6CompKeyHighPass	conditional	state 12
+655	mbandB6CompKeyLowPass	conditional	state 1
+656	mbandB6CompMakeup	acts	
+657	mbandB6CompMix	conditional	state 1
+658	mbandB6CompAutoAttack	conditional	state 1
+659	mbandB6CompAutoRelease	conditional	state 21
+660	mbandB6CompKeyBoostFreq	conditional	state 12
+661	mbandB6CompKeyBoost	conditional	state 1
+662	mbandB6CompKeyBoostQ	conditional	state 12
+663	mbandB6DeexpOn	acts	
+664	mbandB6DeexpThreshold	acts	
+665	mbandB6DeexpRatio	acts	
+666	mbandB6DeexpRange	acts	
+667	mbandB6DeexpKnee	acts	
+668	mbandB6DeexpFloor	acts	
+669	mbandB6DeexpAttack	acts	
+670	mbandB6DeexpHold	acts	
+671	mbandB6DeexpRelease	acts	
+672	mbandB6DeexpDetector	acts	
+673	mbandB6DeexpDetectorWindow	acts	
+674	mbandB6DeexpLookahead	acts	
+675	mbandB6DeexpStereoLink	acts	
+676	mbandB6DeexpKeySource	DEAD	
+677	mbandB6DeexpKeyHighPass	acts	
+678	mbandB6DeexpKeyLowPass	acts	
+679	mbandB6DeexpMix	acts	
+680	mbandB6DeexpAutoAttack	acts	
+681	mbandB6DeexpAutoRelease	acts	
+682	mbandB6DeexpKeyBoostFreq	conditional	state 1
+683	mbandB6DeexpKeyBoost	acts	
+684	mbandB6DeexpKeyBoostQ	conditional	state 1
+685	mbandB6DecompOn	conditional	state 1
+686	mbandB6DecompThreshold	acts	
+687	mbandB6DecompRatio	conditional	state 1
+688	mbandB6DecompRange	conditional	state 1
+689	mbandB6DecompKnee	acts	
+690	mbandB6DecompAttack	conditional	state 1
+691	mbandB6DecompRelease	conditional	state 1
+692	mbandB6DecompDetector	conditional	state 2
+693	mbandB6DecompDetectorWindow	conditional	state 2
+694	mbandB6DecompTransientCrest	conditional	state 1
+695	mbandB6DecompLookahead	conditional	state 2
+696	mbandB6DecompStereoLink	conditional	state 2
+697	mbandB6DecompKeySource	DEAD	
+698	mbandB6DecompKeyHighPass	conditional	state 2
+699	mbandB6DecompKeyLowPass	conditional	state 1
+700	mbandB6DecompMix	conditional	state 1
+701	mbandB6DecompCeilingOn	conditional	state 11
+702	mbandB6DecompCeiling	conditional	state 2
+703	mbandB6DecompCeilingType	DEAD	
+704	mbandB6DecompTrim	acts	
+705	mbandB6DecompMatch	conditional	state 1
+706	mbandB6DecompMatchTarget	conditional	state 21
+707	mbandB6DecompAutoAttack	conditional	state 2
+708	mbandB6DecompAutoRelease	conditional	state 2
+709	mbandB6DecompKeyBoostFreq	conditional	state 2
+710	mbandB6DecompKeyBoost	conditional	state 2
+711	mbandB6DecompKeyBoostQ	conditional	state 1

@@ -238,3 +238,52 @@ fn the_module_nulls_with_the_linear_phase_crossover() {
     };
     assert!(run(false) == run(true));
 }
+
+/// A key from outside is as late as the bands of the linear-phase split. Every band's compressor
+/// goes by an outside key that is silent but for one burst: the output must not turn down before
+/// the burst. Before, it did so 2560 samples (53 ms) early, the delay of the split: the key
+/// reached the band's sections as given while the bands came out of the split late.
+#[test]
+fn a_key_from_outside_is_as_late_as_the_bands() {
+    const RATE: f32 = 48_000.0;
+    const BLOCK: usize = 256;
+    /// One period of the 750 Hz the test plays: a level read over it does not ripple.
+    const WINDOW: usize = 64;
+    let index = |id: String| PARAMS.iter().position(|d| d.id == id).unwrap_or_else(|| panic!("no parameter {id}"));
+    let mut m = Multiband::default();
+    m.set_linear_phase(true);
+    m.set_param(index("limit.on".into()), 0.0);
+    // The compressor alone in every band, by the outside key, as hard and fast as it goes, and
+    // without look-ahead: what it does, it does from the moment its key says so.
+    for band in 1..=MAX_BANDS {
+        let set = |m: &mut Multiband, name: &str, value: fn(&olm_api::ParamDesc) -> f32| {
+            let at = index(format!("b{band}.{name}"));
+            m.set_param(at, value(&PARAMS[at]));
+        };
+        for off in ["gate.on", "deexp.on", "decomp.on", "comp.autoAttack"] {
+            set(&mut m, off, |_| 0.0);
+        }
+        for least in ["comp.threshold", "comp.attack", "comp.lookahead"] {
+            set(&mut m, least, |d| d.min);
+        }
+        for most in ["comp.on", "comp.keySource", "comp.ratio"] {
+            set(&mut m, most, |d| d.max);
+        }
+    }
+    m.prepare(RATE, BLOCK);
+    let tone = |i: usize, level: f32| level * (std::f32::consts::TAU * 750.0 * i as f32 / RATE).sin();
+    let (n, burst) = (2 * RATE as usize, 60_032..60_992);
+    let (mut left, mut right): (Vec<f32>, Vec<f32>) = (0..n).map(|i| (tone(i, 0.1), tone(i, 0.1))).unzip();
+    let key: Vec<f32> = (0..n).map(|i| if burst.contains(&i) { tone(i, 0.5) } else { 0.0 }).collect();
+    for ((l, r), k) in left.chunks_mut(BLOCK).zip(right.chunks_mut(BLOCK)).zip(key.chunks(BLOCK)) {
+        m.process_keyed(l, r, k, k);
+    }
+    // The output's level over each window, in the time of the input.
+    let latency = m.latency();
+    let level = |from: usize| (left[latency + from..latency + from + WINDOW].iter().map(|v| v * v).sum::<f32>() / WINDOW as f32).sqrt();
+    let before = level(burst.start - 100 * WINDOW);
+    let first = (burst.start - 100 * WINDOW..burst.end).step_by(WINDOW).find(|from| level(*from) < 0.5 * before).expect("the burst turned the bands down");
+    println!("latency {latency}; a burst in the key at {}: the output is 6 dB down from sample {first}, {} samples from the burst's start", burst.start, first as i64 - burst.start as i64);
+    assert!(before > 0.05, "the tone came through: {before}");
+    assert!(first >= burst.start, "the bands turned down {} samples before the key's burst", burst.start - first);
+}

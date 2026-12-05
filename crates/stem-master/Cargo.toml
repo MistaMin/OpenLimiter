@@ -5,10 +5,14 @@ edition = "2021"
 description = "Stem Mastering for OpenLimiter: capture along the host timeline, analysed stems, tools per stem, residual added back"
 
 [workspace]
+# The vendored reverb engine is a crate of its own: its code is not this crate's to lint.
+exclude = ["crates/sp9ce-engine"]
 
 [dependencies]
 olm-api = { path = "../api" }
 stems = { path = "../stems" }
+# The hash the stems crate already checks its model with: stem files and their pages are named by it.
+sha2 = "0.10"
 comp-dual = { path = "../comp-dual" }
 comp-sone = { path = "../comp-sone" }
 dyn-decompress = { path = "../dyn-decompress" }
@@ -19,6 +23,8 @@ harmonics = { path = "../harmonics" }
 eq-dynamic = { path = "../eq-dynamic" }
 eq-parametric = { path = "../eq-parametric" }
 reso-suppress = { path = "../reso-suppress" }
+# The reverb engine of the vocals' send: the owner's own (MIT), copied unchanged.
+sp9ce-engine = { path = "crates/sp9ce-engine" }
 
 [dev-dependencies]
 # Only the budget example measures it, for comparison.

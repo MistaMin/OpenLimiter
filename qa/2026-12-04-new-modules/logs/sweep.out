@@ -1,0 +1,36 @@
+[w0 23:14:55] ready, 3374 parameters
+[w1 23:14:57] ready, 3374 parameters
+[w2 23:15:00] ready, 3374 parameters
+[w3 23:15:03] ready, 3374 parameters
+[w3 23:15:53] mband 2101-2140: 40 params, 0 suspect, 0 dead, 50 s
+[w1 23:17:45] mband 2021-2060: 40 params, 23 suspect, 9 dead, 168 s
+[w0 23:18:16] mband 1981-2020: 40 params, 24 suspect, 23 dead, 201 s
+[w3 23:19:06] mband 2141-2180: 40 params, 38 suspect, 3 dead, 193 s
+[w2 23:19:08] mband 2061-2100: 40 params, 34 suspect, 23 dead, 248 s
+[w1 23:21:35] mband 2181-2220: 40 params, 31 suspect, 7 dead, 230 s
+[w0 23:22:23] mband 2221-2260: 40 params, 26 suspect, 2 dead, 246 s
+[w2 23:23:00] mband 2301-2340: 40 params, 23 suspect, 14 dead, 232 s
+[w3 23:24:03] mband 2261-2300: 40 params, 35 suspect, 5 dead, 298 s
+[w1 23:26:07] mband 2341-2380: 40 params, 39 suspect, 9 dead, 271 s
+[w0 23:30:00] mband 2381-2420: 40 params, 40 suspect, 40 dead, 457 s
+[w2 23:31:03] mband 2421-2460: 40 params, 40 suspect, 40 dead, 483 s
+[w2 23:31:13] mband 2571-2571: 1 params, 0 suspect, 0 dead, 10 s
+[w3 23:32:49] mband 2461-2500: 40 params, 40 suspect, 40 dead, 525 s
+[w2 23:35:06] clip 2573-2612: 40 params, 24 suspect, 0 dead, 233 s
+[w2 23:35:16] clip 2650-2650: 1 params, 0 suspect, 0 dead, 9 s
+[w2 23:35:22] codec 2652-2654: 3 params, 0 suspect, 0 dead, 6 s
+[w3 23:35:24] clip 2613-2649: 37 params, 16 suspect, 0 dead, 155 s
+[w2 23:35:25] codec 2655-2655: 1 params, 0 suspect, 0 dead, 3 s
+[w1 23:36:50] mband 2501-2540: 40 params, 40 suspect, 40 dead, 643 s
+[w0 23:37:18] mband 2541-2570: 30 params, 30 suspect, 30 dead, 438 s
+# OpenLimiter host sweep, one module at a time
+
+CLAP: OpenLimiter (OpenGrid), 4 workers, 2 s renders, 22.6 min, 3374 host parameters
+
+| Module | Result counts |
+|---|---|
+| mband | CONDITIONAL 178, DEAD 285, ok 128 |
+| clip | CONDITIONAL 40, ok 38 |
+| codec | ok 4 |
+
+## Not ok
