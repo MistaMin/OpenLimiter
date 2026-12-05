@@ -1,0 +1,4 @@
+lsof: ['~/Library/Audio/Plug-Ins/CLAP/OpenLimiter.clap/Contents/MacOS/OpenLimiter', '/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/host-music.wav', '/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/host/stems-nomodel/reaper.log', '/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/peaks/host-music.wav.reapeaks', '/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/tools']
+first pass (capture): difference to dry -999.0 dBFS, reported latency 0
+second pass: difference to dry -999.0 dBFS
+vocals solo without a model: peak -999.0 dBFS, difference to dry -5.4 dBFS

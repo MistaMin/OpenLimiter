@@ -1,0 +1,4 @@
+~/Library/Audio/Plug-Ins/CLAP/OpenLimiter.clap/Contents/MacOS/OpenLimiter
+/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules
+/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/suite-clap-a/reaper.log
+/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/suite-clap-a/testsignal.wav

@@ -1,0 +1,37 @@
+{
+ "fx": "CLAP: OpenLimiter (OpenGrid)",
+ "seconds": 2.0,
+ "workers": 1,
+ "minutes": 0.4,
+ "hostParams": 3374,
+ "params": [
+  {
+   "group": "codec",
+   "index": 2652,
+   "id": "codec.codec",
+   "diffDb": -8.5,
+   "audio": "ok"
+  },
+  {
+   "group": "codec",
+   "index": 2653,
+   "id": "codec.bitrate",
+   "diffDb": -9.6,
+   "audio": "ok"
+  },
+  {
+   "group": "codec",
+   "index": 2654,
+   "id": "codec.monitor",
+   "diffDb": -3.8,
+   "audio": "ok"
+  },
+  {
+   "group": "codec",
+   "index": 2655,
+   "id": "codec.on",
+   "diffDb": -10.0,
+   "audio": "ok"
+  }
+ ]
+}

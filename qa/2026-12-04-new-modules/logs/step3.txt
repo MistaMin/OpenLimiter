@@ -1,0 +1,11 @@
+23:54:35 1.0.4 in the user CLAP folder: 79c1c3913d71a34a29d504147b783b652ec7472b
+lsof: ['~/Library/Audio/Plug-Ins/CLAP/OpenLimiter.clap/Contents/MacOS/OpenLimiter', '/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/host/session104-make/reaper.log', '/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/legacy/testsignal104.wav', '/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/tools']
+make: peak -2.9 dBFS, repeat difference -999.0 dBFS, difference to the dry signal -0.1 dBFS, latency 7707
+build 2 back in the user CLAP folder: cbe3fb321a6399c3bf12da0a13b7b89388d3d538
+23:56:13 reopening in build 2
+lsof: ['~/Library/Audio/Plug-Ins/CLAP/OpenLimiter.clap/Contents/MacOS/OpenLimiter', '/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/host/session104-check/reaper.log', '/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/legacy/testsignal104.wav', '/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/tools']
+0 of 1981 older parameter texts differ after reopen
+check: peak -2.9 dBFS, repeat difference -999.0 dBFS, difference to the dry signal -0.1 dBFS, latency 7707
+1.0.4 render 1 against build 2: difference -138.5 dBFS
+1.0.4 render 2 against build 2: difference -138.5 dBFS
+user CLAP at the end: cbe3fb321a6399c3bf12da0a13b7b89388d3d538

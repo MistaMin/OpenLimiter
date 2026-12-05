@@ -1,0 +1,6 @@
+host/stems-model/dry.wav: 10.0 s at 48000 Hz
+  0.0 %  0.0 %  0.0 %  0.0 %  0.0 %  0.0 %  0.0 %  0.0 %  0.0 %  0.0 %  0.0 %  0.0 %  0.0 %  0.0 %  0.0 %  0.0 %  0.0 %  0.0 %  0.0 %  0.0 %  0.0 %  0.0 %  0.0 %  0.0 %  0.0 %  0.0 %  0.0 %  0.0 %  0.0 %  0.0 %  0.0 %  0.0 %  0.0 %done in 6.7 s
+engine48/vocals.wav
+engine48/drums.wav
+engine48/bass.wav
+engine48/other.wav

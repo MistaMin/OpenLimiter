@@ -1,0 +1,12 @@
+{"pid": 2467}
+PASS     loads VST3: OpenLimiter (OpenGrid), 3375 parameters
+PASS     finite output peak -3.5 dBFS
+PASS     not silent rms -14.9 dBFS
+PASS     deterministic render repeat differs by -240.0 dB
+PASS     editor opens 1200x913, 7.5% animates by itself
+  Gain L                           audio=-        visual=ok
+  Gain R                           audio=-        visual=ok
+PASS     every parameter is shown in the GUI 
+PASS     state survives save and reopen 
+PASS     editor reopens 5 close/open cycles
+report: /Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/suite-vst3-b/report.md

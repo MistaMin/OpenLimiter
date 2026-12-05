@@ -1,0 +1,35 @@
+ 0:17  up 13:31, 19 users, load averages: 266.62 236.18 190.11
+    Finished `release` profile [optimized] target(s) in 16.45s
+     Running tests/qa_keysource.rs (target/release/deps/qa_keysource-9fb3df446b26514c)
+
+running 1 test
+b1.gate.keySource acts (threshold -50 dB, difference -28.4 dBFS)
+b1.comp.keySource acts (threshold -50 dB, difference -30.2 dBFS)
+b1.deexp.keySource acts (threshold -50 dB, difference -37.8 dBFS)
+b1.decomp.keySource acts (threshold -50 dB, difference -28.9 dBFS)
+b2.gate.keySource acts (threshold -50 dB, difference -20.6 dBFS)
+b2.comp.keySource acts (threshold -50 dB, difference -21.8 dBFS)
+b2.deexp.keySource acts (threshold -50 dB, difference -28.3 dBFS)
+b2.decomp.keySource acts (threshold -50 dB, difference -22.7 dBFS)
+b3.gate.keySource acts (threshold -50 dB, difference -16.3 dBFS)
+b3.comp.keySource acts (threshold -50 dB, difference -13.2 dBFS)
+b3.deexp.keySource acts (threshold -50 dB, difference -22.6 dBFS)
+b3.decomp.keySource acts (threshold -50 dB, difference -17.9 dBFS)
+b4.gate.keySource acts (threshold -50 dB, difference -12.8 dBFS)
+b4.comp.keySource acts (threshold -50 dB, difference -10.8 dBFS)
+b4.deexp.keySource acts (threshold -50 dB, difference -17.7 dBFS)
+b4.decomp.keySource acts (threshold -50 dB, difference -13.2 dBFS)
+b5.gate.keySource acts (threshold -50 dB, difference -13.4 dBFS)
+b5.comp.keySource acts (threshold -50 dB, difference -11.6 dBFS)
+b5.deexp.keySource acts (threshold -50 dB, difference -19.3 dBFS)
+b5.decomp.keySource acts (threshold -50 dB, difference -14.6 dBFS)
+b6.gate.keySource acts (threshold -50 dB, difference -10.8 dBFS)
+b6.comp.keySource acts (threshold -50 dB, difference -7.4 dBFS)
+b6.deexp.keySource acts (threshold -50 dB, difference -17.3 dBFS)
+b6.decomp.keySource acts (threshold -50 dB, difference -13.8 dBFS)
+sections where Key Source never acts: []
+test qa_key_source_acts ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.18s
+
+ 0:18  up 13:31, 19 users, load averages: 267.10 238.19 191.90

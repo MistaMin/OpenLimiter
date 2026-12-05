@@ -1,0 +1,17 @@
+lsof: ['~/Library/Audio/Plug-Ins/CLAP/OpenLimiter.clap/Contents/MacOS/OpenLimiter']
+rate 48000, dry peak -6.0 dBFS, impulse in dry (0, 0), reported latency with every module off 0
+dry render against the source file: -999.0 dBFS
+mband default                reported    487 samples | impulse first     0, peak     1 | xcorr lag    91 | peak  -11.0 dBFS
+mband zero latency           reported      0 samples | impulse first     0, peak     1 | xcorr lag    91 | peak  -10.3 dBFS
+mband 1 band, all off        reported    487 samples | impulse first     0, peak     0 | xcorr lag     0 | peak   -6.0 dBFS | difference to dry -999.0 dBFS
+clip default                 reported    126 samples | impulse first   -11, peak     1 | xcorr lag    91 | peak  -10.3 dBFS
+clip oversampling max        reported    151 samples | impulse first   -10, peak     1 | xcorr lag    91 | peak  -10.4 dBFS
+clip zero latency            reported      0 samples | impulse first     0, peak     3 | xcorr lag    92 | peak   -9.0 dBFS
+codec Opus                   reported   5760 samples | impulse first   -86, peak     0 | xcorr lag     0 | peak   -7.7 dBFS
+codec Vorbis                 reported   5760 samples | impulse first  -133, peak     0 | xcorr lag     0 | peak   -9.2 dBFS
+codec MP3                    reported   5760 samples | impulse first  -292, peak     0 | xcorr lag     0 | peak   -6.7 dBFS
+codec AAC                    reported   5760 samples | impulse first   -68, peak     0 | xcorr lag     0 | peak   -9.4 dBFS
+stems no model, tools off    reported      0 samples | impulse first     0, peak     0 | xcorr lag     0 | peak   -6.0 dBFS | difference to dry -999.0 dBFS
+stems no model, voxComp on   reported     87 samples | impulse first     0, peak     0 | xcorr lag     0 | peak   -6.0 dBFS | difference to dry -999.0 dBFS
+stems no model, mband on     reported   3047 samples | impulse first     0, peak     0 | xcorr lag     0 | peak   -6.0 dBFS | difference to dry -999.0 dBFS
+stems no model, all tools    reported   5310 samples | impulse first     0, peak     0 | xcorr lag     0 | peak   -6.0 dBFS | difference to dry -999.0 dBFS

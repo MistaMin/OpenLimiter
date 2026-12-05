@@ -1,0 +1,2 @@
+~/Library/Audio/Plug-Ins/CLAP/OpenLimiter.clap/Contents/MacOS/OpenLimiter
+~/Library/Audio/Plug-Ins/Components/OpenLimiter.component/Contents/MacOS/OpenLimiter

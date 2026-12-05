@@ -1,0 +1,5 @@
+lsof: ['~/Library/Audio/Plug-Ins/CLAP/OpenLimiter.clap/Contents/MacOS/OpenLimiter', '/Volumes/Developer/OpenGrid/OpenLimiter/crates/stems/build/example.wav', '/Volumes/Developer/OpenGrid/OpenLimiter/crates/stems/build/peaks/example.wav.reapeaks', '/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/host/codec/reaper.log', '/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-04-new-modules/tools']
+Opus   lag 0, codec-dry  -29.8 dBFS rms (dry  -11.8), repeat -999.0 dB, longest zero run 0, of 98 music blocks 0 dry, 0 silent; Difference minus (codec-dry): peak  -18.6 dBFS
+Vorbis lag 0, codec-dry  -28.9 dBFS rms (dry  -11.8), repeat -999.0 dB, longest zero run 0, of 98 music blocks 0 dry, 0 silent; Difference minus (codec-dry): peak  -17.6 dBFS
+MP3    lag 0, codec-dry  -31.3 dBFS rms (dry  -11.8), repeat -999.0 dB, longest zero run 0, of 98 music blocks 0 dry, 0 silent; Difference minus (codec-dry): peak  -20.6 dBFS
+AAC    lag 0, codec-dry  -31.1 dBFS rms (dry  -11.8), repeat -999.0 dB, longest zero run 0, of 98 music blocks 0 dry, 0 silent; Difference minus (codec-dry): peak  -19.5 dBFS

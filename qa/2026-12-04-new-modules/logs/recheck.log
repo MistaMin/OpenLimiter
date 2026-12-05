@@ -1,0 +1,43 @@
+    Finished `release` profile [optimized] target(s) in 8.96s
+     Running unittests src/lib.rs (target/release/deps/openlimiter-8a412cedbdc2a736)
+
+running 1 test
+OpenMultiband: state 0, 282 still dead
+OpenMultiband: state 1, 253 still dead
+test tests::recheck_dead_parameters has been running for over 60 seconds
+OpenMultiband: state 2, 239 still dead
+OpenMultiband: state 3, 238 still dead
+OpenMultiband: state 4, 238 still dead
+OpenMultiband: state 6, 220 still dead
+OpenMultiband: state 8, 220 still dead
+OpenMultiband: state 9, 220 still dead
+OpenMultiband: state 10, 215 still dead
+OpenMultiband: state 11, 215 still dead
+OpenMultiband: state 13, 214 still dead
+OpenMultiband: state 14, 214 still dead
+OpenMultiband: state 15, 213 still dead
+OpenMultiband: state 16, 196 still dead
+OpenMultiband: state 17, 196 still dead
+OpenMultiband: state 18, 196 still dead
+OpenMultiband: state 19, 196 still dead
+OpenMultiband: state 20, 193 still dead
+OpenMultiband: state 21, 192 still dead
+OpenMultiband: state 22, 192 still dead
+OpenMultiband: state 23, 189 still dead
+OpenMultiband: state 24, 189 still dead
+OpenMultiband: state 25, 189 still dead
+OpenMultiband: state 27, 189 still dead
+OpenMultiband: state 28, 189 still dead
+OpenMultiband: state 29, 189 still dead
+OpenMultiband: state 30, 189 still dead
+OpenMultiband: state 31, 189 still dead
+OpenMultiband: state 33, 188 still dead
+OpenMultiband: state 34, 188 still dead
+OpenMultiband: state 35, 186 still dead
+OpenMultiband: state 37, 185 still dead
+OpenMultiband: state 38, 185 still dead
+OpenMultiband: state 39, 184 still dead
+test tests::recheck_dead_parameters ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 108 filtered out; finished in 670.08s
+

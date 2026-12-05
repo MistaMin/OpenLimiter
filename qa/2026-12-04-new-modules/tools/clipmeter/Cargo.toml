@@ -1,0 +1,11 @@
+[package]
+name = "clipmeter"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+olm-api = { path = "../../../../crates/api" }
+clip-bands = { path = "../../../../crates/clip-bands" }

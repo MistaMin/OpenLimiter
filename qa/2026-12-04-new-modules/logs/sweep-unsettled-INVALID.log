@@ -1,0 +1,18 @@
+[w0 23:09:57] ready, 3374 parameters
+[w1 23:09:59] ready, 3374 parameters
+[w2 23:10:02] ready, 3374 parameters
+[w3 23:10:05] ready, 3374 parameters
+[w0 23:10:21] mband 1981-2020: 40 params, 0 suspect, 0 dead, 24 s
+[w1 23:10:24] mband 2021-2060: 40 params, 0 suspect, 0 dead, 25 s
+[w2 23:10:27] mband 2061-2100: 40 params, 0 suspect, 0 dead, 25 s
+[w3 23:10:30] mband 2101-2140: 40 params, 0 suspect, 0 dead, 25 s
+[w2 23:10:52] mband 2221-2260: 40 params, 0 suspect, 0 dead, 25 s
+[w0 23:11:13] mband 2141-2180: 40 params, 33 suspect, 0 dead, 52 s
+[w1 23:11:13] mband 2181-2220: 40 params, 28 suspect, 0 dead, 49 s
+[w3 23:11:21] mband 2261-2300: 40 params, 32 suspect, 0 dead, 51 s
+[w2 23:11:36] mband 2301-2340: 40 params, 21 suspect, 0 dead, 45 s
+[w0 23:11:43] mband 2341-2380: 40 params, 0 suspect, 0 dead, 30 s
+[w1 23:11:44] mband 2381-2420: 40 params, 0 suspect, 0 dead, 31 s
+[w3 23:11:53] mband 2421-2460: 40 params, 0 suspect, 0 dead, 32 s
+[w3 23:11:54] mband 2571-2571: 1 params, 0 suspect, 0 dead, 1 s
+[w2 23:12:06] mband 2461-2500: 40 params, 0 suspect, 0 dead, 30 s
