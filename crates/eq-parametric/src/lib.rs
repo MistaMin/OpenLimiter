@@ -338,7 +338,13 @@ impl ParametricEq {
         }
         if let Some(lp) = self.lp.as_mut() {
             lp.reset();
-            lp.force_resubmit();
+            // The filter in use stays when it is the one for the settings. Asked for again, the
+            // very same filter would be designed once more and handed over at a moment the clock
+            // chooses: that rounds the last bit differently from pass to pass, and it is work
+            // for nothing. Only a filter that is not there, or is on its way, is asked for.
+            if !lp.is_current() {
+                lp.force_resubmit();
+            }
         }
         for d in self.dry_delay.iter_mut() {
             d.fill(0.0);

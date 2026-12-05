@@ -545,6 +545,12 @@ impl LpEngine {
         self.submit_pending = true;
     }
 
+    /// True when the kernel in use was designed from the request that was submitted last and
+    /// nothing waits to be submitted: the worker has nothing to do for these settings.
+    pub fn is_current(&self) -> bool {
+        !self.submit_pending && self.current_hash() != 0 && self.current_hash() == self.last_hash
+    }
+
     /// Clears the convolution state; the next kernel is taken at once, without a hand-off.
     pub fn reset(&mut self) {
         for o in self.overlap.iter_mut().chain(self.overlap_retire.iter_mut()) {
