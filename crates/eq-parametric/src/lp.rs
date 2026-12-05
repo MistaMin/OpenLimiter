@@ -351,8 +351,13 @@ impl Designer {
                         let rot = (p.phase as f64).clamp(-1.0, 1.0);
                         h = h.powf(rot) * mag.max(1.0e-12).powf(1.0 - rot);
                     }
-                    let route = band_matrix(1.0, p.placement, p.pan);
-                    let (bll, blr, brl, brr) = (h * route.ll, h * route.lr, h * route.rl, h * route.rr);
+                    // The band's matrix is affine in its gain, so with a complex response it is
+                    // the matrix at gain 0 plus the response times what gain 1 adds to it. (The
+                    // matrix at gain 1 alone is the identity for every placement and pan: with
+                    // it the band worked on the whole stereo signal whatever they said.)
+                    let (none, unit) = (band_matrix(0.0, p.placement, p.pan), band_matrix(1.0, p.placement, p.pan));
+                    let part = |none: f64, unit: f64| h * (unit - none) + none;
+                    let (bll, blr, brl, brr) = (part(none.ll, unit.ll), part(none.lr, unit.lr), part(none.rl, unit.rl), part(none.rr, unit.rr));
                     let nll = bll * ll + blr * rl;
                     let nlr = bll * lr + blr * rr;
                     let nrl = brl * ll + brr * rl;
