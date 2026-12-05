@@ -3,6 +3,7 @@
 //! also makes the tools: a tool exists only once it is switched on, and making one allocates.
 //! Everything here may allocate and wait; the audio thread only pushes and pops on the rings.
 
+use crate::store::{self, Disk};
 use crate::{ring, Page, PAGE, STEMS, STEM_NAMES};
 use olm_api::Module;
 use std::collections::{BTreeMap, VecDeque};
@@ -149,6 +150,9 @@ pub(crate) struct Shared {
     /// Stretches of the song handed over whole (`StemMaster::supply`), with their timeline
     /// position. Main thread and worker only.
     pub(crate) supplied: Mutex<Vec<(u64, Vec<[f32; 2]>)>>,
+    /// Analyses started, and pages whose stems came from disk by their content: for the read-out.
+    pub(crate) analyses: AtomicU32,
+    pub(crate) found: AtomicU32,
 }
 
 pub(crate) struct Worker {
@@ -175,7 +179,9 @@ struct Ends {
 }
 
 impl Worker {
-    pub(crate) fn start(rate: f64, max_pages: usize, model: Option<PathBuf>, plan: Arc<Plan>) -> Option<Self> {
+    /// `disk`: where the instance's stems are kept, and `restored` the pages that were read from
+    /// there already, each with its place on the timeline and the audio it was made from.
+    pub(crate) fn start(rate: f64, max_pages: usize, model: Option<PathBuf>, plan: Arc<Plan>, disk: Option<Disk>, restored: store::Restored) -> Option<Self> {
         // Two seconds of input may wait for the worker; a page update is two words.
         let (capture, capture_rx) = ring::channel((2.0 * rate) as usize / CHUNK + 8);
         let (updates_tx, updates) = ring::channel(1024);
@@ -194,11 +200,13 @@ impl Worker {
             model: Mutex::new(model),
             model_version: AtomicU32::new(0),
             supplied: Mutex::new(Vec::new()),
+            analyses: AtomicU32::new(0),
+            found: AtomicU32::new(0),
         });
         let state = Arc::clone(&shared);
         let thread = thread::Builder::new()
             .name("stem-master".into())
-            .spawn(move || run(rate, max_pages, &state, &plan, ends))
+            .spawn(move || run(rate, max_pages, &state, &plan, ends, disk, restored))
             .ok()?;
         Some(Self { shared, capture, updates, trash, orders, arrivals, scrap, thread: Some(thread) })
     }
@@ -240,6 +248,8 @@ struct Captured {
     count: usize,
     /// Its stems are with the audio thread.
     analysed: bool,
+    /// It was looked for on disk as it is now, by its content.
+    looked: bool,
 }
 
 impl Captured {
@@ -269,6 +279,7 @@ impl Store {
                 self.analysed -= 1;
                 self.outbox.push_back(Update::Drop(index));
             }
+            page.looked = false;
         }
         self.stale |= self.job.contains(&index);
     }
@@ -304,6 +315,7 @@ impl Store {
                 covered: [0; PAGE / 64],
                 count: 0,
                 analysed: false,
+                looked: false,
             });
             let had = page.has(offset);
             if had && !changed {
@@ -390,12 +402,75 @@ impl Store {
         }
         Ok(())
     }
+
+    /// Takes a page out of the store altogether, as if its place had never been captured.
+    fn remove(&mut self, index: usize) {
+        if let Some(page) = self.pages.remove(&index) {
+            self.full -= u64::from(page.count == PAGE);
+            if page.analysed {
+                self.analysed -= 1;
+                self.outbox.push_back(Update::Drop(index));
+            }
+        }
+        self.stale |= self.job.contains(&index);
+    }
+
+    /// Keeps on disk the pages that `publish` just put into the outbox (those from `from` on),
+    /// before the audio thread gets them: they are made what the file holds, so this object and
+    /// every object that reads the file later play the very same stems.
+    fn keep(&mut self, disk: &mut Disk, from: usize) {
+        let (mut pages, mut places, mut others) = (Vec::new(), Vec::new(), Vec::new());
+        for update in self.outbox.drain(from.min(self.outbox.len())..) {
+            match (update, None::<()>) {
+                (Update::Put(index, page), _) if self.pages.contains_key(&index) => {
+                    pages.push((store::page_key(&self.pages[&index].audio, disk.list.rate, &disk.list.model), page));
+                    places.push(index);
+                }
+                (other, _) => others.push(other),
+            }
+        }
+        disk.keep(&mut pages, &places);
+        self.outbox.extend(others);
+        self.outbox.extend(pages.into_iter().zip(places).map(|((_, page), index)| Update::Put(index, page)));
+    }
+
+    /// Fully captured pages without stems whose stems are on disk, made from the very same
+    /// audio by another instance: taken from there. True when one was found.
+    fn find_on_disk(&mut self, disk: &mut Disk, found: &AtomicU32) -> bool {
+        let mut any = false;
+        for (index, page) in self.pages.iter_mut().filter(|(_, page)| page.count == PAGE && !page.analysed && !page.looked) {
+            page.looked = true;
+            let key = store::page_key(&page.audio, disk.list.rate, &disk.list.model);
+            if let Some(stems) = disk.by_content(&key) {
+                disk.adopt(*index, &key);
+                self.outbox.push_back(Update::Put(*index, stems));
+                (page.analysed, self.analysed, any) = (true, self.analysed + 1, true);
+                found.fetch_add(1, Release);
+            }
+        }
+        any
+    }
 }
 
-fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends) {
+fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, disk: Option<Disk>, restored: store::Restored) {
     let Ends { mut capture, mut updates, mut trash, mut orders, mut arrivals, mut scrap } = ends;
     let mut made: VecDeque<Arrival> = VecDeque::new();
     let mut store = Store { pages: BTreeMap::new(), max_pages, outbox: VecDeque::new(), full: 0, analysed: 0, job: 0..0, stale: false, fresh: false };
+    let mut disk = disk;
+    // Pages whose stems were read from disk: the audio thread has them already, and the audio
+    // they were made from is here to tell whether the same audio plays.
+    for (index, audio) in restored {
+        store.pages.insert(index, Captured { audio, covered: [u64::MAX; PAGE / 64], count: PAGE, analysed: true, looked: true });
+        (store.full, store.analysed) = (store.full + 1, store.analysed + 1);
+    }
+    if let Some(disk) = &disk {
+        disk.sweep();
+    }
+    // A list that was taken without an identifier is some instance's, not surely this one's.
+    // The first of its pages that audio plays over decides: the same audio, and the list is
+    // this instance's; other audio, and none of the list stays (in a session with several
+    // instances each would otherwise hold another one's song in memory).
+    let mut unproven = disk.as_ref().is_some_and(|disk| disk.taken);
     let mut job: Option<stems::Job> = None;
     // An analysis that was cancelled and has not ended: the next one waits for it, so there is
     // never more than one in the engine, and never two songs' worth of memory.
@@ -409,7 +484,17 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends) {
         // the pages and the end of its thread.
         for _ in 0..BATCH {
             let Some(chunk) = capture.pop() else { break };
+            let index = usize::try_from(chunk.position / PAGE as u64).unwrap_or(usize::MAX);
+            let restored = |store: &Store| store.pages.get(&index).is_some_and(|page| page.analysed);
+            let was = unproven && restored(&store);
             store.write(chunk.position, &chunk.frames[..chunk.len.min(CHUNK)]);
+            if was {
+                if !restored(&store) {
+                    let all: Vec<usize> = store.pages.iter().filter(|(_, page)| page.analysed).map(|(index, _)| *index).collect();
+                    all.into_iter().for_each(|index| store.remove(index));
+                }
+                unproven = false;
+            }
             last_capture = Instant::now();
             busy = true;
         }
@@ -441,6 +526,10 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends) {
         }
         while scrap.pop().is_some() {}
         while let Some(update) = store.outbox.pop_front() {
+            // A page that is taken back is no longer in the instance's list on disk.
+            if let (Update::Drop(index), Some(disk)) = (&update, &mut disk) {
+                disk.forget(*index);
+            }
             if let Err(back) = updates.push(update) {
                 store.outbox.push_front(back);
                 break;
@@ -471,18 +560,25 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends) {
                 let result = job.take().map(stems::Job::join);
                 let range = std::mem::replace(&mut store.job, 0..0);
                 match result {
-                    Some(Ok(stems)) => error = store.publish(range, &stems).err().unwrap_or(ERROR_NONE),
+                    Some(Ok(stems)) => {
+                        let before = store.outbox.len();
+                        error = store.publish(range, &stems).err().unwrap_or(ERROR_NONE);
+                        if let Some(disk) = &mut disk {
+                            store.keep(disk, before);
+                        }
+                    }
                     Some(Err(stems::Error::Cancelled)) | None => {}
                     Some(Err(_)) => error = ERROR_ENGINE,
                 }
             }
-        } else if error == ERROR_NONE && ending.is_none() && last_capture.elapsed() >= IDLE {
+        } else if error == ERROR_NONE && ending.is_none() && last_capture.elapsed() >= IDLE && !disk.as_mut().is_some_and(|disk| store.find_on_disk(disk, &shared.found)) {
             if let Some(range) = store.next_run() {
                 // The lock is never held while the audio thread could want it: it never does.
                 let model = shared.model.lock().map(|m| m.clone()).unwrap_or(None);
                 match model {
                     Some(path) => {
                         shared.progress.store(0, Release);
+                        shared.analyses.fetch_add(1, Release);
                         job = Some(stems::Job::start(&path, store.channel(&range, 0), store.channel(&range, 1), rate));
                         (store.job, store.stale) = (range, false);
                     }
@@ -492,6 +588,9 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends) {
         }
         if job.is_none() {
             (store.job, store.stale) = (0..0, false);
+            if let Some(disk) = &mut disk {
+                disk.flush();
+            }
         }
 
         shared.captured.store(store.full * PAGE as u64, Release);

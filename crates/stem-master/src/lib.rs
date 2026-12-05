@@ -24,6 +24,7 @@
 
 mod reverb;
 mod ring;
+mod store;
 mod unmask;
 mod worker;
 
@@ -34,6 +35,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 use worker::{Arrival, Chunk, Make, Plan, ToolPlan, Update, Worker, CHUNK, FLOOR, MATCH, WARM_S};
+pub use store::{holding_place, Place, HOLDING_PLACE_LIMIT};
 pub use worker::{ERROR_ENGINE, ERROR_NONE, ERROR_NO_MODEL, ERROR_STEM_NAMES, STATE_ANALYSING, STATE_CAPTURED, STATE_EMPTY, STATE_ERROR, STATE_READY};
 
 pub const STEMS: usize = 4;
@@ -72,7 +74,10 @@ pub const VIEW_ACTIVE: usize = 5;
 /// 1 while the plugin's sidechain reaches the module (the last block came with one), 0 without:
 /// a tool whose Ext Key is the sidechain then goes by its own detector, and the page says so.
 pub const VIEW_SIDECHAIN: usize = 6;
-pub const VIEW_LEN: usize = 7;
+/// Seconds of the timeline whose stems came from disk and not from an analysis of this object:
+/// read while it was prepared, or found by their content since. For the page ("restored").
+pub const VIEW_RESTORED_S: usize = 7;
+pub const VIEW_LEN: usize = 8;
 
 /// Samples per page of the timeline. Stems are stored, handed over and dropped in whole pages.
 const PAGE: usize = 4096;
@@ -621,6 +626,9 @@ pub struct StemMaster {
     active: f32,
     /// The last block came with the plugin's sidechain.
     sidechained: bool,
+    /// Where the stems are kept, and how many pages were read from there while preparing.
+    place: Place,
+    restored_pages: usize,
     err: f32,
     reference: f32,
 }
@@ -687,6 +695,8 @@ impl StemMaster {
             gate: 0.0,
             active: 0.0,
             sidechained: false,
+            place: Place::default(),
+            restored_pages: 0,
             err: 0.0,
             reference: 0.0,
         }
@@ -742,6 +752,25 @@ impl StemMaster {
             }
             worker.shared.model_version.fetch_add(1, Release);
         }
+    }
+
+    /// Where this instance keeps its stems on disk, and who it is (`Place`). Main thread only,
+    /// before `prepare`: the stems the place holds for this instance are read when the module
+    /// is prepared, and are in before the first block. Without a call nothing is kept on disk.
+    pub fn set_place(&mut self, place: Place) {
+        self.place = place;
+    }
+
+    /// The place as it is in use: with the identifier the instance has, once it is prepared.
+    /// This is what the session is to carry.
+    pub fn place(&self) -> &Place {
+        &self.place
+    }
+
+    /// Analyses this object has started. For tests and for the page's read-out.
+    #[doc(hidden)]
+    pub fn analyses(&self) -> u32 {
+        self.worker.as_ref().map_or(0, |worker| worker.shared.analyses.load(Acquire))
     }
 
     /// Hands the module a stretch of the song whole, as its input will be at timeline `position`
@@ -1261,9 +1290,16 @@ impl Module for StemMaster {
         if self.worker.is_none() || rate != self.rate {
             self.worker = None;
             self.pages = (0..(MAX_TIMELINE_S * f64::from(rate)) as usize / PAGE).map(|_| None).collect();
-            (self.ready_pages, self.trash) = (0, None);
+            self.trash = None;
             self.chunk = Some(Chunk { position: 0, len: 0, frames: [[0.0; 2]; CHUNK] });
-            self.worker = Worker::start(f64::from(rate), self.pages.len(), self.model.clone(), Arc::clone(&self.plan));
+            // The stems this instance has on disk are read here, before the first block: a new
+            // object for an instance that was analysed starts with its stems in place.
+            let (disk, restored) = store::Disk::open(&self.place, rate.round() as u32, self.model.as_deref(), &mut self.pages);
+            (self.ready_pages, self.restored_pages) = (restored.len(), restored.len());
+            if let Some(disk) = &disk {
+                self.place.identifier = Some(disk.identifier);
+            }
+            self.worker = Worker::start(f64::from(rate), self.pages.len(), self.model.clone(), Arc::clone(&self.plan), disk, restored);
         }
         self.rate = rate;
         self.max_block = max_block.max(1);
@@ -1424,6 +1460,8 @@ impl Module for StemMaster {
         values[VIEW_READY_S] = seconds((self.ready_pages * PAGE) as u64);
         values[VIEW_ACTIVE] = self.active;
         values[VIEW_SIDECHAIN] = f32::from(u8::from(self.sidechained));
+        let found = self.worker.as_ref().map_or(0, |worker| worker.shared.found.load(Acquire) as usize);
+        values[VIEW_RESTORED_S] = seconds(((self.restored_pages + found) * PAGE) as u64);
         let len = out.len().min(VIEW_LEN);
         out[..len].copy_from_slice(&values[..len]);
         len

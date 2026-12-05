@@ -1282,6 +1282,7 @@ dependencies = [
  "multiband",
  "olm-api",
  "reso-suppress",
+ "sha2",
  "shaper",
  "sp9ce-engine",
  "stems",

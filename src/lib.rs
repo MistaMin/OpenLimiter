@@ -152,6 +152,10 @@ fn stem_module() -> stem_master::StemMaster {
     let mut module = stem_master::StemMaster::default();
     if let Some(path) = std::env::var_os("OPENLIMITER_STEM_MODEL") {
         module.set_model(std::path::Path::new(&path));
+        // Its stems are kept in the holding place, so that the next plugin object a host builds
+        // for this instance (for a render) starts with them. Only with a model: without one
+        // nothing is analysed, and nothing on disk is touched.
+        module.set_place(stem_master::Place { home: stem_master::holding_place(), ..Default::default() });
     }
     module
 }
