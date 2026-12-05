@@ -220,25 +220,35 @@ fn the_defaults_in_the_table_are_the_values_in_the_tools() {
         }
         (0..tool_count(&m)).for_each(|tool| switch(&mut m, tool, true));
         // The PrecisionEQ designs its linear-phase filter on a thread of its own and comes in when
-        // that is done, whenever that is. Once it is in, a pass from a cleared state is the same
-        // every time: the pass is played until it has come out the same three times in a row.
-        let (mut last, mut same) = ((Vec::new(), Vec::new()), 0);
+        // that is done, whenever that is: the pass is played until it has come out the same as
+        // the one before. The same to within `SAME`, not to the last bit: after a reset the EQ
+        // is handed its filter again at a moment the clock chooses, and since it loses no audio
+        // there (it hands over as between any two filters) the last bit rounds differently from
+        // pass to pass, by 3e-8 at the most (measured on a loaded machine).
+        let (mut last, mut same) = ((Vec::new(), Vec::new()), false);
         for _ in 0..60 {
             m.reset();
             let out = play(&mut m, &l, &r, 0);
-            same = if out == last { same + 1 } else { 0 };
+            same = !last.0.is_empty() && apart(&out, &last) < SAME;
             last = out;
-            if same == 2 {
+            if same {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        assert_eq!(same, 2, "the tools did not settle");
+        assert!(same, "the tools did not settle");
         last
     };
+    /// 120 dB under the signal: far under what a parameter at another value does, and far over
+    /// what the hand-over of a filter leaves (about 140 dB under).
+    const SAME: f64 = -120.0;
+    fn apart(a: &(Vec<f32>, Vec<f32>), b: &(Vec<f32>, Vec<f32>)) -> f64 {
+        db(&a.0, &b.0).max(db(&a.1, &b.1))
+    }
     let (left_alone, set) = (render(false), render(true));
     assert!(left_alone.0.iter().any(|v| *v != 0.0));
-    assert!(left_alone == set, "a tool does not start with the default its parameter shows");
+    let off = apart(&left_alone, &set);
+    assert!(off < SAME, "a tool does not start with the default its parameter shows: the two are {off:.1} dB apart");
 }
 
 /// The latency is the longest chain of switched-on tools, playing or stopped, and an impulse
