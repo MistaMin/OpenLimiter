@@ -2,12 +2,16 @@
 
 mod bands;
 mod codec;
+mod loudness;
+mod platform;
 mod resample;
 mod ring;
 mod true_peak;
 mod worker;
 
 pub use bands::{band_frequency, BANDS as VIEW_BANDS};
+pub use loudness::{Loudness, Readings};
+pub use platform::{GainRule, Platform, PLATFORMS, PLATFORM_LABELS};
 pub use codec::{probe_acquire, probe_release, ProbeReport, ProbeStage};
 #[cfg(any(test, feature = "test-codec"))]
 pub use codec::{test_forget, test_opens, test_refusal, test_windows_shape};
@@ -27,10 +31,14 @@ type Stereo = [f32; 2];
 pub const P_CODEC: usize = 0;
 pub const P_BITRATE: usize = 1;
 pub const P_MONITOR: usize = 2;
+pub const P_PLATFORM: usize = 3;
+pub const P_PLATFORM_LEVEL: usize = 4;
+pub const P_LEVEL_MATCH: usize = 5;
 pub const CODECS: [&str; 4] = ["Opus", "Vorbis", "MP3", "AAC"];
 pub const BITRATES_KBPS: [u32; 8] = [48, 64, 96, 128, 160, 192, 256, 320];
 const BITRATE_LABELS: [&str; 8] = ["48 kb/s", "64 kb/s", "96 kb/s", "128 kb/s", "160 kb/s", "192 kb/s", "256 kb/s", "320 kb/s"];
-pub const PARAMS: [ParamDesc; 3] = [
+pub const MONITORS: [&str; 3] = ["Codec", "Difference", "Original"];
+pub const PARAMS: [ParamDesc; 6] = [
     ParamDesc::choice("codec", "Codec", &CODECS, 0),
     ParamDesc::choice(
         "bitrate",
@@ -38,7 +46,10 @@ pub const PARAMS: [ParamDesc; 3] = [
         &BITRATE_LABELS,
         3,
     ),
-    ParamDesc::choice("monitor", "Monitor", &["Codec", "Difference"], 0),
+    ParamDesc::choice("monitor", "Monitor", &MONITORS, 0),
+    ParamDesc::choice("platform", "Platform", &PLATFORM_LABELS, 0),
+    ParamDesc::toggle("platform_level", "Platform level", false),
+    ParamDesc::toggle("level_match", "Equal loudness", false),
 ];
 
 /// Four binary availability slots in the order of [`CODECS`].
@@ -75,7 +86,21 @@ pub const VIEW_CODEC_KNOWN: usize = VIEW_STREAM_FAILED + 1;
 pub const VIEW_RATE_KNOWN: usize = VIEW_CODEC_KNOWN + CODECS.len();
 /// Codec*8 + rate index + 1 when the failed stream belongs to this selection, else 0.
 pub const VIEW_STREAM_CELL: usize = VIEW_RATE_KNOWN + BITRATES_KBPS.len();
-pub const VIEW_LEN: usize = VIEW_STREAM_CELL + 1;
+/// The platform entry in force, plus one: 1 is Custom, 2..14 are the table.
+pub const VIEW_PLATFORM: usize = VIEW_STREAM_CELL + 1;
+/// The codec and rate in force, plus one.
+pub const VIEW_PLATFORM_CODEC: usize = VIEW_PLATFORM + 1;
+pub const VIEW_PLATFORM_RATE: usize = VIEW_PLATFORM_CODEC + 1;
+/// The platform level: target, measured integrated and seconds measured, dB/LUFS.
+pub const VIEW_PLATFORM_TARGET_DB: usize = VIEW_PLATFORM_RATE + 1;
+pub const VIEW_PLATFORM_MEASURED_DB: usize = VIEW_PLATFORM_TARGET_DB + 1;
+pub const VIEW_PLATFORM_ELAPSED_S: usize = VIEW_PLATFORM_MEASURED_DB + 1;
+pub const VIEW_PLATFORM_GAIN_DB: usize = VIEW_PLATFORM_ELAPSED_S + 1;
+/// Bit 0: target is from the service; bit 1: codec assumed; bit 2: no level published;
+/// bit 3: Platform level on; bit 4: Equal loudness on; bit 5: offline (levels bypassed).
+pub const VIEW_PLATFORM_FLAGS: usize = VIEW_PLATFORM_GAIN_DB + 1;
+pub const VIEW_EQUAL_TRIM_DB: usize = VIEW_PLATFORM_FLAGS + 1;
+pub const VIEW_LEN: usize = VIEW_EQUAL_TRIM_DB + 1;
 
 const OFFLINE_BUDGET: Duration = Duration::from_secs(5);
 const SILENCE_DB: f32 = -120.0;
@@ -96,7 +121,16 @@ pub struct CodecPreview {
     generation_start: u64,
     input: Input,
     input_len: usize,
-    settings: [usize; 3],
+    settings: [usize; 6],
+    /// The platform and Equal loudness meters; allocated in `prepare`, run only when switched on.
+    meters: Option<platform::Engines>,
+    gain: platform::Slew,
+    trim: platform::Trim,
+    /// The gain currently applied, dB; the target before the slow follow.
+    gain_db: f32,
+    trim_db: f32,
+    /// Set once the first gain after the 10 s wait has started, so it ramps over 50 ms.
+    primed: bool,
     offline: bool,
     offline_missed_frames: u64,
     /// A bounce that has missed its one deadline for this cell/generation passes dry thereafter.
@@ -117,7 +151,13 @@ impl Default for CodecPreview {
             generation_start: 0,
             input: Input::default(),
             input_len: 0,
-            settings: [0, 3, 0],
+            settings: [0, 3, 0, 0, 0, 0],
+            meters: None,
+            gain: platform::Slew::new(48_000.0),
+            trim: platform::Trim::new(48_000.0),
+            gain_db: 0.0,
+            trim_db: 0.0,
+            primed: false,
             offline: false,
             offline_missed_frames: 0,
             offline_given_up: None,
@@ -133,6 +173,21 @@ impl CodecPreview {
         self.settings.get(index).map(|&setting| setting as f32)
     }
 
+    /// The codec and rate actually in force: the platform entry overrides Codec/Bitrate.
+    pub fn effective_codec_rate(&self) -> (usize, u32) {
+        match self.settings[P_PLATFORM].checked_sub(1).and_then(|i| PLATFORMS.get(i)) {
+            Some(entry) => (entry.codec, entry.bitrate),
+            None => (
+                self.settings[P_CODEC],
+                BITRATES_KBPS[self.settings[P_BITRATE].min(BITRATES_KBPS.len() - 1)],
+            ),
+        }
+    }
+
+    fn platform_entry(&self) -> Option<&'static Platform> {
+        self.settings[P_PLATFORM].checked_sub(1).and_then(|i| PLATFORMS.get(i))
+    }
+
     fn restart_stream(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.generation_start = self.position;
@@ -140,8 +195,9 @@ impl CodecPreview {
         self.readout = Readout::default();
         self.bank.clear();
         self.offline_given_up = None;
+        let (codec, bitrate) = self.effective_codec_rate();
         if self.worker.as_ref().is_some_and(Worker::live) {
-            codec::request(self.settings[P_CODEC], BITRATES_KBPS[self.settings[P_BITRATE].min(BITRATES_KBPS.len() - 1)]);
+            codec::request(codec, bitrate);
         }
         if let Some(worker) = &mut self.worker {
             worker.shared.generation.store(self.generation, Release);
@@ -166,11 +222,44 @@ impl CodecPreview {
             return;
         }
 
-        let codec = self.settings[P_CODEC];
-        let bitrate_index = self.settings[P_BITRATE].min(BITRATES_KBPS.len() - 1);
-        let bitrate = BITRATES_KBPS[bitrate_index];
-        let difference = self.settings[P_MONITOR] != 0;
+        let (codec, bitrate) = self.effective_codec_rate();
+        let monitor = self.settings[P_MONITOR].min(2);
+        let difference = monitor == 1;
         let generation = self.generation;
+        let entry = self.platform_entry();
+        let level_on = !self.offline
+            && self.settings[P_PLATFORM_LEVEL] != 0
+            && entry.is_some_and(|e| e.target.is_some());
+        let equal_on = !self.offline && self.settings[P_LEVEL_MATCH] != 0;
+        if level_on && !self.primed {
+            if let Some(m) = &self.meters {
+                if m.elapsed >= 10.0 && m.measured > -119.0 {
+                    self.primed = true;
+                    self.gain.fast();
+                }
+            }
+        }
+        let gain_target = if level_on && self.primed {
+            entry.map_or(0.0, |e| e.gain_db(self.meters.as_ref().map_or(-200.0, |m| m.measured), self.meters.as_ref().map_or(-200.0, |m| m.true_peak)))
+        } else {
+            0.0
+        };
+        let trim_target = if equal_on { self.meters.as_ref().map_or(0.0, |m| m.trim_target) } else { 0.0 };
+        // Custom with both switches off, or an entry with both off, runs today's path exactly and
+        // starts no meter. A transition (gain or trim still ramping to 0) finishes first.
+        let meter_path = !self.offline
+            && (level_on || equal_on || self.gain.current.abs() > 1.0e-6 || self.trim.current.abs() > 1.0e-6);
+        let frames = left.len().min(right.len());
+        let fast = self.gain.is_fast() || self.trim.is_fast();
+        let (block_gain, block_trim) = if meter_path && !fast {
+            let g = self.gain.next_block(gain_target, frames);
+            let t = self.trim.next_block(trim_target, frames);
+            (10f32.powf(g / 20.0), 10f32.powf(t / 20.0))
+        } else {
+            (1.0, 1.0)
+        };
+        let enhanced = meter_path
+            && (level_on || equal_on || self.gain.current.abs() > 1.0e-6 || self.trim.current.abs() > 1.0e-6);
         // A cold bounce waits for the capability answer before it can decide that a rate is
         // unavailable; otherwise it could write silence and count a miss for a cell that is
         // merely still being probed. The wait is the existing offline budget.
@@ -202,6 +291,18 @@ impl CodecPreview {
         let mut send_stalled = false;
         for (l, r) in left.iter_mut().zip(right.iter_mut()) {
             let frame = [finite(*l), finite(*r)];
+            let (gain, trim) = if !meter_path {
+                (1.0, 1.0)
+            } else if fast {
+                (10f32.powf(self.gain.next(gain_target) / 20.0), 10f32.powf(self.trim.next(trim_target) / 20.0))
+            } else {
+                (block_gain, block_trim)
+            };
+            if let Some(m) = &mut self.meters {
+                if level_on {
+                    m.input.process(frame[0], frame[1], true);
+                }
+            }
             let slot = (self.position % latency as u64) as usize;
             let ago = self.position.checked_sub(latency as u64);
             let dry = if ago.is_some() {
@@ -211,6 +312,7 @@ impl CodecPreview {
             };
             self.dry[slot] = frame;
             let mut output = dry;
+            let mut codec_frame = dry;
             if let Some(worker) = &mut worker {
                 if self.input_len == 0 {
                     self.input.position = self.position;
@@ -236,6 +338,7 @@ impl CodecPreview {
                         worker.read(generation, target, codec, bitrate, deadline, &mut budget)
                     });
                 if let Some(decoded) = decoded {
+                    codec_frame = decoded.frame;
                     self.readout.peak = self.readout.peak.max(decoded.peak);
                     self.readout.over_zero = self
                         .readout
@@ -271,9 +374,32 @@ impl CodecPreview {
                     }
                 }
             }
+            if enhanced {
+                let cg = [codec_frame[0] * gain, codec_frame[1] * gain];
+                let dg = [dry[0] * gain, dry[1] * gain];
+                let orig = [dg[0] * trim, dg[1] * trim];
+                output = match monitor {
+                    1 => [finite(codec_frame[0] - dry[0]), finite(codec_frame[1] - dry[1])],
+                    2 => orig,
+                    _ => cg,
+                };
+                if let Some(m) = &mut self.meters {
+                    if equal_on {
+                        m.codec.process(cg[0], cg[1], true);
+                        m.original.process(dg[0], dg[1], true);
+                    }
+                }
+            }
             *l = output[0];
             *r = output[1];
             self.position += 1;
+        }
+        if meter_path {
+            if let Some(m) = &mut self.meters {
+                m.read(level_on, equal_on);
+            }
+            self.gain_db = self.gain.current;
+            self.trim_db = self.trim.current;
         }
         if self.offline && send_stalled {
             self.offline_given_up = Some((codec, bitrate, generation));
@@ -296,7 +422,14 @@ impl Module for CodecPreview {
         self.worker = None;
         self.dry = vec![[0.0; 2]; latency];
         self.bank.prepare(rate);
-        codec::request(self.settings[P_CODEC], BITRATES_KBPS[self.settings[P_BITRATE].min(BITRATES_KBPS.len() - 1)]);
+        self.meters = Some(platform::Engines::new(rate));
+        self.gain = platform::Slew::new(rate as f32);
+        self.trim = platform::Trim::new(rate as f32);
+        self.gain_db = 0.0;
+        self.trim_db = 0.0;
+        self.primed = false;
+        let (codec, bitrate) = self.effective_codec_rate();
+        codec::request(codec, bitrate);
         self.reset();
         self.worker = Worker::start(rate, latency, self.generation);
     }
@@ -311,9 +444,32 @@ impl Module for CodecPreview {
             if !value.is_nan() {
                 let setting = value.clamp(desc.min, desc.max).round() as usize;
                 if self.settings[index] != setting {
+                    let was_platform = self.settings[P_PLATFORM];
                     self.settings[index] = setting;
-                    if index != P_MONITOR {
-                        self.restart_stream();
+                    match index {
+                        P_MONITOR => {}
+                        P_CODEC | P_BITRATE if was_platform != 0 => {
+                            // A click on Codec or Bitrate while a platform entry is active takes
+                            // that click, drops to Custom, and keeps the other stored parameter.
+                            self.settings[P_PLATFORM] = 0;
+                            self.restart_stream();
+                        }
+                        P_PLATFORM => {
+                            self.restart_stream();
+                            self.primed = false;
+                            self.gain.fast();
+                        }
+                        P_PLATFORM_LEVEL => {
+                            if setting != 0 {
+                                if let Some(m) = &mut self.meters {
+                                    m.reset_input();
+                                }
+                                self.primed = false;
+                            }
+                            self.gain.fast();
+                        }
+                        P_LEVEL_MATCH => self.trim.fast(),
+                        _ => self.restart_stream(),
                     }
                 }
             }
@@ -323,8 +479,28 @@ impl Module for CodecPreview {
     fn set_offline(&mut self, offline: bool) {
         if offline && !self.offline {
             self.offline_missed_frames = 0;
+            // A bounce bypasses both level gains, so it starts with today's path exactly.
+            self.gain.snap_to_zero();
+            self.trim.reset();
+            self.primed = false;
+        } else if !offline && self.offline {
+            if let Some(m) = &mut self.meters {
+                m.reset();
+            }
+            self.primed = false;
+            self.gain.snap_to_zero();
+            self.trim.reset();
         }
         self.offline = offline;
+    }
+
+    fn reset_loudness(&mut self) {
+        if let Some(m) = &mut self.meters {
+            m.reset();
+        }
+        self.primed = false;
+        self.gain.fast();
+        self.trim.fast();
     }
 
     fn set_zero_latency(&mut self, on: bool) {
@@ -348,8 +524,8 @@ impl Module for CodecPreview {
     }
 
     fn view(&self, out: &mut [f32]) -> usize {
-        let selected = self.settings[P_CODEC];
-        let bitrate = BITRATES_KBPS[self.settings[P_BITRATE].min(BITRATES_KBPS.len() - 1)];
+        let (selected, bitrate) = self.effective_codec_rate();
+        let bitrate_index = bitrate_index(bitrate);
         let mut values = [0.0; VIEW_LEN];
         for codec in 0..CODECS.len() {
             values[VIEW_AVAILABILITY + codec] = u8::from(codec::available_codec(codec)) as f32;
@@ -369,10 +545,33 @@ impl Module for CodecPreview {
         });
         values[VIEW_STREAM_FAILED] = u8::from(stream_failed) as f32;
         values[VIEW_STREAM_CELL] = if stream_failed {
-            (selected * BITRATES_KBPS.len() + bitrate_index(bitrate) + 1) as f32
+            (selected * BITRATES_KBPS.len() + bitrate_index + 1) as f32
         } else {
             0.0
         };
+        let entry = self.platform_entry();
+        values[VIEW_PLATFORM] = (self.settings[P_PLATFORM] + 1) as f32;
+        values[VIEW_PLATFORM_CODEC] = selected as f32 + 1.0;
+        values[VIEW_PLATFORM_RATE] = bitrate_index as f32 + 1.0;
+        values[VIEW_PLATFORM_TARGET_DB] = entry.and_then(|e| e.target).unwrap_or(-200.0);
+        let level_on = self.settings[P_PLATFORM_LEVEL] != 0 && entry.is_some_and(|e| e.target.is_some()) && !self.offline;
+        let (measured, elapsed) = if level_on {
+            self.meters.as_ref().map_or((-200.0, 0.0), |m| (m.measured, m.elapsed))
+        } else {
+            (-200.0, 0.0)
+        };
+        values[VIEW_PLATFORM_MEASURED_DB] = measured;
+        values[VIEW_PLATFORM_ELAPSED_S] = elapsed;
+        values[VIEW_PLATFORM_GAIN_DB] = self.gain.current;
+        let mut flags = 0u8;
+        if entry.is_some_and(|e| e.target_primary) { flags |= 1; }
+        if entry.is_some_and(|e| e.codec_assumed) { flags |= 2; }
+        if entry.is_some_and(|e| e.target.is_none()) { flags |= 4; }
+        if self.settings[P_PLATFORM_LEVEL] != 0 { flags |= 8; }
+        if self.settings[P_LEVEL_MATCH] != 0 { flags |= 16; }
+        if self.offline { flags |= 32; }
+        values[VIEW_PLATFORM_FLAGS] = f32::from(flags);
+        values[VIEW_EQUAL_TRIM_DB] = self.trim.current;
         values[VIEW_TRUE_PEAK_DB] = (20.0 * self.readout.peak.max(1.0e-6).log10()).max(SILENCE_DB);
         values[VIEW_OVER_ZERO] = self.readout.over_zero as f32;
         values[VIEW_OVER_MINUS_ONE] = self.readout.over_minus_one as f32;
@@ -470,9 +669,164 @@ mod tests {
 
     /// The first ten slots are where they were.
     #[test]
+    fn every_platform_entry_sets_its_codec_rate_and_gain_rule() {
+        for (i, entry) in PLATFORMS.iter().enumerate() {
+            let mut module = CodecPreview::default();
+            module.set_param(P_PLATFORM, (i + 1) as f32);
+            assert_eq!(module.effective_codec_rate(), (entry.codec, entry.bitrate), "{}", entry.label);
+            if let Some(target) = entry.target {
+                let up = entry.gain_db(target - 6.0, -8.0);
+                let down = entry.gain_db(target + 4.0, -8.0);
+                match entry.rule {
+                    GainRule::Spotify => {
+                        assert!(up > 0.0 && up <= 6.0);
+                        assert!(down < 0.0);
+                    }
+                    GainRule::Both => {
+                        assert!((up - 6.0).abs() < 1.0e-4);
+                        assert!((down + 4.0).abs() < 1.0e-4);
+                    }
+                    GainRule::Down => {
+                        assert_eq!(up, 0.0);
+                        assert!((down + 4.0).abs() < 1.0e-4);
+                    }
+                }
+            } else {
+                assert_eq!(entry.gain_db(-20.0, -3.0), 0.0);
+            }
+        }
+    }
+
+    #[test]
+    fn spotify_positive_gain_stops_at_one_db_true_peak_headroom() {
+        let entry = PLATFORMS[2]; // Spotify Very High
+        assert!((entry.gain_db(-23.0, -2.0) - 1.0).abs() < 1.0e-4);
+        assert!((entry.gain_db(-23.0, -10.0) - 9.0).abs() < 1.0e-4);
+        assert!((entry.gain_db(-10.0, -10.0) + 4.0).abs() < 1.0e-4);
+    }
+
+    #[test]
+    fn equal_loudness_trims_the_original_within_a_tenth_db() {
+        let mut e = platform::Engines::new(48_000.0);
+        let codec_amp = 10f32.powf(-20.0 / 20.0);
+        let orig_amp = 10f32.powf(-26.0 / 20.0);
+        for i in 0..(48_000 * 5) {
+            let t = i as f32 / 48_000.0;
+            let c = codec_amp * (std::f32::consts::TAU * 1_000.0 * t).sin();
+            let o = orig_amp * (std::f32::consts::TAU * 1_000.0 * t).sin();
+            e.codec.process(c, c, true);
+            e.original.process(o, o, true);
+        }
+        e.read(false, true);
+        assert!((e.trim_target - 6.0).abs() < 0.1, "trim {}", e.trim_target);
+        let mut trim = platform::Trim::new(48_000.0);
+        for _ in 0..(48_000 * 6 / 257) { trim.next_block(e.trim_target, 257); }
+        assert!((trim.current - 6.0).abs() < 0.1, "smoothed trim {}", trim.current);
+    }
+
+    #[test]
+    fn a_platform_entry_and_switches_are_reported_and_offline_bypasses_them() {
+        let mut module = CodecPreview::default();
+        module.prepare(48_000.0, 257);
+        module.set_param(P_PLATFORM, 5.0); // Apple Music, AAC 256
+        module.set_param(P_PLATFORM_LEVEL, 1.0);
+        module.set_param(P_LEVEL_MATCH, 1.0);
+        let mut view = [0.0; VIEW_LEN];
+        module.view(&mut view);
+        assert_eq!(view[VIEW_PLATFORM], 6.0);
+        assert_eq!(view[VIEW_PLATFORM_CODEC], 4.0);
+        assert_eq!(view[VIEW_PLATFORM_RATE], 7.0);
+        assert_eq!(view[VIEW_PLATFORM_TARGET_DB], -16.0);
+        assert_eq!(view[VIEW_PLATFORM_FLAGS] as u8 & 8, 8);
+        assert_eq!(view[VIEW_PLATFORM_FLAGS] as u8 & 16, 16);
+        module.set_offline(true);
+        module.view(&mut view);
+        assert_eq!(view[VIEW_PLATFORM_FLAGS] as u8 & 32, 32);
+        assert_eq!(view[VIEW_PLATFORM_GAIN_DB], 0.0);
+    }
+
+    #[test]
+    fn a_codec_or_bitrate_click_leaves_the_platform_and_keeps_the_other_stored_value() {
+        let mut module = CodecPreview::default();
+        module.set_param(P_PLATFORM, 5.0); // Apple AAC 256
+        module.set_param(P_BITRATE, 0.0); // 48 stored, but not in force
+        module.set_param(P_CODEC, 0.0); // click Opus while Apple is active
+        assert_eq!(module.param(P_PLATFORM), Some(0.0));
+        assert_eq!(module.param(P_CODEC), Some(0.0));
+        assert_eq!(module.param(P_BITRATE), Some(0.0));
+        assert_eq!(module.effective_codec_rate(), (0, 48));
+    }
+
+    #[test]
+    fn a_switch_ramp_never_steps_more_than_a_small_fraction_of_a_db() {
+        let mut slew = platform::Slew::new(48_000.0);
+        slew.fast();
+        let mut last = 0.0;
+        let mut worst: f32 = 0.0;
+        for _ in 0..2_400 {
+            let now = slew.next(6.0);
+            worst = worst.max((now - last).abs());
+            last = now;
+        }
+        assert!(worst < 0.02, "per-sample gain step {worst}");
+        let mut trim = platform::Trim::new(48_000.0);
+        trim.fast();
+        last = 0.0;
+        worst = 0.0;
+        for _ in 0..2_400 {
+            let now = trim.next(-6.0);
+            worst = worst.max((now - last).abs());
+            last = now;
+        }
+        assert!(worst < 0.02, "per-sample trim step {worst}");
+    }
+
+    #[test]
+    fn reset_loudness_starts_the_measurement_again_and_prepare_does_too() {
+        let mut module = CodecPreview::default();
+        module.prepare(48_000.0, 257);
+        module.set_param(P_PLATFORM, 3.0);
+        module.set_param(P_PLATFORM_LEVEL, 1.0);
+        let mut l = [0.1f32; 257];
+        let mut r = [0.1f32; 257];
+        for _ in 0..200 { module.process(&mut l, &mut r); }
+        let mut view = [0.0; VIEW_LEN];
+        module.view(&mut view);
+        assert!(view[VIEW_PLATFORM_ELAPSED_S] > 0.0);
+        module.reset_loudness();
+        module.view(&mut view);
+        assert_eq!(view[VIEW_PLATFORM_ELAPSED_S], 0.0);
+        assert_eq!(view[VIEW_PLATFORM_MEASURED_DB], -200.0);
+        for _ in 0..5 { module.process(&mut l, &mut r); }
+        module.prepare(48_000.0, 257);
+        module.view(&mut view);
+        assert_eq!(view[VIEW_PLATFORM_ELAPSED_S], 0.0);
+    }
+
+    #[test]
+    fn the_output_meter_tap_is_after_this_module_and_offline_bypasses_levels() {
+        let mut module = CodecPreview::default();
+        module.prepare(48_000.0, 257);
+        module.set_param(P_PLATFORM, 5.0); // Apple AAC 256
+        module.set_param(P_PLATFORM_LEVEL, 1.0);
+        module.set_param(P_LEVEL_MATCH, 1.0);
+        let mut view = [0.0; VIEW_LEN];
+        module.view(&mut view);
+        let flags = view[VIEW_PLATFORM_FLAGS] as u8;
+        assert_eq!(flags & 8, 8);
+        assert_eq!(flags & 16, 16);
+        assert_eq!(flags & 32, 0);
+        module.set_offline(true);
+        module.view(&mut view);
+        assert_eq!(view[VIEW_PLATFORM_FLAGS] as u8 & 32, 32);
+        assert_eq!(view[VIEW_PLATFORM_GAIN_DB], 0.0);
+        assert_eq!(view[VIEW_EQUAL_TRIM_DB], 0.0);
+    }
+
+    #[test]
     fn earlier_view_slots_keep_their_places() {
         assert_eq!((VIEW_AVAILABILITY, VIEW_TRUE_PEAK_DB, VIEW_OVER_ZERO, VIEW_OVER_MINUS_ONE), (0, 4, 5, 6));
-        assert_eq!((VIEW_WORKER_LATE, VIEW_OFFLINE_INEXACT, VIEW_OFFLINE_MISSED_FRAMES, VIEW_DIFFERENCE_DB, VIEW_LEN), (7, 8, 9, 10, 65));
+        assert_eq!((VIEW_WORKER_LATE, VIEW_OFFLINE_INEXACT, VIEW_OFFLINE_MISSED_FRAMES, VIEW_DIFFERENCE_DB, VIEW_LEN), (7, 8, 9, 10, 74));
         let mut short = [1.0; 10];
         assert_eq!(CodecPreview::default().view(&mut short), 10);
     }

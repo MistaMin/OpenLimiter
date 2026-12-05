@@ -172,7 +172,7 @@ pub(crate) struct Shared {
 pub(crate) struct Worker {
     pub(crate) shared: Arc<Shared>,
     capture: ring::Producer<Chunk>,
-    pub(crate) updates: ring::Consumer<Update>,
+    pub(crate) updates: ring::Consumer<(u32, Update)>,
     pub(crate) trash: ring::Producer<Page>,
     /// The audio of lent pages the audio thread is done with, back to where it can be freed.
     pub(crate) mixes: ring::Producer<Mix>,
@@ -187,7 +187,7 @@ pub(crate) struct Worker {
 /// The worker's ends of the rings.
 struct Ends {
     capture: ring::Consumer<Chunk>,
-    updates: ring::Producer<Update>,
+    updates: ring::Producer<(u32, Update)>,
     trash: ring::Consumer<Page>,
     mixes: ring::Consumer<Mix>,
     orders: ring::Consumer<(usize, u32)>,
@@ -416,7 +416,7 @@ impl Store {
         }
         let waiting = |pages: &BTreeMap<usize, Captured>, index: &usize| pages.get(index).is_some_and(|page| !page.analysed);
         let Some(first) = range.clone().find(|index| waiting(&self.pages, index)) else { return Ok(()) };
-        for (k, index) in range.enumerate().filter(|(_, index)| *index - first < MOST && *index >= first) {
+        for (k, index) in range.enumerate().filter(|(_, index)| *index >= first && *index - first < MOST) {
             if !waiting(&self.pages, &index) {
                 continue;
             }
@@ -481,7 +481,7 @@ impl Store {
     /// Takes in pages that were read from disk. One that is proven (found by the key of the
     /// audio that is captured at its place) is a page like any that was analysed; one from the
     /// instance's list is lent, with the audio it was made from, where nothing was captured yet.
-    fn take_in(&mut self, lent: Vec<Lent>, found: &AtomicU32) {
+    fn take_in(&mut self, disk: &mut Disk, lent: Vec<Lent>, found: &AtomicU32) {
         for Lent { index, page, mix, proven } in lent {
             if index >= self.max_pages {
                 continue;
@@ -490,6 +490,7 @@ impl Store {
                 (Some(captured), true) if captured.count == PAGE && !captured.analysed && captured.looked => {
                     (captured.analysed, self.analysed) = (true, self.analysed + 1);
                     self.outbox.push_back(Update::Put(index, page));
+                    disk.adopt();
                 }
                 (None, false) => {
                     let audio: Box<[[f32; 2]]> = mix.clone();
@@ -499,7 +500,10 @@ impl Store {
                 }
                 // Audio was captured there meanwhile, or changed since it was looked up: the
                 // page is not taken; it is looked up again, or analysed.
-                _ => continue,
+                _ => {
+                    disk.forget(index);
+                    continue;
+                }
             }
             found.fetch_add(1, Release);
         }
@@ -533,9 +537,31 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
     let mut ending: Option<stems::Job> = None;
     let mut last_capture = Instant::now();
     let mut error = ERROR_NONE;
-    let mut model_version = shared.model_version.load(Acquire);
+    let mut model_version = 0;
+    let mut active_model = shared.model.lock().ok().and_then(|model| model.clone());
     'work: while !shared.stop.load(Acquire) {
         let mut busy = false;
+        if shared.model_version.load(Acquire) != model_version {
+            if let Ok(model) = shared.model.lock() {
+                active_model = model.clone();
+                model_version = shared.model_version.load(Acquire);
+            }
+            // The main thread has cleared its page table. Preserve captured input for the
+            // new analysis and discard old publications before they can change its list.
+            let lent: Vec<usize> = store.pages.iter().filter(|(_, page)| page.lent.is_some()).map(|(index, _)| *index).collect();
+            lent.into_iter().for_each(|index| store.remove(index));
+            let old: Vec<usize> = store.pages.iter().filter(|(_, page)| page.analysed).map(|(index, _)| *index).collect();
+            old.into_iter().for_each(|index| store.invalidate(index));
+            store.outbox.clear();
+            store.pages.values_mut().for_each(|page| page.looked = false);
+            store.stale |= job.is_some();
+            if let (Some(disk), Some(model)) = (&mut disk, &active_model) {
+                disk.remodel(model);
+                unproven = false;
+            }
+            shared.found.store(0, Release);
+            error = ERROR_NONE;
+        }
         // In batches: a render that is faster than the worker must not keep it from the tools,
         // the pages and the end of its thread.
         for _ in 0..BATCH {
@@ -591,36 +617,20 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
             if let (Update::Drop(index), Some(disk)) = (&update, &mut disk) {
                 disk.forget(*index);
             }
-            if let Err(back) = updates.push(update) {
-                store.outbox.push_front(back);
+            if let Err(back) = updates.push((model_version, update)) {
+                store.outbox.push_front(back.1);
                 break;
             }
         }
 
-        let version = shared.model_version.load(Acquire);
-        if version != model_version {
-            // Another model: the stems of the one before are not the module's any more, and an
-            // analysis that runs is not either. Everything is analysed again; pages that were
-            // only lent go altogether, and what is on disk is looked at anew for this model.
-            let lent: Vec<usize> = store.pages.iter().filter(|(_, page)| page.lent.is_some()).map(|(index, _)| *index).collect();
-            lent.into_iter().for_each(|index| store.remove(index));
-            let old: Vec<usize> = store.pages.iter().filter(|(_, page)| page.analysed).map(|(index, _)| *index).collect();
-            old.into_iter().for_each(|index| store.invalidate(index));
-            store.pages.values_mut().for_each(|page| page.looked = false);
-            store.stale |= job.is_some();
-            let model = shared.model.lock().map(|model| model.clone()).unwrap_or(None);
-            if let (Some(disk), Some(model)) = (&mut disk, model) {
-                disk.remodel(&model);
-                unproven = false;
-            }
-        }
         // What is on disk for this instance: the model's identity first (a large model is hashed
         // here, once), then the pages its list names, a stem file's worth a pass, from where the
         // capture is.
         if let Some(disk) = &mut disk {
             if disk.identify(true) && disk.waiting() > 0 {
                 unproven |= disk.taken;
-                store.take_in(disk.restore(playhead, (8 << 20) as u64, Duration::from_millis(20)), &shared.found);
+                let lent = disk.restore(playhead, (8 << 20) as u64, Duration::from_millis(20));
+                store.take_in(disk, lent, &shared.found);
                 busy = true;
             }
             shared.loading.store(disk.pending(), Release);
@@ -629,8 +639,8 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
         if ending.as_ref().is_some_and(stems::Job::is_finished) {
             ending = None;
         }
-        if store.fresh || version != model_version {
-            (store.fresh, model_version, error) = (false, version, ERROR_NONE);
+        if store.fresh {
+            (store.fresh, error) = (false, ERROR_NONE);
         }
         if let Some(running) = &job {
             shared.progress.store(running.progress().to_bits(), Release);
@@ -655,13 +665,11 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
             }
         } else if error == ERROR_NONE && ending.is_none() && last_capture.elapsed() >= IDLE && !disk.as_mut().is_some_and(|disk| disk.waiting() > 0 || store.find_on_disk(disk, MOST)) {
             if let Some(range) = store.next_run() {
-                // The lock is never held while the audio thread could want it: it never does.
-                let model = shared.model.lock().map(|m| m.clone()).unwrap_or(None);
-                match model {
+                match &active_model {
                     Some(path) => {
                         shared.progress.store(0, Release);
                         shared.analyses.fetch_add(1, Release);
-                        job = Some(stems::Job::start(&path, store.channel(&range, 0), store.channel(&range, 1), rate));
+                        job = Some(stems::Job::start(path, store.channel(&range, 0), store.channel(&range, 1), rate));
                         (store.job, store.stale) = (range, false);
                     }
                     None => error = ERROR_NO_MODEL,
@@ -703,6 +711,36 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn publish_keeps_the_waiting_page_after_analysed_context() {
+        let mut store = Store {
+            pages: BTreeMap::new(),
+            max_pages: 4,
+            outbox: VecDeque::new(),
+            full: 0,
+            analysed: 0,
+            job: 0..0,
+            stale: false,
+            fresh: false,
+        };
+        store.write((2 * PAGE) as u64, &[[0.25, 0.25]; 2 * PAGE]);
+        store.pages.get_mut(&2).unwrap().analysed = true;
+        store.analysed = 1;
+
+        let channel = [vec![0.125; PAGE], vec![0.25; PAGE]].concat();
+        let result = stems::Stems {
+            names: STEM_NAMES.iter().map(|name| (*name).to_owned()).collect(),
+            audio: vec![[channel.clone(), channel]; STEMS],
+        };
+        store.publish(2..4, &result).unwrap();
+        let Some(Update::Put(3, page)) = store.outbox.pop_front() else {
+            panic!("the waiting page was not published");
+        };
+        assert!(page.iter().all(|&sample| sample == 0.25));
+        assert!(store.outbox.is_empty());
+        assert_eq!(store.analysed, 2);
+    }
 
     // Review section: Worker, model and capture budget.
     // Give the worker a complete, correctly named model result with one NaN.

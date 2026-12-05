@@ -476,4 +476,21 @@ mod tests {
         let r = l.readings();
         assert!(r.integrated <= FLOOR && r.true_peak <= FLOOR && r.elapsed == 0.0);
     }
+
+    #[test]
+    fn the_copied_engine_matches_the_plugin_engine() {
+        let mut original = Loudness::new(48_000.0);
+        let mut copied = codec_preview::Loudness::new(48_000.0);
+        for i in 0..(48_000 * 6) {
+            let t = i as f64 / 48_000.0;
+            let v = (0.18 * (std::f64::consts::TAU * 997.0 * t).sin()
+                + 0.07 * (std::f64::consts::TAU * 63.0 * t).sin()) as f32;
+            original.process(v, -v * 0.5, true);
+            copied.process(v, -v * 0.5, true);
+        }
+        let a = original.readings();
+        let b = copied.readings();
+        assert!((a.integrated - b.integrated).abs() < 1.0e-4, "integrated {} vs {}", a.integrated, b.integrated);
+        assert!((a.true_peak - b.true_peak).abs() < 1.0e-4, "true peak {} vs {}", a.true_peak, b.true_peak);
+    }
 }

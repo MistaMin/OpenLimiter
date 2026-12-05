@@ -217,6 +217,14 @@ impl Chain {
         }
     }
 
+    /// The plugin's loudness meter was reset: every module that measures loudness starts again.
+    /// Audio thread: no module may allocate here.
+    pub fn reset_loudness(&mut self) {
+        for slot in &mut self.slots {
+            slot.module.reset_loudness();
+        }
+    }
+
     /// Which slot's audio and read-out to capture (`None`: none). Out of range: none.
     pub fn set_watch(&mut self, slot: Option<usize>) {
         self.watch = slot.filter(|&s| s < self.slots.len());

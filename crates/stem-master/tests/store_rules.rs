@@ -185,7 +185,7 @@ fn a_list_is_taken_only_whole_and_as_it_says() {
     assert!(rewrite(&|body| body[48..52].copy_from_slice(&(PAGES as u32).to_le_bytes())).is_none(), "a place beyond the timeline");
     // One page of one file at two places: a list must not make a timeline's worth of memory out
     // of one page on disk. (Read from the source in the review: about 13.8 GB for two hours.)
-    assert!(rewrite(&|body| { let first = body[48 + 4..48 + 80].to_vec(); body[48 + 84..48 + 160].copy_from_slice(&first) }).is_none(), "the same page of the same file twice");
+    assert!(rewrite(&|body| { let first = body[48 + 4..48 + 80].to_vec(); body[48 + 84..48 + 160].copy_from_slice(&first) }).is_some(), "repeated audio may use one slot at different timeline positions");
     assert!(rewrite(&|body| body[48 + 68..48 + 72].copy_from_slice(&(FILE_PAGES as u32).to_le_bytes())).is_none(), "a slot no stem file has");
     for len in [0, 3, 11, 48, original.len() - 1] {
         fs::write(&list, &original[..len]).unwrap();
@@ -221,6 +221,7 @@ fn a_page_no_writer_wrote_is_refused() {
     assert!(read(&|bytes| bytes[SCALES_AT..SCALES_AT + 4].copy_from_slice(&f32::MAX.to_le_bytes())).is_none(), "a scale no stem has");
     assert!(read(&|bytes| bytes[SCALES_AT..SCALES_AT + 4].copy_from_slice(&f32::NAN.to_le_bytes())).is_none(), "a scale that is not a number");
     assert!(read(&|bytes| bytes[SCALES_AT..SCALES_AT + 4].copy_from_slice(&(-1.0f32).to_le_bytes())).is_none(), "a scale under zero");
+    assert!(read(&|bytes| bytes[SCALES_AT..SCALES_AT + 4].copy_from_slice(&f32::from_bits(1).to_le_bytes())).is_none(), "a scale below the writer's floor");
     assert!(read(&|bytes| bytes[SCALES_AT + 12..SCALES_AT + 14].copy_from_slice(&i16::MIN.to_le_bytes())).is_none(), "a sample code the writer never uses");
     assert!(read(&|bytes| bytes[BODY_AT..BODY_AT + 4].copy_from_slice(&f32::INFINITY.to_le_bytes())).is_none(), "audio that is not a number");
     // The entry's own checksum is part of what it means: the same file under another sum is not it.
@@ -303,6 +304,7 @@ fn the_sweep_removes_only_what_is_the_stores_own_and_whole() {
     keep(&mut disk, 0, [2; 32], [0.25; 4]);
     keep(&mut disk, 1, [3; 32], [0.5, 0.25, 0.25, 0.0]);
     disk.flush();
+    drop(disk);
     let own = stems_files(&home);
     assert_eq!(own.len(), 2);
     let note = home.join("notes.txt");
@@ -312,7 +314,9 @@ fn the_sweep_removes_only_what_is_the_stores_own_and_whole() {
     let bad_list = home.join(format!("{}.list", "ef".repeat(12)));
     let folder = home.join("a folder");
     fs::write(&note, b"note").unwrap();
-    fs::write(&part, b"being written").unwrap();
+    let mut active = fs::File::options().write(true).create_new(true).open(&part).unwrap();
+    active.lock().unwrap();
+    active.write_all(b"being written").unwrap();
     fs::write(&like_ours, [0u8; 8]).unwrap();
     fs::write(&cut_short, &fs::read(&own[0]).unwrap()[..1000]).unwrap();
     fs::write(&bad_list, b"OLSL not a list").unwrap();
@@ -329,11 +333,114 @@ fn the_sweep_removes_only_what_is_the_stores_own_and_whole() {
     for other in [&note, &part, &like_ours, &cut_short, &bad_list, &folder] {
         assert!(other.exists(), "{} is not the store's own, whole: it stays", other.display());
     }
-    assert_eq!(left, fs::metadata(&own[0]).unwrap().len(), "what is left of its own is counted");
+    assert_eq!(left, fs::metadata(&own[0]).unwrap().len() + fs::metadata(&part).unwrap().len(), "the kept file and temporary both count");
     // A file that was used a moment ago stays as well.
     fs::File::options().write(true).open(&own[0]).unwrap().set_modified(SystemTime::now()).unwrap();
     assert_eq!(sweep(&home, 0, &BTreeSet::new(), PAGES), left);
     assert!(own[0].exists());
+}
+
+#[test]
+fn sweep_probe_child() {
+    if let Some(home) = std::env::var_os("STEM_SWEEP_PROBE") {
+        assert!(sweep(std::path::Path::new(&home), 0, &BTreeSet::new(), PAGES) > 0);
+    }
+}
+
+#[test]
+fn one_instances_sweep_respects_another_instances_holds() {
+    let dir = Scratch::new("held-by-another");
+    let id = [1; 12];
+    let mut writer = dir.disk(Some(id));
+    keep(&mut writer, 0, [2; 32], [0.25; 4]);
+    writer.flush();
+    drop(writer);
+    let mut reader = dir.disk(Some(id));
+    assert_eq!(reader.restore(0, SLOT as u64, Duration::from_secs(5)).len(), 1);
+    let home = dir.home();
+    let file = stems_files(&home).pop().unwrap();
+    let list = list_path(&home, &id);
+    for path in [&file, &list] {
+        fs::File::options().write(true).open(path).unwrap().set_modified(SystemTime::now() - Duration::from_secs(600)).unwrap();
+    }
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "sweep_probe_child"])
+        .env("STEM_SWEEP_PROBE", &home)
+        .status().unwrap();
+    assert!(status.success());
+    assert!(file.exists() && list.exists());
+    drop(reader);
+    assert_eq!(sweep(&home, 0, &BTreeSet::new(), PAGES), 0);
+    assert!(!file.exists() && !list.exists());
+}
+
+#[test]
+fn a_sweep_counts_temporaries_and_reaps_only_old_inactive_ones() {
+    let dir = Scratch::new("temp-age");
+    let whose = format!("{}.stems", "ab".repeat(32));
+    let path = |id: u64| dir.0.join(format!("{whose}.{id:016x}.part"));
+    let old = path(1);
+    let young = path(2);
+    let active = path(3);
+    let mut writing = fs::File::options().write(true).create_new(true).open(&active).unwrap();
+    writing.lock().unwrap();
+    writing.write_all(b"abc").unwrap();
+    fs::write(&old, b"abc").unwrap();
+    fs::write(&young, b"abc").unwrap();
+    for file in [&old, &active] {
+        fs::File::options().write(true).open(file).unwrap().set_modified(SystemTime::now() - Duration::from_secs(3700)).unwrap();
+    }
+    assert_eq!(sweep(&dir.0, u64::MAX, &BTreeSet::new(), PAGES), 6);
+    assert!(!old.exists() && young.exists() && active.exists());
+    drop(writing);
+    assert_eq!(sweep(&dir.0, 0, &BTreeSet::new(), PAGES), 3);
+    assert!(!active.exists() && young.exists());
+}
+
+#[test]
+fn a_repeated_orphan_page_can_be_found_and_listed_twice() {
+    let dir = Scratch::new("repeat-orphan");
+    let mut writer = dir.disk(Some([1; 12]));
+    let levels = [0.25; 4];
+    let (_, audio) = page(levels);
+    let key = page_key(&audio, writer.list.rate, &writer.list.model);
+    keep(&mut writer, 0, key, levels);
+    assert!(!list_path(&dir.home(), &[1; 12]).exists());
+    let id = [2; 12];
+    let mut next = dir.disk(Some(id));
+    assert_eq!(next.find(&[(0, key), (1, key)]), 2);
+    assert_eq!(next.restore(0, 3 * SLOT as u64, Duration::from_secs(5)).len(), 2);
+    keep(&mut next, 2, [3; 32], [0.125; 4]);
+    next.flush();
+    let list = read_list(&list_path(&dir.home(), &id), PAGES).unwrap();
+    assert_eq!(list.entries.len(), 3);
+    assert_eq!(list.entries[&0], list.entries[&1]);
+}
+
+#[test]
+fn both_lookups_try_the_next_candidate_after_a_missing_file() {
+    let dir = Scratch::new("missing-stems");
+    let mut older = dir.disk(Some([1; 12]));
+    let mut newer = dir.disk(Some([2; 12]));
+    let (_, audio) = page([0.25; 4]);
+    let key = page_key(&audio, older.list.rate, &older.list.model);
+    keep(&mut older, 0, key, [0.25; 4]);
+    older.flush();
+    keep(&mut newer, 0, key, [0.5, 0.125, 0.125, 0.25]);
+    newer.flush();
+    let missing = newer.list.entries[&0].file;
+    let old = older.list.entries[&0].file;
+    assert_ne!(old, missing);
+    let files = stems_files(&dir.home());
+    let name = format!("{}.stems", missing.iter().map(|byte| format!("{byte:02x}")).collect::<String>());
+    fs::remove_file(files.iter().find(|file| file.ends_with(&name)).unwrap()).unwrap();
+    let mut anonymous = dir.disk(None);
+    assert_eq!(anonymous.restore(0, SLOT as u64, Duration::from_secs(5)).len(), 1);
+    assert_eq!(anonymous.list.entries[&0].file, old);
+    let mut by_audio = dir.disk(Some([3; 12]));
+    assert_eq!(by_audio.find(&[(0, key)]), 1);
+    assert_eq!(by_audio.restore(0, 3 * SLOT as u64, Duration::from_secs(5)).len(), 1);
+    assert_eq!(by_audio.list.entries[&0].file, old);
 }
 
 /// Rule 1. A removal that fails is not counted as done. (Observed: 72 bytes left against a
@@ -346,6 +453,7 @@ fn a_removal_that_fails_is_not_counted() {
     let home = dir.home();
     let mut disk = dir.disk(Some([1; 12]));
     keep(&mut disk, 0, [2; 32], [0.25; 4]);
+    drop(disk);
     let file = stems_files(&home).pop().unwrap();
     fs::File::options().write(true).open(&file).unwrap().set_modified(SystemTime::now() - Duration::from_secs(600)).unwrap();
     fs::set_permissions(&home, fs::Permissions::from_mode(0o555)).unwrap();
@@ -417,7 +525,8 @@ fn a_list_that_is_gone_does_not_hide_an_older_one() {
 fn a_lookup_sees_a_list_that_was_written_since() {
     let dir = Scratch::new("index");
     let mut reader = dir.disk(Some([1; 12]));
-    let key = [2; 32];
+    let (_, audio) = page([0.25; 4]);
+    let key = page_key(&audio, reader.list.rate, &reader.list.model);
     assert_eq!(reader.find(&[(4, key)]), 0);
     let mut writer = dir.disk(Some([3; 12]));
     let kept = keep(&mut writer, 0, key, [0.25; 4]);
@@ -433,21 +542,27 @@ fn stems_for_another_rate_or_model_are_not_taken() {
     let dir = Scratch::new("rate-model");
     let id = [1; 12];
     let mut disk = dir.disk(Some(id));
-    keep(&mut disk, 0, [2; 32], [0.25; 4]);
+    let (_, audio) = page([0.25; 4]);
+    let old_key = page_key(&audio, disk.list.rate, &disk.list.model);
+    keep(&mut disk, 0, old_key, [0.25; 4]);
     disk.flush();
     let place = Place { home: Some(dir.home()), folder: None, identifier: Some(id) };
     let other = dir.0.join("other-model");
     fs::write(&other, b"another model").unwrap();
     assert_eq!(Disk::open(&place, 48_000, Some(&dir.model()), PAGES).unwrap().waiting(), 1);
     for (rate, model) in [(44_100, dir.model()), (48_000, other)] {
-        assert_eq!(Disk::open(&place, rate, Some(&model), PAGES).unwrap().waiting(), 0);
+        let mut disk = Disk::open(&place, rate, Some(&model), PAGES).unwrap();
+        assert_eq!(disk.waiting(), 0);
+        let key = page_key(&audio, rate, &disk.list.model);
+        assert_eq!(disk.find(&[(0, key)]), 0);
     }
     // And after a change of model in an open place nothing of the old one is its own.
     let mut open = Disk::open(&place, 48_000, Some(&dir.model()), PAGES).unwrap();
     assert_eq!(open.restore(0, u64::MAX, Duration::from_secs(5)).len(), 1);
     open.remodel(&dir.0.join("other-model"));
     assert!(open.identify(true) && open.waiting() == 0 && open.list.entries.is_empty());
-    assert_eq!(open.find(&[(0, [2; 32])]), 0, "nor found by content");
+    assert_eq!(open.find(&[(0, old_key)]), 1, "the orphan index can offer an old stored key");
+    assert!(open.restore(0, u64::MAX, Duration::from_secs(5)).is_empty(), "the payload key cannot validate against another model");
 }
 
 /// With a session folder that cannot be written, what went to the holding place is found again.

@@ -107,6 +107,11 @@ pub trait Module: Send {
         Meters::default()
     }
 
+    /// The plugin's own integrated loudness meter was reset by the user. A module that measures
+    /// loudness for display or gain must start again, without restarting its stream. Called on the
+    /// audio thread: never allocate, lock or wait. The default does nothing.
+    fn reset_loudness(&mut self) {}
+
     /// The host renders offline (bounce, export) rather than in real time. A module may
     /// switch to a costlier setting then, but must keep `latency()` unchanged. Never
     /// allocates. The default ignores it.

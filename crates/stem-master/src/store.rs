@@ -9,19 +9,20 @@
 //!
 //! Three rules hold here, because a session's folder sits in a user's project.
 //!
-//! 1. **Nothing is deleted that is not the store's own.** A file is removed only when it was
-//!    recognised as a stem file or a list of this store, complete: by its name and by what is
-//!    in it. A damaged file, a file of another version, a file that is still being written and
-//!    anything else in a folder is left alone, whatever the size limit says. Only the holding
-//!    place is kept to a limit at all: in a session's folder nothing is ever removed here.
-//! 2. **Nothing read from disk is used before it is checked.** A file is asked for its kind and
-//!    length before it is opened and is read in bounded pieces; counts and lengths must agree to
+//! 1. **Only the store's files are evicted.** A stem file with the store's name, header and
+//!    exact length is its own even if the body is damaged. Lists must pass their format checks.
+//!    The store also counts its temporary files and may remove abandoned ones after an hour.
+//!    Open instances protect the files they hold across processes. Eviction only visits the
+//!    holding place. Old formats and other files are left alone.
+//! 2. **Nothing read from disk is used before it is checked.** Files are opened without waiting
+//!    on pipes, checked on their opened handles and read in bounded pieces. Counts and lengths agree to
 //!    the byte; every scale, every sample code, every decoded sample and the audio a page names
 //!    must be a finite number; and the stems belong to a model by a hash of the whole of it.
 //! 3. **Stems from disk are never heard over audio they were not made from.** A page comes with
 //!    the audio it was made from (`Lent`), and the audio thread lets its stems in, sample by
-//!    sample, only where what plays is that audio to the bit, until the worker has seen the page's
-//!    audio captured and has judged it as it judges its own.
+//!    sample, after 64 consecutive equal samples, until the worker has seen the page's audio
+//!    captured and has judged it against the same tolerance as its own pages. That judgment is
+//!    approximate. A tool can ring out after the gate closes.
 //!
 //! None of this is the audio thread's work: files are read while the module is prepared, within
 //! a budget, and by the worker; they are written by the worker.
@@ -32,7 +33,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 use std::{fs, io};
 
@@ -62,6 +63,7 @@ pub const HOLDING_PLACE_LIMIT: u64 = 4 << 30;
 /// A file that was used this recently stays, whatever the limit says: another instance or
 /// another host may be about to open it.
 const FRESH: Duration = Duration::from_secs(60);
+const ABANDONED: Duration = Duration::from_secs(3600);
 /// What `prepare` may spend on reading stems: so many bytes of stem files, and so long. What is
 /// left arrives from the worker.
 pub(crate) const PREPARE_BYTES: u64 = 96 << 20;
@@ -127,26 +129,36 @@ fn word(bytes: &[u8], at: usize) -> Option<u32> {
     bytes.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
 }
 
-/// The length of what is at `path` when it is an ordinary file of at most `most` bytes. Asked
-/// before anything is opened: a pipe at a file's name would hold the open, and a file of the
-/// wrong kind must not cost the memory of its size.
-fn ordinary(path: &Path, most: u64) -> Option<u64> {
-    let data = fs::metadata(path).ok()?;
-    (data.is_file() && data.len() <= most).then_some(data.len())
+/// Open straight to the handle that will be read. On Unix a FIFO must never hold the open.
+fn cache_options() -> fs::OpenOptions {
+    let mut options = fs::OpenOptions::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // O_NONBLOCK on the supported Unix platforms (Linux and macOS).
+        let nonblock = if cfg!(target_os = "linux") { 0o4000 } else { 0x0004 };
+        options.custom_flags(nonblock);
+    }
+    options
+}
+
+fn ordinary(path: &Path, most: u64) -> Option<(fs::File, fs::Metadata)> {
+    let file = cache_options().read(true).open(path).ok()?;
+    let data = file.metadata().ok()?;
+    (data.is_file() && data.len() <= most).then_some((file, data))
 }
 
 /// The whole of an ordinary file of at most `most` bytes, and not a byte more should it grow.
 fn read_whole(path: &Path, most: u64) -> Option<Vec<u8>> {
-    let len = ordinary(path, most)?;
-    let mut bytes = Vec::with_capacity(len as usize);
-    fs::File::open(path).ok()?.take(most + 1).read_to_end(&mut bytes).ok()?;
+    let (file, data) = ordinary(path, most)?;
+    let mut bytes = Vec::with_capacity(data.len() as usize);
+    file.take(most + 1).read_to_end(&mut bytes).ok()?;
     (bytes.len() as u64 <= most).then_some(bytes)
 }
 
 /// The hash of a whole ordinary file, in pieces.
 fn hash_file(path: &Path, hasher: &mut Sha256) -> Option<()> {
-    ordinary(path, u64::MAX)?;
-    let mut file = fs::File::open(path).ok()?;
+    let (mut file, _) = ordinary(path, u64::MAX)?;
     let mut piece = vec![0u8; 1 << 16];
     loop {
         match file.read(&mut piece).ok()? {
@@ -160,7 +172,7 @@ fn hash_file(path: &Path, hasher: &mut Sha256) -> Option<()> {
 /// graph with external weights holds their file's name). With each its length and when it was
 /// last changed, which is what a remembered identity is good for.
 fn model_files(path: &Path) -> Option<Vec<(PathBuf, u64, SystemTime)>> {
-    let stamp = |path: &Path| fs::metadata(path).ok().filter(fs::Metadata::is_file).and_then(|data| Some((path.to_path_buf(), data.len(), data.modified().ok()?)));
+    let stamp = |path: &Path| ordinary(path, u64::MAX).and_then(|(_, data)| Some((path.to_path_buf(), data.len(), data.modified().ok()?)));
     let mut files = vec![stamp(path)?];
     // The graph is read to look for names only when it is small enough to be one with weights
     // beside it; one that holds its own weights names no other file.
@@ -265,7 +277,7 @@ fn unpack(body: &[u8]) -> Option<(Page, Mix)> {
     let mut page = Vec::with_capacity(STEMS * 2 * PAGE);
     for (scale, stem) in scales.chunks(4).zip(samples.chunks(2 * PAGE * 2)) {
         let scale = f32::from_le_bytes([scale[0], scale[1], scale[2], scale[3]]);
-        if !(scale > 0.0 && scale <= MOST_SCALE) {
+        if !(f32::MIN_POSITIVE..=MOST_SCALE).contains(&scale) {
             return None;
         }
         let step = scale / 32767.0;
@@ -289,14 +301,19 @@ fn unpack(body: &[u8]) -> Option<(Page, Mix)> {
 fn put(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
     fs::create_dir_all(dir)?;
     let temporary = dir.join(format!("{name}.{}.part", hex(&new_identifier()[..8])));
+    publish(&temporary, &dir.join(name), bytes)
+}
+
+fn publish(temporary: &Path, destination: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file = fs::File::options().write(true).create_new(true).open(temporary)?;
     let written = (|| {
-        let mut file = fs::File::options().write(true).create_new(true).open(&temporary)?;
+        file.lock()?;
         file.write_all(bytes)?;
         file.sync_all()?;
-        fs::rename(&temporary, dir.join(name))
+        fs::rename(temporary, destination)
     })();
     if written.is_err() {
-        let _ = fs::remove_file(&temporary);
+        let _ = fs::remove_file(temporary);
     }
     written
 }
@@ -349,12 +366,12 @@ pub(crate) fn write_stems(dir: &Path, pages: &mut [Fresh]) -> (Vec<(usize, Entry
 
 /// How many pages the stem file at `path` holds when it is one of this store's, complete: its
 /// mark, its version, a count a writer can have written, and exactly the length that goes with it.
-fn stems_count(path: &Path) -> Option<usize> {
-    let len = ordinary(path, (STEMS_HEAD + FILE_PAGES * SLOT) as u64)?;
+fn open_stems(path: &Path) -> Option<(fs::File, usize)> {
+    let (mut file, data) = ordinary(path, (STEMS_HEAD + FILE_PAGES * SLOT) as u64)?;
     let mut head = [0u8; STEMS_HEAD];
-    fs::File::open(path).ok()?.read_exact(&mut head).ok()?;
+    file.read_exact(&mut head).ok()?;
     let count = word(&head, 8)? as usize;
-    (&head[..4] == STEMS_MARK && word(&head, 4)? == VERSION && (1..=FILE_PAGES).contains(&count) && len == (STEMS_HEAD + count * SLOT) as u64).then_some(count)
+    (&head[..4] == STEMS_MARK && word(&head, 4)? == VERSION && (1..=FILE_PAGES).contains(&count) && data.len() == (STEMS_HEAD + count * SLOT) as u64).then_some((file, count))
 }
 
 /// The pages of a stem file that `wanted` names, in that order, each with the audio it was made
@@ -364,8 +381,7 @@ fn stems_count(path: &Path) -> Option<usize> {
 pub(crate) fn read_stems(dir: &Path, file: &Key, wanted: &[Entry]) -> Vec<Option<(Page, Mix)>> {
     let path = stems_path(dir, file);
     let none = || wanted.iter().map(|_| None).collect();
-    let Some(count) = stems_count(&path) else { return none() };
-    let Ok(mut source) = fs::File::open(&path) else { return none() };
+    let Some((mut source, count)) = open_stems(&path) else { return none() };
     let mut slot = vec![0u8; SLOT];
     let pages = wanted
         .iter()
@@ -381,7 +397,7 @@ pub(crate) fn read_stems(dir: &Path, file: &Key, wanted: &[Entry]) -> Vec<Option
         })
         .collect();
     // Used now: the last to go when the holding place is over its limit.
-    let _ = fs::File::options().write(true).open(&path).and_then(|file| file.set_modified(SystemTime::now()));
+    let _ = source.set_modified(SystemTime::now());
     pages
 }
 
@@ -437,8 +453,7 @@ pub(crate) fn write_list(dir: &Path, identifier: &[u8; 12], list: &List, gone: &
 /// The list at `path` for a timeline of `pages` pages; `None` unless it is one of this store's
 /// and whole: its mark, its version, a hash that is right, exactly as many entries as it says and
 /// as its length holds, each at a place of its own inside the timeline, in a slot a stem file
-/// can have, and no two of them the same page of the same file (a list cannot make one page on
-/// disk into a timeline's worth of pages in memory).
+/// can have. Repeated audio can name the same slot from distinct timeline positions.
 pub(crate) fn read_list(path: &Path, pages: usize) -> Option<List> {
     let bytes = read_whole(path, (LIST_HEAD + pages.min(u32::MAX as usize) * ENTRY + 32) as u64)?;
     let (body, sum) = bytes.split_at_checked(bytes.len().checked_sub(32)?)?;
@@ -451,11 +466,10 @@ pub(crate) fn read_list(path: &Path, pages: usize) -> Option<List> {
         return None;
     }
     let mut list = List { rate, model, entries: BTreeMap::new() };
-    let mut slots = BTreeSet::new();
     for entry in entries.chunks(ENTRY) {
         let (index, slot) = (word(entry, 0)? as usize, word(entry, 68)?);
         let entry = Entry { key: Key::try_from(&entry[4..36]).ok()?, file: Key::try_from(&entry[36..68]).ok()?, slot, sum: <[u8; 8]>::try_from(&entry[72..80]).ok()? };
-        if index >= pages || slot as usize >= FILE_PAGES || !slots.insert((entry.file, slot)) || list.entries.insert(index, entry).is_some() {
+        if index >= pages || slot as usize >= FILE_PAGES || list.entries.insert(index, entry).is_some() {
             return None;
         }
     }
@@ -488,24 +502,70 @@ fn newest(dir: &Path, ending: &str) -> Vec<(SystemTime, u64, PathBuf)> {
 
 /// True when `name` is `digits` hexadecimal digits and then `ending`.
 fn named(path: &Path, digits: usize, ending: &str) -> bool {
-    path.file_name().and_then(|name| name.to_str()).and_then(|name| name.strip_suffix(ending)).is_some_and(|stem| stem.len() == digits && stem.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()))
+    path.file_name().and_then(|name| name.to_str()).and_then(|name| name.strip_suffix(ending)).is_some_and(|stem| lower_hex(stem, digits))
 }
 
-/// Keeps the store's own files in the holding place to `limit` bytes: those unused for the
-/// longest time go first. Only a file that was recognised as a stem file or a list of this
-/// store, whole, by its name and by what is in it, is counted and can go; not one of `held`
-/// (what an open instance uses), not one that was used in the last minute. Everything else in
-/// the folder is not looked at twice. A file that could not be removed is still there and still
-/// counted. Returns the bytes the store's own files take afterwards.
+fn lower_hex(name: &str, digits: usize) -> bool {
+    name.len() == digits && name.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+fn temporary(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else { return false };
+    let Some((base, token)) = name.strip_suffix(".part").and_then(|name| name.rsplit_once('.')) else { return false };
+    lower_hex(token, 16) && (named(Path::new(base), 64, ".stems") || named(Path::new(base), 24, ".list"))
+}
+
+/// A fixed set of lock names protects cache paths even when a list is atomically replaced.
+/// Paths in the same bucket share the hold, so the sweep may conservatively keep extra files.
+fn lock_bucket(path: &Path) -> Option<u8> {
+    u8::from_str_radix(path.file_name()?.to_str()?.get(..2)?, 16).ok()
+}
+
+fn open_bucket(home: &Path, bucket: u8) -> io::Result<fs::File> {
+    let dir = home.join(".holds");
+    fs::create_dir_all(&dir)?;
+    let file = cache_options().read(true).write(true).create(true).truncate(false).open(dir.join(format!("{bucket:02x}")))?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("not a cache lock file"));
+    }
+    Ok(file)
+}
+
+fn old_enough(used: SystemTime, now: SystemTime, age: Duration) -> bool {
+    now.duration_since(used).is_ok_and(|since| since >= age)
+}
+
+fn remove_temporary(path: &Path, now: SystemTime) -> bool {
+    let Some((file, data)) = ordinary(path, u64::MAX) else { return false };
+    file.try_lock().is_ok()
+        && data.modified().is_ok_and(|used| old_enough(used, now, ABANDONED))
+        && fs::remove_file(path).is_ok()
+}
+
+/// Counts recognized cache entries and temporaries. Evicts final entries under the limit and
+/// reaps abandoned temporaries even below the limit. A failed removal leaves the bytes counted.
 pub(crate) fn sweep(home: &Path, limit: u64, held: &BTreeSet<PathBuf>, pages: usize) -> u64 {
-    let own = |path: &Path| (named(path, 64, ".stems") && stems_count(path).is_some()) || (named(path, 24, ".list") && read_list(path, pages).is_some());
-    let mut files: Vec<(SystemTime, u64, PathBuf)> = newest(home, "").into_iter().filter(|file| own(&file.2)).collect();
+    let own = |path: &Path| (named(path, 64, ".stems") && open_stems(path).is_some()) || (named(path, 24, ".list") && read_list(path, pages).is_some());
+    let files: Vec<_> = newest(home, "").into_iter().filter(|file| temporary(&file.2) || own(&file.2)).collect();
     let mut total: u64 = files.iter().map(|file| file.1).sum();
     let now = SystemTime::now();
-    while total > limit {
-        let Some((used, len, path)) = files.pop() else { break };
-        let fresh = now.duration_since(used).map_or(true, |since| since < FRESH);
-        if !fresh && !held.contains(&path) && fs::remove_file(&path).is_ok() {
+    let mut finals = Vec::new();
+    for (used, len, path) in files {
+        if !temporary(&path) {
+            finals.push((used, len, path));
+        } else if old_enough(used, now, ABANDONED) && remove_temporary(&path, now) {
+            total -= len;
+        }
+    }
+    for (used, len, path) in finals.into_iter().rev() {
+        if total <= limit { break; }
+        if held.contains(&path) || !old_enough(used, now, FRESH) { continue; }
+        let Some(bucket) = lock_bucket(&path) else { continue };
+        let Ok(lock) = open_bucket(home, bucket) else { continue };
+        if lock.try_lock().is_ok()
+            && fs::symlink_metadata(&path).ok().filter(fs::Metadata::is_file).and_then(|data| data.modified().ok()).is_some_and(|used| old_enough(used, now, FRESH))
+            && own(&path) && fs::remove_file(&path).is_ok()
+        {
             total -= len;
         }
     }
@@ -527,8 +587,44 @@ pub const KEPT_NOTHING: u32 = 0;
 pub const KEPT_ON_DISK: u32 = 1;
 pub const KEPT_FAILED: u32 = 2;
 
-/// Pages of other lists by their key, and when the folders they were read from last changed.
-type Others = (HashMap<Key, Entry>, Vec<Option<SystemTime>>);
+/// Candidate pages in preference order and the folder timestamps at the time of the scan.
+type Others = (HashMap<Key, Arc<Vec<Entry>>>, Vec<Option<SystemTime>>);
+
+struct Pending {
+    entries: Arc<Vec<Entry>>,
+    next: usize,
+    proven: bool,
+}
+
+impl Pending {
+    fn add(&mut self, entry: Entry) {
+        if !self.entries.contains(&entry) { Arc::make_mut(&mut self.entries).push(entry); }
+    }
+
+    fn choices(&self) -> &[Entry] {
+        &self.entries[self.next..]
+    }
+}
+
+/// Orphans still carry the audio key and checksum for every slot. Check the name against those
+/// fields before indexing it. Restoration verifies the body when the slot is actually requested.
+fn stem_entries(path: &Path) -> Option<Vec<Entry>> {
+    if !named(path, 64, ".stems") { return None; }
+    let (mut file, count) = open_stems(path)?;
+    let mut sha = Sha256::new();
+    let mut entries = Vec::with_capacity(count);
+    for slot in 0..count {
+        let mut header = [0; 40];
+        file.seek(SeekFrom::Start((STEMS_HEAD + slot * SLOT) as u64)).ok()?;
+        file.read_exact(&mut header).ok()?;
+        sha.update(header);
+        entries.push(Entry { key: header[..32].try_into().ok()?, file: [0; 32], slot: slot as u32, sum: header[32..].try_into().ok()? });
+    }
+    let key: Key = sha.finalize().into();
+    if path.file_stem()?.to_str()? != hex(&key) { return None; }
+    entries.iter_mut().for_each(|entry| entry.file = key);
+    Some(entries)
+}
 
 /// An instance's stems on disk: where they are, which list is its own, and what the list says.
 pub(crate) struct Disk {
@@ -548,13 +644,16 @@ pub(crate) struct Disk {
     again: Option<Instant>,
     /// Pages the list names that are still to be read, with whether their audio is known to be
     /// at their place.
-    waiting: BTreeMap<usize, (Entry, bool)>,
+    waiting: BTreeMap<usize, Pending>,
     /// The place came with an identifier: the list is the instance's own, by name.
     named: bool,
     /// The pages it started with are another list's, taken without an identifier.
     pub(crate) taken: bool,
     /// Pages of other lists in these folders, by key, and what the folders looked like then.
     others: Option<Others>,
+    /// Locks for final names this instance is using in the holding place.
+    held_lists: BTreeSet<PathBuf>,
+    pins: BTreeMap<u8, fs::File>,
     pub(crate) kept: u32,
 }
 
@@ -579,6 +678,8 @@ impl Disk {
             named: place.identifier.is_some(),
             taken: false,
             others: None,
+            held_lists: BTreeSet::new(),
+            pins: BTreeMap::new(),
             kept: KEPT_NOTHING,
         };
         disk.identify(false);
@@ -597,30 +698,88 @@ impl Disk {
         let named = self.named;
         let Some(model) = model_identity(&self.model, wait) else { return false };
         (self.list.model, self.identified) = (model, true);
-        let fits = |list: &List| list.rate == self.list.rate && list.model == model;
-        let found = if named {
-            let mut lists: Vec<(SystemTime, List)> = self.dirs().filter_map(|dir| {
+        let rate = self.list.rate;
+        let pages = self.pages;
+        let fits = |list: &List| list.rate == rate && list.model == model;
+        if named {
+            let mut lists: Vec<_> = self.dirs().filter_map(|dir| {
                 let path = list_path(dir, &self.identifier);
-                Some((fs::metadata(&path).ok()?.modified().ok()?, read_list(&path, self.pages).filter(fits)?))
+                Some((fs::metadata(&path).ok()?.modified().ok()?, path))
             }).collect();
-            lists.sort_by_key(|list| list.0);
-            lists.into_iter().map(|list| list.1).reduce(|mut older, newer| {
-                older.entries.extend(newer.entries);
-                older
-            })
+            lists.sort_by_key(|list| std::cmp::Reverse(list.0));
+            for (_, path) in lists {
+                if self.hold_list(&path) {
+                    if let Some(list) = read_list(&path, pages).filter(fits) {
+                        for (index, entry) in list.entries {
+                            self.waiting.entry(index).or_insert_with(|| Pending { entries: Arc::default(), next: 0, proven: false }).add(entry);
+                        }
+                    }
+                }
+            }
         } else {
             let last = LAST.lock().ok().and_then(|last| last.iter().find(|(place, _)| *place == self.home).map(|(_, list)| list.clone()));
-            let found = last.into_iter().chain(newest(&self.home, ".list").into_iter().map(|file| file.2)).find_map(|path| Some((read_list(&path, self.pages).filter(fits)?, path)));
-            found.map(|(list, path)| {
-                remember(&self.home, path);
-                list
-            })
-        };
-        if let Some(found) = found {
-            self.taken = !named && !found.entries.is_empty();
-            self.waiting = found.entries.into_iter().map(|(index, entry)| (index, (entry, false))).collect();
+            let mut missing = BTreeSet::new();
+            let mut visited = BTreeSet::new();
+            for path in last.into_iter().chain(newest(&self.home, ".list").into_iter().map(|file| file.2)) {
+                if !visited.insert(path.clone()) || !self.hold_list(&path) { continue; }
+                let Some(list) = read_list(&path, pages).filter(fits) else { continue };
+                let mut counts = HashMap::new();
+                let mut readable = BTreeMap::new();
+                let mut absent = BTreeSet::new();
+                for (index, entry) in list.entries {
+                    if self.taken && !missing.contains(&index) { continue; }
+                    let count = counts.entry(entry.file).or_insert_with(|| self.dirs()
+                        .filter_map(|dir| open_stems(&stems_path(dir, &entry.file)).map(|(_, count)| count)).max().unwrap_or(0));
+                    if entry.slot as usize >= *count { absent.insert(index); }
+                    else { readable.insert(index, Pending { entries: Arc::new(vec![entry]), next: 0, proven: false }); }
+                }
+                if readable.is_empty() { continue; }
+                if !self.taken {
+                    remember(&self.home, path);
+                    missing = absent;
+                    self.taken = true;
+                } else {
+                    missing.retain(|index| !readable.contains_key(index));
+                }
+                self.waiting.extend(readable);
+                if missing.is_empty() { break; }
+            }
         }
+        self.pin_waiting();
         true
+    }
+
+    fn pin(&mut self, path: &Path) -> bool {
+        let Some(bucket) = lock_bucket(path) else { return false };
+        self.pin_bucket(bucket)
+    }
+
+    fn pin_bucket(&mut self, bucket: u8) -> bool {
+        let std::collections::btree_map::Entry::Vacant(slot) = self.pins.entry(bucket) else { return true };
+        let Ok(file) = open_bucket(&self.home, bucket) else { return false };
+        if file.try_lock_shared().is_err() { return false; }
+        slot.insert(file);
+        true
+    }
+
+    fn hold_list(&mut self, path: &Path) -> bool {
+        if path.parent() != Some(self.home.as_path()) { return true; }
+        if !self.pin(path) { return false; }
+        self.held_lists.insert(path.to_path_buf());
+        true
+    }
+
+    fn pin_waiting(&mut self) {
+        let buckets: BTreeSet<u8> = self.waiting.values().filter_map(|pending| pending.choices().first()).map(|entry| entry.file[0]).collect();
+        for bucket in buckets { self.pin_bucket(bucket); }
+    }
+
+    fn release_unused_pins(&mut self) {
+        let held: BTreeSet<u8> = self.held_lists.iter().filter_map(|path| lock_bucket(path))
+            .chain(self.list.entries.values().map(|entry| entry.file[0]))
+            .chain(self.waiting.values().filter_map(|pending| pending.choices().first()).map(|entry| entry.file[0]))
+            .collect();
+        self.pins.retain(|bucket, _| held.contains(bucket));
     }
 
     /// Where files are looked for: the session's folder first, then the holding place.
@@ -643,6 +802,8 @@ impl Disk {
     pub(crate) fn give_back(&mut self) {
         self.waiting.clear();
         self.list.entries.clear();
+        self.held_lists.clear();
+        self.pins.clear();
         (self.taken, self.dirty) = (false, false);
     }
 
@@ -653,20 +814,39 @@ impl Disk {
     pub(crate) fn restore(&mut self, from: usize, bytes: u64, time: Duration) -> Vec<Lent> {
         let (begun, mut read, mut lent) = (Instant::now(), 0u64, Vec::new());
         while let Some(first) = self.waiting.range(from..).next().or_else(|| self.waiting.iter().next()).map(|(index, _)| *index) {
-            let file = self.waiting[&first].0.file;
+            let file = self.waiting[&first].choices()[0].file;
+            let pinned = self.pin_bucket(file[0]);
             // One file at a time, each read once: its pages that are waiting, the nearest first.
             let room = ((bytes.saturating_sub(read)) as usize / SLOT).max(1);
-            let wanted: Vec<(usize, Entry, bool)> = self.waiting.range(first..).chain(self.waiting.range(..first)).filter(|(_, (entry, _))| entry.file == file).take(room).map(|(index, (entry, proven))| (*index, *entry, *proven)).collect();
+            let wanted: Vec<_> = self.waiting.range(first..).chain(self.waiting.range(..first))
+                .filter_map(|(index, pending)| {
+                    let entry = *pending.choices().first()?;
+                    (entry.file == file).then_some((*index, entry, pending.proven))
+                }).take(room).collect();
             let entries: Vec<Entry> = wanted.iter().map(|(_, entry, _)| *entry).collect();
-            let pages = self.dirs().map(|dir| read_stems(dir, &file, &entries)).find(|pages| pages.iter().any(Option::is_some)).unwrap_or_else(|| entries.iter().map(|_| None).collect());
+            let mut pages: Vec<_> = entries.iter().map(|_| None).collect();
+            for dir in self.dirs().filter(|dir| *dir != self.home.as_path() || pinned) {
+                for (page, from_dir) in pages.iter_mut().zip(read_stems(dir, &file, &entries)) {
+                    if page.is_none() { *page = from_dir; }
+                }
+                if pages.iter().all(Option::is_some) { break; }
+            }
             for ((index, entry, proven), page) in wanted.into_iter().zip(pages) {
-                self.waiting.remove(&index);
-                match page {
+                match page.filter(|(_, mix)| !proven || page_key(&mix[..], self.list.rate, &self.list.model) == entry.key) {
                     Some((page, mix)) => {
+                        self.waiting.remove(&index);
                         self.list.entries.insert(index, entry);
                         lent.push(Lent { index, page, mix, proven });
                     }
-                    None => self.dirty |= self.list.entries.remove(&index).is_some(),
+                    None => {
+                        if let Some(pending) = self.waiting.get_mut(&index) {
+                            pending.next += 1;
+                            if pending.choices().is_empty() {
+                                self.waiting.remove(&index);
+                                self.dirty |= self.list.entries.remove(&index).is_some();
+                            }
+                        }
+                    }
                 }
                 read += SLOT as u64;
             }
@@ -674,6 +854,7 @@ impl Disk {
                 break;
             }
         }
+        self.release_unused_pins();
         lent
     }
 
@@ -690,6 +871,7 @@ impl Disk {
         }
         if written.is_ok() {
             for (index, entry) in entries {
+                self.pin_bucket(entry.file[0]);
                 self.list.entries.insert(index, entry);
                 self.gone.remove(&index);
             }
@@ -697,6 +879,11 @@ impl Disk {
             self.sweep();
         }
         self.kept = if written.is_ok() { KEPT_ON_DISK } else { KEPT_FAILED };
+    }
+
+    /// A page found by content still matches the worker's capture and can be listed here.
+    pub(crate) fn adopt(&mut self) {
+        self.dirty = true;
     }
 
     /// The page at `index` is no longer this instance's.
@@ -715,7 +902,9 @@ impl Disk {
         if !self.dirty || !self.identified || self.again.is_some_and(|again| Instant::now() < again) {
             return;
         }
+        self.release_unused_pins();
         let dir = self.folder.clone().unwrap_or_else(|| self.home.clone());
+        self.hold_list(&list_path(&self.home, &self.identifier));
         let written = write_list(&dir, &self.identifier, &self.list, &self.gone, self.pages).or_else(|_| write_list(&self.home, &self.identifier, &self.list, &self.gone, self.pages));
         self.dirty = written.is_err();
         if written.is_ok() {
@@ -737,25 +926,34 @@ impl Disk {
         if self.others.as_ref().is_none_or(|(_, then)| *then != looks) {
             let own = list_path(&self.home, &self.identifier).file_name().map(|name| name.to_os_string());
             let (rate, model) = (self.list.rate, self.list.model);
-            let mut others = HashMap::new();
+            let mut others: HashMap<Key, Vec<Entry>> = HashMap::new();
             // The newest list first, and the first entry for a key stays.
             let mut lists: Vec<(SystemTime, u64, PathBuf)> = self.dirs().flat_map(|dir| newest(dir, ".list")).filter(|file| file.2.file_name().map(|name| name.to_os_string()) != own).collect();
             lists.sort_by_key(|file| std::cmp::Reverse(file.0));
             for list in lists.iter().filter_map(|file| read_list(&file.2, self.pages)).filter(|list| list.rate == rate && list.model == model) {
                 for entry in list.entries.into_values() {
-                    others.entry(entry.key).or_insert(entry);
+                    let choices = others.entry(entry.key).or_default();
+                    if !choices.contains(&entry) { choices.push(entry); }
                 }
             }
-            self.others = Some((others, looks));
+            // A stem can outlive its list when two writers race or publishing is interrupted.
+            for (_, _, path) in self.dirs().flat_map(|dir| newest(dir, ".stems")) {
+                for entry in stem_entries(&path).into_iter().flatten() {
+                    let choices = others.entry(entry.key).or_default();
+                    if !choices.contains(&entry) { choices.push(entry); }
+                }
+            }
+            self.others = Some((others.into_iter().map(|(key, entries)| (key, Arc::new(entries))).collect(), looks));
         }
         let Some((others, _)) = &self.others else { return 0 };
         let mut found = 0;
         for (index, key) in keys {
-            if let Some(entry) = others.get(key) {
-                self.waiting.insert(*index, (*entry, true));
+            if let Some(entries) = others.get(key) {
+                self.waiting.insert(*index, Pending { entries: Arc::clone(entries), next: 0, proven: true });
                 found += 1;
             }
         }
+        self.pin_waiting();
         found
     }
 
@@ -766,13 +964,16 @@ impl Disk {
         all.into_iter().for_each(|index| self.forget(index));
         (self.model, self.identified, self.others, self.taken) = (model.to_path_buf(), false, None, false);
         self.waiting.clear();
+        self.held_lists.clear();
+        self.pins.clear();
         // What was given up was the other model's: this model's list on disk is not touched by it.
         (self.gone, self.dirty) = (BTreeSet::new(), false);
     }
 
     /// Keeps the holding place to its limit. Never the session's folder.
     pub(crate) fn sweep(&self) -> u64 {
-        let mut held: BTreeSet<PathBuf> = self.list.entries.values().chain(self.waiting.values().map(|(entry, _)| entry)).map(|entry| stems_path(&self.home, &entry.file)).collect();
+        let mut held = self.held_lists.clone();
+        held.extend(self.list.entries.values().chain(self.waiting.values().filter_map(|pending| pending.choices().first())).map(|entry| stems_path(&self.home, &entry.file)));
         held.insert(list_path(&self.home, &self.identifier));
         sweep(&self.home, HOLDING_PLACE_LIMIT, &held, self.pages)
     }
@@ -787,4 +988,22 @@ fn new_identifier() -> [u8; 12] {
     let mut identifier = [0; 12];
     identifier.copy_from_slice(&unique[..12]);
     identifier
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_exclusive_create_leaves_the_other_writers_file() {
+        let dir = std::env::temp_dir().join(hex(&new_identifier()));
+        fs::create_dir(&dir).unwrap();
+        let part = dir.join("writer.part");
+        let final_name = dir.join("written.stems");
+        fs::write(&part, b"other writer").unwrap();
+        assert_eq!(publish(&part, &final_name, b"new writer").unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&part).unwrap(), b"other writer");
+        assert!(!final_name.exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
 }

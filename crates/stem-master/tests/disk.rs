@@ -10,6 +10,56 @@ use stem_master::*;
 
 const PAGES: usize = 40;
 
+#[test]
+fn a_seek_restarts_the_lent_page_match_count() {
+    let home = scratch("seek-proof");
+    let (_, left, right, identifier) = analysed(&home, 71);
+    let mut m = StemMaster::default();
+    m.set_place(Place { home: Some(home.clone()), identifier: Some(identifier), ..Place::default() });
+    let mut m = start(m, RATE);
+    level(&mut m, VOCALS, -12.0);
+    m.reset();
+    let at = 3 * PAGE + 513;
+    let (a, _) = play(&mut m, &left[at..at + 128], &right[at..at + 128], at as i64);
+    assert_ne!(a[63], left[at + 63]);
+    let (a, b) = play(&mut m, &left[at..at + 64], &right[at..at + 64], at as i64);
+    assert_eq!(a[..63], left[at..at + 63]);
+    assert_eq!(b[..63], right[at..at + 63]);
+    assert_ne!(a[63], left[at + 63]);
+    drop(m);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn model_change_during_worker_startup_cannot_reuse_old_stems() {
+    let home = scratch("model-start");
+    let (_, left, right, _) = analysed(&home, 73);
+    for i in 0..4096 {
+        std::fs::write(home.join(format!("untouched-{i}")), []).unwrap();
+    }
+    let mut m = StemMaster::with_tools(vec![]);
+    m.set_place(Place { home: Some(home.clone()), identifier: Some([9; 12]), ..Place::default() });
+    let mut m = start(m, RATE);
+    m.set_model(&model().with_file_name("toy3.onnx"));
+    play(&mut m, &left[..2 * PAGE], &right[..2 * PAGE], 0);
+    let start = Instant::now();
+    loop {
+        m.set_transport(false, 0);
+        m.process(&mut [0.0; 16], &mut [0.0; 16]);
+        let v = view(&m);
+        assert_eq!(v[VIEW_RESTORED_S], 0.0);
+        if v[VIEW_ERROR] != 0.0 {
+            assert_eq!(v[VIEW_ERROR], ERROR_STEM_NAMES as f32);
+            assert_eq!(m.analyses(), 1);
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    drop(m);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// An empty folder of the test's own to keep stems in.
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("stem-master-disk-{name}-{}", std::process::id()));
