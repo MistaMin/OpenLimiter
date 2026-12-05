@@ -41,6 +41,10 @@ pub struct Settings {
     pub mid_side: bool,
     pub focus: [Focus; MAX_FOCUS],
     pub focus_count: usize,
+    /// With a key: duck where the key has energy, in place of cutting what rings in the key.
+    /// A bin is then cut by how far the key is over `floor_db` in it (less the knee), whatever
+    /// the level of the signal that is cut. Without a key it changes nothing.
+    pub unmask: bool,
 }
 
 impl Default for Settings {
@@ -61,6 +65,7 @@ impl Default for Settings {
             mid_side: false,
             focus: [Focus { hz: 1000.0, amount: 0.0, q: 1.0 }; MAX_FOCUS],
             focus_count: 0,
+            unmask: false,
         }
     }
 }
@@ -360,7 +365,9 @@ impl Engine {
                 let (lo, hi) = (self.env_low[k], self.env_high[k]);
                 let surroundings = ((self.prefix[hi + 1] - self.prefix[lo]) / (hi - lo + 1) as f64) as f32;
                 let level = self.level_db[ch][k];
-                let excess = level - surroundings - knee;
+                // The suppressor cuts a bin that sticks out of its surroundings. Unmasking cuts a
+                // bin in which the key is over the floor: the key alone says where.
+                let excess = if s.unmask && keyed { level - s.floor_db - knee } else { level - surroundings - knee };
                 let mut cut = 0.0f32;
                 if excess > 0.0 && depth > 0.0 {
                     cut = if s.hard { (ratio * excess).min(40.0) } else { ceiling * (ratio * excess / ceiling).tanh() };

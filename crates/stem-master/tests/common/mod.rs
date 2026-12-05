@@ -248,6 +248,25 @@ pub fn ready_with(m: StemMaster, pages: usize, seed: u64) -> (StemMaster, Vec<f3
     (m, l, r)
 }
 
+/// The power of `x[from..to]` within a narrow band around `hz` (20 Hz wide at 44.1 kHz), in dB.
+/// The difference of two of these, of a signal and of the same signal filtered, is the filter's
+/// gain there.
+pub fn level_at(x: &[f32], hz: f64, from: usize, to: usize) -> f64 {
+    let mut power = 0.0;
+    for step in -4..=4 {
+        let w = std::f64::consts::TAU * (hz + f64::from(step) * 2.5) / f64::from(RATE);
+        let (c, s) = (w.cos(), w.sin());
+        let (mut re, mut im, mut pr, mut pi) = (0.0, 0.0, 1.0, 0.0);
+        for v in &x[from..to] {
+            re += f64::from(*v) * pr;
+            im += f64::from(*v) * pi;
+            (pr, pi) = (pr * c - pi * s, pr * s + pi * c);
+        }
+        power += re * re + im * im;
+    }
+    10.0 * (power + 1e-30).log10()
+}
+
 /// Error energy over reference energy, in dB.
 pub fn db(got: &[f32], want: &[f32]) -> f64 {
     assert_eq!(got.len(), want.len());

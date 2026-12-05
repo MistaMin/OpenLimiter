@@ -8,6 +8,10 @@
 //! The latency is the STFT length minus one (2047 samples up to 50 kHz, 4095 up to 100 kHz, 8191
 //! above) and does not change with the settings. `process_keyed` with the Sidechain switch on
 //! detects from the key; plain `process` (or the switch off) detects from the input.
+//!
+//! [`ResonanceSuppressor::set_unmask`] (not a parameter, off by default) changes what a key
+//! does: the input is then ducked, bin by bin, where the key has energy over the floor, so that
+//! the key's own signal is heard through it. It needs the Sidechain switch on and a key.
 
 #![allow(clippy::excessive_precision)]
 
@@ -107,6 +111,7 @@ pub struct ResonanceSuppressor {
     values: [f32; NPARAMS],
     engine: Option<Engine>,
     sample_rate: f32,
+    unmask: bool,
 }
 
 impl Default for ResonanceSuppressor {
@@ -115,7 +120,7 @@ impl Default for ResonanceSuppressor {
         for (v, p) in values.iter_mut().zip(PARAMS.iter()) {
             *v = p.default;
         }
-        ResonanceSuppressor { values, engine: None, sample_rate: 48000.0 }
+        ResonanceSuppressor { values, engine: None, sample_rate: 48000.0, unmask: false }
     }
 }
 
@@ -124,9 +129,19 @@ impl ResonanceSuppressor {
         PARAMS.iter().position(|p| p.id == id)
     }
 
+    /// What a key does while the Sidechain switch is on. Off, which is how the module comes, the
+    /// resonances found in the key are cut in the input. On, the input is ducked bin by bin where
+    /// the key is over the Floor (by more than the knee Selectivity sets), up to the cut Depth
+    /// allows, whatever the input's own level: a key that is silent cuts nothing. Without a key
+    /// it changes nothing. Not a parameter; never allocates.
+    pub fn set_unmask(&mut self, on: bool) {
+        self.unmask = on;
+    }
+
     fn settings(&self) -> Settings {
         let v = &self.values;
         let mut s = Settings {
+            unmask: self.unmask,
             depth: v[P_DEPTH] / 100.0,
             sharpness: v[P_SHARPNESS] / 100.0,
             selectivity: v[P_SELECTIVITY] / 100.0,

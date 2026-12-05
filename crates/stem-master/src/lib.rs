@@ -18,6 +18,7 @@
 //! leaving and coming back. `prepare` makes the tools that are switched on then and there.
 
 mod ring;
+mod unmask;
 mod worker;
 
 use olm_api::{Kind, Module, ParamDesc};
@@ -106,6 +107,8 @@ struct Tool {
     /// It has a key input, and what its external key is: 0 the plugin's sidechain, then the stems.
     keyed: bool,
     key: usize,
+    /// It is given no key when its key is the stem it is on.
+    not_by_itself: bool,
     /// The tool itself, once it is switched on for the first time since `prepare`.
     module: Option<Box<dyn Module>>,
 }
@@ -161,11 +164,16 @@ struct ToolSpec {
     /// The tool is silent until a thread of its own has designed its filters: it is run on
     /// silence when it is made, so that it arrives ready and its stem does not drop out.
     warm: bool,
+    /// Parameters of the tool, by id, that came after the table already ended with later tools:
+    /// they follow every block, at the end.
+    late: fn(&str) -> bool,
+    /// The tool is given no key when its Ext Key names the stem it is on.
+    not_by_itself: bool,
 }
 
 impl ToolSpec {
     fn new(place: u8, stem: usize, id: &str, name: &str, make: Make) -> Self {
-        Self { stem, moves: &[], id: id.into(), name: name.into(), make: Some(make), whole: None, place, held: |_| false, preset: &[], top: &[], keyed: false, warm: false }
+        Self { stem, moves: &[], id: id.into(), name: name.into(), make: Some(make), whole: None, place, held: |_| false, preset: &[], top: &[], keyed: false, warm: false, late: |_| false, not_by_itself: false }
     }
 }
 
@@ -281,7 +289,10 @@ fn fixed_tools() -> Vec<ToolSpec> {
         ToolSpec { preset: DRUM_OVERTONES, ..ToolSpec::new(COLOUR, DRUMS, "drumOver", "DOver", overtones) },
         ToolSpec { preset: VOCAL_OVERTONES, ..ToolSpec::new(COLOUR, VOCALS, "voxOver", "VOver", overtones) },
         // One each, on the stem its parameter names; in a chain they come first, in this order.
-        ToolSpec { keyed: true, moves: &SUPPRESSOR_STEMS, ..ToolSpec::new(CORRECTION, VOCALS, "supp", "Supp", || Box::<reso_suppress::ResonanceSuppressor>::default()) },
+        // The Suppressor with Unmask. Its own stem as its key would have the stem turn itself down
+        // wherever it sounds (Unmask), or look for its resonances in its own copy, which it does
+        // without a key: so it is given none then.
+        ToolSpec { keyed: true, not_by_itself: true, late: |id| id == "unmask", moves: &SUPPRESSOR_STEMS, ..ToolSpec::new(CORRECTION, VOCALS, "supp", "Supp", || Box::<unmask::StemSuppressor>::default()) },
         ToolSpec { keyed: true, moves: &ANY_STEM, held: dyn_eq_held, ..ToolSpec::new(CORRECTION + 1, BASS, "deq", "DEQ", || Box::<eq_dynamic::DynamicEq>::default()) },
         ToolSpec { warm: true, moves: &ANY_STEM, held: precision_eq_held, preset: PRECISION_EQ, ..ToolSpec::new(CORRECTION + 2, VOCALS, "peq", "PEQ", || Box::<eq_parametric::ParametricEq>::default()) },
     ]
@@ -309,6 +320,24 @@ fn table(tools: &[ToolSpec]) -> Layout {
         descs.push(ParamDesc::choice(leak(format!("{id}ExtKey")), leak(format!("{name} Ext Key")), &KEY_LABELS, 0));
         targets.push(Target::ToolKey(tool));
     };
+    // One of a tool's own parameters, under the tool's prefixes.
+    let offer = |descs: &mut Vec<ParamDesc>, targets: &mut Vec<Target>, params: &mut Vec<Vec<(usize, usize)>>, tool: usize, index: usize, desc: &ParamDesc| {
+        let spec = &tools[tool];
+        // The tool's id in camel case behind the prefix: "threshold1" and "b1.comp.on" become
+        // "Threshold1" and "B1CompOn".
+        let own: String = desc.id.split('.').flat_map(|part| part.chars().take(1).map(|c| c.to_ascii_uppercase()).chain(part.chars().skip(1))).collect();
+        let default = spec.preset.iter().find(|(preset, _)| *preset == desc.id).map_or(desc.default, |(_, value)| value.clamp(desc.min, desc.max));
+        params[tool].push((descs.len(), index));
+        let mut offered = ParamDesc { id: leak(format!("{}{own}", spec.id)), name: leak(format!("{} {}", spec.name, desc.name)), default, ..*desc };
+        // A choice a stem offers only in part ends at its highest choice here.
+        if let (Some((_, top)), Kind::Choice(labels)) = (spec.top.iter().find(|(id, _)| desc.id == *id), offered.kind) {
+            let labels = &labels[..labels.len().min(top + 1)];
+            (offered.kind, offered.max, offered.steps) = (Kind::Choice(labels), (labels.len() - 1) as f32, labels.len() as u32);
+        }
+        descs.push(offered);
+        targets.push(Target::Tool(tool, index));
+    };
+    let mut own: Vec<&'static [ParamDesc]> = Vec::new();
     let late_keys = |descs: &mut Vec<ParamDesc>, targets: &mut Vec<Target>| {
         for tool in (0..tools.len().min(FIRST_WITH_OWN_KEY)).filter(|tool| tools[*tool].keyed) {
             ext_key(descs, targets, tool);
@@ -335,24 +364,18 @@ fn table(tools: &[ToolSpec]) -> Layout {
             (None, Some(make)) => make().params(),
             (None, None) => &[],
         };
-        for (index, desc) in own_params.iter().enumerate().filter(|(_, desc)| !(spec.held)(desc.id)) {
-            // The tool's id in camel case behind the prefix: "threshold1" and "b1.comp.on" become
-            // "Threshold1" and "B1CompOn".
-            let own: String = desc.id.split('.').flat_map(|part| part.chars().take(1).map(|c| c.to_ascii_uppercase()).chain(part.chars().skip(1))).collect();
-            let default = spec.preset.iter().find(|(preset, _)| *preset == desc.id).map_or(desc.default, |(_, value)| value.clamp(desc.min, desc.max));
-            params[tool].push((descs.len(), index));
-            let mut desc = ParamDesc { id: leak(format!("{id}{own}")), name: leak(format!("{name} {}", desc.name)), default, ..*desc };
-            // A choice a stem offers only in part ends at its highest choice here.
-            if let (Some((_, top)), Kind::Choice(labels)) = (spec.top.iter().find(|(id, _)| own_params[index].id == *id), desc.kind) {
-                let labels = &labels[..labels.len().min(top + 1)];
-                (desc.kind, desc.max, desc.steps) = (Kind::Choice(labels), (labels.len() - 1) as f32, labels.len() as u32);
-            }
-            descs.push(desc);
-            targets.push(Target::Tool(tool, index));
+        own.push(own_params);
+        for (index, desc) in own_params.iter().enumerate().filter(|(_, desc)| !(spec.held)(desc.id) && !(spec.late)(desc.id)) {
+            offer(&mut descs, &mut targets, &mut params, tool, index, desc);
         }
     }
     if tools.len() <= FIRST_WITH_OWN_KEY {
         late_keys(&mut descs, &mut targets);
+    }
+    for (tool, spec) in tools.iter().enumerate() {
+        for (index, desc) in own[tool].iter().enumerate().filter(|(_, desc)| (spec.late)(desc.id) && !(spec.held)(desc.id)) {
+            offer(&mut descs, &mut targets, &mut params, tool, index, desc);
+        }
     }
     Layout { descs, targets, params }
 }
@@ -527,7 +550,7 @@ impl StemMaster {
         };
         let tool = |spec: ToolSpec| {
             let stem = spec.stem.min(STEMS - 1);
-            Tool { stem, want: stem, moves: spec.moves, on: false, live: false, ordered: false, stale: false, clean: true, keyed: spec.keyed, key: 0, module: spec.whole }
+            Tool { stem, want: stem, moves: spec.moves, on: false, live: false, ordered: false, stale: false, clean: true, keyed: spec.keyed, key: 0, not_by_itself: spec.not_by_itself, module: spec.whole }
         };
         Self {
             table: &layout.descs,
@@ -953,6 +976,7 @@ impl StemMaster {
                     _ if !tool.keyed => false,
                     // The plugin's sidechain. Without one the tool is on its own, as a module of the chain is.
                     0 if !sidechain || before + n > side_mask => false,
+                    other if tool.not_by_itself && other - 1 == stem => false,
                     0 => {
                         let first = self.side_at.wrapping_sub(n + before);
                         for i in 0..n {

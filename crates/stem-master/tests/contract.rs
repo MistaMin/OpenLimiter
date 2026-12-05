@@ -137,7 +137,10 @@ fn parameter_table_is_sound() {
     assert_eq!((m.tool_on(11), m.tool_stem(11), m.tool_key(11)), (Some(deq), Some(deq + 1), Some(deq + 2)));
     let peq = deq + 3 + dyn_eq;
     assert_eq!((m.tool_on(12), m.tool_stem(12), m.tool_key(12)), (Some(peq), Some(peq + 1), None));
-    assert_eq!(p.len(), peq + 2 + precision_eq);
+    // The Suppressor's Unmask came when the table already ended with the PrecisionEQ: it is last.
+    let unmask = peq + 2 + precision_eq;
+    assert!((p[unmask].id, p[unmask].name, p[unmask].kind, p[unmask].default) == ("suppUnmask", "Supp Unmask", Kind::Toggle, 0.0));
+    assert_eq!(p.len(), unmask + 1);
     let stems = |index: usize| match p[index].kind {
         Kind::Choice(labels) => (labels.to_vec(), labels[p[index].default as usize]),
         _ => panic!("{} is not a choice", p[index].id),

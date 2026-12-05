@@ -893,3 +893,75 @@ fn the_precision_eq_arrives_ready() {
     println!("  {mixed} samples a mixture of two latencies, all others the delayed input; largest error {:.1e}", worst.max(worst_r));
     assert!(mixed > 0 && mixed <= 256);
 }
+
+/// The stem-aware Suppressor: with Unmask on, the stem it is on is ducked bin by bin where its
+/// key has energy, and nowhere else; the key is the plugin's sidechain or another stem; a silent
+/// key cuts nothing; its own stem as its key is refused. Its latency is what it was.
+#[test]
+fn the_suppressor_unmasks_its_stem_where_the_key_is() {
+    let (mut m, l, r) = ready(100, 26);
+    let supp = 10;
+    let set = |m: &mut StemMaster, id: &str, value: f32| {
+        let index = m.params().iter().position(|d| d.id == id).unwrap_or_else(|| panic!("no parameter {id}"));
+        m.set_param(index, value);
+    };
+    // A key of eight partials, 20 of the suppressor's bins apart (44 100 / 2048 Hz each), loud.
+    let bin = f64::from(RATE) / 2048.0;
+    let partials: Vec<f64> = (1..=8).map(|k| 20.0 * bin * f64::from(k)).collect();
+    let between: Vec<f64> = (1..=8).map(|k| 20.0 * bin * (f64::from(k) + 0.5)).collect();
+    let key: Vec<f32> = (0..l.len()).map(|i| partials.iter().map(|f| 0.1 * (std::f64::consts::TAU * f * i as f64 / f64::from(RATE)).sin() as f32).sum()).collect();
+    let silence = vec![0.0f32; l.len()];
+    let other = |m: &mut StemMaster, side: Option<&[f32]>| {
+        (0..STEMS).for_each(|s| m.set_param(stem_param(s, P_SOLO), f32::from(u8::from(s == OTHER))));
+        m.reset();
+        match side {
+            Some(side) => play_keyed(m, &l, &r, (side, side), 0).0,
+            None => play(m, &l, &r, 0).0,
+        }
+    };
+    let plain = other(&mut m, None);
+    // The Suppressor on the rest of the band, listening to its key, as deep as it goes and sharp.
+    for (id, value) in [("suppStem", 1.0), ("suppSidechain", 1.0), ("suppDepth", 100.0), ("suppSharpness", 100.0), ("suppUnmask", 1.0)] {
+        set(&mut m, id, value);
+    }
+    switch(&mut m, supp, true);
+    let late = m.latency();
+    assert_eq!(late, 2047, "the Suppressor's latency, as without Unmask");
+    let (from, to) = (l.len() / 2, l.len() - 4096);
+    let change = |out: &[f32], freqs: &[f64]| -> Vec<f64> { freqs.iter().map(|f| level_at(out, *f, from + late, to + late) - level_at(&plain, *f, from, to)).collect() };
+    let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+
+    // Keyed by the plugin's sidechain: cut at the key's partials, untouched between them.
+    let out = other(&mut m, Some(&key));
+    let (at_key, off_key) = (change(&out, &partials), change(&out, &between));
+    println!("the rest unmasked by a key of eight partials: at the partials {at_key:.1?} dB (mean {:.1}), between them {off_key:.2?} dB (mean {:.2})", mean(&at_key), mean(&off_key));
+    assert!(at_key.iter().all(|c| *c < -9.0) && off_key.iter().all(|c| c.abs() < 0.3));
+    // A silent key: nothing is cut, the stem comes back as it went in.
+    let out = other(&mut m, Some(&silence));
+    let quiet = db(&out[from + late..to + late], &plain[from..to]);
+    // Depth 0 with the loud key: the same.
+    set(&mut m, "suppDepth", 0.0);
+    let idle = db(&other(&mut m, Some(&key))[from + late..to + late], &plain[from..to]);
+    println!("  a silent key: {quiet:.1} dB from the stem; depth 0 with the loud key: {idle:.1} dB");
+    assert!(quiet < -100.0 && idle < -100.0);
+    set(&mut m, "suppDepth", 100.0);
+
+    // Keyed by another stem: the vocals, which in the toy model sound wherever the rest does, so
+    // the rest is ducked throughout, its noise as well as its tones.
+    set(&mut m, "suppExtKey", 1.0);
+    let out = other(&mut m, None);
+    let ducked = change(&out, &between);
+    println!("  keyed by the vocal stem: {ducked:.1?} dB where the sidechain key left it alone");
+    assert!(ducked.iter().all(|c| *c < -6.0), "{ducked:?}");
+
+    // Its own stem as its key is refused: the Suppressor is then given no key, and does what it
+    // does with no sidechain from the host, in both modes.
+    for unmask in [1.0, 0.0] {
+        set(&mut m, "suppUnmask", unmask);
+        set(&mut m, "suppExtKey", 4.0);
+        let by_itself = other(&mut m, None);
+        set(&mut m, "suppExtKey", 0.0);
+        let no_key = other(&mut m, None);
+        assert!(by_itself == no_key, "the Suppressor took its own stem as its key (Unmask {unmask})");
+    }
+}
