@@ -56,7 +56,7 @@ fn parameter_table_is_sound() {
     assert_eq!(ids, ["vocalsLevel", "vocalsSolo", "vocalsMute", "drumsLevel", "drumsSolo", "drumsMute"]);
     assert_eq!((p[stem_param(OTHER, P_LEVEL)].id, p[stem_param(OTHER, P_LEVEL)].kind), ("otherLevel", Kind::Db));
     let on: Vec<&str> = (0..tool_count(&m)).map(|tool| p[m.tool_on(tool).unwrap()]).inspect(|d| assert!(d.kind == Kind::Toggle && d.default == 0.0)).map(|d| d.id).collect();
-    assert_eq!(on, ["voxCompOn", "voxSoneOn", "drumSoneOn", "drumRestoreOn", "mbandOn", "drumPunchOn", "drumClipOn", "bassOverOn", "drumOverOn", "voxOverOn", "suppOn", "deqOn", "peqOn"]);
+    assert_eq!(on, ["voxCompOn", "voxSoneOn", "drumSoneOn", "drumRestoreOn", "mbandOn", "drumPunchOn", "drumClipOn", "bassOverOn", "drumOverOn", "voxOverOn", "suppOn", "deqOn", "peqOn", "voxVerbOn"]);
     // Only the multiband can move; its stem follows its switch and starts on the drums. The
     // parameters before it keep their places: it is appended.
     assert_eq!((m.tool_on(4), m.tool_stem(4), m.tool_stem(0)), (Some(120), Some(121), None));
@@ -122,7 +122,7 @@ fn parameter_table_is_sound() {
     // The three first tools with a key input got their Ext Key choice after all of that: the
     // plugin's sidechain, which is what a module of the chain has, or one of the stems.
     assert_eq!([0, 3, 4].map(|tool| m.tool_key(tool)), [0, 1, 2].map(|k| Some(overtones_end + k)));
-    assert!([1, 2, 5, 6, 7, 8, 9, 12].iter().all(|tool| m.tool_key(*tool).is_none()), "tools without a key input have none");
+    assert!([1, 2, 5, 6, 7, 8, 9, 12, 13].iter().all(|tool| m.tool_key(*tool).is_none()), "tools without a key input have none");
     for (k, id, name) in [(0, "voxCompExtKey", "VComp Ext Key"), (1, "drumRestoreExtKey", "DRest Ext Key"), (2, "mbandExtKey", "MB Ext Key")] {
         let d = p[overtones_end + k];
         assert!((d.id, d.name, d.default) == (id, name, 0.0) && matches!(d.kind, Kind::Choice(labels) if labels == ["Sidechain", "Vocals", "Drums", "Bass", "Other"]));
@@ -140,7 +140,22 @@ fn parameter_table_is_sound() {
     // The Suppressor's Unmask came when the table already ended with the PrecisionEQ: it is last.
     let unmask = peq + 2 + precision_eq;
     assert!((p[unmask].id, p[unmask].name, p[unmask].kind, p[unmask].default) == ("suppUnmask", "Supp Unmask", Kind::Toggle, 0.0));
-    assert_eq!(p.len(), unmask + 1);
+    // Last, the reverb send of the vocals: its switch and six settings, gentle as they come.
+    assert_eq!((m.tool_on(13), m.tool_stem(13)), (Some(unmask + 1), None));
+    let send: Vec<(&str, &str, f32, f32, f32)> = p[unmask + 1..].iter().map(|d| (d.id, d.name, d.min, d.max, d.default)).collect();
+    assert_eq!(
+        send,
+        [
+            ("voxVerbOn", "VVerb On", 0.0, 1.0, 0.0),
+            ("voxVerbSend", "VVerb Send", -60.0, 0.0, -18.0),
+            ("voxVerbPreDelay", "VVerb Pre-Delay", 0.0, 200.0, 40.0),
+            ("voxVerbType", "VVerb Type", 0.0, 4.0, 0.0),
+            ("voxVerbTime", "VVerb Time", 200.0, 6000.0, 1400.0),
+            ("voxVerbDamping", "VVerb HF Damping", 500.0, 20_000.0, 6000.0),
+            ("voxVerbWidth", "VVerb Width", 0.0, 200.0, 100.0),
+        ]
+    );
+    assert!(matches!(p[unmask + 4].kind, Kind::Choice(labels) if labels == ["Plate", "Chamber", "Hall", "Room", "Ambience"]));
     let stems = |index: usize| match p[index].kind {
         Kind::Choice(labels) => (labels.to_vec(), labels[p[index].default as usize]),
         _ => panic!("{} is not a choice", p[index].id),

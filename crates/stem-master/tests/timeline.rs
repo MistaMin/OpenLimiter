@@ -985,3 +985,116 @@ fn the_suppressor_unmasks_its_stem_where_the_key_is() {
         assert!(by_itself == no_key, "the Suppressor took its own stem as its key (Unmask {unmask})");
     }
 }
+
+/// The reverb of the vocals is a send. The vocals themselves do not pass through it: with the
+/// send at the bottom of its range, or switched off, the output is the input. What it adds is
+/// the reverb of the vocals alone, after their level, behind them by the pre-delay, without
+/// latency; and it ends.
+#[test]
+fn the_vocal_reverb_is_a_send() {
+    let verb = 13;
+    let set = |m: &mut StemMaster, id: &str, value: f32| {
+        let index = m.params().iter().position(|d| d.id == id).unwrap_or_else(|| panic!("no parameter {id}"));
+        m.set_param(index, value);
+    };
+    let (mut m, l, r) = ready(120, 27);
+    let play_solo = |m: &mut StemMaster, on: Option<usize>| {
+        (0..STEMS).for_each(|s| m.set_param(stem_param(s, P_SOLO), f32::from(u8::from(Some(s) == on))));
+        m.reset();
+        play(m, &l, &r, 0)
+    };
+    let dry = play_solo(&mut m, None);
+    let plain: Vec<Vec<f32>> = (0..STEMS).map(|stem| play_solo(&mut m, Some(stem)).0).collect();
+    let rms = |x: &[f32]| (x.iter().map(|v| f64::from(*v).powi(2)).sum::<f64>() / x.len() as f64).sqrt();
+    let peak = |x: &[f32]| x.iter().fold(0.0f32, |a, v| a.max(v.abs()));
+    let from = 8192;
+
+    // On, as it comes: no latency, and what is added is 18 dB and more under the vocals.
+    switch(&mut m, verb, true);
+    assert_eq!(m.latency(), 0);
+    let wet = play_solo(&mut m, None);
+    assert!(wet.0.iter().chain(&wet.1).all(|v| v.is_finite()));
+    let back: Vec<f32> = wet.0.iter().zip(&dry.0).map(|(w, d)| w - d).collect();
+    let level = 20.0 * (rms(&back[from..]) / rms(&plain[VOCALS][from..])).log10();
+    println!("the reverb as it comes: its return is {level:.1} dB under the vocals");
+    assert!(level < -12.0 && level > -60.0, "{level:.1} dB");
+    // It is the vocals' reverb and nobody else's: another stem alone is as it was, and the
+    // vocals alone bring it with them.
+    assert!(play_solo(&mut m, Some(DRUMS)).0 == plain[DRUMS] && play_solo(&mut m, Some(BASS)).0 == plain[BASS]);
+    let with_vocals: Vec<f32> = play_solo(&mut m, Some(VOCALS)).0.iter().zip(&plain[VOCALS]).map(|(w, d)| w - d).collect();
+    assert!(db(&with_vocals[from..], &back[from..]) < -100.0, "the vocals alone carry the same return");
+
+    // The send at the bottom of its range: nothing goes in, and the output is the input, bit for bit.
+    set(&mut m, "voxVerbSend", -60.0);
+    let off = play_solo(&mut m, None);
+    assert!(off.0[1024..] == dry.0[1024..] && off.1[1024..] == dry.1[1024..], "the send at its bottom is not silent");
+    set(&mut m, "voxVerbSend", -18.0);
+
+    // The tail. The send follows the vocals' level, so muted vocals send nothing: the vocals are
+    // muted while the music plays on, and what the reverb still gives is heard out. The same run
+    // without the reverb is taken off.
+    let muted_at = 100;
+    let run = |m: &mut StemMaster| {
+        (0..STEMS).for_each(|s| m.set_param(stem_param(s, P_SOLO), 0.0));
+        m.set_param(stem_param(VOCALS, P_MUTE), 0.0);
+        m.reset();
+        let mut out = l.clone();
+        let mut right = r.clone();
+        for (k, (x, y)) in out.chunks_mut(BLOCK).zip(right.chunks_mut(BLOCK)).enumerate() {
+            if k == muted_at {
+                m.set_param(stem_param(VOCALS, P_MUTE), 1.0);
+            }
+            m.set_transport(true, (k * BLOCK) as i64);
+            m.process(x, y);
+        }
+        m.set_param(stem_param(VOCALS, P_MUTE), 0.0);
+        out
+    };
+    let with = run(&mut m);
+    switch(&mut m, verb, false);
+    let without = run(&mut m);
+    switch(&mut m, verb, true);
+    let tail: Vec<f32> = with.iter().zip(&without).map(|(w, d)| w - d).collect();
+    let (at, second) = (muted_at * BLOCK, RATE as usize);
+    let sounding = rms(&tail[from..at]);
+    let after = |s: f32| 20.0 * (rms(&tail[at + (s * RATE) as usize..][..second / 4]) / sounding + 1e-30).log10();
+    let last = peak(&tail[at + 8 * second..]);
+    println!("  its tail once the vocals are muted, against its level before: {:.0} dB after 0.25 s, {:.0} dB after 1 s, {:.0} dB after 2 s, {:.0} dB after 3 s, {:.0} dB after 4 s; from 8 s on its peak is {last:.1e}", after(0.25), after(1.0), after(2.0), after(3.0), after(4.0));
+    assert!(after(0.25) > -30.0 && after(1.0) < -40.0 && after(2.0) < -80.0 && after(3.0) < -120.0 && last < 1e-12, "the tail");
+
+    // The pre-delay: a single click in the vocals, and the first of its reverb comes that much later.
+    for ms in [40.0f32, 120.0] {
+        set(&mut m, "voxVerbPreDelay", ms);
+        let mut click = start(StemMaster::default(), RATE);
+        (0..click.params().len()).for_each(|index| click.set_param(index, m.param(index)));
+        let (mut cl, mut cr) = (vec![0.0f32; 24 * PAGE], vec![0.0f32; 24 * PAGE]);
+        (cl[20_000], cr[20_000]) = (0.5, 0.5);
+        play(&mut click, &cl, &cr, 0);
+        wait_ready(&mut click, RATE, 24);
+        switch(&mut click, verb, true);
+        let out = play(&mut click, &cl, &cr, 0).0;
+        let first = (20_001..out.len()).find(|i| out[*i].abs() > 1e-6).expect("a return");
+        println!("  pre-delay {ms} ms: the first of the return comes {:.1} ms after the click", (first - 20_000) as f32 / RATE * 1000.0);
+        assert!(((first - 20_000) as f32 / RATE * 1000.0 - ms).abs() < 3.0);
+    }
+    set(&mut m, "voxVerbPreDelay", 40.0);
+
+    // Switched off while it rings: the return fades out in 5 ms and then the output is the dry
+    // one, bit for bit. Switched on again a moment later it starts from silence: for the 40 ms of
+    // its pre-delay nothing comes, where a tail that was kept would be heard at once.
+    m.reset();
+    let (mut out_l, mut out_r) = (l.clone(), r.clone());
+    for (k, (x, y)) in out_l.chunks_mut(BLOCK).zip(out_r.chunks_mut(BLOCK)).enumerate() {
+        match k {
+            200 => m.set_param(m.tool_on(verb).unwrap(), 0.0),
+            220 => m.set_param(m.tool_on(verb).unwrap(), 1.0),
+            _ => {}
+        }
+        m.set_transport(true, (k * BLOCK) as i64);
+        m.process(x, y);
+        assert_eq!(m.latency(), 0);
+    }
+    let differs = |blocks: std::ops::Range<usize>| peak(&(blocks.start * BLOCK..blocks.end * BLOCK).map(|i| out_l[i] - dry.0[i]).collect::<Vec<_>>());
+    println!("  switched off at block 200 and on at block 220: the return's peak before {:.1e}, in the block of the switch {:.1e}, afterwards {:.1e}, in the first 40 ms after it is on again {:.1e}, later {:.1e}", differs(190..200), differs(200..201), differs(201..220), differs(220..223), differs(230..260));
+    assert!(differs(190..200) > 1e-3 && differs(201..220) == 0.0 && differs(220..223) < 1e-6 && differs(230..260) > 1e-3);
+}

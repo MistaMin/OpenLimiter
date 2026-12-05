@@ -17,6 +17,7 @@
 //! touches are faded out and their paths have run empty, so nothing of it is heard but the stems
 //! leaving and coming back. `prepare` makes the tools that are switched on then and there.
 
+mod reverb;
 mod ring;
 mod unmask;
 mod worker;
@@ -121,15 +122,21 @@ struct Tool {
     key: usize,
     /// It is given no key when its key is the stem it is on.
     not_by_itself: bool,
+    /// It is a send: its stem does not pass through it. It is given what the stem gives out,
+    /// after the stem's tools and level, and what it returns is added to the sum.
+    send: bool,
+    /// How far a send's return is in: it fades in and out with the send's switch.
+    back: f32,
     /// The tool itself, once it is switched on for the first time since `prepare`.
     module: Option<Box<dyn Module>>,
 }
 
 impl Tool {
-    /// Its place in the chains is not what its switch and its stem ask for.
+    /// Its place in the chains is not what its switch and its stem ask for. A send is in no
+    /// chain: it comes and goes with a fade of its return alone.
     fn differs(&self) -> bool {
         let wanted = self.on && self.module.is_some();
-        wanted != self.live || (wanted && self.want != self.stem)
+        !self.send && (wanted != self.live || (wanted && self.want != self.stem))
     }
 }
 
@@ -176,16 +183,19 @@ struct ToolSpec {
     /// The tool is silent until a thread of its own has designed its filters: it is run on
     /// silence when it is made, so that it arrives ready and its stem does not drop out.
     warm: bool,
-    /// Parameters of the tool, by id, that came after the table already ended with later tools:
-    /// they follow every block, at the end.
+    /// Parameters of the tool, by id, that came when the table already ended with later tools:
+    /// they follow the block of the tool `late_after`, which was the last one then.
     late: fn(&str) -> bool,
+    late_after: usize,
     /// The tool is given no key when its Ext Key names the stem it is on.
     not_by_itself: bool,
+    /// The tool is a send of its stem, not a part of its chain.
+    send: bool,
 }
 
 impl ToolSpec {
     fn new(place: u8, stem: usize, id: &str, name: &str, make: Make) -> Self {
-        Self { stem, moves: &[], id: id.into(), name: name.into(), make: Some(make), whole: None, place, held: |_| false, preset: &[], top: &[], keyed: false, warm: false, late: |_| false, not_by_itself: false }
+        Self { stem, moves: &[], id: id.into(), name: name.into(), make: Some(make), whole: None, place, held: |_| false, preset: &[], top: &[], keyed: false, warm: false, late: |_| false, late_after: usize::MAX, not_by_itself: false, send: false }
     }
 }
 
@@ -304,9 +314,11 @@ fn fixed_tools() -> Vec<ToolSpec> {
         // The Suppressor with Unmask. Its own stem as its key would have the stem turn itself down
         // wherever it sounds (Unmask), or look for its resonances in its own copy, which it does
         // without a key: so it is given none then.
-        ToolSpec { keyed: true, not_by_itself: true, late: |id| id == "unmask", moves: &SUPPRESSOR_STEMS, ..ToolSpec::new(CORRECTION, VOCALS, "supp", "Supp", || Box::<unmask::StemSuppressor>::default()) },
+        ToolSpec { keyed: true, not_by_itself: true, late: |id| id == "unmask", late_after: 12, moves: &SUPPRESSOR_STEMS, ..ToolSpec::new(CORRECTION, VOCALS, "supp", "Supp", || Box::<unmask::StemSuppressor>::default()) },
         ToolSpec { keyed: true, moves: &ANY_STEM, held: dyn_eq_held, ..ToolSpec::new(CORRECTION + 1, BASS, "deq", "DEQ", || Box::<eq_dynamic::DynamicEq>::default()) },
         ToolSpec { warm: true, moves: &ANY_STEM, held: precision_eq_held, preset: PRECISION_EQ, ..ToolSpec::new(CORRECTION + 2, VOCALS, "peq", "PEQ", || Box::<eq_parametric::ParametricEq>::default()) },
+        // A touch of space on the vocals alone: a send, off as it comes.
+        ToolSpec { send: true, ..ToolSpec::new(PEAKS + 10, VOCALS, "voxVerb", "VVerb", || Box::<reverb::VocalReverb>::default()) },
     ]
 }
 
@@ -380,14 +392,15 @@ fn table(tools: &[ToolSpec]) -> Layout {
         for (index, desc) in own_params.iter().enumerate().filter(|(_, desc)| !(spec.held)(desc.id) && !(spec.late)(desc.id)) {
             offer(&mut descs, &mut targets, &mut params, tool, index, desc);
         }
+        // What earlier tools got when this tool's block was the end of the table.
+        for (earlier, spec) in tools.iter().enumerate().filter(|(_, spec)| spec.late_after == tool) {
+            for (index, desc) in own[earlier].iter().enumerate().filter(|(_, desc)| (spec.late)(desc.id) && !(spec.held)(desc.id)) {
+                offer(&mut descs, &mut targets, &mut params, earlier, index, desc);
+            }
+        }
     }
     if tools.len() <= FIRST_WITH_OWN_KEY {
         late_keys(&mut descs, &mut targets);
-    }
-    for (tool, spec) in tools.iter().enumerate() {
-        for (index, desc) in own[tool].iter().enumerate().filter(|(_, desc)| (spec.late)(desc.id) && !(spec.held)(desc.id)) {
-            offer(&mut descs, &mut targets, &mut params, tool, index, desc);
-        }
     }
     Layout { descs, targets, params }
 }
@@ -562,7 +575,7 @@ impl StemMaster {
         };
         let tool = |spec: ToolSpec| {
             let stem = spec.stem.min(STEMS - 1);
-            Tool { stem, want: stem, moves: spec.moves, on: false, live: false, ordered: false, stale: false, clean: true, keyed: spec.keyed, key: 0, not_by_itself: spec.not_by_itself, module: spec.whole }
+            Tool { stem, want: stem, moves: spec.moves, on: false, live: false, ordered: false, stale: false, clean: true, keyed: spec.keyed, key: 0, not_by_itself: spec.not_by_itself, send: spec.send, back: 0.0, module: spec.whole }
         };
         Self {
             table: &layout.descs,
@@ -625,7 +638,7 @@ impl StemMaster {
     /// The tools of a stem in the order its chain runs them, on or off. Main thread only.
     #[doc(hidden)]
     pub fn chain(&self, stem: usize) -> Vec<usize> {
-        self.chain.iter().copied().filter(|tool| self.tools[*tool].stem == stem).collect()
+        self.chain.iter().copied().filter(|tool| self.tools[*tool].stem == stem && !self.tools[*tool].send).collect()
     }
 
     /// Whether a tool exists (it was switched on since `prepare`), and whether it runs in a chain.
@@ -670,12 +683,12 @@ impl StemMaster {
     }
 
     fn chain_latency(&self, stem: usize) -> usize {
-        self.tools.iter().filter(|tool| tool.live && tool.stem == stem).filter_map(|tool| tool.module.as_ref()).map(|module| module.latency()).sum()
+        self.tools.iter().filter(|tool| tool.live && !tool.send && tool.stem == stem).filter_map(|tool| tool.module.as_ref()).map(|module| module.latency()).sum()
     }
 
     /// The latency once every tool that is made is where its switch and its stem ask for.
     fn latency_ahead(&self) -> usize {
-        let chain = |stem: usize| self.tools.iter().filter(|tool| tool.on && tool.want == stem).filter_map(|tool| tool.module.as_ref()).map(|module| module.latency()).sum();
+        let chain = |stem: usize| self.tools.iter().filter(|tool| tool.on && !tool.send && tool.want == stem).filter_map(|tool| tool.module.as_ref()).map(|module| module.latency()).sum();
         (0..STEMS).map(chain).max().unwrap_or(0)
     }
 
@@ -731,15 +744,18 @@ impl StemMaster {
 
     /// Puts every tool where its switch and its stem ask for, at once: when nothing is heard,
     /// and, without tools on demand, at every switch. A tool that comes back into a chain while
-    /// the module runs starts from silence, not from where it left.
+    /// the module runs starts from silence, not from where it left. A send's return still fades.
     fn settle(&mut self) {
         for tool in &mut self.tools {
             let live = tool.on && tool.module.is_some();
-            if let (true, true, false, Some(module)) = (self.running, live && !(tool.live && tool.want == tool.stem), tool.clean, &mut tool.module) {
+            if let (true, true, false, false, Some(module)) = (self.running, live && !(tool.live && tool.want == tool.stem), tool.clean, tool.send, &mut tool.module) {
                 module.reset();
                 tool.clean = true;
             }
             (tool.stem, tool.live) = (tool.want, live);
+            if !self.running {
+                tool.back = f32::from(u8::from(live));
+            }
         }
         (self.changing, self.hold, self.flushed, self.crossing) = ([false; STEMS], [1.0; STEMS], 0, false);
     }
@@ -769,6 +785,10 @@ impl StemMaster {
         if !self.running || !TOOLS_ON_DEMAND {
             self.settle();
             return;
+        }
+        // A send is in no chain: it follows its switch at once, and its return fades.
+        for tool in self.tools.iter_mut().filter(|tool| tool.send) {
+            tool.live = tool.on && tool.module.is_some();
         }
         if !self.changing.contains(&true) {
             (self.changing, self.flushed, self.crossing) = (self.out_of_place(), 0, false);
@@ -986,7 +1006,7 @@ impl StemMaster {
             // How late the stem is where the next tool runs: the latency of the tools before it.
             let mut before = 0;
             for index in &self.chain {
-                let Some(tool) = self.tools.get_mut(*index).filter(|tool| tool.live && tool.stem == stem) else { continue };
+                let Some(tool) = self.tools.get_mut(*index).filter(|tool| tool.live && !tool.send && tool.stem == stem) else { continue };
                 let Some(module) = &mut tool.module else { continue };
                 let (key_l, key_r) = self.key.split_at_mut(mb);
                 let (key_l, key_r) = (&mut key_l[..n], &mut key_r[..n]);
@@ -1031,10 +1051,33 @@ impl StemMaster {
         self.gains[STEMS] = fade(residual_r, self.gains[STEMS], targets[STEMS], step);
 
         // The same order of additions as in the residual, so untouched stems cancel exactly.
-        for (c, out) in [left, right].into_iter().enumerate() {
+        for (c, out) in [&mut *left, &mut *right].into_iter().enumerate() {
             for (i, out) in out.iter_mut().enumerate() {
                 let s = |stem: usize| self.stems[(stem * 2 + c) * mb + i];
                 *out = (((s(0) + s(1)) + s(2)) + s(3)) + self.residual[c * mb + i];
+            }
+        }
+        // The sends: what a stem gives out, after its tools, its padding and its level, goes into
+        // the send, and what the send returns is added to the sum. A send that is off is not run
+        // and adds nothing, so the sum is then what it was, bit for bit.
+        for tool in self.tools.iter_mut().filter(|tool| tool.send) {
+            let to = f32::from(u8::from(tool.live));
+            let Some(module) = tool.module.as_mut().filter(|_| to > 0.0 || tool.back > 0.0) else { continue };
+            let (send_l, send_r) = self.key.split_at_mut(mb);
+            let (send_l, send_r) = (&mut send_l[..n], &mut send_r[..n]);
+            send_l.copy_from_slice(&self.stems[tool.stem * 2 * mb..][..n]);
+            send_r.copy_from_slice(&self.stems[(tool.stem * 2 + 1) * mb..][..n]);
+            module.process(send_l, send_r);
+            tool.clean = false;
+            for i in 0..n {
+                tool.back += (to - tool.back).clamp(-step, step);
+                left[i] += send_l[i] * tool.back;
+                right[i] += send_r[i] * tool.back;
+            }
+            // Switched off and faded out: what was still ringing in it is dropped.
+            if to == 0.0 && tool.back == 0.0 {
+                module.reset();
+                tool.clean = true;
             }
         }
         if position.is_some() {

@@ -1214,3 +1214,10 @@ peqOutputGain
 peqGainScale
 peqAutoGain
 suppUnmask
+voxVerbOn
+voxVerbSend
+voxVerbPreDelay
+voxVerbType
+voxVerbTime
+voxVerbDamping
+voxVerbWidth
