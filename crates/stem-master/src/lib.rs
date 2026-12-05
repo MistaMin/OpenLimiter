@@ -293,6 +293,12 @@ fn precision_eq_held(id: &str) -> bool {
 }
 const PRECISION_EQ: &[(&str, f32)] = &[("processingMode", 1.0)];
 
+/// The Suppressor on a stem starts with its Floor at -60 dB, the owner's choice by ear and by
+/// measure: with Unmask at full Depth the rest loses about 11 dB under a singer with the Floor
+/// at -80 dB, and about 5 dB, almost nothing of it above 4 kHz, at -60 dB. The chain's
+/// Suppressor keeps its own -80 dB.
+const SUPPRESSOR: &[(&str, f32)] = &[("floor", -60.0)];
+
 /// The Suppressor works on the vocals or on the rest, never on the drums: it smears transients.
 const SUPPRESSOR_STEMS: [usize; 2] = [VOCALS, OTHER];
 
@@ -367,7 +373,7 @@ fn fixed_tools() -> Vec<ToolSpec> {
         // The Suppressor with Unmask. Its own stem as its key would have the stem turn itself down
         // wherever it sounds (Unmask), or look for its resonances in its own copy, which it does
         // without a key: so it is given none then.
-        ToolSpec { keyed: true, not_by_itself: true, late: |id| id == "unmask", late_after: 12, moves: &SUPPRESSOR_STEMS, ..ToolSpec::new(CORRECTION, VOCALS, "supp", "Supp", || Box::<unmask::StemSuppressor>::default()) },
+        ToolSpec { keyed: true, not_by_itself: true, late: |id| id == "unmask", late_after: 12, moves: &SUPPRESSOR_STEMS, preset: SUPPRESSOR, ..ToolSpec::new(CORRECTION, VOCALS, "supp", "Supp", || Box::<unmask::StemSuppressor>::default()) },
         ToolSpec { keyed: true, moves: &ANY_STEM, held: dyn_eq_held, ..ToolSpec::new(CORRECTION + 1, BASS, "deq", "DEQ", || Box::<eq_dynamic::DynamicEq>::default()) },
         ToolSpec { warm: true, moves: &ANY_STEM, held: precision_eq_held, preset: PRECISION_EQ, ..ToolSpec::new(CORRECTION + 2, VOCALS, "peq", "PEQ", || Box::<eq_parametric::ParametricEq>::default()) },
         // A touch of space on the vocals alone: a send, off as it comes.

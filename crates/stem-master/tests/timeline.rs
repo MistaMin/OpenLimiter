@@ -1315,6 +1315,9 @@ fn the_suppressor_unmasks_its_stem_where_the_key_is() {
         set(&mut m, id, value);
     }
     switch(&mut m, supp, true);
+    // The Floor at -80 dB, where it was when this test was written. The tool starts at -60 dB
+    // now, and there the vocal stem's noise between the partials no longer reaches the floor.
+    set(&mut m, "suppFloor", -80.0);
     let late = m.latency();
     assert_eq!(late, 2047, "the Suppressor's latency, as without Unmask");
     let (from, to) = (l.len() / 2, l.len() - 4096);
@@ -1535,4 +1538,15 @@ fn without_a_sidechain_every_keyed_tool_goes_by_its_own_detector() {
         play_keyed(&mut m, &l, &r, (&silence, &silence), 0);
         assert_eq!(view(&m)[VIEW_SIDECHAIN], 1.0, "{name}: a sidechain");
     }
+}
+
+/// The Suppressor on a stem starts with its Floor at -60 dB; the module itself, as the chain has
+/// it, keeps -80 dB.
+#[test]
+fn the_suppressor_on_a_stem_starts_with_its_floor_at_minus_60() {
+    let m = StemMaster::default();
+    let floor = m.params().iter().find(|d| d.id == "suppFloor").expect("the Suppressor's Floor");
+    let own = reso_suppress::ResonanceSuppressor::default();
+    let chain = own.params().iter().find(|d| d.id == "floor").expect("the module's Floor");
+    assert_eq!((floor.default, chain.default), (-60.0, -80.0));
 }
