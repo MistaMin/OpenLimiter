@@ -478,6 +478,7 @@ impl OpenLimiter {
         if self.shared.take_loud_reset() {
             taps.loud_in.reset();
             taps.loud_out.reset();
+            self.chain.reset_loudness();
         }
         // How many history entries the chain delays the output by.
         let lag = ((latency + taps.hop_len / 2) / taps.hop_len).min(RING_HOPS - 1);
@@ -624,6 +625,7 @@ impl Plugin for OpenLimiter {
 
     fn reset(&mut self) {
         self.chain.reset();
+        self.chain.reset_loudness();
         self.dither.reset();
         if let Some(taps) = &mut self.taps {
             taps.reset();

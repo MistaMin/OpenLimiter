@@ -32,7 +32,7 @@ const LIFE_S: f32 = 1.1;
 
 const KEYS_CODEC: &[&str] = &["OPUS", "VORBIS", "MP3", "AAC"];
 const KEYS_BITRATE: &[&str] = &["48", "64", "96", "128", "160", "192", "256", "320"];
-const KEYS_MONITOR: &[&str] = &["CODEC", "DIFFERENCE"];
+const KEYS_MONITOR: &[&str] = &["CODEC", "DIFF", "ORIGINAL"];
 
 #[derive(Clone, Copy)]
 struct Particle {
@@ -53,7 +53,7 @@ struct Codec {
     /// The true peak shown: the newest, falling slowly so it can be read.
     peak_db: f32,
     /// What the read-outs showed at the last repaint.
-    shown: [i64; 12],
+    shown: [i64; 21],
 }
 
 fn plot(cx: &Ctx) -> R {
@@ -131,7 +131,8 @@ fn availability(cx: &Ctx, view: &[f32]) -> Avail {
     let reported = view.len() >= cp::VIEW_LEN && view.get(cp::VIEW_RATE_CODEC).copied().unwrap_or(0.0) >= 1.0;
     let codecs = std::array::from_fn(|i| reported && view.get(cp::VIEW_AVAILABILITY + i).copied().unwrap_or(0.0) != 0.0);
     let known_codecs = std::array::from_fn(|i| reported && view.get(cp::VIEW_CODEC_KNOWN + i).copied().unwrap_or(0.0) != 0.0);
-    let selected = cx.choice(cp::P_CODEC).min(3);
+    let forced = view.get(cp::VIEW_PLATFORM_CODEC).copied().unwrap_or(0.0) as usize;
+    let selected = if reported && forced >= 1 { (forced - 1).min(3) } else { cx.choice(cp::P_CODEC).min(3) };
     let rates = std::array::from_fn(|i| {
         reported
             && view.get(cp::VIEW_AVAILABILITY + selected).copied().unwrap_or(0.0) != 0.0
@@ -157,7 +158,7 @@ impl Codec {
     }
 
     /// What the read-outs would show now, as whole numbers: a change means a repaint.
-    fn readouts(&self, view: &[f32]) -> [i64; 12] {
+    fn readouts(&self, view: &[f32]) -> [i64; 21] {
         let v = |i: usize| view.get(i).copied().unwrap_or(0.0);
         [
             (self.peak_db * 10.0).round() as i64,
@@ -172,6 +173,15 @@ impl Codec {
             v(cp::VIEW_STREAM_CELL) as i64,
             (0..4).map(|i| (v(cp::VIEW_CODEC_KNOWN + i) as i64) << i).sum(),
             (0..cp::BITRATES_KBPS.len()).map(|i| (v(cp::VIEW_RATE_KNOWN + i) as i64) << i).sum(),
+            v(cp::VIEW_PLATFORM) as i64,
+            v(cp::VIEW_PLATFORM_CODEC) as i64,
+            v(cp::VIEW_PLATFORM_RATE) as i64,
+            v(cp::VIEW_PLATFORM_TARGET_DB) as i64,
+            v(cp::VIEW_PLATFORM_MEASURED_DB) as i64,
+            v(cp::VIEW_PLATFORM_ELAPSED_S) as i64,
+            v(cp::VIEW_PLATFORM_GAIN_DB) as i64,
+            v(cp::VIEW_PLATFORM_FLAGS) as i64,
+            v(cp::VIEW_EQUAL_TRIM_DB) as i64,
         ]
     }
 }
@@ -180,11 +190,17 @@ impl Page for Codec {
     fn cells(&self, cx: &Ctx) -> Vec<Cell> {
         let (x, y, _, _) = cx.zones.control;
         vec![
-            Cell::segmented(cx.p(cp::P_CODEC), "CODEC", (x, y + 20.0, 448.0, 32.0)).keys(KEYS_CODEC).tip("The codec the master is heard through"),
-            Cell::segmented(cx.p(cp::P_BITRATE), "BITRATE", (x, y + 92.0, 448.0, 32.0)).keys(KEYS_BITRATE).tip("The codec's bitrate for stereo, kb/s"),
-            Cell::segmented(cx.p(cp::P_MONITOR), "MONITOR", (x + 512.0, y + 20.0, 240.0, 32.0))
+            Cell::segmented(cx.p(cp::P_CODEC), "CODEC", (x, y + 16.0, 300.0, 26.0)).keys(KEYS_CODEC).tip("The custom codec. With a platform entry it shows the stored custom value; the plate shows what is in force"),
+            Cell::segmented(cx.p(cp::P_BITRATE), "BITRATE", (x, y + 60.0, 380.0, 26.0)).keys(KEYS_BITRATE).tip("The custom bitrate. With a platform entry it shows the stored custom value; the plate shows what is in force"),
+            Cell::segmented(cx.p(cp::P_MONITOR), "MONITOR", (x + 316.0, y + 16.0, 220.0, 26.0))
                 .keys(KEYS_MONITOR)
-                .tip("Codec: the decoded master. Difference: only what the codec changed"),
+                .tip("Codec: the decoded master. Difference: only what the codec changed. Original: the input delayed by the module"),
+            Cell::dropdown(cx.p(cp::P_PLATFORM), "PLATFORM", (x + 552.0, y + 16.0, 408.0, 26.0))
+                .tip("A streaming service sets its codec and bitrate. Custom uses the Codec and Bitrate cells"),
+            Cell::pill(cx.p(cp::P_PLATFORM_LEVEL), "PLATFORM LEVEL", (x + 396.0, y + 60.0, 260.0, 24.0))
+                .tip("Turn the monitor to the service's loudness target, from the measured loudness of your master. Offline renders bypass it"),
+            Cell::pill(cx.p(cp::P_LEVEL_MATCH), "EQUAL LOUDNESS", (x + 672.0, y + 60.0, 260.0, 24.0))
+                .tip("Trim Original to the Codec signal's loudness, so the comparison is not swayed by level. Offline renders bypass it"),
         ]
     }
 
@@ -199,12 +215,10 @@ impl Page for Codec {
         kit::caption(s, t, sx, sy + 102.0, "OVER 0 dBTP");
         kit::caption(s, t, sx, sy + 120.0, "OVER -1 dBTP");
         let (x, y, _, _) = cx.zones.control;
-        kit::caption(s, t, x, y + 10.0, "CODEC");
-        kit::caption(s, t, x, y + 82.0, "BITRATE, kb/s");
-        kit::caption(s, t, x + 512.0, y + 10.0, "MONITOR");
-        kit::caption(s, t, x + 512.0, y + 82.0, "HOW TO READ THE PICTURE");
-        s.text(Point::new(x + 512.0, y + 100.0), "Left to right: frequency. Height: the codec's change next to the music there.", t.dim, 9.0, false);
-        s.text(Point::new(x + 512.0, y + 116.0), "More and brighter particles: more change. An empty picture: transparent.", t.dim, 9.0, false);
+        kit::caption(s, t, x, y + 3.0, "CODEC");
+        kit::caption(s, t, x + 316.0, y + 3.0, "MONITOR");
+        kit::caption(s, t, x + 552.0, y + 3.0, "PLATFORM");
+        kit::caption(s, t, x, y + 47.0, "BITRATE, kb/s");
     }
 
     fn paint(&self, s: &mut Scene, cx: &Ctx, live: &Live) {
@@ -228,17 +242,27 @@ impl Page for Codec {
             s.fill_rect(Rect::new(particle.x - size * 0.5, particle.y - size * 0.5, size, size), colour, colour, true);
         }
         // The title, on a plate. The picture says so itself when the codec cannot be heard.
+        let v = |i: usize| live.view.get(i).copied().unwrap_or(0.0);
         let avail = availability(cx, live.view);
-        let missing = avail.reported && avail.known_codecs[cx.choice(cp::P_CODEC).min(3)] && !avail.codecs[cx.choice(cp::P_CODEC).min(3)];
-        let difference = cx.choice(cp::P_MONITOR) == 1;
-        let title = if difference { "CODEC'S CHANGE NEXT TO THE MUSIC, dB · MONITOR: DIFFERENCE" } else { "CODEC'S CHANGE NEXT TO THE MUSIC, dB" };
+        let forced_codec = (v(cp::VIEW_PLATFORM_CODEC) as usize).saturating_sub(1).min(3);
+        let forced_rate = (v(cp::VIEW_PLATFORM_RATE) as usize).saturating_sub(1).min(cp::BITRATES_KBPS.len() - 1);
+        let platform_index = cx.choice(cp::P_PLATFORM).min(cp::PLATFORMS.len());
+        let entry = platform_index.checked_sub(1).and_then(|i| cp::PLATFORMS.get(i));
+        let missing = avail.reported && avail.known_codecs[forced_codec] && !avail.codecs[forced_codec];
+        let monitor = cx.choice(cp::P_MONITOR).min(2);
+        let difference = monitor == 1;
+        let title = match monitor {
+            1 => "CODEC'S CHANGE NEXT TO THE MUSIC, dB · MONITOR: DIFFERENCE",
+            2 => "CODEC'S CHANGE NEXT TO THE MUSIC, dB · MONITOR: ORIGINAL",
+            _ => "CODEC'S CHANGE NEXT TO THE MUSIC, dB",
+        };
         let plate = |s: &mut Scene, r: R, label: &str, colour| {
             kit::inset(s, t, r, 4.0);
             s.text(Point::new(r.0 + 8.0, r.1 + r.3 * 0.5), label, colour, 9.0, false);
         };
         plate(s, (p.0 + 8.0, p.1 + 8.0, if difference { 348.0 } else { 222.0 }, 18.0), title, t.dim);
         if missing {
-            let name = KEYS_CODEC[cx.choice(cp::P_CODEC).min(3)];
+            let name = KEYS_CODEC[forced_codec];
             let r = (p.0 + p.2 * 0.5 - 200.0, p.1 + p.3 * 0.5 - 12.0, 400.0, 24.0);
             kit::inset(s, t, r, 4.0);
             s.text(Point::new(r.0 + r.2 * 0.5, r.1 + 12.0), format!("{name} IS NOT AVAILABLE ON THIS SYSTEM · THE INPUT PASSES"), t.over, 9.0, true);
@@ -260,7 +284,6 @@ impl Page for Codec {
                 Some((false, _)) | None => s.text(centre, *name, t.dim, 8.5, true),
             }
         }
-        let v = |i: usize| live.view.get(i).copied().unwrap_or(0.0);
         let peak = self.peak_db;
         let peak_colour = if peak > 0.0 { t.over } else if peak > -1.0 { t.warm } else { t.text };
         let peak_text = if peak <= -119.0 { "no signal".to_owned() } else { format!("{peak:+.1} dBTP") };
@@ -273,8 +296,8 @@ impl Page for Codec {
         let r = status(cx);
         kit::inset(s, t, r, 4.0);
         let centre = Point::new(r.0 + r.2 * 0.5, r.1 + r.3 * 0.5);
-        let selected = cx.choice(cp::P_CODEC).min(3);
-        let rate_index = cx.choice(cp::P_BITRATE).min(cp::BITRATES_KBPS.len() - 1);
+        let selected = forced_codec;
+        let rate_index = forced_rate;
         let rate_ready = avail.rate_ready(selected);
         let rate_known = rate_ready && avail.known_rates[rate_index];
         let rate_ok = rate_known && avail.rates[rate_index];
@@ -294,25 +317,47 @@ impl Page for Codec {
             s.text(centre, "CODEC IN TIME", t.dim, 9.0, true);
         }
 
-        // The selected rate, in the same strikethrough style as an unavailable codec. It is only
-        // judged against a row that says it belongs to the selected codec.
+        // The rate and codec in force, and what the platform entry sets.
         let (x, y, _, _) = cx.zones.control;
-        let selected = cx.choice(cp::P_CODEC).min(3);
-        let rate_index = cx.choice(cp::P_BITRATE).min(cp::BITRATES_KBPS.len() - 1);
-        let rate_ready = avail.rate_ready(selected);
-        let rate_known = rate_ready && avail.known_rates[rate_index];
-        let rate_ok = rate_known && avail.rates[rate_index];
-        let plate = (x + 8.0, y + 126.0, 152.0, 17.0);
+        let plate = (x + 8.0, y + 96.0, 152.0, 17.0);
         kit::inset(s, t, plate, 3.0);
         let label = if rate_known { format!("{} kb/s", cp::BITRATES_KBPS[rate_index]) } else { format!("{} kb/s · PENDING", cp::BITRATES_KBPS[rate_index]) };
         let colour = if !rate_known { t.dim } else if rate_ok { t.text } else { t.over };
         s.text(Point::new(plate.0 + 7.0, plate.1 + 8.5), &label, colour, 8.5, false);
         if rate_known && !rate_ok {
             s.line(Point::new(plate.0 + 4.0, plate.1 + 8.5), Point::new(plate.0 + plate.2 - 4.0, plate.1 + 8.5), t.over, 1.2);
-            s.text(Point::new(x + 168.0, y + 138.0), "NOT AVAILABLE · THE INPUT PASSES", t.over, 8.5, false);
-        } else if !rate_known {
-            s.text(Point::new(x + 168.0, y + 138.0), "WAITING FOR RATE AVAILABILITY", t.dim, 8.5, false);
         }
+        let flags = v(cp::VIEW_PLATFORM_FLAGS) as u8;
+        let assumed = if flags & 2 != 0 { " · CODEC ASSUMED" } else { "" };
+        let set_by = entry.map_or("CUSTOM".to_owned(), |e| e.label.to_uppercase());
+        let delivers = format!("DELIVERS {} {} kb/s · SET BY {set_by}{assumed}", cp::CODECS[forced_codec], cp::BITRATES_KBPS[forced_rate]);
+        s.text(Point::new(x + 168.0, y + 108.0), &delivers, t.text, 8.5, false);
+        let target = if flags & 4 != 0 {
+            "NO LEVEL PUBLISHED · SWITCH DOES NOTHING".to_owned()
+        } else if let Some(t) = entry.and_then(|e| e.target) {
+            let confirmed = if flags & 1 != 0 { "CONFIRMED" } else { "UNCONFIRMED" };
+            let measured = v(cp::VIEW_PLATFORM_MEASURED_DB);
+            if flags & 8 == 0 {
+                format!("TARGET {t:.1} LUFS ({confirmed}) · PLATFORM LEVEL OFF")
+            } else if measured <= -119.0 {
+                format!("TARGET {t:.1} LUFS ({confirmed}) · MEASURING {:.0} s", v(cp::VIEW_PLATFORM_ELAPSED_S))
+            } else {
+                format!("TARGET {t:.1} LUFS ({confirmed}) · MEASURED {measured:.1} OVER {:.0} s · GAIN {:+.1} dB", v(cp::VIEW_PLATFORM_ELAPSED_S), v(cp::VIEW_PLATFORM_GAIN_DB))
+            }
+        } else {
+            "TARGET NOT PUBLISHED".to_owned()
+        };
+        s.text(Point::new(x + 8.0, y + 124.0), &target, t.text, 8.5, false);
+        let equal = if flags & 16 != 0 {
+            format!("EQUAL LOUDNESS TRIM {:+.1} dB", v(cp::VIEW_EQUAL_TRIM_DB))
+        } else {
+            "EQUAL LOUDNESS OFF".to_owned()
+        };
+        s.text(Point::new(x + 8.0, y + 138.0), &equal, t.dim, 8.5, false);
+        if flags & 32 != 0 {
+            s.text(Point::new(x + 520.0, y + 138.0), "OFFLINE RENDER: LEVEL MATCHING OFF", t.over, 8.5, false);
+        }
+        s.text(Point::new(sx, sy + 138.0), "OUTPUT METERS: AFTER THIS MODULE", t.dim, 8.0, false);
     }
 
     /// One rect: the plot with its particles and the read-outs beside it.
@@ -320,7 +365,7 @@ impl Page for Codec {
         let (p, sd) = (plot(cx), side(cx));
         let (x, y, _, _) = cx.zones.control;
         // The selected-rate plate and its message live under the control, not in the picture.
-        vec![(p.0, p.1, sd.0 + sd.2 - p.0, p.3), (x + 8.0, y + 124.0, 448.0 - 8.0, 24.0)]
+        vec![(p.0, p.1, sd.0 + sd.2 - p.0, p.3), (x + 8.0, y + 94.0, 952.0, 54.0), (sd.0, sd.1 + 132.0, sd.2, 14.0)]
     }
 
     fn view_merge(&self) -> &'static [Merge] {
@@ -339,6 +384,15 @@ impl Page for Codec {
             rules[cp::VIEW_RATE_CODEC] = Merge::Last;
             rules[cp::VIEW_STREAM_FAILED] = Merge::Last;
             rules[cp::VIEW_STREAM_CELL] = Merge::Last;
+            rules[cp::VIEW_PLATFORM] = Merge::Last;
+            rules[cp::VIEW_PLATFORM_CODEC] = Merge::Last;
+            rules[cp::VIEW_PLATFORM_RATE] = Merge::Last;
+            rules[cp::VIEW_PLATFORM_TARGET_DB] = Merge::Last;
+            rules[cp::VIEW_PLATFORM_MEASURED_DB] = Merge::Last;
+            rules[cp::VIEW_PLATFORM_ELAPSED_S] = Merge::Last;
+            rules[cp::VIEW_PLATFORM_GAIN_DB] = Merge::Last;
+            rules[cp::VIEW_PLATFORM_FLAGS] = Merge::Last;
+            rules[cp::VIEW_EQUAL_TRIM_DB] = Merge::Last;
             i = 0;
             while i < 4 {
                 rules[cp::VIEW_CODEC_KNOWN + i] = Merge::Last;
@@ -408,7 +462,7 @@ impl Page for Codec {
 
 pub fn page(count: usize) -> Box<dyn Page> {
     let _ = count;
-    Box::new(Codec { particles: Vec::with_capacity(MAX_PARTICLES), owed: [0.0; cp::VIEW_BANDS], seed: 0x9e37_79b9, peak_db: -120.0, shown: [0; 12] })
+    Box::new(Codec { particles: Vec::with_capacity(MAX_PARTICLES), owed: [0.0; cp::VIEW_BANDS], seed: 0x9e37_79b9, peak_db: -120.0, shown: [0; 21] })
 }
 
 /// `(listens to the sidechain key, output can pass its ceiling)`: a decoded signal can overshoot.
@@ -457,7 +511,7 @@ mod tests {
     }
 
     fn new_page() -> Codec {
-        Codec { particles: Vec::new(), owed: [0.0; cp::VIEW_BANDS], seed: 7, peak_db: -120.0, shown: [0; 12] }
+        Codec { particles: Vec::new(), owed: [0.0; cp::VIEW_BANDS], seed: 7, peak_db: -120.0, shown: [0; 21] }
     }
 
     #[test]
@@ -515,6 +569,21 @@ mod tests {
         assert!(avail.reported);
         assert_eq!(avail.rate_codec, Some(2));
         assert!(!avail.rate_ready(3), "the previous codec's row must not be used as codec 3's");
+    }
+
+    #[test]
+    fn the_platform_forced_codec_drives_the_rate_row() {
+        let mut view = view_with(|_| -80.0);
+        view[cp::VIEW_PLATFORM_CODEC] = 4.0; // AAC
+        view[cp::VIEW_RATE_CODEC] = 4.0;
+        let mut values: Vec<f32> = INFO.params.iter().map(|p| p.default).collect();
+        let info = &LAYOUT.slots[slot()];
+        values[info.base + cp::P_CODEC] = 0.0; // custom Opus, not in force
+        values[info.base + cp::P_BITRATE] = 3.0;
+        let cx = Ctx { t: theme(ThemeId::Dark), values: &values, slot: Some(slot()), base: info.base, count: info.count, zones: Zones::new(false), more: false, sample_rate: 48_000.0, key_present: false };
+        let avail = availability(&cx, &view);
+        assert!(avail.rate_ready(3), "the page follows the platform's AAC, not the stored Opus");
+        assert!(!avail.rate_ready(0));
     }
 
     #[test]
