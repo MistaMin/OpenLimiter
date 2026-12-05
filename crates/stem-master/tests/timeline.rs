@@ -1291,6 +1291,16 @@ fn the_suppressor_unmasks_its_stem_where_the_key_is() {
     let (at_key, off_key) = (change(&out, &partials), change(&out, &between));
     println!("the rest unmasked by a key of eight partials: at the partials {at_key:.1?} dB (mean {:.1}), between them {off_key:.2?} dB (mean {:.2})", mean(&at_key), mean(&off_key));
     assert!(at_key.iter().all(|c| *c < -9.0) && off_key.iter().all(|c| c.abs() < 0.3));
+    // Unmask works on its own: with the Sidechain switch off it does the same, bit for bit.
+    set(&mut m, "suppSidechain", 0.0);
+    assert!(other(&mut m, Some(&key)) == out, "Unmask with the Sidechain switch off is not Unmask with it on");
+    // The switch keeps its meaning for the Suppressor without Unmask: off, the key is not used.
+    set(&mut m, "suppUnmask", 0.0);
+    let unkeyed = other(&mut m, Some(&key));
+    assert!(unkeyed == other(&mut m, None) && unkeyed != out, "without Unmask the Sidechain switch does not decide whether the key is used");
+    set(&mut m, "suppSidechain", 1.0);
+    assert!(other(&mut m, Some(&key)) != unkeyed, "the Sidechain switch, on again, does not bring the key back");
+    set(&mut m, "suppUnmask", 1.0);
     // A silent key: nothing is cut, the stem comes back as it went in.
     let out = other(&mut m, Some(&silence));
     let quiet = db(&out[from + late..to + late], &plain[from..to]);
