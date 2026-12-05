@@ -101,6 +101,9 @@ struct Fdk {
     enc_open: unsafe extern "C" fn(*mut Enc, u32, u32) -> i32,
     enc_close: unsafe extern "C" fn(*mut Enc) -> i32,
     enc_set_param: unsafe extern "C" fn(Enc, i32, u32) -> i32,
+    /// Optional: older libraries may not export the parameter getter.
+    /// `UINT aacEncoder_GetParam(HANDLE_AACENCODER, AACENC_PARAM)` returns the value directly.
+    enc_get_param: Option<unsafe extern "C" fn(Enc, i32) -> u32>,
     enc_info: unsafe extern "C" fn(Enc, *mut Info) -> i32,
     enc_encode: unsafe extern "C" fn(
         Enc,
@@ -123,10 +126,24 @@ struct Fdk {
 unsafe impl Send for Fdk {}
 unsafe impl Sync for Fdk {}
 
+/// 0 unknown, 1 getter present, 2 no getter, 3 library missing.
+static READBACK: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub(crate) fn readback_state() -> u8 {
+    READBACK.load(std::sync::atomic::Ordering::Acquire)
+}
+
 impl Fdk {
     fn get() -> Option<Arc<Self>> {
         static FDK: OnceLock<Option<Arc<Fdk>>> = OnceLock::new();
-        FDK.get_or_init(Self::load).clone()
+        let result = FDK.get_or_init(Self::load).clone();
+        let state = match &result {
+            None => 3,
+            Some(api) if api.enc_get_param.is_some() => 1,
+            Some(_) => 2,
+        };
+        READBACK.store(state, std::sync::atomic::Ordering::Release);
+        result
     }
 
     fn load() -> Option<Arc<Self>> {
@@ -146,6 +163,7 @@ impl Fdk {
                 enc_open: transmute(symbol(library, dlsym, b"aacEncOpen\0")?),
                 enc_close: transmute(symbol(library, dlsym, b"aacEncClose\0")?),
                 enc_set_param: transmute(symbol(library, dlsym, b"aacEncoder_SetParam\0")?),
+                enc_get_param: symbol(library, dlsym, b"aacEncoder_GetParam\0").map(|get| transmute(get)),
                 enc_info: transmute(symbol(library, dlsym, b"aacEncInfo\0")?),
                 enc_encode: transmute(symbol(library, dlsym, b"aacEncEncode\0")?),
                 dec_open: transmute(symbol(library, dlsym, b"aacDecoder_Open\0")?),
@@ -231,6 +249,14 @@ impl Aac {
         let mut info: Info = unsafe { mem::zeroed() };
         if unsafe { (api.enc_info)(self.encoder, &mut info) } != OK {
             return false;
+        }
+        // Read the negotiated rate back when the library offers the getter; an older library
+        // without it is accepted as having set the requested rate.
+        if let Some(get) = api.enc_get_param {
+            let chosen = unsafe { get(self.encoder, AACENC_BITRATE) };
+            if chosen != bitrate.saturating_mul(1000) {
+                return false;
+            }
         }
         if info.frame_length as usize != FRAME
             || info.input_channels as usize != CHANNELS

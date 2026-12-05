@@ -2,10 +2,10 @@ use crate::{
     codec::{self, Pipeline},
     finite, ring,
     true_peak::{TruePeak, TP_DELAY},
-    Stereo, CODECS,
+    Stereo,
 };
 use std::sync::atomic::Ordering::{Acquire, Release};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8};
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -29,8 +29,6 @@ impl Backoff {
         self.misses = self.misses.saturating_add(1);
     }
 }
-const PROBED: u8 = 0x80;
-
 #[derive(Clone, Copy)]
 pub(crate) struct Input {
     pub(crate) generation: u64,
@@ -66,7 +64,6 @@ struct Output {
 
 pub(crate) struct Shared {
     pub(crate) generation: AtomicU64,
-    available: AtomicU8,
     failed: AtomicU64,
     stop: AtomicBool,
 }
@@ -88,7 +85,6 @@ impl Worker {
         let (tx, output) = ring::channel(capacity);
         let shared = Arc::new(Shared {
             generation: AtomicU64::new(generation),
-            available: AtomicU8::new(0),
             failed: AtomicU64::new(0),
             stop: AtomicBool::new(false),
         });
@@ -119,30 +115,30 @@ impl Worker {
         false
     }
 
-    pub(crate) fn availability(&self, codec: usize, generation: u64) -> u8 {
-        let flags = self.shared.available.load(Acquire);
-        if self.shared.failed.load(Acquire) == generation {
-            flags & !(1 << codec)
-        } else {
-            flags
-        }
+    /// A real worker thread exists (test fixtures have none, so they do not start the probe).
+    pub(crate) fn live(&self) -> bool {
+        self.thread.is_some()
     }
 
-    pub(crate) fn expects_output(&self, codec: usize, generation: u64) -> bool {
-        let available = self.shared.available.load(Acquire);
+    /// The current stream failed; other rates and the next generation can still work.
+    pub(crate) fn stream_failed(&self, _codec: usize, generation: u64) -> bool {
+        self.shared.failed.load(Acquire) == generation
+    }
+
+    pub(crate) fn expects_output(&self, codec: usize, bitrate: u32, generation: u64) -> bool {
         codec::supported(codec)
             && self.shared.failed.load(Acquire) != generation
-            && (available & PROBED == 0 || available & (1 << codec) != 0)
+            && codec::known_cell(codec, bitrate)
+            && codec::available_cell(codec, bitrate)
     }
 
-    /// The codec is known to be on this machine and this stream has not failed: a frame that
-    /// does not come is late. While the worker is still finding out what the machine has,
-    /// nothing is late yet.
-    pub(crate) fn owes_output(&self, codec: usize, generation: u64) -> bool {
-        let available = self.shared.available.load(Acquire);
-        available & PROBED != 0
-            && available & (1 << codec) != 0
-            && self.shared.failed.load(Acquire) != generation
+    /// The codec and rate are known to be on this machine and this stream has not failed: a
+    /// frame that does not come is late. While the worker is still finding out what the machine
+    /// has, nothing is late yet.
+    pub(crate) fn owes_output(&self, codec: usize, bitrate: u32, generation: u64) -> bool {
+        self.shared.failed.load(Acquire) != generation
+            && codec::known_cell(codec, bitrate)
+            && codec::available_cell(codec, bitrate)
     }
 
     pub(crate) fn discard_stale(&mut self, generation: u64) {
@@ -167,6 +163,7 @@ impl Worker {
         generation: u64,
         position: u64,
         codec: usize,
+        bitrate: u32,
         deadline: Option<Instant>,
         budget: &mut usize,
     ) -> Option<Decoded> {
@@ -189,7 +186,7 @@ impl Worker {
             if let Some(packet) = self.output.pop() {
                 *budget -= 1;
                 self.pending = Some(packet);
-            } else if !self.expects_output(codec, generation) || !wait(deadline) {
+            } else if !self.expects_output(codec, bitrate, generation) || !wait(deadline) {
                 return None;
             }
         }
@@ -280,10 +277,6 @@ fn run(
     mut input: ring::Consumer<Input>,
     mut output: ring::Producer<Output>,
 ) {
-    let available = (0..CODECS.len()).fold(PROBED, |bits, id| {
-        bits | (u8::from(codec::available(id)) << id)
-    });
-    shared.available.store(available, Release);
     let mut session: Option<Session> = None;
     let mut frames = Vec::new();
     let mut idle = Backoff::default();
@@ -295,7 +288,8 @@ fn run(
         idle = Backoff::default();
         if packet.generation != shared.generation.load(Acquire)
             || shared.failed.load(Acquire) == packet.generation
-            || available & (1 << packet.codec) == 0
+            || !codec::known_cell(packet.codec, packet.bitrate)
+            || !codec::available_cell(packet.codec, packet.bitrate)
         {
             continue;
         }
@@ -336,8 +330,25 @@ fn publish(shared: &Shared, output: &mut ring::Producer<Output>, mut packet: Out
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{CodecPreview, VIEW_LEN, VIEW_WORKER_LATE};
+    use crate::{CodecPreview, CODECS, VIEW_AVAILABILITY, VIEW_LEN, VIEW_RATE_AVAILABILITY, VIEW_STREAM_FAILED, VIEW_WORKER_LATE};
     use olm_api::Module;
+
+    #[test]
+    fn a_stream_failure_does_not_hide_capability() {
+        crate::codec::test_mark(0, 128, true);
+        let (mut module, _unread, _output) = stalled_module(8);
+        module.worker.as_ref().unwrap().shared.failed.store(1, Release);
+        let mut view = [0.0; VIEW_LEN];
+        module.view(&mut view);
+        assert_eq!(view[VIEW_AVAILABILITY], 1.0);
+        assert_eq!(view[VIEW_RATE_AVAILABILITY + 3], 1.0);
+        assert_eq!(view[VIEW_STREAM_FAILED], 1.0);
+        // A new generation tries the same codec and rate again.
+        module.restart_stream();
+        module.view(&mut view);
+        assert_eq!(view[VIEW_STREAM_FAILED], 0.0);
+        assert_eq!(view[VIEW_AVAILABILITY], 1.0);
+    }
 
     #[test]
     fn true_peak_magnitudes_follow_their_decoded_intervals() {
@@ -378,7 +389,6 @@ mod tests {
             worker: Some(Worker {
                 shared: Arc::new(Shared {
                     generation: AtomicU64::new(1),
-                    available: AtomicU8::new(PROBED | 1),
                     failed: AtomicU64::new(0),
                     stop: AtomicBool::new(false),
                 }),
@@ -389,6 +399,7 @@ mod tests {
                 output_generation: 1,
                 thread: None,
             }),
+            readout: crate::Readout::default(),
             ..CodecPreview::default()
         };
         (module, unread, producer)
@@ -399,14 +410,11 @@ mod tests {
         let (mut module, _unread, _producer) = stalled_module(24);
         module.set_param(crate::P_MONITOR, 1.0);
         // Known and there: late. Known and not there: not late. Not known yet: not late either.
-        for (available, late) in [(PROBED | 1, 1.0), (PROBED, 0.0), (0, 0.0)] {
-            module
-                .worker
-                .as_ref()
-                .unwrap()
-                .shared
-                .available
-                .store(available, Release);
+        for (state, late) in [(Some(true), 1.0), (Some(false), 0.0), (None, 0.0)] {
+            match state {
+                Some(available) => crate::codec::test_mark(0, 128, available),
+                None => crate::codec::test_unknown(0, 128),
+            }
             module.reset();
             let mut left = [0.0; 1300];
             let mut right = left;
@@ -428,13 +436,7 @@ mod tests {
         let (mut module, _unread, _producer) = stalled_module(24);
         // Probed, and the chosen codec is not on this machine: no frame is owed, so an offline
         // render carries the delayed input, with nothing counted as missing and no wait.
-        module
-            .worker
-            .as_ref()
-            .unwrap()
-            .shared
-            .available
-            .store(PROBED, Release);
+        crate::codec::test_mark(0, 128, false);
         module.set_offline(true);
         module.reset();
         let mut left = [0.0; 1300];
@@ -454,6 +456,7 @@ mod tests {
     }
     #[test]
     fn offline_timeout_is_silent_and_sticky_across_the_render() {
+        crate::codec::test_mark(0, 128, true);
         let (mut module, _unread, _producer) = stalled_module(24);
         module.set_offline(true);
         let mut left = [0.2; 1300];
@@ -466,6 +469,7 @@ mod tests {
         assert_eq!(view[crate::VIEW_OFFLINE_MISSED_FRAMES], 276.0);
 
         module.set_param(crate::P_BITRATE, 2.0);
+        crate::codec::test_mark(0, 96, true);
         module.reset();
         module.process(&mut [0.2; 32], &mut [0.3; 32]);
         module.set_offline(false);
@@ -493,6 +497,7 @@ mod tests {
         assert!(producer.push(packet(1, 0)).is_err());
 
         module.set_param(crate::P_BITRATE, 2.0);
+        crate::codec::test_mark(0, 96, true);
         // The new generation has not reached its 120 ms output boundary.
         module.process(&mut [0.0; 8], &mut [0.0; 8]);
         for index in 0..capacity {
@@ -506,7 +511,7 @@ mod tests {
                 .iter()
                 .enumerate()
                 // Only what this machine can open: AAC depends on the system or the user.
-                .filter(|(id, _)| codec::available(*id))
+                .filter(|(id, _)| codec::works(*id, 128))
             {
                 let mut packet = Input {
                     codec,

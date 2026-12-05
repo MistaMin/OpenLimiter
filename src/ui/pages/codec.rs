@@ -31,7 +31,7 @@ const SPAWN_PER_S: f32 = 48.0;
 const LIFE_S: f32 = 1.1;
 
 const KEYS_CODEC: &[&str] = &["OPUS", "VORBIS", "MP3", "AAC"];
-const KEYS_BITRATE: &[&str] = &["96", "128", "192", "256"];
+const KEYS_BITRATE: &[&str] = &["48", "64", "96", "128", "160", "192", "256", "320"];
 const KEYS_MONITOR: &[&str] = &["CODEC", "DIFFERENCE"];
 
 #[derive(Clone, Copy)]
@@ -53,7 +53,7 @@ struct Codec {
     /// The true peak shown: the newest, falling slowly so it can be read.
     peak_db: f32,
     /// What the read-outs showed at the last repaint.
-    shown: [i64; 6],
+    shown: [i64; 12],
 }
 
 fn plot(cx: &Ctx) -> R {
@@ -106,13 +106,46 @@ fn count_text(frames: f32) -> String {
     }
 }
 
-/// `(the selected codec is known to be missing, each codec's availability if the module has reported)`.
-fn availability(cx: &Ctx, view: &[f32]) -> (bool, Option<[bool; 4]>) {
-    // Before the module has run a block the read-out is empty; nothing is called missing then.
-    let reported = view.len() >= cp::VIEW_LEN && view[cp::VIEW_AVAILABILITY..cp::VIEW_AVAILABILITY + 4].iter().any(|v| *v != 0.0);
-    let flags = reported.then(|| std::array::from_fn(|i| view[cp::VIEW_AVAILABILITY + i] != 0.0));
+/// What the module has reported about this machine: codec availability and the selected codec's
+/// rates. Before the first block the read-out is empty and nothing is called missing.
+struct Avail {
+    reported: bool,
+    codecs: [bool; 4],
+    known_codecs: [bool; 4],
+    rates: [bool; 8],
+    known_rates: [bool; 8],
+    /// Which codec the eight rate slots describe; `None` until the selected cell is probed.
+    rate_codec: Option<usize>,
+    stream_failed: bool,
+}
+
+impl Avail {
+    fn rate_ready(&self, selected: usize) -> bool {
+        self.reported && self.rate_codec == Some(selected)
+    }
+}
+
+fn availability(cx: &Ctx, view: &[f32]) -> Avail {
+    // The rate-codec slot is the explicit readiness tag: 0 until the probe has answered, then
+    // codec + 1.
+    let reported = view.len() >= cp::VIEW_LEN && view.get(cp::VIEW_RATE_CODEC).copied().unwrap_or(0.0) >= 1.0;
+    let codecs = std::array::from_fn(|i| reported && view.get(cp::VIEW_AVAILABILITY + i).copied().unwrap_or(0.0) != 0.0);
+    let known_codecs = std::array::from_fn(|i| reported && view.get(cp::VIEW_CODEC_KNOWN + i).copied().unwrap_or(0.0) != 0.0);
     let selected = cx.choice(cp::P_CODEC).min(3);
-    (flags.is_some_and(|f: [bool; 4]| !f[selected]), flags)
+    let rates = std::array::from_fn(|i| {
+        reported
+            && view.get(cp::VIEW_AVAILABILITY + selected).copied().unwrap_or(0.0) != 0.0
+            && view.get(cp::VIEW_RATE_AVAILABILITY + i).copied().unwrap_or(0.0) != 0.0
+    });
+    let known_rates = std::array::from_fn(|i| reported && view.get(cp::VIEW_RATE_KNOWN + i).copied().unwrap_or(0.0) != 0.0);
+    let rate_codec = reported.then(|| view[cp::VIEW_RATE_CODEC].round() as usize - 1);
+    let selected_cell = selected * cp::BITRATES_KBPS.len()
+        + cx.choice(cp::P_BITRATE).min(cp::BITRATES_KBPS.len() - 1)
+        + 1;
+    let stream_failed = reported
+        && view.get(cp::VIEW_STREAM_FAILED).copied().unwrap_or(0.0) != 0.0
+        && view.get(cp::VIEW_STREAM_CELL).copied().unwrap_or(0.0) as usize == selected_cell;
+    Avail { reported, codecs, known_codecs, rates, known_rates, rate_codec, stream_failed }
 }
 
 impl Codec {
@@ -124,7 +157,7 @@ impl Codec {
     }
 
     /// What the read-outs would show now, as whole numbers: a change means a repaint.
-    fn readouts(&self, view: &[f32]) -> [i64; 6] {
+    fn readouts(&self, view: &[f32]) -> [i64; 12] {
         let v = |i: usize| view.get(i).copied().unwrap_or(0.0);
         [
             (self.peak_db * 10.0).round() as i64,
@@ -133,6 +166,12 @@ impl Codec {
             v(cp::VIEW_WORKER_LATE) as i64 + 2 * v(cp::VIEW_OFFLINE_INEXACT) as i64,
             v(cp::VIEW_OFFLINE_MISSED_FRAMES) as i64,
             (0..4).map(|i| (v(cp::VIEW_AVAILABILITY + i) as i64) << i).sum(),
+            (0..cp::BITRATES_KBPS.len()).map(|i| (v(cp::VIEW_RATE_AVAILABILITY + i) as i64) << i).sum(),
+            v(cp::VIEW_RATE_CODEC) as i64,
+            v(cp::VIEW_STREAM_FAILED) as i64,
+            v(cp::VIEW_STREAM_CELL) as i64,
+            (0..4).map(|i| (v(cp::VIEW_CODEC_KNOWN + i) as i64) << i).sum(),
+            (0..cp::BITRATES_KBPS.len()).map(|i| (v(cp::VIEW_RATE_KNOWN + i) as i64) << i).sum(),
         ]
     }
 }
@@ -189,7 +228,8 @@ impl Page for Codec {
             s.fill_rect(Rect::new(particle.x - size * 0.5, particle.y - size * 0.5, size, size), colour, colour, true);
         }
         // The title, on a plate. The picture says so itself when the codec cannot be heard.
-        let (missing, flags) = availability(cx, live.view);
+        let avail = availability(cx, live.view);
+        let missing = avail.reported && avail.known_codecs[cx.choice(cp::P_CODEC).min(3)] && !avail.codecs[cx.choice(cp::P_CODEC).min(3)];
         let difference = cx.choice(cp::P_MONITOR) == 1;
         let title = if difference { "CODEC'S CHANGE NEXT TO THE MUSIC, dB · MONITOR: DIFFERENCE" } else { "CODEC'S CHANGE NEXT TO THE MUSIC, dB" };
         let plate = |s: &mut Scene, r: R, label: &str, colour| {
@@ -208,16 +248,16 @@ impl Page for Codec {
         let (sx, sy, sw, _) = side(cx);
         for (codec, name) in KEYS_CODEC.iter().enumerate() {
             let r = chip(cx, codec);
-            let here = flags.map(|f| f[codec]);
+            let here = avail.reported.then(|| (avail.known_codecs[codec], avail.codecs[codec]));
             kit::inset(s, t, r, 4.0);
             let centre = Point::new(r.0 + r.2 * 0.5, r.1 + r.3 * 0.5);
             match here {
-                Some(false) => {
+                Some((true, false)) => {
                     s.text(centre, *name, t.over, 8.5, true);
                     s.line(Point::new(r.0 + 5.0, centre.y), Point::new(r.0 + r.2 - 5.0, centre.y), t.over, 1.2);
                 }
-                Some(true) => s.text(centre, *name, t.text, 8.5, true),
-                None => s.text(centre, *name, t.dim, 8.5, true),
+                Some((true, true)) => s.text(centre, *name, t.text, 8.5, true),
+                Some((false, _)) | None => s.text(centre, *name, t.dim, 8.5, true),
             }
         }
         let v = |i: usize| live.view.get(i).copied().unwrap_or(0.0);
@@ -233,19 +273,54 @@ impl Page for Codec {
         let r = status(cx);
         kit::inset(s, t, r, 4.0);
         let centre = Point::new(r.0 + r.2 * 0.5, r.1 + r.3 * 0.5);
-        if v(cp::VIEW_OFFLINE_INEXACT) != 0.0 {
+        let selected = cx.choice(cp::P_CODEC).min(3);
+        let rate_index = cx.choice(cp::P_BITRATE).min(cp::BITRATES_KBPS.len() - 1);
+        let rate_ready = avail.rate_ready(selected);
+        let rate_known = rate_ready && avail.known_rates[rate_index];
+        let rate_ok = rate_known && avail.rates[rate_index];
+        if avail.stream_failed {
+            s.text(centre, "STREAM FAILED · THE INPUT PASSES", t.over, 9.0, true);
+        } else if missing {
+            s.text(centre, format!("{} NOT AVAILABLE · INPUT PASSES", KEYS_CODEC[selected]), t.over, 9.0, true);
+        } else if rate_known && !rate_ok {
+            s.text(centre, "RATE NOT AVAILABLE · THE INPUT PASSES", t.over, 9.0, true);
+        } else if !rate_known {
+            s.text(centre, "RATE PENDING · WAITING FOR THE PROBE", t.dim, 9.0, true);
+        } else if v(cp::VIEW_OFFLINE_INEXACT) != 0.0 {
             s.text(centre, format!("BOUNCE INEXACT · {} SAMPLES MISSED", count_text(v(cp::VIEW_OFFLINE_MISSED_FRAMES))), t.over, 9.0, true);
         } else if v(cp::VIEW_WORKER_LATE) != 0.0 {
             s.text(centre, "CODEC LATE · THE INPUT PASSED", t.over, 9.0, true);
         } else {
             s.text(centre, "CODEC IN TIME", t.dim, 9.0, true);
         }
+
+        // The selected rate, in the same strikethrough style as an unavailable codec. It is only
+        // judged against a row that says it belongs to the selected codec.
+        let (x, y, _, _) = cx.zones.control;
+        let selected = cx.choice(cp::P_CODEC).min(3);
+        let rate_index = cx.choice(cp::P_BITRATE).min(cp::BITRATES_KBPS.len() - 1);
+        let rate_ready = avail.rate_ready(selected);
+        let rate_known = rate_ready && avail.known_rates[rate_index];
+        let rate_ok = rate_known && avail.rates[rate_index];
+        let plate = (x + 8.0, y + 126.0, 152.0, 17.0);
+        kit::inset(s, t, plate, 3.0);
+        let label = if rate_known { format!("{} kb/s", cp::BITRATES_KBPS[rate_index]) } else { format!("{} kb/s · PENDING", cp::BITRATES_KBPS[rate_index]) };
+        let colour = if !rate_known { t.dim } else if rate_ok { t.text } else { t.over };
+        s.text(Point::new(plate.0 + 7.0, plate.1 + 8.5), &label, colour, 8.5, false);
+        if rate_known && !rate_ok {
+            s.line(Point::new(plate.0 + 4.0, plate.1 + 8.5), Point::new(plate.0 + plate.2 - 4.0, plate.1 + 8.5), t.over, 1.2);
+            s.text(Point::new(x + 168.0, y + 138.0), "NOT AVAILABLE · THE INPUT PASSES", t.over, 8.5, false);
+        } else if !rate_known {
+            s.text(Point::new(x + 168.0, y + 138.0), "WAITING FOR RATE AVAILABILITY", t.dim, 8.5, false);
+        }
     }
 
     /// One rect: the plot with its particles and the read-outs beside it.
     fn paint_rects(&self, cx: &Ctx) -> Vec<R> {
         let (p, sd) = (plot(cx), side(cx));
-        vec![(p.0, p.1, sd.0 + sd.2 - p.0, p.3)]
+        let (x, y, _, _) = cx.zones.control;
+        // The selected-rate plate and its message live under the control, not in the picture.
+        vec![(p.0, p.1, sd.0 + sd.2 - p.0, p.3), (x + 8.0, y + 124.0, 448.0 - 8.0, 24.0)]
     }
 
     fn view_merge(&self) -> &'static [Merge] {
@@ -254,6 +329,24 @@ impl Page for Codec {
             let mut i = 0;
             while i < 4 {
                 rules[cp::VIEW_AVAILABILITY + i] = Merge::Last;
+                i += 1;
+            }
+            i = 0;
+            while i < cp::BITRATES_KBPS.len() {
+                rules[cp::VIEW_RATE_AVAILABILITY + i] = Merge::Last;
+                i += 1;
+            }
+            rules[cp::VIEW_RATE_CODEC] = Merge::Last;
+            rules[cp::VIEW_STREAM_FAILED] = Merge::Last;
+            rules[cp::VIEW_STREAM_CELL] = Merge::Last;
+            i = 0;
+            while i < 4 {
+                rules[cp::VIEW_CODEC_KNOWN + i] = Merge::Last;
+                i += 1;
+            }
+            i = 0;
+            while i < cp::BITRATES_KBPS.len() {
+                rules[cp::VIEW_RATE_KNOWN + i] = Merge::Last;
                 i += 1;
             }
             rules
@@ -315,7 +408,7 @@ impl Page for Codec {
 
 pub fn page(count: usize) -> Box<dyn Page> {
     let _ = count;
-    Box::new(Codec { particles: Vec::with_capacity(MAX_PARTICLES), owed: [0.0; cp::VIEW_BANDS], seed: 0x9e37_79b9, peak_db: -120.0, shown: [0; 6] })
+    Box::new(Codec { particles: Vec::with_capacity(MAX_PARTICLES), owed: [0.0; cp::VIEW_BANDS], seed: 0x9e37_79b9, peak_db: -120.0, shown: [0; 12] })
 }
 
 /// `(listens to the sidechain key, output can pass its ceiling)`: a decoded signal can overshoot.
@@ -342,6 +435,10 @@ mod tests {
     fn view_with(change: impl Fn(usize) -> f32) -> [f32; cp::VIEW_LEN] {
         let mut view = [0.0; cp::VIEW_LEN];
         view[..4].fill(1.0);
+        view[cp::VIEW_RATE_AVAILABILITY..cp::VIEW_RATE_AVAILABILITY + cp::BITRATES_KBPS.len()].fill(1.0);
+        view[cp::VIEW_CODEC_KNOWN..cp::VIEW_CODEC_KNOWN + 4].fill(1.0);
+        view[cp::VIEW_RATE_KNOWN..cp::VIEW_RATE_KNOWN + cp::BITRATES_KBPS.len()].fill(1.0);
+        view[cp::VIEW_RATE_CODEC] = 1.0;
         view[cp::VIEW_TRUE_PEAK_DB] = -3.0;
         for band in 0..cp::VIEW_BANDS {
             view[cp::VIEW_SIGNAL_DB + band] = -20.0;
@@ -360,7 +457,110 @@ mod tests {
     }
 
     fn new_page() -> Codec {
-        Codec { particles: Vec::new(), owed: [0.0; cp::VIEW_BANDS], seed: 7, peak_db: -120.0, shown: [0; 6] }
+        Codec { particles: Vec::new(), owed: [0.0; cp::VIEW_BANDS], seed: 7, peak_db: -120.0, shown: [0; 12] }
+    }
+
+    #[test]
+    fn a_rate_the_codec_lacks_is_not_reported_available() {
+        let mut view = view_with(|_| -80.0);
+        view[cp::VIEW_RATE_CODEC] = 4.0; // codec 3 + 1
+        view[cp::VIEW_CODEC_KNOWN..cp::VIEW_CODEC_KNOWN + 4].fill(1.0);
+        view[cp::VIEW_RATE_KNOWN..cp::VIEW_RATE_KNOWN + cp::BITRATES_KBPS.len()].fill(1.0);
+        let mut values: Vec<f32> = INFO.params.iter().map(|p| p.default).collect();
+        let info = &LAYOUT.slots[slot()];
+        values[info.base + cp::P_CODEC] = 3.0;
+        values[info.base + cp::P_BITRATE] = 0.0;
+        let cx = Ctx { t: theme(ThemeId::Dark), values: &values, slot: Some(slot()), base: info.base, count: info.count, zones: Zones::new(false), more: false, sample_rate: 48_000.0, key_present: false };
+        let avail = availability(&cx, &view);
+        assert!(avail.reported);
+        assert!(avail.codecs[3]);
+        assert!(avail.rate_ready(3));
+        assert!(avail.rates[0]);
+        let mut missing = view;
+        missing[cp::VIEW_RATE_AVAILABILITY] = 0.0;
+        let avail = availability(&cx, &missing);
+        assert!(avail.reported);
+        assert!(avail.codecs[3]);
+        assert!(!avail.rates[0]);
+    }
+
+    #[test]
+    fn a_rate_still_being_probed_is_pending_not_unavailable() {
+        let mut view = view_with(|_| -80.0);
+        view[cp::VIEW_RATE_KNOWN] = 0.0;
+        let mut values: Vec<f32> = INFO.params.iter().map(|p| p.default).collect();
+        let info = &LAYOUT.slots[slot()];
+        values[info.base + cp::P_CODEC] = 0.0;
+        values[info.base + cp::P_BITRATE] = 0.0;
+        let cx = Ctx { t: theme(ThemeId::Dark), values: &values, slot: Some(slot()), base: info.base, count: info.count, zones: Zones::new(false), more: false, sample_rate: 48_000.0, key_present: false };
+        let avail = availability(&cx, &view);
+        assert!(avail.reported);
+        assert!(avail.rate_ready(0));
+        assert!(!avail.known_rates[0], "unknown must not be treated as known");
+        assert!(avail.rates[0], "the raw read-out can still say available; known gates it");
+    }
+
+    #[test]
+    fn a_rate_row_for_another_codec_is_pending() {
+        let mut view = view_with(|_| -80.0);
+        view[cp::VIEW_RATE_CODEC] = 3.0; // codec 2 + 1, but the page shows codec 3
+        view[cp::VIEW_CODEC_KNOWN..cp::VIEW_CODEC_KNOWN + 4].fill(1.0);
+        view[cp::VIEW_RATE_KNOWN..cp::VIEW_RATE_KNOWN + cp::BITRATES_KBPS.len()].fill(1.0);
+        let mut values: Vec<f32> = INFO.params.iter().map(|p| p.default).collect();
+        let info = &LAYOUT.slots[slot()];
+        values[info.base + cp::P_CODEC] = 3.0;
+        values[info.base + cp::P_BITRATE] = 0.0;
+        let cx = Ctx { t: theme(ThemeId::Dark), values: &values, slot: Some(slot()), base: info.base, count: info.count, zones: Zones::new(false), more: false, sample_rate: 48_000.0, key_present: false };
+        let avail = availability(&cx, &view);
+        assert!(avail.reported);
+        assert_eq!(avail.rate_codec, Some(2));
+        assert!(!avail.rate_ready(3), "the previous codec's row must not be used as codec 3's");
+    }
+
+    #[test]
+    fn a_codec_with_one_answered_rate_is_pending_not_struck() {
+        let mut view = view_with(|_| -80.0);
+        view[cp::VIEW_CODEC_KNOWN] = 0.0;
+        view[cp::VIEW_AVAILABILITY] = 0.0;
+        view[cp::VIEW_RATE_KNOWN] = 1.0;
+        view[cp::VIEW_RATE_AVAILABILITY] = 0.0;
+        let info = &LAYOUT.slots[slot()];
+        let values: Vec<f32> = INFO.params.iter().map(|p| p.default).collect();
+        let cx = Ctx { t: theme(ThemeId::Dark), values: &values, slot: Some(slot()), base: info.base, count: info.count, zones: Zones::new(false), more: false, sample_rate: 48_000.0, key_present: false };
+        let avail = availability(&cx, &view);
+        assert!(!avail.known_codecs[0], "half a row is not a settled codec");
+        assert!(!avail.codecs[0]);
+    }
+
+    #[test]
+    fn a_prior_stream_failure_does_not_tag_a_new_selection() {
+        let mut view = view_with(|_| -80.0);
+        view[cp::VIEW_RATE_CODEC] = 1.0;
+        view[cp::VIEW_STREAM_FAILED] = 1.0;
+        view[cp::VIEW_STREAM_CELL] = 2.0; // a different cell
+        let info = &LAYOUT.slots[slot()];
+        let mut values: Vec<f32> = INFO.params.iter().map(|p| p.default).collect();
+        values[info.base + cp::P_BITRATE] = 0.0;
+        let cx = Ctx { t: theme(ThemeId::Dark), values: &values, slot: Some(slot()), base: info.base, count: info.count, zones: Zones::new(false), more: false, sample_rate: 48_000.0, key_present: false };
+        assert!(!availability(&cx, &view).stream_failed);
+        view[cp::VIEW_STREAM_CELL] = 1.0;
+        assert!(availability(&cx, &view).stream_failed);
+    }
+
+    #[test]
+    fn rate_status_is_in_the_damage_and_repaints() {
+        let info = &LAYOUT.slots[slot()];
+        let values: Vec<f32> = INFO.params.iter().map(|p| p.default).collect();
+        let cx = Ctx { t: theme(ThemeId::Dark), values: &values, slot: Some(slot()), base: info.base, count: info.count, zones: Zones::new(false), more: false, sample_rate: 48_000.0, key_present: false };
+        let page = new_page();
+        let (x, y, _, _) = cx.zones.control;
+        assert!(page.paint_rects(&cx).iter().any(|r| r.0 <= x + 8.0 && r.1 <= y + 126.0 && r.0 + r.2 >= x + 160.0 && r.1 + r.3 >= y + 142.0), "the selected-rate status must be in the page damage");
+        let unknown = [0.0; cp::VIEW_LEN];
+        let mut page = new_page();
+        run(&mut page, &unknown, 2); // settle the initial paint
+        let mut arrived = view_with(|_| -80.0);
+        arrived[cp::VIEW_RATE_AVAILABILITY] = 0.0;
+        assert!(run(&mut page, &arrived, 1), "availability arriving while idle must repaint");
     }
 
     /// Calm when the codec is transparent; particles where it changes the music, more of them and
@@ -375,7 +575,7 @@ mod tests {
         assert!(!run(&mut page, &view_with(|_| -80.0), 1), "nothing moves: no repaint");
         let mut silent = view_with(|_| -10.0);
         silent[cp::VIEW_DIFFERENCE_DB..cp::VIEW_SIGNAL_DB].fill(-110.0);
-        silent[cp::VIEW_SIGNAL_DB..].fill(-120.0);
+        silent[cp::VIEW_SIGNAL_DB..cp::VIEW_SIGNAL_DB + cp::VIEW_BANDS].fill(-120.0);
         run(&mut page, &silent, 60);
         assert!(page.particles.is_empty());
 
@@ -418,7 +618,7 @@ mod tests {
     }
 
     /// Writes `build/codec/<theme>-<case>.ppm` at 2x with the read-out of the real module on
-    /// noise and tones, for each codec at 96 kb/s, one at 256 kb/s, for Difference, for a codec this
+    /// noise and tones, for each codec at 48 kb/s, one at 256 kb/s, for Difference, for a codec this
     /// system lacks and for a late codec: `cargo test --release --lib dump_codec -- --ignored --nocapture`.
     #[test]
     #[ignore]
@@ -449,8 +649,14 @@ mod tests {
             }
             view
         };
-        let views: Vec<[f32; cp::VIEW_LEN]> = (0..4).map(|codec| read(codec, 0.0)).collect();
-        let high = read(0, 3.0);
+        let mut views: Vec<[f32; cp::VIEW_LEN]> = (0..4).map(|codec| read(codec, 0.0)).collect();
+        for view in &mut views {
+            // The module's rate slots are not needed by these pictures; fill them for the page.
+            view[cp::VIEW_RATE_AVAILABILITY..cp::VIEW_RATE_AVAILABILITY + cp::BITRATES_KBPS.len()].fill(1.0);
+        }
+        let high_bitrate = cp::BITRATES_KBPS.iter().position(|k| *k == 256).unwrap() as f32;
+        let mut high = read(0, high_bitrate);
+        high[cp::VIEW_RATE_AVAILABILITY..cp::VIEW_RATE_AVAILABILITY + cp::BITRATES_KBPS.len()].fill(1.0);
         for (codec, view) in views.iter().enumerate() {
             println!("{}: available {:?}, true peak {:.1}, over 0: {}, difference dB {:?}", KEYS_CODEC[codec], &view[..4], view[cp::VIEW_TRUE_PEAK_DB], view[cp::VIEW_OVER_ZERO], view[cp::VIEW_DIFFERENCE_DB..cp::VIEW_SIGNAL_DB].iter().map(|v| v.round()).collect::<Vec<_>>());
         }
@@ -462,9 +668,15 @@ mod tests {
             cases.push(("tall".into(), 1, 0.0, views[1]));
             let mut missing = views[3];
             missing[cp::VIEW_AVAILABILITY + 3] = 0.0;
-            missing[cp::VIEW_DIFFERENCE_DB..].fill(-120.0);
+            missing[cp::VIEW_DIFFERENCE_DB..cp::VIEW_SIGNAL_DB + cp::VIEW_BANDS].fill(-120.0);
             missing[cp::VIEW_TRUE_PEAK_DB] = -120.0;
             cases.push(("unavailable".into(), 3, 0.0, missing));
+            // The codec is here but this rate is not: Vorbis at 48 kb/s.
+            let mut no_rate = views[1];
+            no_rate[cp::VIEW_RATE_AVAILABILITY] = 0.0;
+            no_rate[cp::VIEW_DIFFERENCE_DB..cp::VIEW_SIGNAL_DB + cp::VIEW_BANDS].fill(-120.0);
+            no_rate[cp::VIEW_TRUE_PEAK_DB] = -120.0;
+            cases.push(("rate-unavailable".into(), 1, 0.0, no_rate));
             let mut late = views[2];
             late[cp::VIEW_WORKER_LATE] = 1.0;
             late[cp::VIEW_OVER_ZERO] = 431.0;
@@ -478,7 +690,7 @@ mod tests {
                 e.param_changed(info.on, 1.0);
                 e.param_changed(info.base + cp::P_CODEC, codec as f32);
                 e.param_changed(info.base + cp::P_MONITOR, monitor);
-                e.param_changed(info.base + cp::P_BITRATE, if name == "opus-256" { 3.0 } else { 0.0 });
+                e.param_changed(info.base + cp::P_BITRATE, if name == "opus-256" { cp::BITRATES_KBPS.iter().position(|k| *k == 256).unwrap() as f32 } else { 0.0 });
                 e.open_page(slot());
                 e.set_tall(name == "tall");
                 for _ in 0..45 {
