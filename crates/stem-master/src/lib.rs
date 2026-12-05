@@ -35,7 +35,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 use worker::{Arrival, Chunk, Make, Plan, ToolPlan, Update, Worker, CHUNK, FLOOR, MATCH, WARM_S};
-pub use store::{holding_place, Place, HOLDING_PLACE_LIMIT};
+use store::Mix;
+pub use store::{holding_place, Place, HOLDING_PLACE_LIMIT, KEPT_FAILED, KEPT_NOTHING, KEPT_ON_DISK};
 pub use worker::{ERROR_ENGINE, ERROR_NONE, ERROR_NO_MODEL, ERROR_STEM_NAMES, STATE_ANALYSING, STATE_CAPTURED, STATE_EMPTY, STATE_ERROR, STATE_READY};
 
 pub const STEMS: usize = 4;
@@ -77,8 +78,14 @@ pub const VIEW_SIDECHAIN: usize = 6;
 /// Seconds of the timeline whose stems came from disk and not from an analysis of this object:
 /// read while it was prepared, or found by their content since. For the page ("restored").
 pub const VIEW_RESTORED_S: usize = 7;
-pub const VIEW_LEN: usize = 8;
+/// Whether what this object analysed is on disk: one of the `KEPT_*` values. `KEPT_FAILED` when a
+/// write failed (no room, a folder that cannot be written): the stems are then in memory only.
+pub const VIEW_KEPT: usize = 8;
+pub const VIEW_LEN: usize = 9;
 
+/// Stems of a page that came from disk and is not trusted yet are let in only where what plays
+/// has been, for this many samples in a row, the audio they were made from to the bit.
+const SAME_RUN: usize = 64;
 /// Samples per page of the timeline. Stems are stored, handed over and dropped in whole pages.
 const PAGE: usize = 4096;
 /// One page of stems, planar: stem, then channel, then sample.
@@ -530,7 +537,29 @@ impl Delay {
 
 /// One stem as the timeline has it, from position `from` on: zero where the timeline has none,
 /// before its start and while the host does not play.
-fn read_stem(pages: &[Option<Page>], stem: usize, from: Option<i64>, left: &mut [f32], right: &mut [f32]) {
+/// The audio that the lent pages at these places were made from; not a number where a page is
+/// not lent, or there is none.
+fn read_mix(lent: &[Option<Mix>], from: Option<i64>, left: &mut [f32], right: &mut [f32]) {
+    left.fill(f32::NAN);
+    right.fill(f32::NAN);
+    let Some(from) = from else { return };
+    let n = left.len().min(right.len());
+    let mut done = usize::try_from(-from).unwrap_or(0).min(n);
+    while done < n {
+        let Some(at) = from.checked_add(done as i64).and_then(|at| usize::try_from(at).ok()) else { return };
+        let (offset, run) = (at % PAGE, (PAGE - at % PAGE).min(n - done));
+        if let Some(mix) = lent.get(at / PAGE).and_then(|slot| slot.as_deref()) {
+            for (k, frame) in mix[offset..offset + run].iter().enumerate() {
+                (left[done + k], right[done + k]) = (frame[0], frame[1]);
+            }
+        }
+        done += run;
+    }
+}
+
+/// One stem at these places of the timeline, zero where there is no page. With `not_lent`, also
+/// zero where the page is one of those.
+fn read_stem(pages: &[Option<Page>], not_lent: Option<&[Option<Mix>]>, stem: usize, from: Option<i64>, left: &mut [f32], right: &mut [f32]) {
     left.fill(0.0);
     right.fill(0.0);
     let Some(from) = from else { return };
@@ -540,7 +569,8 @@ fn read_stem(pages: &[Option<Page>], stem: usize, from: Option<i64>, left: &mut 
         // Past the last position there is, nothing: the sum must not wrap round to a page.
         let Some(at) = from.checked_add(done as i64).and_then(|at| usize::try_from(at).ok()) else { return };
         let (offset, run) = (at % PAGE, (PAGE - at % PAGE).min(n - done));
-        if let Some(page) = pages.get(at / PAGE).and_then(|slot| slot.as_deref()) {
+        let lent = not_lent.is_some_and(|lent| lent.get(at / PAGE).is_some_and(Option::is_some));
+        if let Some(page) = pages.get(at / PAGE).and_then(|slot| slot.as_deref()).filter(|_| !lent) {
             left[done..done + run].copy_from_slice(&page[stem * 2 * PAGE + offset..][..run]);
             right[done..done + run].copy_from_slice(&page[(stem * 2 + 1) * PAGE + offset..][..run]);
         }
@@ -601,6 +631,14 @@ pub struct StemMaster {
     ready_pages: usize,
     /// A replaced page the worker has not taken back yet (the audio thread never frees).
     trash: Option<Page>,
+    /// The audio each page from disk was made from, while the page is lent and not trusted
+    /// (`Update::Lend`); one that is done with, on its way back to the worker; and that audio
+    /// for the block at hand, not a number where no page is lent.
+    lent: Vec<Option<Mix>>,
+    mix_scrap: Option<Mix>,
+    proof: Vec<f32>,
+    /// How many samples in a row were, to the bit, the audio a lent page was made from.
+    same: usize,
     playing: bool,
     position: i64,
     offline: bool,
@@ -680,6 +718,10 @@ impl StemMaster {
             pages: Vec::new(),
             ready_pages: 0,
             trash: None,
+            lent: Vec::new(),
+            mix_scrap: None,
+            proof: Vec::new(),
+            same: 0,
             playing: false,
             position: 0,
             offline: false,
@@ -837,6 +879,20 @@ impl StemMaster {
         }
     }
 
+    /// In an offline render a block waits for the page at its place while the worker still reads
+    /// this instance's pages from disk: a bounce does not run ahead of stems that are on their
+    /// way. Never in real time.
+    fn await_pages(&mut self) {
+        let Some(page) = self.playing.then(|| usize::try_from(self.position).ok()).flatten().map(|at| at / PAGE) else { return };
+        let deadline = Instant::now() + OFFLINE_BUDGET;
+        let loading = |worker: &Option<Worker>| worker.as_ref().is_some_and(|worker| worker.shared.loading.load(Acquire) > 0);
+        while self.pages.get(page).is_some_and(Option::is_none) && loading(&self.worker) && Instant::now() < deadline {
+            // rt-lint: allow(RT-4) offline render only: waiting is what makes the render repeatable
+            std::thread::sleep(Duration::from_micros(200));
+            self.poll();
+        }
+    }
+
     /// Puts every tool where its switch and its stem ask for, at once: for when nothing is heard.
     fn settle(&mut self) {
         for tool in &mut self.tools {
@@ -959,6 +1015,9 @@ impl StemMaster {
             self.await_tools();
         }
         self.poll();
+        if self.offline {
+            self.await_pages();
+        }
         let n = left.len().min(right.len());
         let side = side.filter(|(l, r)| l.len() >= n && r.len() >= n);
         let mut start = 0;
@@ -994,10 +1053,26 @@ impl StemMaster {
                     return;
                 }
             }
-            let (index, page) = match worker.updates.pop() {
-                Some(Update::Put(index, page)) => (index, Some(page)),
-                Some(Update::Drop(index)) => (index, None),
+            // The audio of a lent page that is done with goes back to where it can be freed.
+            if let Some(mix) = self.mix_scrap.take() {
+                if let Err(mix) = worker.mixes.push(mix) {
+                    self.mix_scrap = Some(mix);
+                    return;
+                }
+            }
+            let (index, page, mix) = match worker.updates.pop() {
+                Some(Update::Put(index, page)) => (index, Some(page), None),
+                Some(Update::Lend(index, page, mix)) => (index, Some(page), Some(mix)),
+                Some(Update::Drop(index)) => (index, None, None),
+                Some(Update::Trust(index)) => {
+                    self.mix_scrap = self.lent.get_mut(index).and_then(Option::take);
+                    continue;
+                }
                 None => return,
+            };
+            self.mix_scrap = match self.lent.get_mut(index) {
+                Some(slot) => std::mem::replace(slot, mix),
+                None => mix,
             };
             match self.pages.get_mut(index) {
                 Some(slot) => {
@@ -1064,8 +1139,11 @@ impl StemMaster {
         let from = position.map(|position| position as i64);
         for stem in 0..STEMS {
             let (l, r) = self.stems[stem * 2 * mb..(stem * 2 + 2) * mb].split_at_mut(mb);
-            read_stem(&self.pages, stem, from, &mut l[..n], &mut r[..n]);
+            read_stem(&self.pages, None, stem, from, &mut l[..n], &mut r[..n]);
         }
+        // Where a page is lent (it came from disk and is not trusted yet): the audio it was made from.
+        let (proof_l, proof_r) = self.proof.split_at_mut(mb);
+        read_mix(&self.lent, from, &mut proof_l[..n], &mut proof_r[..n]);
 
         // The tools take their places, as far as that can be done unheard.
         self.rearrange();
@@ -1084,6 +1162,18 @@ impl StemMaster {
             for (stem, values) in frame.iter_mut().enumerate() {
                 *values = [self.stems[stem * 2 * mb + i], self.stems[(stem * 2 + 1) * mb + i]];
             }
+            // Stems of a lent page are in only where what plays is the audio they were made
+            // from, to the bit: not on the average over some milliseconds, as for a page that
+            // was analysed here or is trusted, but for this very sample. At the first sample
+            // that is other audio there are no stems and the gate is shut, at once.
+            // One sample that happens to be the same proves nothing: only after `SAME_RUN` of
+            // them in a row is it that audio.
+            let lent = !self.proof[i].is_nan();
+            self.same = if lent && left[i] == self.proof[i] && right[i] == self.proof[mb + i] { self.same.saturating_add(1) } else { 0 };
+            let other_audio = lent && self.same < SAME_RUN;
+            if other_audio {
+                frame = [[0.0; 2]; STEMS];
+            }
             let sum = |f: &[[f32; 2]; STEMS], c: usize| ((f[0][c] + f[1][c]) + f[2][c]) + f[3][c];
             let present = frame.iter().flatten().any(|v| *v != 0.0);
             if present && finite {
@@ -1097,7 +1187,11 @@ impl StemMaster {
                 self.reference += k * (x[0] * x[0] + x[1] * x[1] - self.reference);
             }
             let matched = self.err <= MATCH * self.reference + FLOOR;
-            self.gate = if matched { (self.gate + step).min(1.0) } else { (self.gate - step).max(0.0) };
+            self.gate = match (other_audio, matched) {
+                (true, _) => 0.0,
+                (false, true) => (self.gate + step).min(1.0),
+                (false, false) => (self.gate - step).max(0.0),
+            };
             for (stem, values) in frame.iter_mut().enumerate() {
                 for (c, value) in values.iter_mut().enumerate() {
                     *value *= self.gate;
@@ -1168,7 +1262,8 @@ impl StemMaster {
                     // A stem as it was separated, before its own tools and level.
                     // Not one the gate does not let in: stems that are not the input's are no key.
                     other => {
-                        read_stem(&self.pages, (other - 1).min(STEMS - 1), from.map(|from| from - before as i64), key_l, key_r);
+                        // Not from a page that is only lent: what it is of is not known yet.
+                        read_stem(&self.pages, Some(&self.lent), (other - 1).min(STEMS - 1), from.map(|from| from - before as i64), key_l, key_r);
                         if gate < 1.0 {
                             key_l.iter_mut().chain(key_r.iter_mut()).for_each(|v| *v *= gate);
                         }
@@ -1290,11 +1385,23 @@ impl Module for StemMaster {
         if self.worker.is_none() || rate != self.rate {
             self.worker = None;
             self.pages = (0..(MAX_TIMELINE_S * f64::from(rate)) as usize / PAGE).map(|_| None).collect();
-            self.trash = None;
+            self.lent = self.pages.iter().map(|_| None).collect();
+            (self.trash, self.mix_scrap) = (None, None);
             self.chunk = Some(Chunk { position: 0, len: 0, frames: [[0.0; 2]; CHUNK] });
-            // The stems this instance has on disk are read here, before the first block: a new
-            // object for an instance that was analysed starts with its stems in place.
-            let (disk, restored) = store::Disk::open(&self.place, rate.round() as u32, self.model.as_deref(), &mut self.pages);
+            // The stems this instance has on disk are read here, before the first block, so that
+            // a new object for an instance that was analysed starts with its stems in place:
+            // within a budget of bytes and of time, and what is left the worker reads. Each
+            // page comes with the audio it was made from and is lent, not trusted (`lent`).
+            let mut disk = store::Disk::open(&self.place, rate.round() as u32, self.model.as_deref(), self.pages.len());
+            let lent = disk.as_mut().map(|disk| disk.restore(0, store::PREPARE_BYTES, store::PREPARE_TIME)).unwrap_or_default();
+            let mut restored = Vec::with_capacity(lent.len());
+            for store::Lent { index, page, mix, .. } in lent {
+                if let (Some(slot), Some(proof)) = (self.pages.get_mut(index), self.lent.get_mut(index)) {
+                    let audio: Box<[[f32; 2]]> = mix.clone();
+                    restored.push((index, audio));
+                    (*slot, *proof) = (Some(page), Some(mix));
+                }
+            }
             (self.ready_pages, self.restored_pages) = (restored.len(), restored.len());
             if let Some(disk) = &disk {
                 self.place.identifier = Some(disk.identifier);
@@ -1307,6 +1414,7 @@ impl Module for StemMaster {
         self.residual = vec![0.0; 2 * self.max_block];
         self.key = vec![0.0; 2 * self.max_block];
         self.raw = vec![0.0; 2 * self.max_block];
+        self.proof = vec![f32::NAN; 2 * self.max_block];
         let delay = ((MAX_DELAY_S * rate) as usize).max(MIN_DELAY).next_power_of_two();
         for line in self.delays.iter_mut().chain(&mut self.raws) {
             *line = Delay { buffer: vec![0.0; delay], ..Delay::default() };
@@ -1335,7 +1443,7 @@ impl Module for StemMaster {
             line.clear();
         }
         self.side.iter_mut().for_each(|line| line.fill(0.0));
-        (self.gate, self.active, self.err, self.reference) = (0.0, 0.0, 0.0, 0.0);
+        (self.gate, self.active, self.err, self.reference, self.same) = (0.0, 0.0, 0.0, 0.0, 0);
         // Nothing is heard now: every tool that is made takes its place at once.
         self.settle();
         self.running = false;
@@ -1462,6 +1570,7 @@ impl Module for StemMaster {
         values[VIEW_SIDECHAIN] = f32::from(u8::from(self.sidechained));
         let found = self.worker.as_ref().map_or(0, |worker| worker.shared.found.load(Acquire) as usize);
         values[VIEW_RESTORED_S] = seconds(((self.restored_pages + found) * PAGE) as u64);
+        values[VIEW_KEPT] = self.worker.as_ref().map_or(KEPT_NOTHING, |worker| worker.shared.kept.load(Acquire)) as f32;
         let len = out.len().min(VIEW_LEN);
         out[..len].copy_from_slice(&values[..len]);
         len

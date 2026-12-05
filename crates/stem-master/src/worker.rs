@@ -3,7 +3,7 @@
 //! also makes the tools: a tool exists only once it is switched on, and making one allocates.
 //! Everything here may allocate and wait; the audio thread only pushes and pops on the rings.
 
-use crate::store::{self, Disk};
+use crate::store::{self, Disk, Fresh, Lent, Mix};
 use crate::{ring, Page, PAGE, STEMS, STEM_NAMES};
 use olm_api::Module;
 use std::collections::{BTreeMap, VecDeque};
@@ -25,7 +25,7 @@ const BATCH: usize = 256;
 /// or changed does not send the whole take through the engine again. In pages, so the bound is
 /// in bytes at any sample rate: 704 pages are 23 MB of input and about 0.2 GB with the result
 /// and the pages made of it. At 44.1 kHz that is 47 s with 9 s on each side.
-const MOST: usize = 512;
+const MOST: usize = store::FILE_PAGES;
 const CONTEXT: usize = 96;
 /// Without input for this long, and with nothing to analyse or hand over, the worker slows down.
 const RESTING: Duration = Duration::from_secs(2);
@@ -134,7 +134,17 @@ pub(crate) struct Chunk {
 pub(crate) enum Update {
     Put(usize, Page),
     Drop(usize),
+    /// A page from disk with the audio it was made from: its stems are let in only where what
+    /// plays is that audio to the bit, until it is trusted.
+    Lend(usize, Page, Mix),
+    /// The audio of a lent page was captured whole and is what the page was made from: it is a
+    /// page like one that was analysed here.
+    Trust(usize),
 }
+
+/// Pages that were read from disk while the module was prepared: each one's place on the
+/// timeline and the audio it was made from.
+pub(crate) type Restored = Vec<(usize, Box<[[f32; 2]]>)>;
 
 pub(crate) struct Shared {
     stop: AtomicBool,
@@ -150,9 +160,13 @@ pub(crate) struct Shared {
     /// Stretches of the song handed over whole (`StemMaster::supply`), with their timeline
     /// position. Main thread and worker only.
     pub(crate) supplied: Mutex<Vec<(u64, Vec<[f32; 2]>)>>,
-    /// Analyses started, and pages whose stems came from disk by their content: for the read-out.
+    /// Analyses started, and pages whose stems the worker took from disk: for the read-out.
     pub(crate) analyses: AtomicU32,
     pub(crate) found: AtomicU32,
+    /// Pages of the instance's list that are still to be read from disk.
+    pub(crate) loading: AtomicU32,
+    /// Whether what was analysed is on disk (`store::KEPT_*`).
+    pub(crate) kept: AtomicU32,
 }
 
 pub(crate) struct Worker {
@@ -160,6 +174,8 @@ pub(crate) struct Worker {
     capture: ring::Producer<Chunk>,
     pub(crate) updates: ring::Consumer<Update>,
     pub(crate) trash: ring::Producer<Page>,
+    /// The audio of lent pages the audio thread is done with, back to where it can be freed.
+    pub(crate) mixes: ring::Producer<Mix>,
     /// Tools to make: the tool and the count of `prepare`s it is asked for.
     pub(crate) orders: ring::Producer<(usize, u32)>,
     pub(crate) arrivals: ring::Consumer<Arrival>,
@@ -173,6 +189,7 @@ struct Ends {
     capture: ring::Consumer<Chunk>,
     updates: ring::Producer<Update>,
     trash: ring::Consumer<Page>,
+    mixes: ring::Consumer<Mix>,
     orders: ring::Consumer<(usize, u32)>,
     arrivals: ring::Producer<Arrival>,
     scrap: ring::Consumer<Box<dyn Module>>,
@@ -181,16 +198,17 @@ struct Ends {
 impl Worker {
     /// `disk`: where the instance's stems are kept, and `restored` the pages that were read from
     /// there already, each with its place on the timeline and the audio it was made from.
-    pub(crate) fn start(rate: f64, max_pages: usize, model: Option<PathBuf>, plan: Arc<Plan>, disk: Option<Disk>, restored: store::Restored) -> Option<Self> {
+    pub(crate) fn start(rate: f64, max_pages: usize, model: Option<PathBuf>, plan: Arc<Plan>, disk: Option<Disk>, restored: Restored) -> Option<Self> {
         // Two seconds of input may wait for the worker; a page update is two words.
         let (capture, capture_rx) = ring::channel((2.0 * rate) as usize / CHUNK + 8);
         let (updates_tx, updates) = ring::channel(1024);
         let (trash, trash_rx) = ring::channel(1024);
+        let (mixes, mixes_rx) = ring::channel(1024);
         let tools = plan.tools.len() + 8;
         let (orders, orders_rx) = ring::channel(tools);
         let (arrivals_tx, arrivals) = ring::channel(tools);
         let (scrap, scrap_rx) = ring::channel(tools);
-        let ends = Ends { capture: capture_rx, updates: updates_tx, trash: trash_rx, orders: orders_rx, arrivals: arrivals_tx, scrap: scrap_rx };
+        let ends = Ends { capture: capture_rx, updates: updates_tx, trash: trash_rx, mixes: mixes_rx, orders: orders_rx, arrivals: arrivals_tx, scrap: scrap_rx };
         let shared = Arc::new(Shared {
             stop: AtomicBool::new(false),
             state: AtomicU32::new(STATE_EMPTY),
@@ -202,13 +220,15 @@ impl Worker {
             supplied: Mutex::new(Vec::new()),
             analyses: AtomicU32::new(0),
             found: AtomicU32::new(0),
+            loading: AtomicU32::new(disk.as_ref().map_or(0, Disk::pending)),
+            kept: AtomicU32::new(store::KEPT_NOTHING),
         });
         let state = Arc::clone(&shared);
         let thread = thread::Builder::new()
             .name("stem-master".into())
             .spawn(move || run(rate, max_pages, &state, &plan, ends, disk, restored))
             .ok()?;
-        Some(Self { shared, capture, updates, trash, orders, arrivals, scrap, thread: Some(thread) })
+        Some(Self { shared, capture, updates, trash, mixes, orders, arrivals, scrap, thread: Some(thread) })
     }
 
     /// Hands captured input to the worker. A full ring loses the chunk (that stretch is not
@@ -250,6 +270,9 @@ struct Captured {
     analysed: bool,
     /// It was looked for on disk as it is now, by its content.
     looked: bool,
+    /// It came from disk and is not trusted yet: the frames of it that were captured again and
+    /// were the audio it was made from. When that is all of them, it is trusted.
+    lent: Option<Box<[u64; PAGE / 64]>>,
 }
 
 impl Captured {
@@ -279,7 +302,7 @@ impl Store {
                 self.analysed -= 1;
                 self.outbox.push_back(Update::Drop(index));
             }
-            page.looked = false;
+            (page.looked, page.lent) = (false, None);
         }
         self.stale |= self.job.contains(&index);
     }
@@ -316,9 +339,18 @@ impl Store {
                 count: 0,
                 analysed: false,
                 looked: false,
+                lent: None,
             });
             let had = page.has(offset);
             if had && !changed {
+                // A lent page whose audio has now all been captured, unchanged, is trusted.
+                if let Some(seen) = &mut page.lent {
+                    seen[offset / 64] |= 1 << (offset % 64);
+                    if seen.iter().all(|word| *word == u64::MAX) {
+                        page.lent = None;
+                        self.outbox.push_back(Update::Trust(index));
+                    }
+                }
                 continue;
             }
             if new[0].is_finite() && new[1].is_finite() {
@@ -419,53 +451,77 @@ impl Store {
     /// before the audio thread gets them: they are made what the file holds, so this object and
     /// every object that reads the file later play the very same stems.
     fn keep(&mut self, disk: &mut Disk, from: usize) {
-        let (mut pages, mut places, mut others) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut pages, mut others) = (Vec::new(), Vec::new());
         for update in self.outbox.drain(from.min(self.outbox.len())..) {
-            match (update, None::<()>) {
-                (Update::Put(index, page), _) if self.pages.contains_key(&index) => {
-                    pages.push((store::page_key(&self.pages[&index].audio, disk.list.rate, &disk.list.model), page));
-                    places.push(index);
-                }
-                (other, _) => others.push(other),
+            match update {
+                Update::Put(index, page) if self.pages.contains_key(&index) => pages.push((index, page)),
+                other => others.push(other),
             }
         }
-        disk.keep(&mut pages, &places);
+        let (rate, model) = (disk.list.rate, disk.list.model);
+        let mut fresh: Vec<Fresh> = pages.iter_mut().filter_map(|(index, page)| self.pages.get(index).map(|captured| Fresh { index: *index, key: store::page_key(&captured.audio, rate, &model), page, mix: &captured.audio })).collect();
+        disk.keep(&mut fresh);
+        drop(fresh);
         self.outbox.extend(others);
-        self.outbox.extend(pages.into_iter().zip(places).map(|((_, page), index)| Update::Put(index, page)));
+        self.outbox.extend(pages.into_iter().map(|(index, page)| Update::Put(index, page)));
     }
 
-    /// Fully captured pages without stems whose stems are on disk, made from the very same
-    /// audio by another instance: taken from there. True when one was found.
-    fn find_on_disk(&mut self, disk: &mut Disk, found: &AtomicU32) -> bool {
-        let mut any = false;
-        for (index, page) in self.pages.iter_mut().filter(|(_, page)| page.count == PAGE && !page.analysed && !page.looked) {
+    /// Looks fully captured pages without stems up on disk by their content: those that another
+    /// instance made from the very same audio wait to be read from now on. Up to `most` a call.
+    /// True when one was found.
+    fn find_on_disk(&mut self, disk: &mut Disk, most: usize) -> bool {
+        let (rate, model) = (disk.list.rate, disk.list.model);
+        let keys: Vec<(usize, store::Key)> = self.pages.iter_mut().filter(|(_, page)| page.count == PAGE && !page.analysed && !page.looked).take(most).map(|(index, page)| {
             page.looked = true;
-            let key = store::page_key(&page.audio, disk.list.rate, &disk.list.model);
-            if let Some(stems) = disk.by_content(&key) {
-                disk.adopt(*index, &key);
-                self.outbox.push_back(Update::Put(*index, stems));
-                (page.analysed, self.analysed, any) = (true, self.analysed + 1, true);
-                found.fetch_add(1, Release);
+            (*index, store::page_key(&page.audio, rate, &model))
+        }).collect();
+        !keys.is_empty() && disk.find(&keys) > 0
+    }
+
+    /// Takes in pages that were read from disk. One that is proven (found by the key of the
+    /// audio that is captured at its place) is a page like any that was analysed; one from the
+    /// instance's list is lent, with the audio it was made from, where nothing was captured yet.
+    fn take_in(&mut self, lent: Vec<Lent>, found: &AtomicU32) {
+        for Lent { index, page, mix, proven } in lent {
+            if index >= self.max_pages {
+                continue;
             }
+            match (self.pages.get_mut(&index), proven) {
+                (Some(captured), true) if captured.count == PAGE && !captured.analysed && captured.looked => {
+                    (captured.analysed, self.analysed) = (true, self.analysed + 1);
+                    self.outbox.push_back(Update::Put(index, page));
+                }
+                (None, false) => {
+                    let audio: Box<[[f32; 2]]> = mix.clone();
+                    self.pages.insert(index, Captured { audio, covered: [u64::MAX; PAGE / 64], count: PAGE, analysed: true, looked: true, lent: Some(Box::new([0; PAGE / 64])) });
+                    (self.full, self.analysed) = (self.full + 1, self.analysed + 1);
+                    self.outbox.push_back(Update::Lend(index, page, mix));
+                }
+                // Audio was captured there meanwhile, or changed since it was looked up: the
+                // page is not taken; it is looked up again, or analysed.
+                _ => continue,
+            }
+            found.fetch_add(1, Release);
         }
-        any
     }
 }
 
-fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, disk: Option<Disk>, restored: store::Restored) {
-    let Ends { mut capture, mut updates, mut trash, mut orders, mut arrivals, mut scrap } = ends;
+fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, disk: Option<Disk>, restored: Restored) {
+    let Ends { mut capture, mut updates, mut trash, mut mixes, mut orders, mut arrivals, mut scrap } = ends;
     let mut made: VecDeque<Arrival> = VecDeque::new();
     let mut store = Store { pages: BTreeMap::new(), max_pages, outbox: VecDeque::new(), full: 0, analysed: 0, job: 0..0, stale: false, fresh: false };
     let mut disk = disk;
     // Pages whose stems were read from disk: the audio thread has them already, and the audio
     // they were made from is here to tell whether the same audio plays.
     for (index, audio) in restored {
-        store.pages.insert(index, Captured { audio, covered: [u64::MAX; PAGE / 64], count: PAGE, analysed: true, looked: true });
+        store.pages.insert(index, Captured { audio, covered: [u64::MAX; PAGE / 64], count: PAGE, analysed: true, looked: true, lent: Some(Box::new([0; PAGE / 64])) });
         (store.full, store.analysed) = (store.full + 1, store.analysed + 1);
     }
     if let Some(disk) = &disk {
         disk.sweep();
     }
+    // The page the capture was at last: what is still to be read from disk is read from there on.
+    let mut playhead = 0usize;
     // A list that was taken without an identifier is some instance's, not surely this one's.
     // The first of its pages that audio plays over decides: the same audio, and the list is
     // this instance's; other audio, and none of the list stays (in a session with several
@@ -485,13 +541,17 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
         for _ in 0..BATCH {
             let Some(chunk) = capture.pop() else { break };
             let index = usize::try_from(chunk.position / PAGE as u64).unwrap_or(usize::MAX);
-            let restored = |store: &Store| store.pages.get(&index).is_some_and(|page| page.analysed);
-            let was = unproven && restored(&store);
+            playhead = index;
+            let lent = |store: &Store| store.pages.get(&index).is_some_and(|page| page.analysed);
+            let was = unproven && lent(&store);
             store.write(chunk.position, &chunk.frames[..chunk.len.min(CHUNK)]);
             if was {
-                if !restored(&store) {
-                    let all: Vec<usize> = store.pages.iter().filter(|(_, page)| page.analysed).map(|(index, _)| *index).collect();
+                if !lent(&store) {
+                    let all: Vec<usize> = store.pages.iter().filter(|(_, page)| page.lent.is_some()).map(|(index, _)| *index).collect();
                     all.into_iter().for_each(|index| store.remove(index));
+                    if let Some(disk) = &mut disk {
+                        disk.give_back();
+                    }
                 }
                 unproven = false;
             }
@@ -511,6 +571,7 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
             last_capture = Instant::now();
         }
         while trash.pop().is_some() {}
+        while mixes.pop().is_some() {}
         // Tools that were switched on: made here, where allocating is allowed.
         while let Some((tool, generation)) = orders.pop() {
             if let Some(module) = plan.make(tool, rate as f32) {
@@ -539,10 +600,31 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
         let version = shared.model_version.load(Acquire);
         if version != model_version {
             // Another model: the stems of the one before are not the module's any more, and an
-            // analysis that runs is not either. Everything is analysed again.
+            // analysis that runs is not either. Everything is analysed again; pages that were
+            // only lent go altogether, and what is on disk is looked at anew for this model.
+            let lent: Vec<usize> = store.pages.iter().filter(|(_, page)| page.lent.is_some()).map(|(index, _)| *index).collect();
+            lent.into_iter().for_each(|index| store.remove(index));
             let old: Vec<usize> = store.pages.iter().filter(|(_, page)| page.analysed).map(|(index, _)| *index).collect();
             old.into_iter().for_each(|index| store.invalidate(index));
+            store.pages.values_mut().for_each(|page| page.looked = false);
             store.stale |= job.is_some();
+            let model = shared.model.lock().map(|model| model.clone()).unwrap_or(None);
+            if let (Some(disk), Some(model)) = (&mut disk, model) {
+                disk.remodel(&model);
+                unproven = false;
+            }
+        }
+        // What is on disk for this instance: the model's identity first (a large model is hashed
+        // here, once), then the pages its list names, a stem file's worth a pass, from where the
+        // capture is.
+        if let Some(disk) = &mut disk {
+            if disk.identify(true) && disk.waiting() > 0 {
+                unproven |= disk.taken;
+                store.take_in(disk.restore(playhead, (8 << 20) as u64, Duration::from_millis(20)), &shared.found);
+                busy = true;
+            }
+            shared.loading.store(disk.pending(), Release);
+            shared.kept.store(disk.kept, Release);
         }
         if ending.as_ref().is_some_and(stems::Job::is_finished) {
             ending = None;
@@ -571,7 +653,7 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
                     Some(Err(_)) => error = ERROR_ENGINE,
                 }
             }
-        } else if error == ERROR_NONE && ending.is_none() && last_capture.elapsed() >= IDLE && !disk.as_mut().is_some_and(|disk| store.find_on_disk(disk, &shared.found)) {
+        } else if error == ERROR_NONE && ending.is_none() && last_capture.elapsed() >= IDLE && !disk.as_mut().is_some_and(|disk| disk.waiting() > 0 || store.find_on_disk(disk, MOST)) {
             if let Some(range) = store.next_run() {
                 // The lock is never held while the audio thread could want it: it never does.
                 let model = shared.model.lock().map(|m| m.clone()).unwrap_or(None);
@@ -611,6 +693,9 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
     }
     if let Some(running) = job {
         running.cancel();
+    }
+    if let Some(disk) = &mut disk {
+        disk.flush();
     }
 }
 
