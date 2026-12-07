@@ -18,7 +18,7 @@ use std::ops::Range;
 use std::path::Path;
 use std::sync::{Arc, Mutex, Once};
 use std::time::{Duration, Instant};
-use stem_master::{Door, STATE_READY};
+use stem_master::{Answer, Door, Record, STATE_READY};
 
 const RATE: f64 = 48_000.0;
 const BLOCK: usize = 512;
@@ -470,4 +470,75 @@ fn reaper_parameters() {
     line("comp.gain.-12", index(&plugin, "stems.voxCompOutputGain"), -12.0);
     line("comp.gain.0", index(&plugin, "stems.voxCompOutputGain"), 0.0);
     println!("REAPER count {} {}", info.params.len(), 0);
+}
+
+/// Stem Mastering's record lives in the document's archive when the instance is bound to ARA:
+/// the answer and the folder in the document's data, the identifier in each played source's. A
+/// session saved and opened again (the archive stored, then restored into a new document) gives
+/// a new instance the same place, and a restore into a document an instance is already bound to
+/// reaches its module as a load.
+#[test]
+fn stem_mastering_keeps_its_place_in_the_ara_archive() {
+    let a = music(2.0, 5, 2);
+    let files = Arc::new(Files { audio: Mutex::new(vec![(1, a.clone())]), reads: Mutex::new(Vec::new()) });
+    // The samples stay unreadable: nothing is analysed, the place alone is under test.
+    let document = |doc: DocumentKey, region: u64| {
+        entry::open(doc, Some(files.clone()));
+        entry::editing(doc, true);
+        entry::source_set(doc, SourceFields { key: 1, persistent_id: "take-keep".into(), sample_rate: RATE, sample_count: a[0].len() as u64, channels: 2, ..Default::default() });
+        entry::region_set(doc, fields(Clip(region, 1, 0.0, 0.0, 2.0)));
+        entry::editing(doc, false);
+        let link = entry::link_new();
+        entry::link_bind(link, doc, 7, 7);
+        entry::link_assign(link, Role::PlaybackRenderer, &[region], &[]);
+        link
+    };
+    let folder = std::env::temp_dir().join(format!("ol-ara-place-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+
+    let (first, link) = (DocumentKey(0x01A0_0011), document(DocumentKey(0x01A0_0011), 31));
+    let mut ara = instance();
+    ara.set_ara(entry::link(link).unwrap());
+    let storage = ara.stems_storage().expect("Stem Mastering's storage");
+    let identifier = storage.view().identifier.expect("an identifier once prepared");
+    let doc = entry::link(link).unwrap().document().unwrap();
+    assert_eq!(doc.data().and_then(Record::decode), Some(Record::default()), "the answer (none yet) in the document's data");
+    assert_eq!(doc.source_data(SourceKey(1)).and_then(Record::decode).and_then(|record| record.identifier), Some(identifier), "the identifier in the source's");
+    storage.choose_folder(folder.clone());
+    let chosen = Record { answer: Answer::Folder, identifier: None, folder: Some(folder.clone()) };
+    assert_eq!(entry::link(link).unwrap().document().unwrap().data().and_then(Record::decode), Some(chosen));
+    let archive = entry::store(first, true, &[SourceKey(1)]).expect("the archive");
+    drop(ara);
+    entry::link_free(link);
+    entry::close(first);
+
+    // The session opened again: a new document restored from the archive, then bound.
+    let restore = |doc: DocumentKey| {
+        entry::editing(doc, true);
+        assert!(entry::restore(doc, true, &archive, &mut |id| (id == "take-keep").then_some(SourceKey(1))));
+        entry::editing(doc, false);
+    };
+    let (second, link) = (DocumentKey(0x01A0_0012), document(DocumentKey(0x01A0_0012), 32));
+    restore(second);
+    let mut ara = instance();
+    ara.set_ara(entry::link(link).unwrap());
+    let view = ara.stems_storage().unwrap().view();
+    assert_eq!((view.answer, view.folder.as_deref(), view.identifier), (Answer::Folder, Some(folder.as_path()), Some(identifier)));
+    drop(ara);
+    entry::link_free(link);
+    entry::close(second);
+
+    // Bound first, restored after: the module hears it as a load and, having nothing of its
+    // own yet, takes it.
+    let (third, link) = (DocumentKey(0x01A0_0013), document(DocumentKey(0x01A0_0013), 33));
+    let mut ara = instance();
+    ara.set_ara(entry::link(link).unwrap());
+    assert_ne!(ara.stems_storage().unwrap().view().identifier, Some(identifier));
+    restore(third);
+    let view = ara.stems_storage().unwrap().view();
+    assert_eq!((view.answer, view.folder.as_deref(), view.identifier, view.loaded), (Answer::Folder, Some(folder.as_path()), Some(identifier), None));
+    drop(ara);
+    entry::link_free(link);
+    entry::close(third);
+    let _ = std::fs::remove_dir_all(&folder);
 }

@@ -153,6 +153,7 @@ fn stem_module(shared: Option<&Arc<Shared>>) -> stem_master::StemMaster {
     let mut module = stem_master::StemMaster::default();
     if let Some(shared) = shared {
         let _ = shared.stems_door.set(module.door());
+        let _ = shared.stems_storage.set(module.storage());
     }
     if let Some(path) = std::env::var_os("OPENLIMITER_STEM_MODEL") {
         module.set_model(std::path::Path::new(&path));
@@ -630,10 +631,12 @@ impl Plugin for OpenLimiter {
         true
     }
 
-    // shortcut: an instance bound to ARA hands its modules the SDK's session too; what the ARA
-    // archive carries for it (the folder, the keys) comes with the ARA step of the plan.
+    /// The modules' session without ARA. An instance bound to ARA keeps its modules' bytes in the
+    /// document's archive instead (`set_ara`), whichever of the two calls comes first.
     fn set_session_data(&mut self, data: openplugin::core::SessionData) {
-        self.chain.set_session(Arc::new(SessionLink(data)));
+        if !self.ara.bound() {
+            self.chain.set_session(Arc::new(SessionLink(data)));
+        }
     }
 
     fn info(&self) -> &'static PluginInfo {
@@ -719,7 +722,8 @@ impl Plugin for OpenLimiter {
     }
 
     fn set_ara(&mut self, link: openplugin::core::ara::Link) {
-        self.ara.bind(&link);
+        let session = self.ara.bind(&link);
+        self.chain.set_session(session);
     }
 
     fn supported_layouts(&self) -> &'static [IoConfig] {

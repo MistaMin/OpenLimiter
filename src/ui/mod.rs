@@ -390,6 +390,8 @@ pub(crate) struct Ui {
     /// The gain Autogain applies, dB, refreshed with the other readouts.
     pub(crate) autogain_db: f32,
     clip_age: f32,
+    /// Stem Mastering's storage as last looked at (`Shared::stems_storage`).
+    storage: Option<stem_master::StorageView>,
     target: usize,
     loud_hist: VecDeque<(f32, f32)>,
     loud_count: usize,
@@ -511,6 +513,7 @@ impl Ui {
             latency: self.slot().map_or(0, |s| self.slot_latency.get(s).copied().unwrap_or(0)),
             sample_rate: self.latency.1,
             dt: 1.0 / self.hist_rate.max(1.0),
+            storage: self.storage.as_ref(),
         }
     }
 
@@ -624,6 +627,8 @@ pub struct OpenLimiterEditor {
     read: usize,
     loud_read: usize,
     modifiers: Modifiers,
+    /// The stems page asked for a folder chooser that is not shown yet.
+    want_folder: bool,
     canvas: SceneCanvas,
     damage: DamageTracker,
     radar: Vec<(f32, f32)>,
@@ -679,6 +684,7 @@ impl OpenLimiterEditor {
                 latency: (0, 48_000.0),
                 autogain_db: 0.0,
                 clip_age: f32::MAX,
+                storage: None,
                 target: load_target(),
                 loud_hist: VecDeque::with_capacity(RADAR_SLOTS + 1),
                 loud_count: 0,
@@ -711,6 +717,7 @@ impl OpenLimiterEditor {
             read: 0,
             loud_read: 0,
             modifiers: Modifiers::NONE,
+            want_folder: false,
             canvas,
             damage: DamageTracker::new(),
             radar: Vec::new(),
@@ -1120,7 +1127,7 @@ impl OpenLimiterEditor {
                             let cx = ui.ctx(&values);
                             let mut touched = Vec::new();
                             let mut vals = ui.values.clone();
-                            let mut io = Io { host: &self.host, mods: self.modifiers, values: &mut vals, touched: &mut touched };
+                            let mut io = Io { host: &self.host, mods: self.modifiers, values: &mut vals, touched: &mut touched, storage: self.shared.as_ref().and_then(|shared| shared.stems_storage.get()), want_folder: &mut self.want_folder };
                             let r = ui.page.menu_action(item - own, &cx, &mut io);
                             for &i in &touched {
                                 ui.values[i] = vals[i];
@@ -1151,7 +1158,7 @@ impl OpenLimiterEditor {
             let mut touched = Vec::new();
             let mut vals = ui.values.clone();
             let r = {
-                let mut io = Io { host: &self.host, mods: self.modifiers, values: &mut vals, touched: &mut touched };
+                let mut io = Io { host: &self.host, mods: self.modifiers, values: &mut vals, touched: &mut touched, storage: self.shared.as_ref().and_then(|shared| shared.stems_storage.get()), want_folder: &mut self.want_folder };
                 ui.page.pointer(ev, &cx, &mut io)
             };
             for &i in &touched {
@@ -1461,6 +1468,7 @@ impl OpenLimiterEditor {
                 latency: ui.slot().map_or(0, |s| ui.slot_latency[s]),
                 sample_rate: ui.latency.1,
                 dt,
+                storage: ui.storage.as_ref(),
             };
             ui.page.tick(&cx, &live)
         };
@@ -1474,6 +1482,16 @@ impl OpenLimiterEditor {
 }
 
 impl Editor for OpenLimiterEditor {
+    fn take_folder_dialog(&mut self) -> Option<openplugin::core::editor::FolderDialog> {
+        std::mem::take(&mut self.want_folder).then(|| openplugin::core::editor::FolderDialog { tag: 1, title: "Where should this session's stems be kept?".into() })
+    }
+
+    fn folder_dialog_done(&mut self, _tag: u32, folder: Option<std::path::PathBuf>) {
+        if let (Some(folder), Some(storage)) = (folder, self.shared.as_ref().and_then(|shared| shared.stems_storage.get())) {
+            storage.choose_folder(folder);
+        }
+    }
+
     fn size(&self) -> (u32, u32) {
         self.size
     }
@@ -1539,6 +1557,7 @@ impl Editor for OpenLimiterEditor {
         self.tick_loudness(&shared);
         self.tick_readout(dt, &shared);
         self.ui.clip_age = (self.ui.clip_age + dt).min(1e6);
+        self.ui.storage = shared.stems_storage.get().map(stem_master::Storage::view);
         self.tick_slots(&shared, dt);
         self.rebuild_if_asked();
         let theme_i = ThemeId::ALL.iter().position(|t| *t == self.ui.theme).unwrap_or(0);

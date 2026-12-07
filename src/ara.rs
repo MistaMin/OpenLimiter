@@ -27,9 +27,10 @@
 use crate::shared::Shared;
 use crate::{SlotInfo, LAYOUT};
 use openplugin::core::ara::{sample_at, Event, Link, Role, SourceKey};
-use stem_master::Door;
+use stem_master::{Door, Record};
 use std::collections::HashMap;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::{Acquire, Relaxed, Release}};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -123,25 +124,166 @@ impl Feed {
     }
 
     /// The host bound the instance (`Plugin::set_ara`): follow its document. Main thread.
-    pub(crate) fn bind(&mut self, link: &Link) {
+    /// Returns the modules' session in the document's archive (`AraSession`).
+    pub(crate) fn bind(&mut self, link: &Link) -> Arc<AraSession> {
         if self.thread.is_none() {
             let state = Arc::clone(&self.state);
             self.thread = std::thread::Builder::new().name("openlimiter-ara".into()).spawn(move || run(&state)).ok();
         }
         // The listener lives in the SDK as long as the link; it must not keep the plugin's state.
         let state = Arc::downgrade(&self.state);
+        let session = AraSession::new(link);
+        let heard = Arc::downgrade(&session);
         link.set_listener(move |link, event| {
             if !matches!(event, Event::EditBegan) {
                 if let Some(state) = Weak::upgrade(&state) {
                     refresh(&state, link);
                 }
+                if let Some(session) = Weak::upgrade(&heard) {
+                    session.heard();
+                }
             }
         });
         refresh(&self.state, link);
+        session
+    }
+
+    /// The host bound the instance to an ARA document.
+    pub(crate) fn bound(&self) -> bool {
+        self.thread.is_some()
+    }
+}
+
+/// What `SessionData::on_load` keeps.
+type Listener = Arc<dyn Fn(&[u8]) + Send + Sync>;
+
+/// The modules' session (`olm_api::SessionData`) when the instance is bound to ARA: Stem
+/// Mastering's record split by what it belongs to and kept in the host's ARA archive. The answer
+/// and the folder belong to the session: the document's data. The identifier belongs to the
+/// audio: the data of each source this instance plays. The module reads and writes one record,
+/// as without ARA; a restore of the archive reaches it as a load.
+// shortcut: one identifier for every source this instance plays (the module keeps one list); a
+// list per source, as the design has it, comes when the store can hold several (the plan's step 5).
+pub(crate) struct AraSession {
+    me: Weak<AraSession>,
+    link: Link,
+    listeners: Mutex<Vec<(u64, Listener)>>,
+    next: AtomicU64,
+    /// What the archive said when last looked at, and a count of its changes.
+    last: Mutex<Vec<u8>>,
+    generation: AtomicU64,
+    /// A write of the module's own is under way: the events it causes are not loads (the module
+    /// may hold its own lock while it writes).
+    writing: AtomicBool,
+}
+
+/// Takes a listener off when it is dropped.
+struct Off(Weak<AraSession>, u64);
+
+impl Drop for Off {
+    fn drop(&mut self) {
+        if let Some(session) = self.0.upgrade() {
+            session.listeners.lock().unwrap_or_else(PoisonError::into_inner).retain(|(id, _)| *id != self.1);
+        }
+    }
+}
+
+impl AraSession {
+    pub(crate) fn new(link: &Link) -> Arc<Self> {
+        let session = Arc::new_cyclic(|me| Self { me: me.clone(), link: link.clone(), listeners: Mutex::new(Vec::new()), next: AtomicU64::new(0), last: Mutex::new(Vec::new()), generation: AtomicU64::new(0), writing: AtomicBool::new(false) });
+        *session.last.lock().unwrap_or_else(PoisonError::into_inner) = session.compose();
+        session
+    }
+
+    /// The sources this instance plays.
+    fn sources(&self) -> Vec<SourceKey> {
+        let mut keys: Vec<SourceKey> = self.link.regions(Role::PlaybackRenderer).iter().map(|region| region.source).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        keys
+    }
+
+    /// The record the archive holds for this instance: the document's answer and folder, the
+    /// identifier of the first source it plays that has one. Empty when there is nothing.
+    fn compose(&self) -> Vec<u8> {
+        let Some(doc) = self.link.document() else { return Vec::new() };
+        let from_document = doc.data().and_then(Record::decode);
+        let identifier = self.sources().into_iter().find_map(|source| doc.source_data(source).and_then(Record::decode)?.identifier);
+        if from_document.is_none() && identifier.is_none() {
+            return Vec::new();
+        }
+        Record { identifier, ..from_document.unwrap_or_default() }.encode().unwrap_or_default()
+    }
+
+    /// The archive may have changed (a restore, another instance's write): the modules hear it
+    /// as a load. ARA model thread, from the feed's listener.
+    pub(crate) fn heard(&self) {
+        if self.writing.load(Acquire) {
+            return;
+        }
+        let now = self.compose();
+        {
+            let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+            if *last == now {
+                return;
+            }
+            last.clone_from(&now);
+        }
+        self.generation.fetch_add(1, Release);
+        let listeners: Vec<Listener> = self.listeners.lock().unwrap_or_else(PoisonError::into_inner).iter().map(|(_, listener)| Arc::clone(listener)).collect();
+        listeners.iter().for_each(|listener| listener(&now));
+    }
+}
+
+impl olm_api::SessionData for AraSession {
+    fn get(&self) -> Arc<[u8]> {
+        Arc::from(self.compose())
+    }
+
+    /// The answer and the folder to the document, the identifier to every source this instance
+    /// plays. False when the archive cannot be written now (not on the ARA model thread, the
+    /// document gone): the module writes its record again at its next change.
+    fn set(&self, bytes: &[u8]) -> bool {
+        let Some(record) = Record::decode(bytes) else { return false };
+        let Some(doc) = self.link.document() else { return false };
+        self.writing.store(true, Release);
+        let mut written = true;
+        let document = Record { identifier: None, ..record.clone() }.encode().unwrap_or_default();
+        if doc.data() != Some(&document[..]) {
+            written &= self.link.set_document_data(document);
+        }
+        if let Some(identifier) = record.identifier {
+            let source_bytes = Record { identifier: Some(identifier), ..Record::default() }.encode().unwrap_or_default();
+            for source in self.sources() {
+                if doc.source_data(source) != Some(&source_bytes[..]) {
+                    written &= self.link.set_source_data(source, source_bytes.clone());
+                }
+            }
+        }
+        *self.last.lock().unwrap_or_else(PoisonError::into_inner) = self.compose();
+        self.writing.store(false, Release);
+        self.generation.fetch_add(1, Release);
+        written
+    }
+
+    fn on_load(&self, listener: Box<dyn Fn(&[u8]) + Send + Sync>) -> Box<dyn std::any::Any + Send> {
+        let id = self.next.fetch_add(1, Relaxed);
+        self.listeners.lock().unwrap_or_else(PoisonError::into_inner).push((id, Arc::from(listener)));
+        Box::new(Off(self.me.clone(), id))
+    }
+
+    fn generation(&self) -> u64 {
+        self.generation.load(Acquire)
     }
 }
 
 impl crate::OpenLimiter {
+    /// Where Stem Mastering keeps its stems, as its page shows it. For tests.
+    #[doc(hidden)]
+    pub fn stems_storage(&self) -> Option<stem_master::Storage> {
+        self.shared.stems_storage.get().cloned()
+    }
+
     /// Stem Mastering's analysis state (`stem_master::STATE_*`); `None` before `prepare`. For tests.
     #[doc(hidden)]
     pub fn stems_state(&self) -> Option<u32> {
