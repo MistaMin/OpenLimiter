@@ -25,6 +25,7 @@
 mod record;
 mod reverb;
 mod ring;
+mod session;
 mod store;
 mod supply;
 mod unmask;
@@ -42,6 +43,7 @@ pub use store::{holding_place, Place, HOLDING_PLACE_LIMIT, KEPT_FAILED, KEPT_NOT
 pub use worker::{ERROR_ENGINE, ERROR_NONE, ERROR_NO_MODEL, ERROR_STEM_NAMES, STATE_ANALYSING, STATE_CAPTURED, STATE_EMPTY, STATE_ERROR, STATE_READY};
 pub use supply::Door;
 pub use record::{Answer, Record};
+pub use session::{FolderState, Storage, StorageView};
 
 pub const STEMS: usize = 4;
 /// The order of the stems everywhere in this module, whatever order the model uses.
@@ -670,12 +672,12 @@ pub struct StemMaster {
     active: f32,
     /// The last block came with the plugin's sidechain.
     sidechained: bool,
-    /// Where the stems are kept, and how many pages were read from there while preparing.
-    place: Place,
+    /// Where the stems are kept and what the session says of it (`Storage`), and how many pages
+    /// were read from there while preparing.
+    shelf: Arc<session::Shelf>,
     restored_pages: usize,
-    /// The host's session for this module's record (`Record`), and the answer the record holds.
-    session: Option<Arc<dyn olm_api::SessionData>>,
-    answer: Answer,
+    /// The session's listener stays while this lives.
+    on_load: Option<Box<dyn std::any::Any + Send>>,
     err: f32,
     reference: f32,
 }
@@ -747,10 +749,9 @@ impl StemMaster {
             gate: 0.0,
             active: 0.0,
             sidechained: false,
-            place: Place::default(),
+            shelf: Arc::default(),
             restored_pages: 0,
-            session: None,
-            answer: Answer::NotAsked,
+            on_load: None,
             err: 0.0,
             reference: 0.0,
         }
@@ -816,30 +817,18 @@ impl StemMaster {
     /// before `prepare`: the stems the place holds for this instance are read when the module
     /// is prepared, and are in before the first block. Without a call nothing is kept on disk.
     pub fn set_place(&mut self, place: Place) {
-        self.place = place;
+        self.shelf.lock().place = place;
     }
 
     /// The place as it is in use: with the identifier the instance has, once it is prepared.
     /// This is what the session is to carry.
-    pub fn place(&self) -> &Place {
-        &self.place
+    pub fn place(&self) -> Place {
+        self.shelf.lock().place.clone()
     }
 
-    /// What this instance's record in the session says now; `None` before it has an identifier.
-    fn record(&self) -> Option<Record> {
-        let identifier = self.place.identifier?;
-        let folder = self.place.folder.clone().filter(|_| self.answer == Answer::Folder);
-        Some(Record { answer: self.answer, identifier: Some(identifier), folder })
-    }
-
-    /// Writes the record into the session when the session says something else. Main thread.
-    fn write_record(&self) {
-        let (Some(session), Some(record)) = (&self.session, self.record()) else { return };
-        if Record::decode(&session.get()).as_ref() != Some(&record) {
-            if let Some(bytes) = record.encode() {
-                session.set(&bytes);
-            }
-        }
+    /// Where the stems are kept, for the page, with the user's answers. Main thread.
+    pub fn storage(&self) -> Storage {
+        Storage(Arc::clone(&self.shelf))
     }
 
     /// Analyses this object has started. For tests and for the page's read-out.
@@ -1432,7 +1421,9 @@ impl Module for StemMaster {
             // a new object for an instance that was analysed starts with its stems in place:
             // within a budget of bytes and of time, and what is left the worker reads. Each
             // page comes with the audio it was made from and is lent, not trusted (`lent`).
-            let mut disk = store::Disk::open(&self.place, rate.round() as u32, self.model.as_deref(), self.pages.len());
+            let seen = self.shelf.version.load(Acquire);
+            let place = self.place();
+            let mut disk = store::Disk::open(&place, rate.round() as u32, self.model.as_deref(), self.pages.len());
             let lent = disk.as_mut().map(|disk| disk.restore(0, store::PREPARE_BYTES, store::PREPARE_TIME)).unwrap_or_default();
             let mut restored = Vec::with_capacity(lent.len());
             for store::Lent { index, page, mix, .. } in lent {
@@ -1444,10 +1435,11 @@ impl Module for StemMaster {
             }
             (self.ready_pages, self.restored_pages) = (restored.len(), restored.len());
             if let Some(disk) = &disk {
-                self.place.identifier = Some(disk.identifier);
-                self.write_record();
+                let mut hold = self.shelf.lock();
+                hold.place.identifier = Some(disk.identifier);
+                hold.write();
             }
-            self.worker = Worker::start(f64::from(rate), self.pages.len(), self.model.clone(), Arc::clone(&self.plan), disk, restored);
+            self.worker = Worker::start(f64::from(rate), self.pages.len(), self.model.clone(), Arc::clone(&self.plan), disk, restored, (Arc::clone(&self.shelf), seen));
             self.door.open(self.worker.as_ref());
         }
         self.rate = rate;
@@ -1481,21 +1473,25 @@ impl Module for StemMaster {
 
     /// Reads the instance's record (`Record`): the identifier and the folder it names are the
     /// place from now on; a session without one gets this instance's once it has an identifier.
+    /// The session's loads are listened to from now on (`Storage`).
     fn set_session(&mut self, session: Arc<dyn olm_api::SessionData>) {
-        let record = Record::decode(&session.get()).unwrap_or_default();
-        let place = Place { home: self.place.home.clone(), folder: record.folder.clone(), identifier: record.identifier.or(self.place.identifier) };
-        self.answer = record.answer;
-        if place != self.place {
-            self.place = place;
-            // Prepared before the session came (VST3, the Audio Unit and AAX do that with a new
-            // object): the stems of the instance it names are read now, as `prepare` reads them.
-            if self.worker.is_some() {
-                self.worker = None;
-                self.prepare(self.rate, self.max_block);
-            }
+        let mut hold = self.shelf.lock();
+        let before = hold.place.clone();
+        if let Some(record) = Record::decode(&session.get()) {
+            hold.owns |= record.identifier.is_some();
+            hold.take(record);
         }
-        self.session = Some(session);
-        self.write_record();
+        hold.session = Some(Arc::clone(&session));
+        let moved = hold.place != before;
+        drop(hold);
+        self.on_load = Some(session.on_load(session::listener(&self.shelf)));
+        // Prepared before the session came (VST3, the Audio Unit and AAX do that with a new
+        // object): the stems of the instance it names are read now, as `prepare` reads them.
+        if moved && self.worker.is_some() {
+            self.worker = None;
+            self.prepare(self.rate, self.max_block);
+        }
+        self.shelf.lock().write();
     }
 
     /// Clears the audio state. The captured timeline and its stems stay.

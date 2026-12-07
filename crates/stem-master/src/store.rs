@@ -655,6 +655,8 @@ pub(crate) struct Disk {
     held_lists: BTreeSet<PathBuf>,
     pins: BTreeMap<u8, fs::File>,
     pub(crate) kept: u32,
+    /// Stem files `bring` tried to put into the session's folder.
+    tried: BTreeSet<Key>,
 }
 
 impl Disk {
@@ -681,6 +683,7 @@ impl Disk {
             held_lists: BTreeSet::new(),
             pins: BTreeMap::new(),
             kept: KEPT_NOTHING,
+            tried: BTreeSet::new(),
         };
         disk.identify(false);
         Some(disk)
@@ -968,6 +971,81 @@ impl Disk {
         self.pins.clear();
         // What was given up was the other model's: this model's list on disk is not touched by it.
         (self.gone, self.dirty) = (BTreeSet::new(), false);
+    }
+
+    /// The session's folder from now on (the user chose it, or located it): what is kept goes
+    /// there, and `bring` puts what the holding place has of this instance into it.
+    pub(crate) fn set_folder(&mut self, folder: Option<PathBuf>) {
+        self.folder = folder.filter(|folder| folder.is_dir());
+        (self.others, self.tried) = (None, BTreeSet::new());
+        self.dirty |= !self.list.entries.is_empty();
+    }
+
+    /// The stem files this instance's list names, and those it is still to read.
+    fn own_files(&self) -> BTreeSet<Key> {
+        self.list.entries.values().chain(self.waiting.values().filter_map(|pending| pending.choices().first())).map(|entry| entry.file).collect()
+    }
+
+    /// Puts one stem file of this instance from the holding place into the session's folder: a
+    /// second name for the same file on the same drive, else a copy under a temporary name, then
+    /// renamed. Only a stem file of the store's own, whole, goes. True while there is more.
+    pub(crate) fn bring(&mut self) -> bool {
+        let Some(folder) = self.folder.clone() else { return false };
+        let missing: Vec<Key> = self.own_files().into_iter().filter(|file| !self.tried.contains(file) && !stems_path(&folder, file).exists()).collect();
+        let Some(&file) = missing.first() else { return false };
+        self.tried.insert(file);
+        let (from, to) = (stems_path(&self.home, &file), stems_path(&folder, &file));
+        if open_stems(&from).is_some() && fs::hard_link(&from, &to).is_err() {
+            if let Some(bytes) = read_whole(&from, (STEMS_HEAD + FILE_PAGES * SLOT) as u64) {
+                let _ = put(&folder, &format!("{}.stems", hex(&file)), &bytes);
+            }
+        }
+        // The list goes where its files are.
+        self.dirty = true;
+        missing.len() > 1
+    }
+
+    /// "Remove": this instance's list goes from its folders, and the stem files it names that no
+    /// other list there names and no open instance holds. Only the store's own files, checked as
+    /// eviction checks them. What is analysed from now on is kept again.
+    pub(crate) fn remove(&mut self) {
+        let files = self.own_files();
+        self.pins.clear();
+        self.held_lists.clear();
+        let dirs: Vec<PathBuf> = self.dirs().map(Path::to_path_buf).collect();
+        for dir in &dirs {
+            let own = list_path(dir, &self.identifier);
+            if read_list(&own, self.pages).is_some() {
+                let _ = fs::remove_file(&own);
+            }
+            self.remove_files(dir, files.iter().map(|file| stems_path(dir, file)).collect());
+        }
+        self.list.entries.clear();
+        self.waiting.clear();
+        (self.gone, self.dirty, self.others, self.kept) = (BTreeSet::new(), false, None, KEPT_NOTHING);
+    }
+
+    /// Removes the stem files in the session's folder that no list there names.
+    pub(crate) fn remove_unused(&mut self) {
+        let Some(folder) = self.folder.clone() else { return };
+        let all: Vec<PathBuf> = newest(&folder, ".stems").into_iter().map(|file| file.2).filter(|path| named(path, 64, ".stems")).collect();
+        self.remove_files(&folder, all);
+    }
+
+    /// Removes those of `paths` in `dir` that are the store's own stem files, that no list in
+    /// `dir` names, and that no open instance holds (the holding place's locks, as eviction takes them).
+    fn remove_files(&self, dir: &Path, paths: Vec<PathBuf>) {
+        let used: BTreeSet<PathBuf> = newest(dir, ".list").into_iter()
+            .filter(|file| named(&file.2, 24, ".list"))
+            .filter_map(|file| read_list(&file.2, self.pages))
+            .flat_map(|list| list.entries.into_values().map(|entry| stems_path(dir, &entry.file)))
+            .collect();
+        for path in paths.into_iter().filter(|path| !used.contains(path)) {
+            let Some(lock) = lock_bucket(&path).and_then(|bucket| open_bucket(&self.home, bucket).ok()) else { continue };
+            if lock.try_lock().is_ok() && open_stems(&path).is_some() {
+                let _ = fs::remove_file(&path);
+            }
+        }
     }
 
     /// Keeps the holding place to its limit. Never the session's folder.

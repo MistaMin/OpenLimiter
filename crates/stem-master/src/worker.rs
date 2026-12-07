@@ -4,6 +4,7 @@
 //! Everything here may allocate and wait; the audio thread only pushes and pops on the rings.
 
 use crate::store::{self, Disk, Fresh, Lent, Mix};
+use crate::session::{self, Order, Shelf};
 use crate::{ring, Page, PAGE, STEMS, STEM_NAMES};
 use olm_api::Module;
 use std::collections::{BTreeMap, VecDeque};
@@ -198,7 +199,8 @@ struct Ends {
 impl Worker {
     /// `disk`: where the instance's stems are kept, and `restored` the pages that were read from
     /// there already, each with its place on the timeline and the audio it was made from.
-    pub(crate) fn start(rate: f64, max_pages: usize, model: Option<PathBuf>, plan: Arc<Plan>, disk: Option<Disk>, restored: Restored) -> Option<Self> {
+    /// `shelf`: where the place may change from, with the change it was opened at.
+    pub(crate) fn start(rate: f64, max_pages: usize, model: Option<PathBuf>, plan: Arc<Plan>, disk: Option<Disk>, restored: Restored, shelf: (Arc<Shelf>, u32)) -> Option<Self> {
         // Two seconds of input may wait for the worker; a page update is two words.
         let (capture, capture_rx) = ring::channel((2.0 * rate) as usize / CHUNK + 8);
         let (updates_tx, updates) = ring::channel(1024);
@@ -226,7 +228,7 @@ impl Worker {
         let state = Arc::clone(&shared);
         let thread = thread::Builder::new()
             .name("stem-master".into())
-            .spawn(move || run(rate, max_pages, &state, &plan, ends, disk, restored))
+            .spawn(move || run(rate, max_pages, &state, &plan, ends, disk, restored, shelf))
             .ok()?;
         Some(Self { shared, capture, updates, trash, mixes, orders, arrivals, scrap, thread: Some(thread) })
     }
@@ -510,7 +512,9 @@ impl Store {
     }
 }
 
-fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, disk: Option<Disk>, restored: Restored) {
+#[allow(clippy::too_many_arguments)]
+fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, disk: Option<Disk>, restored: Restored, shelf: (Arc<Shelf>, u32)) {
+    let (shelf, mut seen) = shelf;
     let Ends { mut capture, mut updates, mut trash, mut mixes, mut orders, mut arrivals, mut scrap } = ends;
     let mut made: VecDeque<Arrival> = VecDeque::new();
     let mut store = Store { pages: BTreeMap::new(), max_pages, outbox: VecDeque::new(), full: 0, analysed: 0, job: 0..0, stale: false, fresh: false };
@@ -561,6 +565,33 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
             }
             shared.found.store(0, Release);
             error = ERROR_NONE;
+        }
+        // The user chose a folder, or a load named another instance: the same identifier keeps
+        // its pages and brings its files; another one gives back what was lent and opens its own.
+        if let Some(place) = session::changed(&shelf, &mut seen) {
+            match &mut disk {
+                Some(open) if Some(open.identifier) == place.identifier => open.set_folder(place.folder),
+                _ => {
+                    if let Some(open) = &mut disk {
+                        open.flush();
+                    }
+                    let lent: Vec<usize> = store.pages.iter().filter(|(_, page)| page.lent.is_some()).map(|(index, _)| *index).collect();
+                    lent.into_iter().for_each(|index| store.remove(index));
+                    disk = Disk::open(&place, rate.round() as u32, active_model.as_deref(), max_pages);
+                    unproven = disk.as_ref().is_some_and(|open| open.taken);
+                }
+            }
+            busy = true;
+        }
+        let asked = std::mem::take(&mut shelf.lock().orders);
+        if let Some(open) = &mut disk {
+            for order in asked {
+                match order {
+                    Order::Remove => open.remove(),
+                    Order::RemoveUnused => open.remove_unused(),
+                }
+            }
+            busy |= open.bring();
         }
         // In batches: a render that is faster than the worker must not keep it from the tools,
         // the pages and the end of its thread.
@@ -669,6 +700,7 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
                     Some(path) => {
                         shared.progress.store(0, Release);
                         shared.analyses.fetch_add(1, Release);
+                        shelf.lock().owns = true;
                         job = Some(stems::Job::start(path, store.channel(&range, 0), store.channel(&range, 1), rate));
                         (store.job, store.stale) = (range, false);
                     }
