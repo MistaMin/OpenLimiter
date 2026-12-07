@@ -1,0 +1,63 @@
+# Runs the model-install crate's own tests where its Windows backend (WinHTTP) can execute, and on
+# Linux, where it has no backend (install from file only). The owner's Mac runs the macOS backend
+# locally; these runners are the only place the Windows code runs before a release. The tests use a
+# small HTTP server on 127.0.0.1 and a toy model: no network. Runs on pushes to next and model-install
+# that change the crate, or by hand (Actions tab, or `gh workflow run model-install-tests.yml --ref <branch>`).
+name: Model install tests (Windows, Linux)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["next", "model-install"]
+    paths: ["crates/model-install/**", ".github/workflows/model-install-tests.yml"]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    name: Windows, WinHTTP backend
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      # As the plug-in is built (see build.yml): the C runtime linked statically.
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Tools
+        run: |
+          rustc --version
+          cargo --version
+      - name: Clippy
+        working-directory: crates/model-install
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Tests, optimised
+        working-directory: crates/model-install
+        run: cargo test --release --locked
+      - name: Tests, debug
+        if: always()
+        working-directory: crates/model-install
+        run: cargo test --locked
+
+  linux:
+    name: Linux, no backend (install from file only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Clippy
+        working-directory: crates/model-install
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Tests, optimised
+        working-directory: crates/model-install
+        run: cargo test --release --locked
+      - name: Tests, debug
+        if: always()
+        working-directory: crates/model-install
+        run: cargo test --locked
