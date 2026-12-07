@@ -609,6 +609,11 @@ pub(crate) fn approve(home: &Path, folder: &Path) -> io::Result<PathBuf> {
     Ok(folder)
 }
 
+/// Whether `folder` is one of the approved folders now.
+pub(crate) fn is_approved(home: &Path, folder: &Path) -> bool {
+    fs::canonicalize(folder).is_ok_and(|folder| approved_folders(home).contains(&folder))
+}
+
 /// One at a time, in every process with this holding place: what reads a list and replaces it,
 /// what removes, and what changes the approved folders. Neither sees the other half done.
 fn publication(home: &Path) -> io::Result<fs::File> {
@@ -820,7 +825,12 @@ fn key_of(path: &Path) -> Option<Key> {
 /// An instance's stems on disk: where they are, which list is its own, and what the list says.
 pub(crate) struct Disk {
     home: PathBuf,
+    /// The session's folder when it is there; written to and removed from only when `writable`
+    /// (approved), else only read.
     folder: Option<PathBuf>,
+    writable: bool,
+    /// The folder as the place named it, for the page's orders to be checked against.
+    named_folder: Option<PathBuf>,
     pub(crate) identifier: [u8; 12],
     /// The model's file, and its identity once that is worked out (`identify`).
     model: PathBuf,
@@ -856,9 +866,12 @@ impl Disk {
     /// identity is to hand; `restore` reads stems, and `identify` finishes what was put off.
     pub(crate) fn open(place: &Place, rate: u32, model: Option<&Path>, pages: usize) -> Option<Self> {
         let (home, model) = (place.home.clone()?, model?.to_path_buf());
+        let writable = place.folder.as_deref().is_some_and(|folder| is_approved(&home, folder));
         let mut disk = Self {
             home,
             folder: place.folder.clone().filter(|folder| folder.is_dir()),
+            writable,
+            named_folder: place.folder.clone(),
             identifier: place.identifier.unwrap_or_else(new_identifier),
             model,
             list: List { rate, model: [0; 32], entries: BTreeMap::new() },
@@ -1056,10 +1069,10 @@ impl Disk {
         if !self.identified {
             return;
         }
-        let dir = self.folder.clone().unwrap_or_else(|| self.home.clone());
+        let dir = self.write_dir();
         let (mut entries, mut written) = write_stems(&dir, pages);
         // The session's folder cannot be written (read-only, a drive gone): the holding place can.
-        if written.is_err() && self.folder.is_some() {
+        if written.is_err() && dir != self.home {
             (entries, written) = write_stems(&self.home, pages);
         }
         if written.is_ok() {
@@ -1096,7 +1109,7 @@ impl Disk {
             return;
         }
         self.release_unused_pins();
-        let dir = self.folder.clone().unwrap_or_else(|| self.home.clone());
+        let dir = self.write_dir();
         self.hold_list(&list_path(&self.home, &self.identifier));
         let home = self.home.clone();
         let written = write_list(&home, &dir, &self.identifier, &self.list, &self.gone, self.pages).or_else(|_| write_list(&home, &home, &self.identifier, &self.list, &self.gone, self.pages));
@@ -1167,9 +1180,21 @@ impl Disk {
     /// The session's folder from now on (the user chose it, or located it): what is kept goes
     /// there, and `bring` puts what the holding place has of this instance into it.
     pub(crate) fn set_folder(&mut self, folder: Option<PathBuf>) {
+        self.writable = folder.as_deref().is_some_and(|folder| is_approved(&self.home, folder));
+        self.named_folder = folder.clone();
         self.folder = folder.filter(|folder| folder.is_dir());
         (self.others, self.tried) = (None, BTreeSet::new());
         self.dirty |= !self.list.entries.is_empty();
+    }
+
+    /// Where what is kept now is written: the session's folder when it is there and approved.
+    fn write_dir(&self) -> PathBuf {
+        self.folder.clone().filter(|_| self.writable).unwrap_or_else(|| self.home.clone())
+    }
+
+    /// The session's folder as the place names it.
+    pub(crate) fn named_folder(&self) -> Option<&Path> {
+        self.named_folder.as_deref()
     }
 
     /// The stem files this instance's list names, and those it is still to read.
@@ -1181,7 +1206,7 @@ impl Disk {
     /// second name for the same file on the same drive, else a copy under a temporary name, then
     /// renamed. Only a stem file of the store's own, whole, goes. True while there is more.
     pub(crate) fn bring(&mut self) -> bool {
-        let Some(folder) = self.folder.clone() else { return false };
+        let Some(folder) = self.folder.clone().filter(|_| self.writable) else { return false };
         let missing: Vec<Key> = self.own_files().into_iter().filter(|file| !self.tried.contains(file) && !stems_path(&folder, file).exists()).collect();
         let Some(&file) = missing.first() else { return false };
         self.tried.insert(file);
@@ -1207,7 +1232,7 @@ impl Disk {
         self.pins.clear();
         self.held_lists.clear();
         let mut done = Removal::default();
-        let dirs: Vec<PathBuf> = self.dirs().filter_map(|dir| fs::canonicalize(dir).ok()).collect();
+        let dirs: Vec<PathBuf> = [Some(self.home.clone()), self.folder.clone().filter(|_| self.writable)].into_iter().flatten().filter_map(|dir| fs::canonicalize(dir).ok()).collect();
         let Ok(_one) = publication(&self.home) else {
             done.left += 1;
             return done;
@@ -1236,7 +1261,7 @@ impl Disk {
 
     /// Removes the stem files in the session's folder that no list in any place names.
     pub(crate) fn remove_unused(&mut self) -> Removal {
-        let Some(folder) = self.folder.as_deref().and_then(|folder| fs::canonicalize(folder).ok()) else { return Removal::default() };
+        let Some(folder) = self.folder.as_deref().filter(|_| self.writable).and_then(|folder| fs::canonicalize(folder).ok()) else { return Removal::default() };
         let Ok(_one) = publication(&self.home) else { return Removal { removed: 0, left: 1 } };
         let named = self.named_anywhere();
         let unused = newest(&folder, ".stems").into_iter().map(|file| file.2).filter(|path| key_of(path).is_some_and(|key| !named.contains(&key))).collect();

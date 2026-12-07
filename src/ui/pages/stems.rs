@@ -698,6 +698,7 @@ enum Answer {
     UseLoaded,
     KeepOwn,
     Remove,
+    Approve,
 }
 
 /// The storage's line: what it says, whether it warns, and its buttons (label, answer).
@@ -706,12 +707,18 @@ fn storage_line(view: &StorageView) -> (String, bool, Vec<(&'static str, Answer)
         return ("A loaded session or preset keeps its stems elsewhere".into(), true, vec![("Use loaded", Answer::UseLoaded), ("Keep these", Answer::KeepOwn)]);
     }
     let name = |folder: &Option<std::path::PathBuf>| folder.as_ref().and_then(|f| f.file_name()).map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-    match (view.answer, view.folder_state) {
+    let (text, warn, buttons) = match (view.answer, view.folder_state) {
         (StoreAnswer::NotAsked, _) => ("Where should this session's stems be kept?".into(), true, vec![("Choose folder", Answer::ChooseFolder), ("This computer", Answer::KeepHere)]),
         (StoreAnswer::KeepHere, _) => ("Kept on this computer: not permanent, cleared with caches".into(), false, vec![("Choose folder", Answer::ChooseFolder), ("Remove", Answer::Remove)]),
         (_, FolderState::Missing) => (format!("Folder \"{}\" not available: kept on this computer meanwhile", name(&view.folder)), true, vec![("Locate", Answer::ChooseFolder), ("This computer", Answer::KeepHere)]),
         (_, FolderState::ReadOnly) => (format!("Folder \"{}\" is read-only: new stems kept on this computer", name(&view.folder)), true, vec![("Choose another", Answer::ChooseFolder), ("Remove", Answer::Remove)]),
+        (_, FolderState::NotApproved) => (format!("Stems read from \"{}\": use this folder on this computer too?", name(&view.folder)), true, vec![("Use folder", Answer::Approve), ("This computer", Answer::KeepHere)]),
         _ => (format!("Stems in \"{}\"", name(&view.folder)), false, vec![("Change", Answer::ChooseFolder), ("Remove", Answer::Remove)]),
+    };
+    // What the last operation did, or why an answer was refused, until the next answer.
+    match &view.note {
+        Some(note) => (note.clone(), true, buttons),
+        None => (text, warn, buttons),
     }
 }
 
@@ -1016,15 +1023,16 @@ impl Page for Stems {
     fn pointer(&mut self, ev: Pointer, cx: &Ctx, io: &mut Io) -> Response {
         let Pointer::Down { x, y, .. } = ev else { return Response::NONE };
         let geo = self.geo(cx);
-        if let Some(storage) = io.storage {
-            let buttons = storage_line(&storage.view()).2;
+        if let (Some(storage), Some(shown)) = (io.storage, self.storage.as_ref()) {
+            let buttons = storage_line(shown).2;
             if let Some((_, (_, answer))) = storage_buttons(geo.storage(), buttons.len()).into_iter().zip(buttons).find(|(r, _)| kit::inside(*r, x, y)) {
                 match answer {
                     Answer::ChooseFolder => *io.want_folder = true,
                     Answer::KeepHere => storage.keep_here(),
                     Answer::UseLoaded => storage.use_loaded(),
                     Answer::KeepOwn => storage.keep_own(),
-                    Answer::Remove => storage.remove(),
+                    Answer::Remove => storage.remove(shown),
+                    Answer::Approve => storage.approve_folder(),
                 }
                 return Response::NONE;
             }
@@ -1105,6 +1113,7 @@ mod tests {
             let line = storage_line(&view).2;
             let at = line.iter().position(|(l, _)| *l == label).unwrap_or_else(|| panic!("no {label} in {line:?}"));
             let r = storage_buttons(page.geo(&cx).storage(), line.len())[at];
+            page.storage = Some(view.clone());
             let (mut vals, mut touched, mut want_folder) = (values.clone(), Vec::new(), false);
             let mut io = Io { host: &host, mods: openplugin::core::editor::Modifiers::NONE, values: &mut vals, touched: &mut touched, storage: Some(&storage), want_folder: &mut want_folder };
             page.pointer(Pointer::Down { x: r.0 + 5.0, y: r.1 + 5.0, clicks: 1 }, &cx, &mut io);

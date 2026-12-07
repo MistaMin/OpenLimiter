@@ -298,7 +298,11 @@ fn a_chosen_folder_gets_the_stems_and_remove_takes_only_the_instances() {
         }
     }
     let before = stems_in(&folder);
-    next.storage().remove();
+    // The approval went with the holding place: the page asks again, and nothing is removed before.
+    assert_eq!(next.storage().view().folder_state, FolderState::NotApproved);
+    next.storage().approve_folder();
+    assert_eq!(next.storage().view().folder_state, FolderState::Available);
+    next.storage().remove(&next.storage().view());
     until(&mut next, "Remove takes the instance's stems", |_| lists(&folder) == 1 && stems_in(&folder) < before);
     assert!(stems_in(&folder) > 0, "only the instance's own stem files go");
     assert!(folder.join("notes.txt").exists());
@@ -307,4 +311,88 @@ fn a_chosen_folder_gets_the_stems_and_remove_takes_only_the_instances() {
     for dir in [home, folder, other] {
         let _ = std::fs::remove_dir_all(dir);
     }
+}
+
+/// Review of the session storage, finding 7: while another record waits for the user's word, the
+/// session holds the instance's own, so a save keeps what the user accepted; and a load without a
+/// record (the latest thing the user did) ends the question.
+#[test]
+fn a_waiting_load_leaves_the_instances_record_in_the_session() {
+    let home = scratch("wait-save");
+    let session = Memory::with(&record_of(*b"own instance"));
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    let m = start(m, RATE);
+    let other = Record { answer: Answer::KeepHere, identifier: Some(*b"other one 12"), folder: None };
+    session.load(&other.encode().unwrap());
+    assert_eq!(m.storage().view().loaded, Some(other));
+    assert_eq!(session.record().and_then(|record| record.identifier), Some(*b"own instance"), "what a save would keep");
+    session.load(&[]);
+    assert_eq!(m.storage().view().loaded, None);
+    drop(m);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// Finding 7: an answer is the instance's own even before it has an identifier, and a new session
+/// handle that brings another record does not replace it: that record waits.
+#[test]
+fn an_answer_is_the_instances_own_and_a_new_handle_does_not_replace_it() {
+    let home = scratch("answer-own");
+    let mut m = home_only(&home);
+    let first = Memory::with(&Record { answer: Answer::KeepHere, identifier: None, folder: None }.encode().unwrap());
+    m.set_session(first.clone());
+    let other = Record { answer: Answer::KeepHere, identifier: Some(*b"other one 12"), folder: None };
+    first.load(&other.encode().unwrap());
+    assert_eq!(m.storage().view().loaded, Some(other.clone()), "the answer was the instance's own: another record waits");
+    m.storage().keep_own();
+    let second = Memory::with(&other.encode().unwrap());
+    m.set_session(second.clone());
+    assert_ne!(m.place().identifier, Some(*b"other one 12"));
+    assert_eq!(m.storage().view().loaded, Some(other));
+    assert_eq!(second.record().map(|record| record.answer), Some(Answer::KeepHere));
+    assert_eq!(second.record().and_then(|record| record.identifier), None, "the instance's own record went into the new session");
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// Finding 2: Remove acts on the place the page showed when it was clicked, and on no other.
+#[test]
+fn remove_acts_only_on_the_place_the_page_showed() {
+    let home = scratch("remove-shown");
+    let own = analysed(&home, 41);
+    let theirs = analysed(&home, 42);
+    let session = Memory::with(&record_of(own));
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    let mut m = start(m, RATE);
+    let storage = m.storage();
+    let shown = storage.view();
+    // The place changes before the click is carried out: another instance's record is used.
+    session.load(&record_of(theirs));
+    storage.use_loaded();
+    storage.remove(&shown);
+    let deadline = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < deadline {
+        m.process(&mut [0.0; 16], &mut [0.0; 16]);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(lists(&home), 2, "neither list is removed");
+    assert!(storage.view().note.is_some_and(|note| note.contains("place changed")), "{:?}", storage.view().note);
+    drop(m);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// Finding 11: a folder whose name cannot be saved in the session is refused, and the page says so.
+#[test]
+fn a_folder_that_cannot_be_saved_is_refused_out_loud() {
+    use std::os::unix::ffi::OsStrExt;
+    let home = scratch("unsaveable");
+    let session = Memory::with(&record_of(*b"own instance"));
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    let storage = m.storage();
+    storage.choose_folder(PathBuf::from(std::ffi::OsStr::from_bytes(b"/Volumes/Music/\xffStems")));
+    assert_eq!(storage.view().answer, Answer::NotAsked, "nothing the session cannot hold is taken");
+    assert_eq!(session.record().map(|record| record.answer), Some(Answer::NotAsked));
+    assert!(storage.view().note.is_some_and(|note| note.contains("cannot be used")), "{:?}", storage.view().note);
+    let _ = std::fs::remove_dir_all(&home);
 }

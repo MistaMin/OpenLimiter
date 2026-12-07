@@ -723,10 +723,10 @@ fn remove_keeps_what_a_list_in_another_approved_place_names() {
     // A closed session: its list in its folder, its stem file still in the holding place.
     let mut closed = dir.disk(Some([9; 12]));
     keep(&mut closed, 0, [2; 32], [0.25; 4]);
+    approve(&dir.home(), &folder).unwrap();
     closed.set_folder(Some(folder.clone()));
     closed.flush();
     drop(closed);
-    approve(&dir.home(), &folder).unwrap();
     assert!(list_path(&folder, &[9; 12]).exists() && stems_files(&folder).is_empty());
     // Another instance made the very same stems, and removes its own.
     let mut other = dir.disk(Some([10; 12]));
@@ -790,4 +790,27 @@ fn remove_does_not_go_through_a_symbolic_link() {
     disk.remove();
     assert!(fs::symlink_metadata(&real).unwrap().file_type().is_symlink(), "an entry that is a link is left as it is");
     assert!(aside.exists());
+}
+
+/// Finding 1: a session's folder that the user of this computer has not approved is read, never
+/// written: new stems and the list go to the holding place until it is approved. (Read in the
+/// source: an instance wrote into whatever folder a session named.)
+#[test]
+fn a_folder_that_is_not_approved_is_read_but_never_written() {
+    let dir = Scratch::new("unapproved");
+    let folder = dir.0.join("session");
+    fs::create_dir(&folder).unwrap();
+    let id = [15; 12];
+    let place = Place { home: Some(dir.home()), folder: Some(folder.clone()), identifier: Some(id) };
+    let mut disk = Disk::open(&place, 48_000, Some(&dir.model()), PAGES).unwrap();
+    keep(&mut disk, 0, [2; 32], [0.25; 4]);
+    disk.flush();
+    assert!(fs::read_dir(&folder).unwrap().next().is_none(), "nothing is written into the folder");
+    assert!(list_path(&dir.home(), &id).exists());
+    approve(&dir.home(), &folder).unwrap();
+    disk.set_folder(Some(folder.clone()));
+    keep(&mut disk, 1, [3; 32], [0.25; 4]);
+    disk.flush();
+    assert_eq!(stems_files(&folder).len(), 1, "once approved, new stems go there");
+    assert!(list_path(&folder, &id).exists());
 }

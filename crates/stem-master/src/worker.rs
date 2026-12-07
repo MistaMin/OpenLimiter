@@ -584,13 +584,16 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
             busy = true;
         }
         let asked = std::mem::take(&mut shelf.lock().orders);
+        for order in asked {
+            let shown = |folder: &Option<PathBuf>, open: &Disk| folder.as_deref() == open.named_folder();
+            let note = match (order, &mut disk) {
+                (Order::Remove { folder, identifier }, Some(open)) if identifier == Some(open.identifier) && shown(&folder, open) => session::removal_note(open.remove()),
+                (Order::RemoveUnused { folder }, Some(open)) if folder.is_some() && shown(&folder, open) => session::removal_note(open.remove_unused()),
+                _ => session::PLACE_CHANGED.to_string(),
+            };
+            shelf.lock().note = Some(note);
+        }
         if let Some(open) = &mut disk {
-            for order in asked {
-                let _done = match order {
-                    Order::Remove => open.remove(),
-                    Order::RemoveUnused => open.remove_unused(),
-                };
-            }
             busy |= open.bring();
         }
         // In batches: a render that is faster than the worker must not keep it from the tools,

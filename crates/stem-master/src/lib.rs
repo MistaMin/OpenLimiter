@@ -1436,7 +1436,10 @@ impl Module for StemMaster {
             (self.ready_pages, self.restored_pages) = (restored.len(), restored.len());
             if let Some(disk) = &disk {
                 let mut hold = self.shelf.lock();
-                hold.place.identifier = Some(disk.identifier);
+                // A load since this place was looked at named one: the worker opens that.
+                if hold.place.identifier.is_none() {
+                    hold.place.identifier = Some(disk.identifier);
+                }
                 hold.write();
             }
             self.worker = Worker::start(f64::from(rate), self.pages.len(), self.model.clone(), Arc::clone(&self.plan), disk, restored, (Arc::clone(&self.shelf), seen));
@@ -1475,15 +1478,9 @@ impl Module for StemMaster {
     /// place from now on; a session without one gets this instance's once it has an identifier.
     /// The session's loads are listened to from now on (`Storage`).
     fn set_session(&mut self, session: Arc<dyn olm_api::SessionData>) {
-        let mut hold = self.shelf.lock();
-        let before = hold.place.clone();
-        if let Some(record) = Record::decode(&session.get()) {
-            hold.owns |= record.identifier.is_some();
-            hold.take(record);
-        }
-        hold.session = Some(Arc::clone(&session));
-        let moved = hold.place != before;
-        drop(hold);
+        let before = self.shelf.lock().place.clone();
+        self.shelf.attach(Arc::clone(&session));
+        let moved = self.shelf.lock().place != before;
         self.on_load = Some(session.on_load(session::listener(&self.shelf)));
         // Prepared before the session came (VST3, the Audio Unit and AAX do that with a new
         // object): the stems of the instance it names are read now, as `prepare` reads them.
@@ -1491,7 +1488,6 @@ impl Module for StemMaster {
             self.worker = None;
             self.prepare(self.rate, self.max_block);
         }
-        self.shelf.lock().write();
     }
 
     /// Clears the audio state. The captured timeline and its stems stay.

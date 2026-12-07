@@ -6,7 +6,7 @@
 //! | mark and version | 4 + 1 bytes | "OLSM", 1. Another mark or version reads as no record |
 //! | answer | 1 byte | 0 not asked yet, 1 a folder was chosen, 2 "keep them on this computer" |
 //! | identifier | 12 bytes | the instance's own, made once at the first analysis; all zero: none yet |
-//! | folder | 2 bytes of length (little-endian), then UTF-8 | the chosen folder; empty unless the answer is 1 |
+//! | folder | 2 bytes of length (little-endian), then UTF-8 | the chosen folder, a plain absolute path of at most 4096 bytes; empty unless the answer is 1 |
 //!
 //! A record is a reference to check, never the truth: a preset a host saved carries the record of
 //! its moment, so a folder that is not there, or holds no list for this identifier, is simply not
@@ -20,6 +20,16 @@ pub const MARK: &[u8; 4] = b"OLSM";
 /// The layout [`Record::encode`] writes and [`Record::decode`] reads.
 pub const VERSION: u8 = 1;
 const HEAD: usize = 4 + 1 + 1 + 12 + 2;
+/// The longest folder a record holds, in bytes.
+const MOST_FOLDER: usize = 4096;
+
+/// A folder a record may hold: absolute, without `..` or `.`, without a NUL, at most `MOST_FOLDER` bytes.
+pub(crate) fn plain(folder: &str) -> bool {
+    use std::path::{Component, Path};
+    let path = Path::new(folder);
+    !folder.is_empty() && folder.len() <= MOST_FOLDER && !folder.contains('\0') && path.has_root()
+        && path.components().all(|part| !matches!(part, Component::ParentDir | Component::CurDir))
+}
 
 /// What the user answered to "Where should this session's stems be kept?".
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -45,11 +55,11 @@ pub struct Record {
 
 impl Record {
     /// The bytes of this record, or `None` when it cannot be one: a folder that is not UTF-8 or
-    /// longer than 65535 bytes, a folder with another answer than [`Answer::Folder`], or that
+    /// not `plain`, a folder with another answer than [`Answer::Folder`], or that
     /// answer without one.
     pub fn encode(&self) -> Option<Vec<u8>> {
         let folder = match (&self.answer, &self.folder) {
-            (Answer::Folder, Some(folder)) => folder.to_str().filter(|text| !text.is_empty())?.as_bytes(),
+            (Answer::Folder, Some(folder)) => folder.to_str().filter(|text| plain(text))?.as_bytes(),
             (Answer::NotAsked | Answer::KeepHere, None) => &[][..],
             _ => return None,
         };
@@ -70,7 +80,7 @@ impl Record {
 
     /// The record in `bytes`, or `None` for anything [`Self::encode`] would not have written:
     /// another mark or version, a length that is not exactly what follows, an unknown answer, a
-    /// folder that is not UTF-8, or a folder and an answer that do not go together. Never panics
+    /// folder that is not UTF-8 or not `plain`, or a folder and an answer that do not go together. Never panics
     /// and allocates only the folder's path.
     pub fn decode(bytes: &[u8]) -> Option<Record> {
         if bytes.len() < HEAD || &bytes[0..4] != MARK || bytes[4] != VERSION {
@@ -90,7 +100,7 @@ impl Record {
             return None;
         }
         let folder = match (answer, folder.is_empty()) {
-            (Answer::Folder, false) => Some(PathBuf::from(std::str::from_utf8(folder).ok()?)),
+            (Answer::Folder, false) => Some(PathBuf::from(std::str::from_utf8(folder).ok().filter(|text| plain(text))?)),
             (Answer::NotAsked | Answer::KeepHere, true) => None,
             _ => return None,
         };
@@ -170,6 +180,22 @@ mod tests {
             use std::os::unix::ffi::OsStrExt;
             let latin = Record { answer: Answer::Folder, identifier: None, folder: Some(PathBuf::from(std::ffi::OsStr::from_bytes(b"/st\xe9ms"))) };
             assert_eq!(latin.encode(), None, "a folder that is not UTF-8 is not written");
+        }
+    }
+
+    /// Review of the session storage, finding 11: a record's folder is a plain absolute path of a
+    /// reasonable length, without a NUL: anything else is no record, either way.
+    #[test]
+    fn a_folder_that_is_not_a_plain_absolute_path_is_refused() {
+        let long = format!("/{}", "a".repeat(4096));
+        for folder in ["relative/Stems", "../Stems", "/Music/../Stems", "/Music/Ste\0ms", long.as_str()] {
+            let record = Record { answer: Answer::Folder, identifier: None, folder: Some(PathBuf::from(folder)) };
+            assert_eq!(record.encode(), None, "{folder:?}");
+            let mut bytes = chosen().encode().unwrap();
+            bytes.truncate(HEAD - 2);
+            bytes.extend_from_slice(&(folder.len() as u16).to_le_bytes());
+            bytes.extend_from_slice(folder.as_bytes());
+            assert_eq!(Record::decode(&bytes), None, "{folder:?}");
         }
     }
 }
