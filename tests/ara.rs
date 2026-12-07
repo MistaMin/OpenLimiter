@@ -505,6 +505,12 @@ fn stem_mastering_keeps_its_place_in_the_ara_archive() {
     assert_eq!(doc.data().and_then(Record::decode), Some(Record::default()), "the answer (none yet) in the document's data");
     assert_eq!(doc.source_data(SourceKey(1)).and_then(Record::decode).and_then(|record| record.identifier), Some(identifier), "the identifier in the source's");
     storage.choose_folder(folder.clone());
+    // With stems on disk the choice is a move: the record names the folder once it is done.
+    let begun = std::time::Instant::now();
+    while storage.view().answer != Answer::Folder {
+        assert!(begun.elapsed() < std::time::Duration::from_secs(10), "the move ends");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     let chosen = Record { answer: Answer::Folder, identifier: None, folder: Some(folder.clone()) };
     assert_eq!(entry::link(link).unwrap().document().unwrap().data().and_then(Record::decode), Some(chosen));
     let archive = entry::store(first, true, &[SourceKey(1)]).expect("the archive");

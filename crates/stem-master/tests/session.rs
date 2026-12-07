@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 use stem_master::*;
 
 const PAGES: usize = 12;
+/// How long a test waits for the worker: long, for a debug build on a loaded machine. Only a wait.
+const WAIT: Duration = Duration::from_secs(60);
 
 type Listener = Arc<dyn Fn(&[u8]) + Send + Sync>;
 
@@ -81,7 +83,7 @@ fn analysed(home: &Path, seed: u64) -> [u8; 12] {
     let identifier = first.place().identifier.expect("a prepared object has an identifier");
     let begun = Instant::now();
     while lists(home) == before {
-        assert!(begun.elapsed() < Duration::from_secs(10), "no list was written");
+        assert!(begun.elapsed() < WAIT, "no list was written");
         std::thread::sleep(Duration::from_millis(5));
     }
     identifier
@@ -177,7 +179,7 @@ fn until(m: &mut StemMaster, what: &str, done: impl Fn(&StemMaster) -> bool) {
     while !done(m) {
         m.set_transport(false, 0);
         m.process(&mut [0.0; 16], &mut [0.0; 16]);
-        assert!(begun.elapsed() < Duration::from_secs(10), "{what}: {:?}", view(m));
+        assert!(begun.elapsed() < WAIT, "{what}: {:?}", view(m));
         std::thread::sleep(Duration::from_millis(2));
     }
 }
@@ -270,13 +272,13 @@ fn a_chosen_folder_gets_the_stems_and_remove_takes_only_the_instances() {
     let mut m = start(m, RATE);
     let storage = m.storage();
     assert_eq!(storage.view().folder_state, FolderState::None);
-    storage.choose_folder(folder.clone());
-    let chosen = Record { answer: Answer::Folder, identifier: Some(own), folder: Some(folder.clone()) };
-    assert_eq!(session.record(), Some(chosen.clone()));
-    assert_eq!(storage.view().folder_state, FolderState::Available);
     let stems_in = |dir: &Path| std::fs::read_dir(dir).unwrap().flatten().filter(|entry| entry.path().to_string_lossy().ends_with(".stems")).count();
     let wanted = stems_in(&home);
-    until(&mut m, "the stems are brought into the folder", |_| stems_in(&folder) == wanted && lists(&folder) == 1);
+    storage.choose_folder(folder.clone());
+    let chosen = Record { answer: Answer::Folder, identifier: Some(own), folder: Some(folder.clone()) };
+    until(&mut m, "the stems are moved into the folder", |_| session.record() == Some(chosen.clone()));
+    assert_eq!((stems_in(&folder), lists(&folder)), (wanted, 1), "everything is there when the record names it");
+    assert_eq!(storage.view().folder_state, FolderState::Available);
     drop(m);
 
     // The holding place is gone (caches cleared): the folder has everything.
@@ -394,5 +396,110 @@ fn a_folder_that_cannot_be_saved_is_refused_out_loud() {
     assert_eq!(storage.view().answer, Answer::NotAsked, "nothing the session cannot hold is taken");
     assert_eq!(session.record().map(|record| record.answer), Some(Answer::NotAsked));
     assert!(storage.view().note.is_some_and(|note| note.contains("cannot be used")), "{:?}", storage.view().note);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+fn stems_in(dir: &Path) -> usize {
+    std::fs::read_dir(dir).map(|read| read.flatten().filter(|entry| entry.path().to_string_lossy().ends_with(".stems")).count()).unwrap_or(0)
+}
+
+/// Review of the session storage, finding 5: a new folder gets every stem file of the instance,
+/// those that were only in the old folder too, and the record names it once they and the list are
+/// there; the old folder's copies go. (Confirmed in a model of the order of events: the record
+/// changed first, and only the holding place's files were brought.)
+#[test]
+fn a_new_folder_gets_the_stems_that_were_only_in_the_old_one() {
+    let home = scratch("move-home");
+    let own = analysed(&home, 51);
+    let wanted = stems_in(&home);
+    let (a, b) = (scratch("move-a"), scratch("move-b"));
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    let session = Memory::with(&record_of(own));
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    let mut m = start(m, RATE);
+    let storage = m.storage();
+    storage.choose_folder(a.clone());
+    until(&mut m, "the stems go to the first folder", |_| session.record().and_then(|record| record.folder).is_some() && stems_in(&a) == wanted);
+    // The holding place's copies are gone (caches cleared): the stems are only in the first folder.
+    for entry in std::fs::read_dir(&home).unwrap().flatten() {
+        if entry.path().to_string_lossy().ends_with(".stems") {
+            std::fs::remove_file(entry.path()).unwrap();
+        }
+    }
+    storage.choose_folder(b.clone());
+    let named_b = |session: &Memory| session.record().and_then(|record| record.folder).is_some_and(|folder| folder.ends_with(b.file_name().unwrap()));
+    until(&mut m, "the record names the second folder", |_| named_b(&session));
+    assert_eq!((stems_in(&b), lists(&b)), (wanted, 1), "everything is there when the record names it");
+    assert_eq!((stems_in(&a), lists(&a)), (0, 0), "a move takes the old folder's copies away");
+    drop(m);
+    for dir in [home, a, b] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// Finding 5: a move that cannot be completed keeps the old place, takes back what it put into the
+/// new folder, and says so. (Read in the source: a failed copy was marked tried, the list was
+/// published without it, and the page said "Stems in".)
+#[test]
+fn a_move_that_fails_keeps_the_old_place_and_says_so() {
+    let home = scratch("move-fails");
+    let own = analysed(&home, 52);
+    let b = scratch("move-fails-b");
+    std::fs::create_dir_all(&b).unwrap();
+    // A file that is not a stem file has the name of one of them in the new folder.
+    let mut names: Vec<_> = std::fs::read_dir(&home).unwrap().flatten().map(|entry| entry.file_name()).filter(|name| name.to_string_lossy().ends_with(".stems")).collect();
+    names.sort();
+    std::fs::write(b.join(names.last().unwrap()), b"the user's file").unwrap();
+    let session = Memory::with(&record_of(own));
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    let mut m = start(m, RATE);
+    let storage = m.storage();
+    storage.choose_folder(b.clone());
+    let deadline = Instant::now() + Duration::from_millis(1500);
+    while Instant::now() < deadline {
+        m.process(&mut [0.0; 16], &mut [0.0; 16]);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(session.record().map(|record| record.answer), Some(Answer::NotAsked), "the record still names the holding place");
+    assert_eq!(storage.view().answer, Answer::NotAsked);
+    assert!(storage.view().note.is_some_and(|note| note.contains("failed")), "{:?}", storage.view().note);
+    assert_eq!((stems_in(&b), lists(&b)), (1, 0), "only the user's file is left in the new folder");
+    assert_eq!(std::fs::read(b.join(names.last().unwrap())).unwrap(), b"the user's file");
+    drop(m);
+    for dir in [home, b] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// Finding 8: a load that names another instance after its stems were restored brings all of the
+/// loaded instance's pages. (Confirmed in a model of the order of events: the drops of the pages
+/// that were lent erased the same places from the new list's waiting pages.)
+#[test]
+fn a_late_load_restores_all_of_the_loaded_instances_pages() {
+    let home = scratch("late-load");
+    let first = analysed(&home, 61);
+    let second = analysed(&home, 62);
+    let session = Memory::with(&record_of(first));
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    let mut m = start(m, RATE);
+    let all = (PAGES * PAGE) as f32 / RATE;
+    until(&mut m, "the first instance's stems come", |m| (view(m)[VIEW_READY_S] - all).abs() < 1e-3);
+    session.load(&record_of(second));
+    m.storage().use_loaded();
+    assert_eq!(m.place().identifier, Some(second));
+    // Long enough for the worker to have changed lists and the audio thread to have dropped the
+    // first one's pages: what is ready after this is the second one's.
+    let settle = Instant::now() + Duration::from_millis(1000);
+    while Instant::now() < settle {
+        m.process(&mut [0.0; 16], &mut [0.0; 16]);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    until(&mut m, "the second instance's stems come", |m| (view(m)[VIEW_READY_S] - all).abs() < 1e-3);
+    assert_eq!(m.analyses(), 0);
+    drop(m);
     let _ = std::fs::remove_dir_all(&home);
 }

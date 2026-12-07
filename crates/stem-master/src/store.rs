@@ -856,8 +856,6 @@ pub(crate) struct Disk {
     held_lists: BTreeSet<PathBuf>,
     pins: BTreeMap<u8, fs::File>,
     pub(crate) kept: u32,
-    /// Stem files `bring` tried to put into the session's folder.
-    tried: BTreeSet<Key>,
 }
 
 impl Disk {
@@ -887,7 +885,6 @@ impl Disk {
             held_lists: BTreeSet::new(),
             pins: BTreeMap::new(),
             kept: KEPT_NOTHING,
-            tried: BTreeSet::new(),
         };
         disk.identify(false);
         Some(disk)
@@ -1183,13 +1180,18 @@ impl Disk {
         self.writable = folder.as_deref().is_some_and(|folder| is_approved(&self.home, folder));
         self.named_folder = folder.clone();
         self.folder = folder.filter(|folder| folder.is_dir());
-        (self.others, self.tried) = (None, BTreeSet::new());
+        self.others = None;
         self.dirty |= !self.list.entries.is_empty();
     }
 
     /// Where what is kept now is written: the session's folder when it is there and approved.
     fn write_dir(&self) -> PathBuf {
         self.folder.clone().filter(|_| self.writable).unwrap_or_else(|| self.home.clone())
+    }
+
+    /// The holding place.
+    pub(crate) fn home(&self) -> &Path {
+        &self.home
     }
 
     /// The session's folder as the place names it.
@@ -1202,23 +1204,91 @@ impl Disk {
         self.list.entries.values().chain(self.waiting.values().filter_map(|pending| pending.choices().first())).map(|entry| entry.file).collect()
     }
 
-    /// Puts one stem file of this instance from the holding place into the session's folder: a
-    /// second name for the same file on the same drive, else a copy under a temporary name, then
-    /// renamed. Only a stem file of the store's own, whole, goes. True while there is more.
-    pub(crate) fn bring(&mut self) -> bool {
-        let Some(folder) = self.folder.clone().filter(|_| self.writable) else { return false };
-        let missing: Vec<Key> = self.own_files().into_iter().filter(|file| !self.tried.contains(file) && !stems_path(&folder, file).exists()).collect();
-        let Some(&file) = missing.first() else { return false };
-        self.tried.insert(file);
-        let (from, to) = (stems_path(&self.home, &file), stems_path(&folder, &file));
-        if open_stems(&from).is_some() && fs::hard_link(&from, &to).is_err() {
-            if let Some(bytes) = read_own(&from, STEMS_MOST) {
-                let _ = put_new(&folder, &format!("{}.stems", hex(&file)), &bytes);
+    /// One step of moving this instance's stems to `to` (a folder the user chose, or the holding
+    /// place): one stem file a call, from wherever it is (the session's folder or the holding
+    /// place), as a second name on the same drive or a copy, each checked by its name's hash where
+    /// it arrived; then the list there, checked. `placed` collects what was put there. Ok(true)
+    /// while there is more, Ok(false) once all is there, Err with the reason in the user's words.
+    /// Nothing at a name there that is not the store's own is replaced.
+    pub(crate) fn move_step(&mut self, to: &Path, placed: &mut Vec<PathBuf>) -> Result<bool, String> {
+        // What is still to be read comes first: the list there must name every page.
+        if !self.identify(false) || self.waiting() > 0 {
+            return Ok(true);
+        }
+        if !to.is_dir() {
+            return Err("the folder is not there".into());
+        }
+        let Some(file) = self.own_files().into_iter().find(|file| stem_entries(&stems_path(to, file)).is_none()) else {
+            let home = self.home.clone();
+            write_list(&home, to, &self.identifier, &self.list, &self.gone, self.pages).map_err(|error| error.to_string())?;
+            return match read_list(&list_path(to, &self.identifier), self.pages) {
+                Some(_) => Ok(false),
+                None => Err("the list written there did not check".into()),
+            };
+        };
+        let destination = stems_path(to, &file);
+        if fs::symlink_metadata(&destination).is_ok() {
+            return Err("a file that is not OpenLimiter's has the name of a stem file there".into());
+        }
+        let source = self.dirs().map(|dir| stems_path(dir, &file)).find(|path| stem_entries(path).is_some()).ok_or("a stem file of this instance is missing")?;
+        if fs::hard_link(&source, &destination).is_err() {
+            let bytes = read_own(&source, STEMS_MOST).ok_or("a stem file could not be read")?;
+            put_new(to, &format!("{}.stems", hex(&file)), &bytes).map_err(|error| error.to_string())?;
+        }
+        placed.push(destination.clone());
+        if stem_entries(&destination).is_none() {
+            return Err("a stem file did not arrive whole".into());
+        }
+        Ok(true)
+    }
+
+    /// A move that did not complete: the files it put into `to` go, unless a list there names them.
+    pub(crate) fn take_back(&self, to: &Path, placed: &[PathBuf]) {
+        let Ok(_one) = publication(&self.home) else { return };
+        let named_there: BTreeSet<Key> = newest(to, ".list").into_iter().filter(|file| named(&file.2, 24, ".list"))
+            .filter_map(|file| read_list(&file.2, ANY_PAGES))
+            .flat_map(|list| list.entries.into_values().map(|entry| entry.file))
+            .collect();
+        for path in placed {
+            if key_of(path).is_some_and(|key| !named_there.contains(&key)) {
+                let _ = unlink_checked(path, false);
             }
         }
-        // The list goes where its files are.
+    }
+
+    /// The move to `to` (a folder, or the holding place) is complete: the stems are kept there from
+    /// now on, and this instance's list and copies in the old place go, as Remove takes them,
+    /// except that the new place's lists do not hold them there.
+    pub(crate) fn arrive(&mut self, to: Option<PathBuf>) {
+        let old = self.write_dir();
+        self.set_folder(to);
+        let new = self.write_dir();
+        if fs::canonicalize(&old).ok() != fs::canonicalize(&new).ok() {
+            self.clear_place(&old, &new);
+        }
         self.dirty = true;
-        missing.len() > 1
+    }
+
+    fn clear_place(&mut self, old: &Path, new: &Path) {
+        let files = self.own_files();
+        let Ok(old) = fs::canonicalize(old) else { return };
+        // Its own holds would keep it from its own files: let go, and hold again after.
+        self.pins.clear();
+        if let Ok(_one) = publication(&self.home) {
+            let own = list_path(&old, &self.identifier);
+            if fs::symlink_metadata(&own).is_ok() {
+                let free = lock_bucket(&own).and_then(|bucket| open_bucket(&self.home, bucket).ok()).filter(|lock| lock.try_lock().is_ok());
+                if free.is_some() {
+                    unlink_checked(&own, true);
+                }
+            }
+            let named = self.named_except(Some(new));
+            self.remove_files(&old, files.iter().filter(|file| !named.contains(*file)).map(|file| stems_path(&old, file)).collect());
+        }
+        let buckets: BTreeSet<u8> = self.list.entries.values().map(|entry| entry.file[0]).chain(self.held_lists.iter().filter_map(|path| lock_bucket(path))).collect();
+        for bucket in buckets {
+            self.pin_bucket(bucket);
+        }
     }
 
     /// "Remove": this instance's list goes from its folders, then the stem files it named that no
@@ -1271,7 +1341,13 @@ impl Disk {
     /// The stem files that a list in any place names: the holding place, every approved folder,
     /// and this instance's folders. Lists are read whatever their length.
     fn named_anywhere(&self) -> BTreeSet<Key> {
-        let mut places: Vec<PathBuf> = [self.home.clone()].into_iter().chain(approved_folders(&self.home)).chain(self.folder.clone()).filter_map(|dir| fs::canonicalize(dir).ok()).collect();
+        self.named_except(None)
+    }
+
+    /// As `named_anywhere`, without the lists in `except`.
+    fn named_except(&self, except: Option<&Path>) -> BTreeSet<Key> {
+        let except = except.and_then(|dir| fs::canonicalize(dir).ok());
+        let mut places: Vec<PathBuf> = [self.home.clone()].into_iter().chain(approved_folders(&self.home)).chain(self.folder.clone()).filter_map(|dir| fs::canonicalize(dir).ok()).filter(|dir| Some(dir) != except.as_ref()).collect();
         places.sort();
         places.dedup();
         places.iter().flat_map(|dir| newest(dir, ".list")).filter(|file| named(&file.2, 24, ".list"))

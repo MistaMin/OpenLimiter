@@ -27,6 +27,14 @@ pub(crate) enum Order {
     RemoveUnused { folder: Option<PathBuf> },
 }
 
+/// A place in the page's words.
+pub(crate) fn place_name(to: &Option<PathBuf>) -> String {
+    match to {
+        Some(folder) => format!("\"{}\"", folder.file_name().map_or_else(|| folder.display().to_string(), |name| name.to_string_lossy().into_owned())),
+        None => "this computer".to_string(),
+    }
+}
+
 /// What the page says of a removal.
 pub(crate) fn removal_note(done: Removal) -> String {
     match done.left {
@@ -49,6 +57,11 @@ pub(crate) struct Hold {
     pub(crate) orders: Vec<Order>,
     /// What the last operation did, or why an answer was refused, in the user's words.
     pub(crate) note: Option<String>,
+    /// An answer whose stems are on their way: to that folder, or (`None`) to this computer. The
+    /// record names the new place only once they are all there (the worker's `arrived`).
+    pub(crate) moving: Option<Option<PathBuf>>,
+    /// A worker with stems on disk runs, which moves them.
+    pub(crate) mover: bool,
 }
 
 impl Hold {
@@ -125,6 +138,27 @@ impl Shelf {
         }
     }
 
+    /// The stems are all at `to` (a folder, or this computer): the record names it from now on.
+    pub(crate) fn arrived(&self, to: Option<PathBuf>) {
+        let mut hold = self.lock();
+        if hold.moving.as_ref() == Some(&to) {
+            hold.moving = None;
+        }
+        hold.note = Some(format!("Stems moved to {}", place_name(&to)));
+        (hold.answer, hold.owns) = (if to.is_some() { Answer::Folder } else { Answer::KeepHere }, true);
+        hold.place.folder = to;
+        hold.write();
+    }
+
+    /// The move to `to` could not be completed: the old place stays, and the page says why.
+    pub(crate) fn not_moved(&self, to: Option<PathBuf>, why: &str) {
+        let mut hold = self.lock();
+        if hold.moving.as_ref() == Some(&to) {
+            hold.moving = None;
+        }
+        hold.note = Some(format!("Moving the stems to {} failed: {why}. They stay where they were", place_name(&to)));
+    }
+
     /// The session from now on; what it holds is taken as a load is.
     pub(crate) fn attach(&self, session: Arc<dyn SessionData>) {
         self.lock().session = Some(Arc::clone(&session));
@@ -183,6 +217,11 @@ impl Storage {
                 _ => FolderState::Missing,
             },
         };
+        // A write the host refused (with ARA, one from the worker's thread) is done again from here:
+        // the page asks on the host's main thread.
+        if hold.record().is_some_and(|record| hold.session.as_ref().is_some_and(|session| Record::decode(&session.get()) != Some(record))) {
+            hold.write();
+        }
         StorageView { answer: hold.answer, folder, folder_state, loaded: hold.loaded.clone(), identifier: hold.place.identifier, note: hold.note.clone() }
     }
 
@@ -229,6 +268,12 @@ impl Storage {
 
     fn answer(&self, answer: Answer, folder: Option<PathBuf>) {
         let mut hold = self.0.lock();
+        if hold.mover && hold.place.identifier.is_some() {
+            // The stems go first; the record names the new place once they are all there.
+            hold.note = Some(format!("Moving the stems to {}…", place_name(&folder)));
+            (hold.moving, hold.owns) = (Some(folder), true);
+            return;
+        }
         (hold.answer, hold.owns, hold.note) = (answer, true, None);
         hold.place.folder = folder;
         hold.write();
@@ -241,6 +286,7 @@ impl Storage {
     pub fn use_loaded(&self) {
         let mut hold = self.0.lock();
         let Some(record) = hold.loaded.take() else { return };
+        hold.moving = None;
         if let (Some(home), Some(folder)) = (&hold.place.home, &record.folder) {
             let _ = store::approve(home, folder);
         }

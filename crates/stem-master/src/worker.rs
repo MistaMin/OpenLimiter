@@ -543,6 +543,11 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
     let mut error = ERROR_NONE;
     let mut model_version = 0;
     let mut active_model = shared.model.lock().ok().and_then(|model| model.clone());
+    // A move of the stems under way: where to (a folder, or this computer), and the files it put there.
+    let mut moving: Option<(Option<PathBuf>, Vec<PathBuf>)> = None;
+    // Updates at the front of the outbox that were made for a list this object no longer has:
+    // their drops leave no list (a page lent from the old one is not the new one's to forget).
+    let mut unscoped = 0usize;
     'work: while !shared.stop.load(Acquire) {
         let mut busy = false;
         if shared.model_version.load(Acquire) != model_version {
@@ -557,6 +562,7 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
             let old: Vec<usize> = store.pages.iter().filter(|(_, page)| page.analysed).map(|(index, _)| *index).collect();
             old.into_iter().for_each(|index| store.invalidate(index));
             store.outbox.clear();
+            unscoped = 0;
             store.pages.values_mut().for_each(|page| page.looked = false);
             store.stale |= job.is_some();
             if let (Some(disk), Some(model)) = (&mut disk, &active_model) {
@@ -574,16 +580,25 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
                 _ => {
                     if let Some(open) = &mut disk {
                         open.flush();
+                        if let Some((to, placed)) = moving.take() {
+                            open.take_back(&to.clone().unwrap_or_else(|| open.home().to_path_buf()), &placed);
+                            shelf.not_moved(to, "the session named another instance meanwhile");
+                        }
                     }
                     let lent: Vec<usize> = store.pages.iter().filter(|(_, page)| page.lent.is_some()).map(|(index, _)| *index).collect();
                     lent.into_iter().for_each(|index| store.remove(index));
+                    unscoped = store.outbox.len();
                     disk = Disk::open(&place, rate.round() as u32, active_model.as_deref(), max_pages);
                     unproven = disk.as_ref().is_some_and(|open| open.taken);
                 }
             }
             busy = true;
         }
-        let asked = std::mem::take(&mut shelf.lock().orders);
+        let (asked, wanted) = {
+            let mut hold = shelf.lock();
+            hold.mover = disk.is_some();
+            (std::mem::take(&mut hold.orders), hold.moving.clone())
+        };
         for order in asked {
             let shown = |folder: &Option<PathBuf>, open: &Disk| folder.as_deref() == open.named_folder();
             let note = match (order, &mut disk) {
@@ -594,7 +609,29 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
             shelf.lock().note = Some(note);
         }
         if let Some(open) = &mut disk {
-            busy |= open.bring();
+            // Another answer while a move is under way: what it put there goes, and the new one starts.
+            if moving.as_ref().map(|(to, _)| to) != wanted.as_ref() {
+                if let Some((to, placed)) = moving.take() {
+                    open.take_back(&to.unwrap_or_else(|| open.home().to_path_buf()), &placed);
+                }
+                moving = wanted.map(|to| (to, Vec::new()));
+            }
+            if let Some((to, placed)) = &mut moving {
+                let dir = to.clone().unwrap_or_else(|| open.home().to_path_buf());
+                match open.move_step(&dir, placed) {
+                    Ok(true) => busy = true,
+                    Ok(false) => {
+                        open.arrive(to.clone());
+                        shelf.arrived(to.clone());
+                        (moving, busy) = (None, true);
+                    }
+                    Err(why) => {
+                        open.take_back(&dir, placed);
+                        shelf.not_moved(to.clone(), &why);
+                        moving = None;
+                    }
+                }
+            }
         }
         // In batches: a render that is faster than the worker must not keep it from the tools,
         // the pages and the end of its thread.
@@ -648,13 +685,14 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
         while scrap.pop().is_some() {}
         while let Some(update) = store.outbox.pop_front() {
             // A page that is taken back is no longer in the instance's list on disk.
-            if let (Update::Drop(index), Some(disk)) = (&update, &mut disk) {
+            if let (Update::Drop(index), Some(disk), 0) = (&update, &mut disk, unscoped) {
                 disk.forget(*index);
             }
             if let Err(back) = updates.push((model_version, update)) {
                 store.outbox.push_front(back.1);
                 break;
             }
+            unscoped = unscoped.saturating_sub(1);
         }
 
         // What is on disk for this instance: the model's identity first (a large model is hashed
@@ -740,6 +778,7 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
     if let Some(disk) = &mut disk {
         disk.flush();
     }
+    shelf.lock().mover = false;
 }
 
 /// The reviewer's two tests of the store, from the review of 5be55ff, where each failed.
