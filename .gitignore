@@ -44,3 +44,51 @@ crates/stems/build/
 # Agent hand-off notes stay local
 crates/*/HANDOFF.md
 crates/*/qa/
+
+# QA copies, binaries and run housekeeping stay local
+qa/**/vendor/
+qa/**/installed-*/
+qa/**/release104/
+qa/**/src-b*/
+qa/**/src-h*/
+qa/**/*.vst3/
+qa/**/*.component/
+qa/**/*.clap/
+qa/**/*.aaxplugin/
+qa/**/*.lv2/
+qa/**/*.pkg/
+qa/**/Contents/MacOS/
+qa/**/*.dylib
+qa/**/*.bin
+qa/**/*.f32
+qa/**/*.onnx
+qa/**/*.flac
+qa/**/*.mp3
+qa/**/__pycache__/
+qa/**/*.pyc
+qa/**/winlist
+qa/**/*.done
+qa/**/queue*.log
+qa/**/*build*.log
+qa/**/h3build.txt
+qa/**/h4build.txt
+qa/**/h7-build.txt
+# Host private configuration, sessions and generated media
+qa/**/host/cfg/
+qa/**/host/cfg-*
+qa/**/host/stems-dir*/
+qa/**/host/songs/
+qa/**/host/probe-*/
+qa/**/host/bin/
+qa/**/engine48/
+qa/**/peaks/
+qa/**/inputs/
+qa/**/out/
+qa/**/results/
+qa/**/floor/
+# Agent coordination, not test evidence
+qa/**/HANDOFF.md
+qa/**/STATE-*.md
+qa/**/msg-*.txt
+qa/**/reply-*.txt
+qa/**/COMMIT-LIST.txt

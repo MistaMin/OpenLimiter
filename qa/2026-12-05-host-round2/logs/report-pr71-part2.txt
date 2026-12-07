@@ -1,0 +1,34 @@
+Render-hole proof, part 2: the plug-in built against the fixed SDK (pull request 71, commit 0235f72) next to build 4.
+Fixed build: head 9860300 + SDK 0235f72, VST3 arm64, sha1 118ae9eb101b (vendor/src-9860/dist-fix; logs/build-fix.log).
+Build 4: 9b9798e + SDK 247999b. REAPER 7.80, private config, 48 kHz, block 512, limiter on, ceiling 0.00 dBFS, stems off.
+
+BOUNCE (full-speed offline render, 32-bit float, 199 renders after a reference; a hole = a stretch that differs from it)
+                          hot song +6 dBFS peak          hot song +20 dBFS peak
+  fixed build             0 of 199  (load 9 to 10)       0 of 199  (load 31 to 34)
+  build 4, clean bundle   6 of 199  (load 4 to 10)       3 of 199  (load 4 to 10)
+  build 4, probe build    1 of 29                        9 of 199, 7 audible: +5.27 to +8.56 dBFS, 114 to 473 samples over
+  released 1.0.4-Beta     0 of 39 and 0 of 199           0 of 199
+  Fixed against build 4 clean: 0 of 398 against 9 of 398 (Fisher, one sided, p about 0.002).
+  Correction (12-07 18:10): the fixed build and the probe build +20 series are 32-bit float; the build 4 clean-bundle and released
+  1.0.4-Beta series were 24-bit renders. Their counts stand; their files cannot show a level over full scale.
+  Evidence: logs/rt-gate-fix6.txt, rt-gate-fix20.txt; logs/rt-gate-b4.txt, rt-gate-b4h.txt, rt-gate-pf.txt, rt-gate-104*.txt.
+
+REAL TIME (transport play, master muted, 25 s per pass), measured 2026-12-07 15:45 to 15:52, load 6.5 to 14.9, another agent
+holding the heavy slot the whole time
+  The play series itself (12 saves, 300 renames, 300 colour changes, 150 undo points): all done, every pass reached 23.97 s or
+  later (logs/rt-gate-fix6.txt). The "0 dry blocks" lines there mean NOTHING: this build has no probe to write them.
+  So the output was recorded instead (tools/rt_record.py, logs/rt-record-fix6.txt, host/rec-fix6/*.wav): a receive at -24 dB,
+  record mode "stereo output, latency compensated", float; compared sample by sample with an offline render of the same project.
+  The take lies 1024 frames early (constant); 1150976 of 1152000 frames are compared, the first 1024 of the song are not seen.
+    pass                      changes made   frames off the reference (> -60 dBFS)   largest difference   over the ceiling
+    quiet                     -              0                                      -144.7 dBFS          0
+    project saves             12 of 12       0                                      -144.7 dBFS          0
+    renames                   300 of 300     0                                      -144.7 dBFS          0
+    colour changes            300 of 300     0                                      -144.7 dBFS          0
+    undo points               150 of 150     0                                      -144.7 dBFS          0
+    CONTROL: host bypasses the plug-in for one script-loop run at 14 s: 7160 frames differ (from frame 668160), -9.1 dBFS.
+  Build 4 in real time (probe build, 2026-12-05, load 4 to 9): 0 dry blocks in the same four passes (logs/rt-gate.txt).
+
+WHAT THIS DOES NOT SHOW: the dry-block counter of the SDK (not readable from REAPER); a save DURING an online render (REAPER
+does not run its script loop then); a plug-in with a chunk (this one's state is parameters only, so saves take no gate: the
+real-time passes exercise no gate wait in either build); CLAP, AU, other hosts.

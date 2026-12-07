@@ -1,0 +1,23 @@
+ 9:54  up 23:07, 16 users, load averages: 20.35 24.43 43.86
+stems ready after 11 s, 98304 samples at 48000 Hz
+as h3keys has it: Internal against tool off... own stem as key vs Internal -23.2 dBFS (from 0.25 s -23.2)
+gate, de-expander, limiter off: Internal against tool off... own stem as key vs Internal -22.2 dBFS (from 0.25 s -22.2)
+   sidechain = own stem shifted by -3047 samples: vs Internal -22.5 dBFS (from 0.25 s -22.5)
+   sidechain = own stem shifted by -1024 samples: vs Internal -22.2 dBFS (from 0.25 s -22.2)
+   sidechain = own stem shifted by  -256 samples: vs Internal -22.2 dBFS (from 0.25 s -22.2)
+   sidechain = own stem shifted by   -64 samples: vs Internal -22.2 dBFS (from 0.25 s -22.2)
+   sidechain = own stem shifted by   -16 samples: vs Internal -22.2 dBFS (from 0.25 s -22.2)
+   sidechain = own stem shifted by    -4 samples: vs Internal -22.2 dBFS (from 0.25 s -22.2)
+   sidechain = own stem shifted by    -2 samples: vs Internal -22.2 dBFS (from 0.25 s -22.2)
+   sidechain = own stem shifted by    -1 samples: vs Internal -22.2 dBFS (from 0.25 s -22.2)
+   sidechain = own stem shifted by    +0 samples: vs Internal -22.2 dBFS (from 0.25 s -22.2)
+   sidechain = own stem shifted by    +1 samples: vs Internal -22.2 dBFS (from 0.25 s -22.2)
+   sidechain = own stem shifted by    +2 samples: vs Internal -22.2 dBFS (from 0.25 s -22.2)
+   sidechain = own stem shifted by    +4 samples: vs Internal -22.2 dBFS (from 0.25 s -22.2)
+   sidechain = own stem shifted by   +16 samples: vs Internal -22.2 dBFS (from 0.25 s -22.2)
+   sidechain = own stem shifted by   +64 samples: vs Internal -22.2 dBFS (from 0.25 s -22.2)
+   sidechain = own stem shifted by  +256 samples: vs Internal -22.2 dBFS (from 0.25 s -22.2)
+   sidechain = own stem shifted by +1024 samples: vs Internal -22.2 dBFS (from 0.25 s -22.2)
+   sidechain = own stem shifted by +3047 samples: vs Internal -24.6 dBFS (from 0.25 s -24.6)
+exit 0
+ 9:54  up 23:08, 16 users, load averages: 18.67 23.85 43.32

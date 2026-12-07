@@ -1,0 +1,30 @@
+ 8:57  up 22:10, 16 users, load averages: 129.92 125.13 106.74
+stems ready after 7 s, 98304 samples at 48000 Hz
+tools off: reported latency 0
+qualities ["Low", "Medium", "High", "Maximum"], windows ["Blackman-Harris", "Kaiser", "Hann", "Hamming", "Blackman", "Rectangular"]
+quality Low                      stem vocals: reported latency  1024, difference to tools off at the reported latency   -9.6 dBFS; closest at    +0 samples from it (rms error there -32.5 dBFS)
+quality Low                      stem drums : reported latency  1024, difference to tools off at the reported latency  -17.0 dBFS; closest at    +0 samples from it (rms error there -240.0 dBFS)
+quality Low                      stem bass  : reported latency  1024, difference to tools off at the reported latency  -27.3 dBFS; closest at    +0 samples from it (rms error there -240.0 dBFS)
+quality Low                      stem other : reported latency  1024, difference to tools off at the reported latency  -18.9 dBFS; closest at    +0 samples from it (rms error there -240.0 dBFS)
+quality Medium                   stem vocals: reported latency  2048, difference to tools off at the reported latency   -9.6 dBFS; closest at    +0 samples from it (rms error there -32.5 dBFS)
+quality Medium                   stem drums : reported latency  2048, difference to tools off at the reported latency  -17.0 dBFS; closest at    +0 samples from it (rms error there -240.0 dBFS)
+quality Medium                   stem bass  : reported latency  2048, difference to tools off at the reported latency  -27.3 dBFS; closest at    +0 samples from it (rms error there -240.0 dBFS)
+quality Medium                   stem other : reported latency  2048, difference to tools off at the reported latency  -18.9 dBFS; closest at    +0 samples from it (rms error there -240.0 dBFS)
+quality High                     stem vocals: reported latency  4096, difference to tools off at the reported latency   -9.6 dBFS; closest at    +0 samples from it (rms error there -32.5 dBFS)
+quality High                     stem drums : reported latency  4096, difference to tools off at the reported latency  -17.0 dBFS; closest at    +0 samples from it (rms error there -240.0 dBFS)
+quality High                     stem bass  : reported latency  4096, difference to tools off at the reported latency  -27.3 dBFS; closest at    +0 samples from it (rms error there -240.0 dBFS)
+quality High                     stem other : reported latency  4096, difference to tools off at the reported latency  -18.9 dBFS; closest at    +0 samples from it (rms error there -240.0 dBFS)
+quality Maximum                  stem vocals: reported latency  8192, difference to tools off at the reported latency   -9.6 dBFS; closest at    +0 samples from it (rms error there -32.5 dBFS)
+quality Maximum                  stem drums : reported latency  8192, difference to tools off at the reported latency  -17.0 dBFS; closest at    +0 samples from it (rms error there -240.0 dBFS)
+quality Maximum                  stem bass  : reported latency  8192, difference to tools off at the reported latency  -27.3 dBFS; closest at    +0 samples from it (rms error there -240.0 dBFS)
+quality Maximum                  stem other : reported latency  8192, difference to tools off at the reported latency  -18.9 dBFS; closest at    +0 samples from it (rms error there -240.0 dBFS)
+default quality, window 1        stem vocals: reported latency  2048, difference to tools off at the reported latency   -9.6 dBFS; closest at    +0 samples from it (rms error there -32.5 dBFS)
+default quality, window 1        stem drums : reported latency  2048, difference to tools off at the reported latency  -17.0 dBFS; closest at    +0 samples from it (rms error there -240.0 dBFS)
+default quality, window 1        stem bass  : reported latency  2048, difference to tools off at the reported latency  -27.3 dBFS; closest at    +0 samples from it (rms error there -240.0 dBFS)
+default quality, window 1        stem other : reported latency  2048, difference to tools off at the reported latency  -18.9 dBFS; closest at    +0 samples from it (rms error there -240.0 dBFS)
+default quality, tightening 100  stem vocals: reported latency  2048, difference to tools off at the reported latency   -9.6 dBFS; closest at    +0 samples from it (rms error there -32.5 dBFS)
+default quality, tightening 100  stem drums : reported latency  2048, difference to tools off at the reported latency  -17.0 dBFS; closest at    +0 samples from it (rms error there -240.0 dBFS)
+default quality, tightening 100  stem bass  : reported latency  2048, difference to tools off at the reported latency  -27.3 dBFS; closest at    +0 samples from it (rms error there -240.0 dBFS)
+default quality, tightening 100  stem other : reported latency  2048, difference to tools off at the reported latency  -18.9 dBFS; closest at    +0 samples from it (rms error there -240.0 dBFS)
+exit 0
+ 8:59  up 22:12, 16 users, load averages: 136.19 128.40 109.93

@@ -1,0 +1,4 @@
+install probe+sdk-gate build Sat Dec  5 14:44:00 CET 2026
+before: 1ab225aab58a
+after: 7b7acb58e728
+load averages: 11.96 22.72 50.84

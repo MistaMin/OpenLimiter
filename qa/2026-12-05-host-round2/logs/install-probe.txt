@@ -1,0 +1,2 @@
+PROBE build installed over build 4's VST3 at Sat Dec  5 14:28:00 CET 2026; build 4's copy is in installed-b4/VST3 and src-b4/dist
+sha1 1ab225aab58a17f141e26629d51ab552a1aa9ff1

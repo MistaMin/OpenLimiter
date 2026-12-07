@@ -1,0 +1,7 @@
+11:30  up 1 day, 43 mins, 16 users, load averages: 12.68 16.99 27.99
+Sat Dec  5 11:30:16 CET 2026
+stems ready after 4 s, 98304 samples at 48000 Hz
+stems written to inputs/stems
+exit 0
+Sat Dec  5 11:30:21 CET 2026
+11:30  up 1 day, 43 mins, 16 users, load averages: 12.54 16.89 27.89

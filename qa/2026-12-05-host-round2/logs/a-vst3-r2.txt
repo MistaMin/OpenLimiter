@@ -1,0 +1,89 @@
+== sequence vst3 run -r2 13:45:42 13:45  up 1 day,  2:59, 16 users, load averages: 90.37 63.94 54.83
+== discover vst3 13:45:44 13:45  up 1 day,  2:59, 16 users, load averages: 90.37 63.94 54.83
+REAPER started in 2 s, pid 56551; the model in its environment: ['OPENLIMITER_STEM_MODEL=/Volumes/Developer/OpenGrid/OpenLimiter/crates/stems/build/4stems_fp16.onnx']
+track and plugin: {'fx': 0, 'items': 1, 'index': 0}
+host loaded: ['~/Library/Audio/Plug-Ins/VST3/OpenLimiter.vst3/Contents/MacOS/OpenLimiter', '/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2', '/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/host/a-vst3-r2/reaper.log', '/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/host/songs/peaks/songA.wav.reapeaks', '/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/host/songs/songA.wav']
+3886 parameters in 0 s
+   first: 0 Gain L 0:0 0.0
+   first: 1 Gain R 1:1 0.0
+   first: 2 Threshold 2:2 0.0
+   names with 'stem': 1225; first ones: [(2657, 'Stems Vocals Level'), (2658, 'Stems Vocals Solo'), (2659, 'Stems Vocals Mute'), (2660, 'Stems Drums Level'), (2661, 'Stems Drums Solo'), (2662, 'Stems Drums Mute'), (2663, 'Stems Bass Level'), (2664, 'Stems Bass Solo'), (2665, 'Stems Bass Mute'), (2666, 'Stems Other Level'), (2667, 'Stems Other Solo'), (2668, 'Stems Other Mute')]
+   names with 'other': 3; first ones: [(2666, 'Stems Other Level'), (2667, 'Stems Other Solo'), (2668, 'Stems Other Mute')]
+plugin info: {'fx': 0, 'latency': '39', 'name': 'VST3: OpenLimiter (OpenGrid)', 'numParams': 3886}
+== base (module off) 13:45:45 13:45  up 1 day,  2:59, 16 users, load averages: 90.37 63.94 54.83
+Classic Limiter (on by default) off: Off
+module off: Off
+module off, two renders: 1152001 frames, taken 0.9 s and 1.0 s; null: (-999.0, -999.0, 1152001, True)
+module off against the song file:  (-999.0, -999.0, 1152001, True)
+== A.1 play once in real time 13:45:48 13:45  up 1 day,  2:59, 16 users, load averages: 89.78 64.25 55.00
+   holding place before: 0 stem files, 0.0 MB; lists: none; other files 0; total 0.0 MB
+module on: On
+other level -6 dB: -6.0
+plugin latency reported: 0
+played in real time: 25.76 s of wall clock, the play position at the stop 23.99 s (song 24.00 s); 13:46  up 1 day,  2:59, 16 users, load averages: 95.65 67.67 56.50
+ready after 15 s more (list of 283 pages; the song has 281 full pages of 4096 frames)
+   holding place after play: 1 stem files, 18.6 MB; lists: 7378d1..: 283 pages; other files 0; total 18.6 MB
+A.2 offline render after the play: 1152001 frames, taken 1.1 s
+   A.2: pages unprocessed after the first: [] of 281
+   holding place after A.2: 1 stem files, 18.6 MB; lists: 7378d1..: 283 pages; other files 0; total 18.6 MB
+A.3 offline render after the play: 1152001 frames, taken 1.0 s
+   A.3: pages unprocessed after the first: [] of 281
+   holding place after A.3: 1 stem files, 18.6 MB; lists: 7378d1..: 283 pages; other files 0; total 18.6 MB
+session saved: /Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/proj/a-vst3-r2.rpp 115521 bytes
+   holding place after the save: 1 stem files, 18.6 MB; lists: 7378d1..: 283 pages; other files 0; total 18.6 MB
+   holding place after reopening (speed 0): 1 stem files, 18.6 MB; lists: 7378d1..: 283 pages; other files 0; total 18.6 MB
+   speed 0 render taken 1.0 s, session opened in 0.67 s; load 96.58 70.11 57.70
+   speed 0: pages unprocessed after the first: [(24, 2.05), (25, 2.13)] of 281
+   holding place after the speed-0 render: 1 stem files, 18.6 MB; lists: 7378d1..: 283 pages; other files 0; total 18.6 MB
+   holding place after reopening (speed 2): 1 stem files, 18.6 MB; lists: 7378d1..: 283 pages; other files 0; total 18.6 MB
+   speed 2 render taken 24.7 s, session opened in 0.66 s; load 70.49 66.46 56.81
+   speed 2: pages unprocessed after the first: [] of 281
+   holding place after the speed-2 render: 1 stem files, 18.6 MB; lists: 7378d1..: 283 pages; other files 0; total 18.6 MB
+   holding place after reopening (speed 0): 1 stem files, 18.6 MB; lists: 7378d1..: 283 pages; other files 0; total 18.6 MB
+   speed 0 render taken 1.0 s, session opened in 0.64 s; load 70.49 66.46 56.81
+   speed 0: pages unprocessed after the first: [] of 281
+   holding place after the speed-0 render: 1 stem files, 18.6 MB; lists: 7378d1..: 283 pages; other files 0; total 18.6 MB
+== batch: 8 times reopen, wait 0 s, render (and 1 more render(s) without reopening) 13:47:34 13:47  up 1 day, 3 hrs, 16 users, load averages: 51.74 62.39 55.62
+   0: opened in 0.65 s; unprocessed pages per render: [[(35, 2.99)], [(26, 2.22), (27, 2.3)]]; lists [('7378d1', 283)]; load 48.64 61.57 55.37
+   1: opened in 0.59 s; unprocessed pages per render: [[], [(24, 2.05)]]; lists [('7378d1', 283)]; load 48.64 61.57 55.37
+   2: opened in 0.62 s; unprocessed pages per render: [[], []]; lists [('7378d1', 283)]; load 45.55 60.71 55.11
+   3: opened in 0.74 s; unprocessed pages per render: [[], []]; lists [('7378d1', 283)]; load 44.30 60.20 54.96
+   4: opened in 0.65 s; unprocessed pages per render: [[], []]; lists [('7378d1', 283)]; load 41.31 59.32 54.68
+   5: opened in 0.65 s; unprocessed pages per render: [[], [(26, 2.22), (27, 2.3), (28, 2.39), (29, 2.47), (30, 2.56), (31, 2.65)]]; lists [('7378d1', 283)]; load 41.31 59.32 54.68
+   6: opened in 1.06 s; unprocessed pages per render: [[(71, 6.06)], []]; lists [('7378d1', 283)]; load 43.33 59.16 54.68
+   7: opened in 0.64 s; unprocessed pages per render: [[], []]; lists [('7378d1', 283)]; load 41.94 58.61 54.51
+   first render after reopening had unprocessed pages in 2 of 8
+== batch: 16 times reopen, wait 0 s, render (and 0 more render(s) without reopening) 13:49:29 13:49  up 1 day,  3:02, 16 users, load averages: 68.94 63.21 56.62
+   0: opened in 0.76 s; unprocessed pages per render: [[]]; lists [('7378d1', 283)]; load 67.26 62.95 56.57
+   1: opened in 0.00 s; unprocessed pages per render: [[]]; lists [('7378d1', 283)]; load 67.26 62.95 56.57
+   2: opened in 0.00 s; unprocessed pages per render: [[]]; lists [('7378d1', 283)]; load 67.26 62.95 56.57
+   3: opened in 0.00 s; unprocessed pages per render: [[(37, 3.16), (38, 3.24), (39, 3.33), (40, 3.41), (41, 3.5), (42, 3.58), (43, 3.67), (44, 3.75)]]; lists [('7378d1', 283)]; load 67.26 62.95 56.57
+   4: opened in 0.00 s; unprocessed pages per render: [[]]; lists [('7378d1', 283)]; load 67.64 63.10 56.66
+   5: opened in 0.00 s; unprocessed pages per render: [[]]; lists [('7378d1', 283)]; load 67.64 63.10 56.66
+   6: opened in 0.00 s; unprocessed pages per render: [[]]; lists [('7378d1', 283)]; load 67.64 63.10 56.66
+   7: opened in 0.00 s; unprocessed pages per render: [[(32, 2.73), (33, 2.82), (34, 2.9), (35, 2.99), (36, 3.07), (37, 3.16), (38, 3.24), (39, 3.33), (40, 3.41), (41, 3.5), (42, 3.58), (43, 3.67), (44, 3.75)]]; lists [('7378d1', 283)]; load 69.59 63.58 56.87
+   8: opened in 0.00 s; unprocessed pages per render: [[]]; lists [('7378d1', 283)]; load 69.59 63.58 56.87
+   9: opened in 0.00 s; unprocessed pages per render: [[]]; lists [('7378d1', 283)]; load 69.59 63.58 56.87
+   10: opened in 0.00 s; unprocessed pages per render: [[]]; lists [('7378d1', 283)]; load 68.58 63.47 56.87
+   11: opened in 0.00 s; unprocessed pages per render: [[]]; lists [('7378d1', 283)]; load 68.58 63.47 56.87
+   12: opened in 0.00 s; unprocessed pages per render: [[]]; lists [('7378d1', 283)]; load 68.58 63.47 56.87
+   13: opened in 0.00 s; unprocessed pages per render: [[]]; lists [('7378d1', 283)]; load 64.45 62.70 56.63
+   14: opened in 0.00 s; unprocessed pages per render: [[]]; lists [('7378d1', 283)]; load 64.45 62.70 56.63
+   15: opened in 0.00 s; unprocessed pages per render: [[]]; lists [('7378d1', 283)]; load 60.09 61.83 56.36
+   first render after reopening had unprocessed pages in 2 of 16
+== catch: up to 40 renders until one has unprocessed pages 13:50:52 13:50  up 1 day,  3:04, 16 users, load averages: 36.04 55.25 54.25
+   render 8: unprocessed pages [(20, 1.71), (21, 1.79), (22, 1.88), (23, 1.96)]; load 31.77 53.38 53.60
+      start of the stretch at frame 81920 (page 20, offset 0 in the page); rest in dBFS by 32-frame windows relative to it: -256:-120 -224:-118 -192:-119 -160:-118 -128:-119 -96:-119 -64:-119 -32:-119 0:-121 32:-121 64:-121 96:-121 128:-121 160:-122 192:-121 224:-121 256:-121
+      end of the stretch at frame 98304 (page 24, offset 0 in the page); rest in dBFS by 32-frame windows relative to it: -256:-123 -224:-122 -192:-123 -160:-123 -128:-122 -96:-121 -64:-122 -32:-122 0:-122 32:-122 64:-123 96:-122 128:-122 160:-122 192:-123 224:-122 256:-122
+      frames with exactly zero difference to the module-off render inside the stretch: 12288 of 16384
+== catch: up to 60 renders, until 5 come out with unprocessed stretches 13:52:41 13:52  up 1 day,  3:05, 16 users, load averages: 17.01 42.92 49.55
+   render 2 (1.0 s taken, load 16.92 42.48 49.36): 1 unprocessed stretch(es):
+      frames 155136..164864 (3.232..3.435 s), 9728 frames = 2.38 pages = 19.0 blocks of 512; start mod 512 = 0, mod 4096 = 3584; end mod 512 = 0, mod 4096 = 1024; rest dBFS by 16 frames around the start: -119 -120 -119 -36 -26 -23 -26 | around the end: -27 -35 -31 -121 -119 -119 -118
+   render 7 (1.0 s taken, load 16.33 41.50 48.93): 1 unprocessed stretch(es):
+      frames 102400..108032 (2.133..2.251 s), 5632 frames = 1.38 pages = 11.0 blocks of 512; start mod 512 = 0, mod 4096 = 0; end mod 512 = 0, mod 4096 = 1536; rest dBFS by 16 frames around the start: -122 -122 -123 -40 -38 -30 -36 | around the end: -43 -34 -32 -115 -114 -114 -116
+   render 9 (1.0 s taken, load 16.33 41.50 48.93): 1 unprocessed stretch(es):
+      frames 139776..142336 (2.912..2.965 s), 2560 frames = 0.62 pages = 5.0 blocks of 512; start mod 512 = 0, mod 4096 = 512; end mod 512 = 0, mod 4096 = 3072; rest dBFS by 16 frames around the start: -115 -115 -116 -31 -31 -28 -35 | around the end: -23 -25 -26 -115 -115 -114 -115
+   render 10 (1.0 s taken, load 15.66 40.95 48.69): 1 unprocessed stretch(es):
+      frames 115200..117760 (2.400..2.453 s), 2560 frames = 0.62 pages = 5.0 blocks of 512; start mod 512 = 0, mod 4096 = 512; end mod 512 = 0, mod 4096 = 3072; rest dBFS by 16 frames around the start: -118 -119 -118 -26 -24 -31 -29 | around the end: -26 -31 -31 -117 -118 -119 -119
+   render 12 (1.0 s taken, load 15.66 40.95 48.69): 1 unprocessed stretch(es):
+      frames 109056..111104 (2.272..2.315 s), 2048 frames = 0.50 pages = 4.0 blocks of 512; start mod 512 = 0, mod 4096 = 2560; end mod 512 = 0, mod 4096 = 512; rest dBFS by 16 frames around the start: -114 -115 -114 -23 -25 -30 -31 | around the end: -29 -24 -25 -117 -116 -117 -116

@@ -1,0 +1,12 @@
+11:41  up 1 day, 54 mins, 16 users, load averages: 143.31 106.81 69.67
+Sat Dec  5 11:41:13 CET 2026
+   crate alone, mode 0: 20 states written
+   crate alone, mode 1: 20 states written
+   crate alone, mode 2: 20 states written
+   crate alone, mode 3: 20 states written
+   crate alone, mode 4: 20 states written
+stems ready after 4 s, 98304 samples at 48000 Hz
+   stem module: 40 states written
+exit 0
+Sat Dec  5 11:42:46 CET 2026
+11:42  up 1 day, 56 mins, 16 users, load averages: 99.53 106.52 73.78

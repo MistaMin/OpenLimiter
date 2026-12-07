@@ -1,0 +1,157 @@
+10:44  up 23:58, 16 users, load averages: 10.82 9.52 12.65
+Sat Dec  5 10:44:45 CET 2026
+stems ready after 2 s, 98304 samples at 48000 Hz
+== the seven parameters at the head (id, range, default)
+   voxVerbOn        0 .. 1 default 0 ([])
+   voxVerbSend      -60 .. 0 default -18 ([])
+   voxVerbPreDelay  0 .. 200 default 40 ([])
+   voxVerbType      0 .. 4 default 0 (["Plate", "Chamber", "Hall", "Room", "Ambience"])
+   voxVerbTime      200 .. 6000 default 1400 ([])
+   voxVerbDamping   500 .. 20000 default 6000 ([])
+   voxVerbWidth     0 .. 200 default 100 ([])
+
+== (3) the dry vocals are untouched, the return is the engine's reverb of the vocals (default setting, vocals soloed)
+   vocals alone: rms -22.4 dBFS; the return: rms -42.0 dBFS, peak -28.1 dBFS (19.6 dB under the vocals)
+   return (module on minus off) against the reverb engine run alone on the same vocals: largest difference -156.5 dBFS from sample 2048 on (first 2048: -162.8)
+   module on, minus the engine's return, against the module off: largest difference -150.5 dBFS from sample 2048 on
+   the return is below 1e-9 until sample Some(1920) (40.0 ms); the Pre-Delay is 40 ms
+
+== (1) every parameter acts (vocals alone; return = on minus off; difference to the default return, and the return against the engine run alone)
+   On: off -> on: the return goes from silence to peak -28.1 dBFS
+   Send -60 dB            return peak  -240.0 dBFS, differs from the default return by   -28.1 dBFS; against the engine alone  -240.0 dBFS (from 2048); first and second pass from a reset differ by -240.0 dBFS, second and third by -240.0
+   Send -30 dB            return peak   -40.1 dBFS, differs from the default return by   -30.6 dBFS; against the engine alone  -156.5 dBFS (from 2048); first and second pass from a reset differ by -240.0 dBFS, second and third by -240.0
+   Send -6 dB             return peak   -16.1 dBFS, differs from the default return by   -18.6 dBFS; against the engine alone  -156.5 dBFS (from 2048); first and second pass from a reset differ by -240.0 dBFS, second and third by -240.0
+   Send 0 dB              return peak   -10.1 dBFS, differs from the default return by   -11.3 dBFS; against the engine alone  -150.5 dBFS (from 2048); first and second pass from a reset differ by -240.0 dBFS, second and third by -240.0
+   Pre-Delay 0 ms         return peak   -28.1 dBFS, differs from the default return by   -24.7 dBFS; against the engine alone  -156.5 dBFS (from 2048); first and second pass from a reset differ by -240.0 dBFS, second and third by -240.0
+   Pre-Delay 5 ms         return peak   -28.1 dBFS, differs from the default return by   -24.9 dBFS; against the engine alone  -156.5 dBFS (from 2048); first and second pass from a reset differ by -240.0 dBFS, second and third by -240.0
+   Pre-Delay 120 ms       return peak   -28.1 dBFS, differs from the default return by   -25.3 dBFS; against the engine alone  -156.5 dBFS (from 2048); first and second pass from a reset differ by -240.0 dBFS, second and third by -240.0
+   Pre-Delay 200 ms       return peak   -28.1 dBFS, differs from the default return by   -25.8 dBFS; against the engine alone  -156.5 dBFS (from 2048); first and second pass from a reset differ by -240.0 dBFS, second and third by -240.0
+   Type Chamber           return peak   -25.6 dBFS, differs from the default return by   -24.0 dBFS; against the engine alone  -156.5 dBFS (from 2048); first and second pass from a reset differ by -240.0 dBFS, second and third by -240.0
+   Type Hall              return peak   -30.0 dBFS, differs from the default return by   -27.2 dBFS; against the engine alone  -156.5 dBFS (from 2048); first and second pass from a reset differ by -240.0 dBFS, second and third by -240.0
+   Type Room              return peak   -30.8 dBFS, differs from the default return by   -26.1 dBFS; against the engine alone  -156.5 dBFS (from 2048); first and second pass from a reset differ by -240.0 dBFS, second and third by -240.0
+   Type Ambience          return peak   -32.9 dBFS, differs from the default return by   -26.0 dBFS; against the engine alone  -155.5 dBFS (from 2048); first and second pass from a reset differ by -150.5 dBFS, second and third by -240.0
+   Time 200 ms            return peak   -29.7 dBFS, differs from the default return by   -31.9 dBFS; against the engine alone  -154.6 dBFS (from 2048); first and second pass from a reset differ by -240.0 dBFS, second and third by -240.0
+   Time 600 ms            return peak   -29.4 dBFS, differs from the default return by   -36.5 dBFS; against the engine alone  -156.5 dBFS (from 2048); first and second pass from a reset differ by -240.0 dBFS, second and third by -240.0
+   Time 3000 ms           return peak   -27.6 dBFS, differs from the default return by   -35.7 dBFS; against the engine alone  -156.5 dBFS (from 2048); first and second pass from a reset differ by -240.0 dBFS, second and third by -240.0
+   Time 6000 ms           return peak   -26.6 dBFS, differs from the default return by   -29.8 dBFS; against the engine alone  -156.5 dBFS (from 2048); first and second pass from a reset differ by -240.0 dBFS, second and third by -240.0
+   HF Damping 500 Hz      return peak   -29.8 dBFS, differs from the default return by   -37.2 dBFS; against the engine alone  -156.5 dBFS (from 2048); first and second pass from a reset differ by -150.5 dBFS, second and third by -240.0
+   HF Damping 2000 Hz     return peak   -29.0 dBFS, differs from the default return by   -42.6 dBFS; against the engine alone  -156.5 dBFS (from 2048); first and second pass from a reset differ by -240.0 dBFS, second and third by -240.0
+   HF Damping 20000 Hz    return peak   -28.0 dBFS, differs from the default return by   -45.6 dBFS; against the engine alone  -156.5 dBFS (from 2048); first and second pass from a reset differ by -240.0 dBFS, second and third by -240.0
+   Width 0 %              return peak   -28.2 dBFS, differs from the default return by   -49.4 dBFS; against the engine alone  -156.5 dBFS (from 2048); first and second pass from a reset differ by -240.0 dBFS, second and third by -240.0
+   Width 50 %             return peak   -28.2 dBFS, differs from the default return by   -55.4 dBFS; against the engine alone  -156.5 dBFS (from 2048); first and second pass from a reset differ by -240.0 dBFS, second and third by -240.0
+   Width 200 %            return peak   -28.0 dBFS, differs from the default return by   -49.4 dBFS; against the engine alone  -156.5 dBFS (from 2048); first and second pass from a reset differ by -240.0 dBFS, second and third by -240.0
+   back at the defaults the return is the first one again: true
+
+== (1b) Width and HF Damping do what their names say (the return on the real vocals)
+   Width     0 %: correlation between the return's left and right +1.000, left rms -41.9 dBFS, right rms -41.9 dBFS
+   Width    50 %: correlation between the return's left and right +0.996, left rms -41.9 dBFS, right rms -41.9 dBFS
+   Width   100 %: correlation between the return's left and right +0.985, left rms -41.8 dBFS, right rms -41.9 dBFS
+   Width   200 %: correlation between the return's left and right +0.943, left rms -41.7 dBFS, right rms -41.9 dBFS
+   HF Damping    500 Hz: brightness of the tail 0.5 to 3 s after the clip -13.4 dB (first-difference energy over energy; higher = brighter), tail rms -90.2 dBFS
+   HF Damping   2000 Hz: brightness of the tail 0.5 to 3 s after the clip -16.1 dB (first-difference energy over energy; higher = brighter), tail rms -79.8 dBFS
+   HF Damping   6000 Hz: brightness of the tail 0.5 to 3 s after the clip -13.9 dB (first-difference energy over energy; higher = brighter), tail rms -75.2 dBFS
+   HF Damping  20000 Hz: brightness of the tail 0.5 to 3 s after the clip -12.3 dB (first-difference energy over energy; higher = brighter), tail rms -74.2 dBFS
+
+== (2) switched off, and Send at the bottom of its range: bit for bit the output without it
+   full mix     On, Send -60 dB (bottom)                                : bit equal true; 0 samples differ, largest -240.0 dBFS
+   full mix     On, Send -60 dB, other settings (Hall, 6 s, width 200)  : bit equal true; 0 samples differ, largest -240.0 dBFS
+   full mix     Off, Send 0 dB                                          : bit equal true; 0 samples differ, largest -240.0 dBFS
+   full mix     Off, as it comes (Send -18 dB)                          : bit equal true; 0 samples differ, largest -240.0 dBFS
+   full mix     On, Send -59 dB (just above the bottom)                 : bit equal false; 192756 samples differ, largest -69.1 dBFS
+   vocals alone On, Send -60 dB (bottom)                                : bit equal true; 0 samples differ, largest -240.0 dBFS
+   vocals alone On, Send -60 dB, other settings (Hall, 6 s, width 200)  : bit equal true; 0 samples differ, largest -240.0 dBFS
+   vocals alone Off, Send 0 dB                                          : bit equal true; 0 samples differ, largest -240.0 dBFS
+   vocals alone Off, as it comes (Send -18 dB)                          : bit equal true; 0 samples differ, largest -240.0 dBFS
+   vocals alone On, Send -59 dB (just above the bottom)                 : bit equal false; 192758 samples differ, largest -69.1 dBFS
+   On switched off at 1.0 s: exactly the output without the reverb from sample Some(48368) on, i.e. 7.7 ms after the write (block 512 samples)
+   Send pulled to -60 dB at 1.0 s: exactly the output without the reverb from sample Some(49151) on, i.e. 24.0 ms after the write (block 512 samples)
+
+== (4) the return follows the vocals' Level, Mute and Solo; nothing of another stem reaches it
+   vocals Level range -24 .. 12 dB
+   Level -12.0 dB: return rms -54.03 dBFS (default Level -42.03: -12.00 dB, Level moved -12.0); against the engine alone on the leveled vocals -168.6 dBFS
+   Level -24.0 dB: return rms -66.03 dBFS (default Level -42.03: -24.00 dB, Level moved -24.0); against the engine alone on the leveled vocals -180.6 dBFS
+   Level  +6.0 dB: return rms -36.03 dBFS (default Level -42.03: +6.00 dB, Level moved +6.0); against the engine alone on the leveled vocals -150.5 dBFS
+   vocals muted from the start, full mix: with the send on vs off: bit equal true, 0 samples differ, largest -240.0 dBFS
+   vocals muted at 1.0 s, full mix: return peak in the 0.1 s before -32.3 dBFS, in the 0.1 s after -30.7 dBFS, in the last 0.2 s -70.1 dBFS (it rings out; no new sound goes in)
+   drums alone, send on vs off: bit equal true; 0 samples differ, largest -240.0 dBFS (the engine's own constant of 1.6e-20 is -394 dBFS)
+   bass alone, send on vs off: bit equal true; 0 samples differ, largest -240.0 dBFS (the engine's own constant of 1.6e-20 is -394 dBFS)
+   other alone, send on vs off: bit equal true; 0 samples differ, largest -240.0 dBFS (the engine's own constant of 1.6e-20 is -394 dBFS)
+   return in the full mix against the return with the vocals alone: largest difference -150.5 dBFS (float rounding of the sum), return peak -28.1 dBFS
+
+== (5) no latency; other stems and the residual untouched
+   nothing else on: reported latency without the send 0, with it 0 (latency told while the send is off: 0)
+      full mix with the send, less the engine's return of the vocals, against the mix without: largest difference -156.5 dBFS (stems and residual untouched)
+   a Suppressor on the vocals (2047): reported latency without the send 2047, with it 2047 (latency told while the send is off: 0)
+      full mix with the send, less the engine's return of the vocals, against the mix without: largest difference -150.5 dBFS (stems and residual untouched)
+
+== (6) the tail after the vocals stop (the clip ends; the transport plays on in silence; return peaks per 10 ms)
+   default (Plate, 1.4 s, Send -18 dB)     : return peak in the last 0.1 s of the clip -33.5 dBFS; below -60 dBFS after 670 ms, below -100 dBFS after 1570 ms, below -120 dBFS after 2000 ms; under 1e-15 from 6177 ms
+      peak (dBFS) at: 250 ms -42, 500 ms -54, 1000 ms -75, 2000 ms -122, 3000 ms -165, 4000 ms -210, 6000 ms -240, 8000 ms -240
+   Time 6 s (Send -18 dB)                  : return peak in the last 0.1 s of the clip -29.3 dBFS; below -60 dBFS after 2960 ms, below -100 dBFS after 6700 ms, below -120 dBFS after 8900 ms; under 1e-15 from 26284 ms
+      peak (dBFS) at: 250 ms -33, 500 ms -36, 1000 ms -40, 2000 ms -52, 3000 ms -63, 4000 ms -74, 6000 ms -94, 8000 ms -115
+   Time 6 s, Send 0 dB                     : return peak in the last 0.1 s of the clip -11.3 dBFS; below -60 dBFS after 4630 ms, below -100 dBFS after 8570 ms, below -120 dBFS after 10500 ms; under 1e-15 from 28019 ms
+      peak (dBFS) at: 250 ms -15, 500 ms -18, 1000 ms -22, 2000 ms -34, 3000 ms -45, 4000 ms -56, 6000 ms -76, 8000 ms -97
+   Hall, Time 6 s, Send -18 dB             : return peak in the last 0.1 s of the clip -31.3 dBFS; below -60 dBFS after 2350 ms, below -100 dBFS after 6190 ms, below -120 dBFS after 8080 ms; under 1e-15 from 25271 ms
+      peak (dBFS) at: 250 ms -35, 500 ms -38, 1000 ms -46, 2000 ms -55, 3000 ms -67, 4000 ms -79, 6000 ms -98, 8000 ms -118
+   default, transport stopped after the clip: below -60 dBFS after 670 ms, below -100 dBFS after 1570 ms
+
+   the slot switched off while it rings (the chain stops calling the module: the output is the input, no fade; `Chain::set`, `Chain::process`); the step is the return at that sample:
+      cut at 0.30 s: step -42.5 dBFS; the mix around it peaks at -7.9 dBFS and changes by up to -14.2 dBFS from one sample to the next; step -28.3 dB against that change
+      cut at 0.60 s: step -43.2 dBFS; the mix around it peaks at -8.1 dBFS and changes by up to -11.4 dBFS from one sample to the next; step -31.8 dB against that change
+      cut at 1.00 s: step -38.9 dBFS; the mix around it peaks at -8.7 dBFS and changes by up to -17.6 dBFS from one sample to the next; step -21.3 dB against that change
+      cut at 1.50 s: step -40.1 dBFS; the mix around it peaks at -7.8 dBFS and changes by up to -15.7 dBFS from one sample to the next; step -24.5 dB against that change
+      cut at 1.95 s (vocals at the end of the clip): step -40.2 dBFS; the mix around it peaks at -9.5 dBFS and changes by up to -20.3 dBFS from one sample to the next; step -19.9 dB against that change
+      the return over the whole clip: peak -28.1 dBFS, rms -42.0 dBFS (mix peak -5.4 dBFS)
+      cut 20 ms after the clip ends (the rest is silent): step -44.5 dBFS
+      cut 100 ms after the clip ends (the rest is silent): step -35.9 dBFS
+      cut 250 ms after the clip ends (the rest is silent): step -66.0 dBFS
+      cut 500 ms after the clip ends (the rest is silent): step -66.2 dBFS
+      cut 1000 ms after the clip ends (the rest is silent): step -82.4 dBFS
+
+   the slot switched on again (`Chain::set` resets the module first): the clip from 1.3 s on, after a reset, the return alone (send on minus send off, both after the same reset), against the engine started from silence
+      return in the first 40 ms after the switch-on: peak -240.0 dBFS (below 1e-9 until sample Some(1920)); the engine started from silence: -240.0 dBFS in those 40 ms; later against the engine from silence -156.5 dBFS
+
+== (7) Pre-Delay in samples against its setting
+   through the module on the real vocals: the return at Pre-Delay P against the return at 0 ms, best lag by cross-correlation
+      Pre-Delay   1.0 ms =    48 samples: best lag    48 samples (+0 against the setting)
+      Pre-Delay   5.0 ms =   240 samples: best lag   240 samples (+0 against the setting)
+      Pre-Delay  10.0 ms =   480 samples: best lag   480 samples (+0 against the setting)
+      Pre-Delay  20.0 ms =   960 samples: best lag   960 samples (+0 against the setting)
+      Pre-Delay  40.0 ms =  1920 samples: best lag  1920 samples (+0 against the setting)
+      Pre-Delay  80.0 ms =  3840 samples: best lag  3840 samples (+0 against the setting)
+      Pre-Delay 120.0 ms =  5760 samples: best lag  5760 samples (+0 against the setting)
+      Pre-Delay 200.0 ms =  9600 samples: best lag  9600 samples (+0 against the setting)
+   the engine alone on a single impulse: first sample of the return above 1e-6 and the loudest sample
+      Plate     P   0 ms (=    0 samples): first     0, loudest     0 | P  40 ms (= 1920 samples): first  1920, loudest  1920 | P 120 ms (= 5760 samples): first  5760, loudest  5760
+      Chamber   P   0 ms (=    0 samples): first     0, loudest     0 | P  40 ms (= 1920 samples): first  1920, loudest  1920 | P 120 ms (= 5760 samples): first  5760, loudest  5760
+      Hall      P   0 ms (=    0 samples): first     0, loudest     0 | P  40 ms (= 1920 samples): first   863, loudest  1920 | P 120 ms (= 5760 samples): first   863, loudest  5760
+      Room      P   0 ms (=    0 samples): first     0, loudest     0 | P  40 ms (= 1920 samples): first  1920, loudest  1920 | P 120 ms (= 5760 samples): first  5760, loudest  5760
+      Ambience  P   0 ms (=    0 samples): first     0, loudest   954 | P  40 ms (= 1920 samples): first  1920, loudest  2916 | P 120 ms (= 5760 samples): first  5760, loudest  6756
+   what arrives before the Pre-Delay (engine alone, an impulse, Send 0 dB): peak before it against the peak overall
+      Plate     Pre-Delay 120 ms: before it peak -240.0 dBFS (first above 1e-6 at sample None), overall peak -14.8 dBFS
+      Chamber   Pre-Delay 120 ms: before it peak -240.0 dBFS (first above 1e-6 at sample None), overall peak -11.6 dBFS
+      Hall      Pre-Delay 120 ms: before it peak -24.3 dBFS (first above 1e-6 at sample Some(863)), overall peak -13.8 dBFS
+      Room      Pre-Delay 120 ms: before it peak -240.0 dBFS (first above 1e-6 at sample None), overall peak -14.4 dBFS
+      Ambience  Pre-Delay 120 ms: before it peak -240.0 dBFS (first above 1e-6 at sample None), overall peak -30.7 dBFS
+      through the module, Hall, Pre-Delay 120 ms: return peak in the first 120 ms -48.6 dBFS, overall -29.9 dBFS
+
+== (8) a parameter written while the reverb rings (at 1.0 s; the return's largest step from one sample to the next in the 20 ms after, against the same stretch without the write)
+   latency read at once after a write of the On switch: 0 before, 0 after
+   without a write: the return's largest sample-to-sample step in 20 ms after 1.0 s is -39.6 dBFS, the return peak there -33.2 dBFS
+   Pre-Delay 40 -> 120 ms      : (in the 100 ms after, the return differs from the unwritten by up to -30.1 dBFS); largest step -38.4 dBFS (+1.2 dB against the unwritten return); the written return differs from the unwritten by up to -39.9 dBFS in the 20 ms after; the largest single step in the difference -44.4 dBFS
+   Pre-Delay 40 -> 0 ms        : (in the 100 ms after, the return differs from the unwritten by up to -32.3 dBFS); largest step -38.7 dBFS (+0.9 dB against the unwritten return); the written return differs from the unwritten by up to -38.6 dBFS in the 20 ms after; the largest single step in the difference -41.9 dBFS
+   Type Plate -> Hall          : (in the 100 ms after, the return differs from the unwritten by up to -29.8 dBFS); largest step -36.3 dBFS (+3.3 dB against the unwritten return); the written return differs from the unwritten by up to -33.2 dBFS in the 20 ms after; the largest single step in the difference -35.7 dBFS
+   Type Plate -> Room          : (in the 100 ms after, the return differs from the unwritten by up to -30.5 dBFS); largest step -36.3 dBFS (+3.3 dB against the unwritten return); the written return differs from the unwritten by up to -33.2 dBFS in the 20 ms after; the largest single step in the difference -35.7 dBFS
+   Time 1.4 -> 6 s             : (in the 100 ms after, the return differs from the unwritten by up to -44.8 dBFS); largest step -40.2 dBFS (-0.6 dB against the unwritten return); the written return differs from the unwritten by up to -49.9 dBFS in the 20 ms after; the largest single step in the difference -54.8 dBFS
+   Time 1.4 -> 0.2 s           : (in the 100 ms after, the return differs from the unwritten by up to -49.4 dBFS); largest step -39.3 dBFS (+0.3 dB against the unwritten return); the written return differs from the unwritten by up to -56.5 dBFS in the 20 ms after; the largest single step in the difference -61.4 dBFS
+   HF Damping 6 k -> 1 kHz     : (in the 100 ms after, the return differs from the unwritten by up to -45.7 dBFS); largest step -39.6 dBFS (+0.0 dB against the unwritten return); the written return differs from the unwritten by up to -70.7 dBFS in the 20 ms after; the largest single step in the difference -73.4 dBFS
+   Width 100 -> 0 %            : (in the 100 ms after, the return differs from the unwritten by up to -51.8 dBFS); largest step -39.8 dBFS (-0.2 dB against the unwritten return); the written return differs from the unwritten by up to -55.2 dBFS in the 20 ms after; the largest single step in the difference -60.8 dBFS
+   Width 100 -> 200 %          : (in the 100 ms after, the return differs from the unwritten by up to -51.8 dBFS); largest step -39.4 dBFS (+0.2 dB against the unwritten return); the written return differs from the unwritten by up to -55.2 dBFS in the 20 ms after; the largest single step in the difference -60.8 dBFS
+   Send -18 -> -6 dB           : (in the 100 ms after, the return differs from the unwritten by up to -29.8 dBFS); largest step -39.6 dBFS (+0.0 dB against the unwritten return); the written return differs from the unwritten by up to -240.0 dBFS in the 20 ms after; the largest single step in the difference -240.0 dBFS
+   Send -18 -> -60 dB (off)    : (in the 100 ms after, the return differs from the unwritten by up to -30.2 dBFS); largest step -39.6 dBFS (+0.0 dB against the unwritten return); the written return differs from the unwritten by up to -42.2 dBFS in the 20 ms after; the largest single step in the difference -46.8 dBFS
+   On 1 -> 0                   : (in the 100 ms after, the return differs from the unwritten by up to -30.2 dBFS); largest step -40.2 dBFS (-0.6 dB against the unwritten return); the written return differs from the unwritten by up to -34.0 dBFS in the 20 ms after; the largest single step in the difference -40.5 dBFS
+
+renders done
+exit 0
+Sat Dec  5 10:45:02 CET 2026
+10:45  up 23:58, 16 users, load averages: 11.38 9.70 12.66

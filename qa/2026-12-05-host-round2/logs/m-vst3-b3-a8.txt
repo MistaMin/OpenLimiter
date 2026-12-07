@@ -1,0 +1,102 @@
+== A.8 one instance, song A analysed, then song D on the same track, vst3 run -b3 13:58:03 13:58  up 1 day,  3:11, 16 users, load averages: 40.20 38.16 44.65
+holding place at the start: 0 stem files 0.0 MB, lists []
+   module-off baseline of song A: against the song file (-999.0, -999.0)
+   module-off baseline of song D: against the song file (-999.0, -999.0)
+Stems On: On, Other Level: -6.0
+song A played and analysed: ready after 21 s; holding place 1 stem files 18.6 MB, lists [('9c92b0', 283)]
+   song A render after its pass: stems in from frame 256 (rest under -80 dBFS from there to the 2 s mark); unprocessed pages after the first page: [] of 246
+song D put on the same track (the instance keeps its settings)
+   song D, render 0 after the switch (nothing of D analysed yet): per second: difference dBFS | share of each song's expected change (1 = its stems are in, 0 = none)
+       0 s   -999.0 | D 0.000  A 0.000
+       1 s   -999.0 | D 0.000  A 0.000
+       2 s   -999.0 | D 0.000  A 0.000
+       3 s   -999.0 | D 0.000  A 0.000
+       4 s   -999.0 | D 0.000  A 0.000
+       5 s   -999.0 | D 0.000  A 0.000
+       6 s   -999.0 | D 0.000  A 0.000
+       7 s   -999.0 | D 0.000  A 0.000
+       8 s   -999.0 | D 0.000  A 0.000
+       9 s   -999.0 | D 0.000  A 0.000
+      10 s   -999.0 | D 0.000  A 0.000
+      11 s   -999.0 | D 0.000  A 0.000
+      12 s   -999.0 | D 0.000  A 0.000
+      13 s   -999.0 | D 0.000  A 0.000
+      14 s   -999.0 | D 0.000  A 0.000
+      15 s   -999.0 | D 0.000  A 0.000
+      16 s   -999.0 | D 0.000  A 0.000
+      17 s   -999.0 | D 0.000  A 0.000
+      18 s   -999.0 | D 0.000  A 0.000
+      19 s   -999.0 | D 0.000  A 0.000
+      20 s   -999.0 | D 0.000  A 0.000
+   first 4096 frames: difference -999.0 dBFS peak -999.0; holding place 1 stem files 18.6 MB, lists [('411f1d', 280), ('9c92b0', 283), ('aa10f0', 0)]
+   song D, render 1 after the switch (nothing of D analysed yet): per second: difference dBFS | share of each song's expected change (1 = its stems are in, 0 = none)
+       0 s   -999.0 | D 0.000  A 0.000
+       1 s   -999.0 | D 0.000  A 0.000
+       2 s   -999.0 | D 0.000  A 0.000
+       3 s   -999.0 | D 0.000  A 0.000
+       4 s   -999.0 | D 0.000  A 0.000
+       5 s   -999.0 | D 0.000  A 0.000
+       6 s   -999.0 | D 0.000  A 0.000
+       7 s   -999.0 | D 0.000  A 0.000
+       8 s   -999.0 | D 0.000  A 0.000
+       9 s   -999.0 | D 0.000  A 0.000
+      10 s   -999.0 | D 0.000  A 0.000
+      11 s   -999.0 | D 0.000  A 0.000
+      12 s   -999.0 | D 0.000  A 0.000
+      13 s   -999.0 | D 0.000  A 0.000
+      14 s   -999.0 | D 0.000  A 0.000
+      15 s   -999.0 | D 0.000  A 0.000
+      16 s   -999.0 | D 0.000  A 0.000
+      17 s   -999.0 | D 0.000  A 0.000
+      18 s   -999.0 | D 0.000  A 0.000
+      19 s   -999.0 | D 0.000  A 0.000
+      20 s   -999.0 | D 0.000  A 0.000
+   first 4096 frames: difference -999.0 dBFS peak -999.0; holding place 1 stem files 18.6 MB, lists [('411f1d', 280), ('9c92b0', 283), ('aa10f0', 0)]
+   song D, render 2 after the switch (nothing of D analysed yet): per second: difference dBFS | share of each song's expected change (1 = its stems are in, 0 = none)
+       0 s   -999.0 | D 0.000  A 0.000
+       1 s   -999.0 | D 0.000  A 0.000
+       2 s   -999.0 | D 0.000  A 0.000
+       3 s   -999.0 | D 0.000  A 0.000
+       4 s   -999.0 | D 0.000  A 0.000
+       5 s   -999.0 | D 0.000  A 0.000
+       6 s   -999.0 | D 0.000  A 0.000
+       7 s   -999.0 | D 0.000  A 0.000
+       8 s   -999.0 | D 0.000  A 0.000
+       9 s   -999.0 | D 0.000  A 0.000
+      10 s   -999.0 | D 0.000  A 0.000
+      11 s   -999.0 | D 0.000  A 0.000
+      12 s   -999.0 | D 0.000  A 0.000
+      13 s   -999.0 | D 0.000  A 0.000
+      14 s   -999.0 | D 0.000  A 0.000
+      15 s   -999.0 | D 0.000  A 0.000
+      16 s   -999.0 | D 0.000  A 0.000
+      17 s   -999.0 | D 0.000  A 0.000
+      18 s   -999.0 | D 0.000  A 0.000
+      19 s   -999.0 | D 0.000  A 0.000
+      20 s   -999.0 | D 0.000  A 0.000
+   first 4096 frames: difference -999.0 dBFS peak -999.0; holding place 1 stem files 18.6 MB, lists [('411f1d', 280), ('9c92b0', 283), ('aa10f0', 0)]
+song D played: ready after 17 s; holding place 2 stem files 35.2 MB, lists [('411f1d', 280), ('9c92b0', 283), ('aa10f0', 0), ('de3d23', 255)]
+   song D after its own pass: per second: difference dBFS | share of each song's expected change (1 = its stems are in, 0 = none)
+       0 s    -37.8 | D 1.000  A -0.011
+       1 s    -37.7 | D 1.000  A 0.005
+       2 s    -36.7 | D 1.000  A -0.010
+       3 s    -36.8 | D 1.000  A 0.022
+       4 s    -36.6 | D 1.000  A -0.013
+       5 s    -36.6 | D 1.000  A -0.032
+       6 s    -36.7 | D 1.000  A 0.020
+       7 s    -37.4 | D 1.000  A 0.003
+       8 s    -36.1 | D 1.000  A 0.003
+       9 s    -35.0 | D 1.000  A 0.045
+      10 s    -34.5 | D 1.000  A 0.006
+      11 s    -37.8 | D 1.000  A -0.004
+      12 s    -38.8 | D 1.000  A 0.013
+      13 s    -39.2 | D 1.000  A -0.001
+      14 s    -38.5 | D 1.000  A 0.012
+      15 s    -38.1 | D 1.000  A -0.020
+      16 s    -35.8 | D 1.000  A -0.004
+      17 s    -39.1 | D 1.000  A -0.006
+      18 s    -37.1 | D 1.000  A -0.001
+      19 s    -39.1 | D 1.000  A 0.001
+      20 s    -38.3 | D 1.000  A 0.019
+   song D after its own pass: stems in from frame 0 (rest under -80 dBFS from there to the 2 s mark); unprocessed pages after the first page: [] of 246
+   song A again, put back: stems in from frame None (rest under -80 dBFS from there to the 2 s mark); unprocessed pages after the first page: [(1, 0.09), (2, 0.17), (3, 0.26), (4, 0.34), (5, 0.43), (6, 0.51), (7, 0.6), (8, 0.68), (9, 0.77), (10, 0.85)] of 246

@@ -1,0 +1,4 @@
+build 2 installed, before the swap, Sat Dec  5 13:18:19 CET 2026
+sha1 cbe3fb321a6399c3bf12da0a13b7b89388d3d538  sha256 1ac79f71edbfbf532cf40fd52e4bcb6dc23673354aadb90831c4f6fd47a437f4  Library/Audio/Plug-Ins/CLAP/OpenLimiter.clap/Contents/MacOS/OpenLimiter
+sha1 fbf6bcdb11d4f771541eecb406cb322ffe386673  sha256 66e210fb0d63b9566e16f9b436ca92a3982ee98bf1ec00eb66fc635a82b4bbf0  Library/Audio/Plug-Ins/VST3/OpenLimiter.vst3/Contents/MacOS/OpenLimiter
+sha1 50a19e9831592555a6ba577d7e462c3259e8e806  sha256 521af3b1d5e3f7790648749bd041db4b5c974d3e40c09a9d86f14d5e2fcedb3b  Library/Audio/Plug-Ins/Components/OpenLimiter.component/Contents/MacOS/OpenLimiter

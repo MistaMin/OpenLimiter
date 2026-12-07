@@ -1,0 +1,24 @@
+A other: tool off level first 6 s (singer silent) -28.2 dBFS, last 8 s (singer sings) -26.6 dBFS
+   1_unmask-off_depth100            first 6 s (singer silent): -0.42 dB (deepest 85 ms -9.4) | last 8 s (singer sings): -3.12 dB (deepest 85 ms -7.0)
+   2_unmask_floor-80_depth100       first 6 s (singer silent): -0.44 dB (deepest 85 ms -9.1) | last 8 s (singer sings): -11.78 dB (deepest 85 ms -17.9)
+   3_unmask_floor-60_depth100       first 6 s (singer silent): -0.26 dB (deepest 85 ms -7.2) | last 8 s (singer sings): -4.10 dB (deepest 85 ms -14.7)
+   4_unmask_floor-80_depth50        first 6 s (singer silent): -0.37 dB (deepest 85 ms -7.0) | last 8 s (singer sings): -7.40 dB (deepest 85 ms -10.8)
+   5_unmask_floor-60_depth50        first 6 s (singer silent): -0.20 dB (deepest 85 ms -5.1) | last 8 s (singer sings): -2.94 dB (deepest 85 ms -8.7)
+A mix: tool off level first 6 s (singer silent) -23.9 dBFS, last 8 s (singer sings) -14.3 dBFS
+   1_unmask-off_depth100            first 6 s (singer silent): -0.23 dB (deepest 85 ms -8.8) | last 8 s (singer sings): -0.21 dB (deepest 85 ms -1.0)
+   2_unmask_floor-80_depth100       first 6 s (singer silent): -0.25 dB (deepest 85 ms -8.3) | last 8 s (singer sings): -0.38 dB (deepest 85 ms -2.1)
+   3_unmask_floor-60_depth100       first 6 s (singer silent): -0.15 dB (deepest 85 ms -6.2) | last 8 s (singer sings): -0.26 dB (deepest 85 ms -2.0)
+   4_unmask_floor-80_depth50        first 6 s (singer silent): -0.21 dB (deepest 85 ms -6.2) | last 8 s (singer sings): -0.32 dB (deepest 85 ms -1.9)
+   5_unmask_floor-60_depth50        first 6 s (singer silent): -0.11 dB (deepest 85 ms -4.3) | last 8 s (singer sings): -0.20 dB (deepest 85 ms -1.7)
+D other: tool off level first 6 s (singer silent) -29.9 dBFS, last 8 s (singer sings) -32.0 dBFS
+   1_unmask-off_depth100            first 6 s (singer silent): -0.00 dB (deepest 85 ms -0.0) | last 8 s (singer sings): -4.64 dB (deepest 85 ms -9.1)
+   2_unmask_floor-80_depth100       first 6 s (singer silent): -0.00 dB (deepest 85 ms -0.0) | last 8 s (singer sings): -11.66 dB (deepest 85 ms -17.5)
+   3_unmask_floor-60_depth100       first 6 s (singer silent): -0.00 dB (deepest 85 ms -0.0) | last 8 s (singer sings): -6.49 dB (deepest 85 ms -11.9)
+   4_unmask_floor-80_depth50        first 6 s (singer silent): -0.00 dB (deepest 85 ms -0.0) | last 8 s (singer sings): -8.24 dB (deepest 85 ms -10.6)
+   5_unmask_floor-60_depth50        first 6 s (singer silent): -0.00 dB (deepest 85 ms -0.0) | last 8 s (singer sings): -4.30 dB (deepest 85 ms -7.1)
+D mix: tool off level first 6 s (singer silent) -28.1 dBFS, last 8 s (singer sings) -19.3 dBFS
+   1_unmask-off_depth100            first 6 s (singer silent): -0.00 dB (deepest 85 ms -0.0) | last 8 s (singer sings): -0.29 dB (deepest 85 ms -2.1)
+   2_unmask_floor-80_depth100       first 6 s (singer silent): -0.00 dB (deepest 85 ms -0.0) | last 8 s (singer sings): -0.42 dB (deepest 85 ms -4.5)
+   3_unmask_floor-60_depth100       first 6 s (singer silent): +0.00 dB (deepest 85 ms +0.0) | last 8 s (singer sings): -0.34 dB (deepest 85 ms -2.9)
+   4_unmask_floor-80_depth50        first 6 s (singer silent): -0.00 dB (deepest 85 ms -0.0) | last 8 s (singer sings): -0.36 dB (deepest 85 ms -3.6)
+   5_unmask_floor-60_depth50        first 6 s (singer silent): +0.00 dB (deepest 85 ms +0.0) | last 8 s (singer sings): -0.26 dB (deepest 85 ms -2.1)

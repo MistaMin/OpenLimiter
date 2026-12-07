@@ -1,0 +1,35 @@
+ 8:37  up 21:50, 16 users, load averages: 105.48 112.43 101.55
+stems ready after 5 s, 98304 samples at 48000 Hz
+vocal stem: left -22.1 dBFS rms, right -22.8 dBFS rms, side/mid -6.6 dB
+peq type peqB1Type
+type 0 = Bell; placements ["Stereo", "Mid", "Side", "Left", "Right", "Mid Side"]
+-- route A, through the module (band 1 { Bell 1 kHz +12 dB Q 0.5 }); levels are the largest sample difference in dBFS
+band 1: band on vs tool off -1.1; Placement Stereo vs Mid Side at Pan -100 -1.5; Pan -100 vs +100 (Stereo) -1.1
+        identities: Left vs Stereo Pan -100 -240.0; Right vs Stereo Pan +100 -240.0; Mid Side vs Stereo at Pan 0 -240.0
+        Placement Stereo   (Pan 0) vs Stereo: -240.0 dBFS
+        Placement Mid      (Pan 0) vs Stereo: -17.1 dBFS
+        Placement Side     (Pan 0) vs Stereo: -1.5 dBFS
+        Placement Left     (Pan 0) vs Stereo: -2.0 dBFS
+        Placement Right    (Pan 0) vs Stereo: -1.1 dBFS
+        Placement Mid Side (Pan 0) vs Stereo: -240.0 dBFS
+band 2: band on vs tool off -1.1; Placement Stereo vs Mid Side at Pan -100 -1.5; Pan -100 vs +100 (Stereo) -1.1
+        identities: Left vs Stereo Pan -100 -240.0; Right vs Stereo Pan +100 -240.0; Mid Side vs Stereo at Pan 0 -240.0
+band 3: band on vs tool off -1.1; Placement Stereo vs Mid Side at Pan -100 -1.5; Pan -100 vs +100 (Stereo) -1.1
+        identities: Left vs Stereo Pan -100 -240.0; Right vs Stereo Pan +100 -240.0; Mid Side vs Stereo at Pan 0 -240.0
+band 4: band on vs tool off -1.1; Placement Stereo vs Mid Side at Pan -100 -1.5; Pan -100 vs +100 (Stereo) -1.1
+        identities: Left vs Stereo Pan -100 -240.0; Right vs Stereo Pan +100 -240.0; Mid Side vs Stereo at Pan 0 -240.0
+band 5: band on vs tool off -1.1; Placement Stereo vs Mid Side at Pan -100 -1.5; Pan -100 vs +100 (Stereo) -1.1
+        identities: Left vs Stereo Pan -100 -240.0; Right vs Stereo Pan +100 -240.0; Mid Side vs Stereo at Pan 0 -240.0
+band 6: band on vs tool off -1.1; Placement Stereo vs Mid Side at Pan -100 -1.5; Pan -100 vs +100 (Stereo) -1.1
+        identities: Left vs Stereo Pan -100 -240.0; Right vs Stereo Pan +100 -240.0; Mid Side vs Stereo at Pan 0 -240.0
+band 7: band on vs tool off -1.1; Placement Stereo vs Mid Side at Pan -100 -1.5; Pan -100 vs +100 (Stereo) -1.1
+        identities: Left vs Stereo Pan -100 -240.0; Right vs Stereo Pan +100 -240.0; Mid Side vs Stereo at Pan 0 -240.0
+band 8: band on vs tool off -1.1; Placement Stereo vs Mid Side at Pan -100 -1.5; Pan -100 vs +100 (Stereo) -1.1
+        identities: Left vs Stereo Pan -100 -240.0; Right vs Stereo Pan +100 -240.0; Mid Side vs Stereo at Pan 0 -240.0
+route A: every band's Placement and Pan act with a strong band: true
+-- route B, the PrecisionEQ crate alone in Linear Phase, on the same stem
+band 1: Placement Stereo vs Mid Side at Pan -100 -1.5; Pan -100 vs +100 -1.1; identities Left/Stereo-100 -240.0, Right/Stereo+100 -240.0, MidSide/Stereo at 0 -240.0 dBFS
+band 4: Placement Stereo vs Mid Side at Pan -100 -1.5; Pan -100 vs +100 -1.1; identities Left/Stereo-100 -240.0, Right/Stereo+100 -240.0, MidSide/Stereo at 0 -240.0 dBFS
+band 8: Placement Stereo vs Mid Side at Pan -100 -1.5; Pan -100 vs +100 -1.1; identities Left/Stereo-100 -240.0, Right/Stereo+100 -240.0, MidSide/Stereo at 0 -240.0 dBFS
+exit 0
+ 8:39  up 21:52, 16 users, load averages: 70.69 98.92 97.64

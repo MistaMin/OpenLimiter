@@ -1,0 +1,62 @@
+== C: 285.2 s, 48000 Hz; vocal stem level valley at -50 dBFS rms
+   singer silent (leftover only)     6.4 s; vocal stem median  -84.0 dBFS rms (loudest  -53.9); Other stem median  -18.5 dBFS rms
+   in between                        3.5 s; vocal stem median  -47.6 dBFS rms (loudest  -23.0); Other stem median  -16.6 dBFS rms
+   singer sings                    275.1 s; vocal stem median  -17.2 dBFS rms (loudest   -9.5); Other stem median  -26.7 dBFS rms
+   longest passages with the singer silent (s): 0-2, 283-285
+render                 class                          overall dB  median    p95  >0.5 dB  >3 dB  cells>1  cells>3  key over   per band 20-250 .. 8k-20k (dB)
+d0-f50                 singer silent (leftover only)        0.00    0.00    0.0       0%     0%     0.0%     0.0%        0%     0.0   0.0   0.0   0.0   0.0   0.0   0.0
+d0-f50                 in between                           0.00    0.00    0.0       0%     0%     0.0%     0.0%        1%     0.0   0.0   0.0   0.0   0.0   0.0   0.0
+d0-f50                 singer sings                         0.00    0.00    0.0       0%     0%     0.0%     0.0%       10%     0.0   0.0   0.0   0.0   0.0   0.0   0.0
+d0-f60                 singer silent (leftover only)        0.00    0.00    0.0       0%     0%     0.0%     0.0%        0%     0.0   0.0   0.0   0.0   0.0   0.0   0.0
+d0-f60                 in between                           0.00    0.00    0.0       0%     0%     0.0%     0.0%        2%     0.0   0.0   0.0   0.0   0.0   0.0   0.0
+d0-f60                 singer sings                         0.00    0.00    0.0       0%     0%     0.0%     0.0%       25%     0.0   0.0   0.0   0.0   0.0   0.0   0.0
+d0-f70                 singer silent (leftover only)        0.00    0.00    0.0       0%     0%     0.0%     0.0%        0%     0.0   0.0   0.0   0.0   0.0   0.0   0.0
+d0-f70                 in between                           0.00    0.00    0.0       0%     0%     0.0%     0.0%        4%     0.0   0.0   0.0   0.0   0.0   0.0   0.0
+d0-f70                 singer sings                         0.00    0.00    0.0       0%     0%     0.0%     0.0%       44%     0.0   0.0   0.0   0.0   0.0   0.0   0.0
+d0-f80                 singer silent (leftover only)        0.00    0.00    0.0       0%     0%     0.0%     0.0%        0%     0.0   0.0   0.0   0.0   0.0   0.0   0.0
+d0-f80                 in between                           0.00    0.00    0.0       0%     0%     0.0%     0.0%        6%     0.0   0.0   0.0   0.0   0.0   0.0   0.0
+d0-f80                 singer sings                         0.00    0.00    0.0       0%     0%     0.0%     0.0%       59%     0.0   0.0   0.0   0.0   0.0   0.0   0.0
+d50-f50                singer silent (leftover only)        0.00    0.00    0.0       0%     0%     0.0%     0.0%        0%     0.0   0.0   0.0   0.0   0.0   0.0   0.0
+d50-f50                in between                           0.02    0.00    0.1       0%     0%     3.1%     1.2%        1%     0.0   0.0   0.0   0.0   0.1   0.1   0.0
+d50-f50                singer sings                         2.04    2.74    6.2      93%    44%    31.3%    16.8%       10%     2.5   2.9   2.2   1.1   0.6   0.1   0.6
+d50-f60                singer silent (leftover only)        0.00    0.00    0.0       0%     0%     0.0%     0.0%        0%     0.0   0.0   0.0   0.0   0.0   0.0   0.0
+d50-f60                in between                           0.05    0.01    2.4      12%     0%     7.2%     4.3%        2%     0.0   0.0   0.2   0.0   0.1   0.3   0.0
+d50-f60                singer sings                         3.31    5.46    8.9      96%    81%    57.3%    41.8%       25%     3.4   4.4   4.1   2.3   1.4   0.5   2.0
+d50-f70                singer silent (leftover only)        0.01    0.00    0.3       3%     0%     0.1%     0.0%        0%     0.0   0.0   0.0   0.0   0.0   0.0   0.0
+d50-f70                in between                           0.15    0.07    4.6      34%    12%    16.7%     9.4%        4%     0.0   0.2   0.4   0.0   0.3   1.1   0.0
+d50-f70                singer sings                         4.47    8.34   10.3      97%    92%    74.2%    65.4%       44%     4.1   5.6   6.1   3.6   2.5   1.3   3.6
+d50-f80                singer silent (leftover only)        0.04    0.00    1.4      10%     0%     0.9%     0.1%        0%     0.0   0.0   0.1   0.0   0.1   0.1   0.0
+d50-f80                in between                           0.32    0.23    6.2      39%    24%    27.5%    18.6%        6%     0.1   0.3   0.7   0.0   0.6   2.6   0.0
+d50-f80                singer sings                         5.41   10.07   10.8      98%    95%    81.7%    77.1%       59%     4.7   6.3   7.4   4.6   3.9   3.2   5.0
+d100-f50               singer silent (leftover only)        0.00    0.00    0.0       0%     0%     0.0%     0.0%        0%     0.0   0.0   0.0   0.0   0.0   0.0   0.0
+d100-f50               in between                           0.03    0.00    0.2       0%     0%     3.9%     2.3%        1%     0.0   0.0   0.0   0.0   0.1   0.2   0.0
+d100-f50               singer sings                         2.87    4.33    9.9      95%    68%    38.4%    25.6%       10%     3.4   4.1   3.3   1.7   0.9   0.2   1.0
+d100-f60               singer silent (leftover only)        0.00    0.00    0.0       0%     0%     0.0%     0.0%        0%     0.0   0.0   0.0   0.0   0.0   0.0   0.0
+d100-f60               in between                           0.08    0.02    3.8      17%     7%     9.1%     6.0%        2%     0.0   0.1   0.3   0.0   0.2   0.5   0.0
+d100-f60               singer sings                         4.39    8.68   14.9      96%    89%    63.2%    51.8%       25%     4.2   5.9   6.0   3.2   2.0   0.8   2.8
+d100-f70               singer silent (leftover only)        0.02    0.00    0.5       5%     0%     0.3%     0.0%        0%     0.0   0.0   0.1   0.0   0.0   0.0   0.0
+d100-f70               in between                           0.22    0.11    6.6      34%    20%    20.3%    13.5%        4%     0.0   0.2   0.6   0.0   0.4   1.6   0.0
+d100-f70               singer sings                         5.67   13.65   17.3      98%    95%    76.7%    71.4%       44%     5.0   7.1   8.4   4.6   3.4   1.9   4.7
+d100-f80               singer silent (leftover only)        0.06    0.00    2.2      10%     3%     1.8%     0.5%        0%     0.0   0.1   0.2   0.0   0.1   0.1   0.1
+d100-f80               in between                           0.44    0.27    9.1      41%    29%    31.5%    24.4%        6%     0.1   0.4   0.9   0.1   0.9   4.1   0.1
+d100-f80               singer sings                         6.74   16.77   17.9      98%    96%    83.5%    80.1%       59%     5.7   7.7  10.0   5.7   5.2   4.8   6.5
+silent-key-d100-f80    singer silent (leftover only)        0.00    0.00    0.0       0%     0%     0.0%     0.0%               0.0   0.0   0.0   0.0   0.0   0.0   0.0
+silent-key-d100-f80    in between                           0.00    0.00    0.0       0%     0%     0.0%     0.0%               0.0   0.0   0.0   0.0   0.0   0.0   0.0
+silent-key-d100-f80    singer sings                         0.00    0.00    0.0       0%     0%     0.0%     0.0%               0.0   0.0   0.0   0.0   0.0   0.0   0.0
+unmask-off-d100        singer silent (leftover only)        0.07    0.00    2.8      11%     5%     4.0%     1.2%               0.0   0.1   0.2   0.0   0.1   0.2   0.2
+unmask-off-d100        in between                           0.43    0.43   10.3      44%    27%    34.8%    27.2%               0.1   0.4   0.9   0.1   0.9   5.5   0.1
+unmask-off-d100        singer sings                         3.06    3.31    7.9      99%    58%    75.1%    55.7%               3.7   3.0   3.1   2.3   3.1   2.4   4.2
+
+Other turned down (dB, energy-weighted) by the vocal stem's level per 85 ms frame; rows are renders, columns the vocal stem level bins (dBFS rms)
+render                  -120..-80    -80..-70    -70..-60    -60..-50    -50..-40    -40..-30    -30..-20    -20..0   
+frames in the bin              33         12         14         23         82        153        738       2273
+d50-f50                      0.00       0.00       0.00       0.00       0.04       0.25       1.96       2.96
+d50-f60                      0.00       0.00       0.03       0.04       0.14       0.53       3.30       5.00
+d50-f70                      0.00       0.01       0.20       0.14       0.38       0.86       4.61       6.96
+d50-f80                      0.00       0.05       0.50       0.35       0.80       1.32       5.69       8.42
+d100-f50                     0.00       0.00       0.00       0.01       0.07       0.37       2.76       4.36
+d100-f60                     0.00       0.00       0.06       0.06       0.21       0.73       4.43       7.14
+d100-f70                     0.00       0.02       0.31       0.21       0.55       1.12       5.96       9.81
+d100-f80                     0.01       0.08       0.73       0.49       1.06       1.65       7.20      11.95
+unmask-off-d100              0.01       0.09       0.72       0.45       0.99       1.34       3.47       3.57
+wrote floor/songC/stems/floor-C.tsv

@@ -1,0 +1,20 @@
+[package]
+name = "h7probe"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+# src-h6 is not committed: it is `git archive 3769584` of this repository, unpacked there, with the
+# deps/ links to the SDK and GoodLookin DRI.
+[dependencies]
+olm-api = { path = "../../src-h6/crates/api" }
+stem-master = { path = "../../src-h6/crates/stem-master" }
+reso-suppress = { path = "../../src-h6/crates/reso-suppress" }
+eq-parametric = { path = "../../src-h6/crates/eq-parametric" }
+sp9ce-engine = { path = "../../src-h6/crates/stem-master/crates/sp9ce-engine" }
+hound = "3"
+
+[profile.release]
+opt-level = 3

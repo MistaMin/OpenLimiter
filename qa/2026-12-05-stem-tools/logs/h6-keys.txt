@@ -1,0 +1,90 @@
+12:41  up 1 day,  1:55, 16 users, load averages: 21.79 24.23 18.15
+Sat Dec  5 12:41:43 CET 2026
+stems ready after 2 s, 98304 samples at 48000 Hz
+stems taken from the module: their sum differs from the input by -135.0 dBFS at most
+
+== compressor on vocals (voxComp), latency 87
+  Internal against tool off -7.1 dBFS
+  External, Ext Key Sidechain: no sidechain vs off -240.0, vs internal -7.1, vs silent sidechain -240.0 | silent sidechain vs off -240.0, vs internal -7.1 | noise sidechain vs internal -17.5, vs no sidechain -7.1
+  key vocals: vs sidechain = that stem  -240.0 dBFS, one sample late  -70.8 | with a sidechain present too  -240.0 | vs tool off   -7.1 | from 0.25 s: -240.0 / -78.4 | own stem: vs Internal -34.5 (from 0.25 s -134.7, from 0.5 s -174.6), vs no key -7.1
+  key drums : vs sidechain = that stem  -240.0 dBFS, one sample late  -76.2 | with a sidechain present too  -240.0 | vs tool off   -7.7 | from 0.25 s: -240.0 / -86.1
+  key bass  : vs sidechain = that stem  -240.0 dBFS, one sample late  -77.0 | with a sidechain present too  -240.0 | vs tool off   -7.6 | from 0.25 s: -240.0 / -90.3
+  key other : vs sidechain = that stem  -240.0 dBFS, one sample late  -71.6 | with a sidechain present too  -240.0 | vs tool off   -7.6 | from 0.25 s: -240.0 / -88.8
+  stem keys that give the same output: none
+
+== compressor behind a Suppressor (voxComp), latency 2134
+  Internal against tool off -7.1 dBFS
+  External, Ext Key Sidechain: no sidechain vs off -240.0, vs internal -7.1, vs silent sidechain -240.0 | silent sidechain vs off -240.0, vs internal -7.1 | noise sidechain vs internal -17.5, vs no sidechain -7.1
+  key vocals: vs sidechain = that stem  -240.0 dBFS, one sample late  -70.8 | with a sidechain present too  -240.0 | vs tool off   -7.1 | from 0.25 s: -240.0 / -78.4 | own stem: vs Internal -34.5 (from 0.25 s -134.6, from 0.5 s -168.6), vs no key -7.1
+  key drums : vs sidechain = that stem  -240.0 dBFS, one sample late  -76.2 | with a sidechain present too  -240.0 | vs tool off   -7.7 | from 0.25 s: -240.0 / -86.1
+  key bass  : vs sidechain = that stem  -240.0 dBFS, one sample late  -77.0 | with a sidechain present too  -240.0 | vs tool off   -7.6 | from 0.25 s: -240.0 / -90.3
+  key other : vs sidechain = that stem  -240.0 dBFS, one sample late  -71.6 | with a sidechain present too  -240.0 | vs tool off   -7.6 | from 0.25 s: -240.0 / -88.8
+  stem keys that give the same output: none
+
+== Dynamics Restore on drums (drumRestore), latency 103
+  Internal against tool off -11.1 dBFS
+  External, Ext Key Sidechain: no sidechain vs off -11.1, vs internal -240.0, vs silent sidechain -11.1 | silent sidechain vs off -240.0, vs internal -11.1 | noise sidechain vs internal -11.7, vs no sidechain -11.7
+  key vocals: vs sidechain = that stem  -240.0 dBFS, one sample late  -56.3 | with a sidechain present too  -240.0 | vs tool off  -22.6 | from 0.25 s: -240.0 / -56.3
+  key drums : vs sidechain = that stem  -240.0 dBFS, one sample late  -44.6 | with a sidechain present too  -240.0 | vs tool off  -11.1 | from 0.25 s: -240.0 / -44.6 | own stem: vs Internal -240.0 (from 0.25 s -240.0, from 0.5 s -240.0), vs no key -240.0
+  key bass  : vs sidechain = that stem  -240.0 dBFS, one sample late  -76.8 | with a sidechain present too  -240.0 | vs tool off  -44.3 | from 0.25 s: -240.0 / -76.8
+  key other : vs sidechain = that stem  -240.0 dBFS, one sample late  -60.8 | with a sidechain present too  -240.0 | vs tool off  -29.1 | from 0.25 s: -240.0 / -60.8
+  stem keys that give the same output: none
+
+== Dynamics Restore behind PrecisionEQ (drumRestore), latency 2151
+  Internal against tool off -11.1 dBFS
+  External, Ext Key Sidechain: no sidechain vs off -11.1, vs internal -240.0, vs silent sidechain -11.1 | silent sidechain vs off -240.0, vs internal -11.1 | noise sidechain vs internal -11.7, vs no sidechain -11.7
+  key vocals: vs sidechain = that stem   -43.3 dBFS, one sample late  -43.3 | with a sidechain present too  -240.0 | vs tool off  -22.6 | from 0.25 s: -240.0 / -56.3
+  key drums : vs sidechain = that stem  -240.0 dBFS, one sample late  -44.6 | with a sidechain present too  -240.0 | vs tool off  -11.1 | from 0.25 s: -240.0 / -44.6 | own stem: vs Internal -144.5 (from 0.25 s -144.5, from 0.5 s -144.5), vs no key -144.5
+  key bass  : vs sidechain = that stem  -103.3 dBFS, one sample late  -76.8 | with a sidechain present too  -240.0 | vs tool off  -44.3 | from 0.25 s: -240.0 / -76.8
+  key other : vs sidechain = that stem   -62.6 dBFS, one sample late  -60.8 | with a sidechain present too  -240.0 | vs tool off  -29.1 | from 0.25 s: -240.0 / -60.8
+  stem keys that give the same output: none
+
+== Multiband on drums (mband), latency 3047
+  Internal against tool off -8.5 dBFS
+  External, Ext Key Sidechain: no sidechain vs off -8.5, vs internal -240.0, vs silent sidechain -9.6 | silent sidechain vs off -25.8, vs internal -9.6 | noise sidechain vs internal -22.8, vs no sidechain -22.8
+  key vocals: vs sidechain = that stem  -240.0 dBFS, one sample late -106.8 | with a sidechain present too  -240.0 | vs tool off   -8.4 | from 0.25 s: -240.0 / -106.8
+  key drums : vs sidechain = that stem  -240.0 dBFS, one sample late -105.8 | with a sidechain present too  -240.0 | vs tool off   -8.2 | from 0.25 s: -240.0 / -105.8 | own stem: vs Internal -23.2 (from 0.25 s -23.2, from 0.5 s -23.2), vs no key -23.2
+  key bass  : vs sidechain = that stem  -240.0 dBFS, one sample late -102.4 | with a sidechain present too  -240.0 | vs tool off   -9.1 | from 0.25 s: -240.0 / -102.4
+  key other : vs sidechain = that stem  -240.0 dBFS, one sample late  -95.6 | with a sidechain present too  -240.0 | vs tool off   -8.7 | from 0.25 s: -240.0 / -95.6
+  stem keys that give the same output: none
+
+== Multiband behind PrecisionEQ (mband), latency 5095
+  Internal against tool off -8.5 dBFS
+  External, Ext Key Sidechain: no sidechain vs off -8.5, vs internal -240.0, vs silent sidechain -9.6 | silent sidechain vs off -25.8, vs internal -9.6 | noise sidechain vs internal -22.8, vs no sidechain -22.8
+  key vocals: vs sidechain = that stem   -98.0 dBFS, one sample late  -98.2 | with a sidechain present too  -240.0 | vs tool off   -8.4 | from 0.25 s: -168.6 / -106.8
+  key drums : vs sidechain = that stem  -126.6 dBFS, one sample late -105.8 | with a sidechain present too  -240.0 | vs tool off   -8.2 | from 0.25 s: -168.6 / -105.8 | own stem: vs Internal -23.2 (from 0.25 s -23.2, from 0.5 s -23.2), vs no key -23.2
+  key bass  : vs sidechain = that stem   -57.3 dBFS, one sample late  -57.3 | with a sidechain present too  -240.0 | vs tool off   -9.1 | from 0.25 s: -153.0 / -102.4
+  key other : vs sidechain = that stem   -79.1 dBFS, one sample late  -79.1 | with a sidechain present too  -240.0 | vs tool off   -8.7 | from 0.25 s: -117.0 / -95.6
+  stem keys that give the same output: none
+
+== DynEQ on bass (deq), latency 0
+  Internal against tool off -18.7 dBFS
+  External, Ext Key Sidechain: no sidechain vs off -18.7, vs internal -240.0, vs silent sidechain -18.7 | silent sidechain vs off -240.0, vs internal -18.7 | noise sidechain vs internal -19.1, vs no sidechain -19.1
+  key vocals: vs sidechain = that stem  -240.0 dBFS, one sample late  -75.1 | with a sidechain present too  -240.0 | vs tool off  -19.4 | from 0.25 s: -240.0 / -83.7
+  key drums : vs sidechain = that stem  -240.0 dBFS, one sample late  -82.3 | with a sidechain present too  -240.0 | vs tool off  -18.5 | from 0.25 s: -240.0 / -82.3
+  key bass  : vs sidechain = that stem  -240.0 dBFS, one sample late  -77.7 | with a sidechain present too  -240.0 | vs tool off  -18.7 | from 0.25 s: -240.0 / -85.9 | own stem: vs Internal -38.6 (from 0.25 s -106.3, from 0.5 s -143.2), vs no key -38.6
+  key other : vs sidechain = that stem  -240.0 dBFS, one sample late  -78.0 | with a sidechain present too  -240.0 | vs tool off  -19.0 | from 0.25 s: -240.0 / -90.2
+  stem keys that give the same output: none
+
+== DynEQ on vocals behind a Suppressor (deq), latency 2047
+  Internal against tool off -12.9 dBFS
+  External, Ext Key Sidechain: no sidechain vs off -12.9, vs internal -240.0, vs silent sidechain -12.9 | silent sidechain vs off -240.0, vs internal -12.9 | noise sidechain vs internal -17.4, vs no sidechain -17.4
+  key vocals: vs sidechain = that stem  -240.0 dBFS, one sample late  -73.6 | with a sidechain present too  -240.0 | vs tool off  -12.9 | from 0.25 s: -240.0 / -73.6 | own stem: vs Internal -45.6 (from 0.25 s -99.7, from 0.5 s -131.9), vs no key -45.6
+  key drums : vs sidechain = that stem  -240.0 dBFS, one sample late  -73.1 | with a sidechain present too  -240.0 | vs tool off  -11.6 | from 0.25 s: -240.0 / -73.1
+  key bass  : vs sidechain = that stem  -240.0 dBFS, one sample late  -75.5 | with a sidechain present too  -240.0 | vs tool off  -13.2 | from 0.25 s: -240.0 / -84.7
+  key other : vs sidechain = that stem  -240.0 dBFS, one sample late  -74.5 | with a sidechain present too  -240.0 | vs tool off  -12.0 | from 0.25 s: -240.0 / -83.4
+  stem keys that give the same output: none
+
+== Suppressor on vocals (supp), latency 2047
+  Internal against tool off -7.8 dBFS
+  External, Ext Key Sidechain: no sidechain vs off -7.8, vs internal -240.0, vs silent sidechain -7.8 | silent sidechain vs off -141.0, vs internal -7.8 | noise sidechain vs internal -8.6, vs no sidechain -8.6
+  key vocals: vs sidechain = that stem   -36.9 dBFS, one sample late  -36.8 | with a sidechain present too  -240.0 | vs tool off   -7.8 | from 0.25 s: -77.9 / -77.9 | own stem: vs Internal -240.0 (from 0.25 s -240.0, from 0.5 s -240.0), vs no key -240.0
+  key drums : vs sidechain = that stem  -240.0 dBFS, one sample late  -90.4 | with a sidechain present too  -240.0 | vs tool off  -14.8 | from 0.25 s: -240.0 / -90.4
+  key bass  : vs sidechain = that stem  -240.0 dBFS, one sample late -100.4 | with a sidechain present too  -240.0 | vs tool off  -28.4 | from 0.25 s: -240.0 / -100.4
+  key other : vs sidechain = that stem  -240.0 dBFS, one sample late  -86.6 | with a sidechain present too  -240.0 | vs tool off  -13.9 | from 0.25 s: -240.0 / -90.0
+  stem keys that give the same output: none
+
+378 renders
+exit 0
+Sat Dec  5 12:45:08 CET 2026
+12:45  up 1 day,  1:58, 16 users, load averages: 35.05 26.68 20.26

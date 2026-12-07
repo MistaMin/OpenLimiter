@@ -1,0 +1,12 @@
+== step 2, setup 19:06:51 19:06  up  4:16, 14 users, load averages: 11.31 10.12 10.36
+hot song: gain 21.14 dB, peak 20.00 dBFS, 1152001 frames -> /Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/host/songs/songA_hot20.wav
+   plug-in loaded from: ['/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/vendor/src-703/dist-0f3a/OpenLimiter.vst3/Contents/MacOS/OpenLimiter']
+   3889 parameters
+   Stems On (index 3883) was Off -> Off
+   Classic Limiter On: On ; Threshold: 0.0 ; Output: 0.0 ; Gain L/R: 0.0 0.0
+saved /Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/proj/rt-vst3-0f3a20.rpp
+== step 2, 200 full-speed offline renders of the hot song (limiter on, ceiling 0 dBFS) 19:07:00 19:07  up  4:17, 14 users, load averages: 11.02 10.10 10.34
+   project reopened (full speed) in 0.63 s
+   render 0: 1.1 s taken (peak 0.00 dBFS), the reference for this run
+   0 of 199 renders (after the reference) have a hole; frames lost []; frames over the ceiling []; worst peak over -
+REAPER quit (the objects' rings are written when they are destroyed)

@@ -1,0 +1,22 @@
+== bounce series, song peaking +20 dBFS 17:53:17
+   rt_gate.py: exit 0, 353 s; load (1 min) 6.5 to 39.7, median 13.3; heavy slot held in 71 of 71 samples
+   plug-in loaded from: ['/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/vendor/src-703/dist-acc/OpenLimiter.vst3/Contents/MacOS/OpenLimiter']
+   render 0: 1.0 s taken (peak 0.00 dBFS), the reference for this run
+   0 of 199 renders (after the reference) have a hole; frames lost []; frames over the ceiling []; worst peak over -
+   the last render read back: 1152000 frames, peak +0.000000 dBFS, samples over 1.0: 0
+== bounce series, song peaking +6 dBFS 17:59:10
+   rt_gate.py: exit 0, 292 s; load (1 min) 6.1 to 11.4, median 9.5; heavy slot held in 55 of 59 samples
+   plug-in loaded from: ['/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/vendor/src-703/dist-acc/OpenLimiter.vst3/Contents/MacOS/OpenLimiter']
+   render 0: 1.0 s taken (peak 0.00 dBFS), the reference for this run
+   0 of 199 renders (after the reference) have a hole; frames lost []; frames over the ceiling []; worst peak over -
+   the last render read back: 1152000 frames, peak +0.000000 dBFS, samples over 1.0: 0
+== real time, output recorded 18:04:03
+   rt_record.py: exit 0, 171 s; load (1 min) 9.4 to 15.4, median 11.9; heavy slot held in 34 of 35 samples
+   plug-in loaded from: ['/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/vendor/src-703/dist-acc/OpenLimiter.vst3/Contents/MacOS/OpenLimiter']
+   reference (offline, full speed): peak 0.00 dBFS
+   quiet changes   0 of   0; recorded from 0.000 s; lag -1024; 1150976 frames compared; peak -0.00 dBFS; samples over the ceiling 0; largest difference from the reference -144.7 dBFS; frames above -60 dBFS 0 in 0 stretches []; load 15.43 13.43 15.02; heavy slot held by pid 98313
+   blip  changes   0 of   0; recorded from 0.000 s; lag -1024; 1150976 frames compared; peak -0.00 dBFS; samples over the ceiling 0; largest difference from the reference 0.1 dBFS; frames above -60 dBFS 15209 in 11 stretches [(674816, 678281), (678843, 686561), (687197, 694996), (695735, 696355), (697466, 698744), (699448, 699693)]; load 13.30 13.11 14.85; heavy slot held by pid 98313
+   save  changes  12 of  12; recorded from 0.000 s; lag -1024; 1150976 frames compared; peak -0.00 dBFS; samples over the ceiling 0; largest difference from the reference -144.7 dBFS; frames above -60 dBFS 0 in 0 stretches []; load 11.91 12.82 14.70; heavy slot held by pid 98313
+   name  changes 300 of 300; recorded from 0.000 s; lag -1024; 1150976 frames compared; peak -0.00 dBFS; samples over the ceiling 0; largest difference from the reference -144.7 dBFS; frames above -60 dBFS 0 in 0 stretches []; load 10.89 12.49 14.52; heavy slot held by pid 98313
+   color changes 300 of 300; recorded from 0.000 s; lag -1024; 1150976 frames compared; peak -0.00 dBFS; samples over the ceiling 0; largest difference from the reference -144.7 dBFS; frames above -60 dBFS 0 in 0 stretches []; load 11.02 12.39 14.41; heavy slot held by pid 3201
+   undo  changes 150 of 150; recorded from 0.000 s; lag -1024; 1150976 frames compared; peak -0.00 dBFS; samples over the ceiling 0; largest difference from the reference -144.7 dBFS; frames above -60 dBFS 0 in 0 stretches []; load 10.54 12.19 14.28; heavy slot held by pid 3201

@@ -1,0 +1,17 @@
+[package]
+name = "pfix"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+# The source copy under test: `git archive` of one commit, unpacked there (src-h5 = ad39e97, src-h6 = 3769584).
+[dependencies]
+olm-api = { path = "../../@SRC@/crates/api" }
+stem-master = { path = "../../@SRC@/crates/stem-master" }
+eq-parametric = { path = "../../@SRC@/crates/eq-parametric" }
+hound = "3"
+
+[profile.release]
+opt-level = 3
