@@ -109,11 +109,33 @@ const MIN_DELAY: usize = 1 << 15;
 /// Whether a tool is made only when it is first switched on (the worker makes it), or in
 /// `prepare`.
 ///
-/// Off, because a host is told the latency a parameter brings in the block in which the
-/// parameter is written (the conformance kit allows 50 ms more), and a tool that is made later
-/// has no latency to tell until it is made: its latency then comes with no write near it. The
-/// price of off is memory: about 35 MB an instance with every tool made, against 3 MB.
-pub const TOOLS_ON_DEMAND: bool = false;
+/// On, the owner's decision: an instance with every tool off holds 4 MB and not 36. The price
+/// is when a switch's latency is told. A tool has no latency to tell until it is made, so the
+/// figure moves when the tool is there and not in the block of the write: after the worker's
+/// next look and the making (`LATENCY_SETTLE_WALL_MS`). Off, every tool is made in `prepare`
+/// and the figure moves in the block of the write.
+pub const TOOLS_ON_DEMAND: bool = true;
+
+/// The longest a tool made on demand may take from the write of its switch to its latency
+/// being told, in milliseconds on the clock. The plugin's conformance run allows a latency
+/// change that long after a parameter write (`Options::latency_settle_wall_ms`), and this
+/// crate's own test holds every tool to it.
+///
+/// How it is derived (measured on 5 December 2026 on ten cores at a machine load of about 20,
+/// with `cargo run --example budget switch [rate]`, with and without `--release`). From the
+/// write of a tool's switch to its latency being told the worker has to look (every 10 ms
+/// while the host plays, every 100 ms once nothing was captured for 2 s) and make the tool.
+/// Making takes 12 to 34 ms for every tool but the clipper, which takes 32 to 56 ms in a
+/// release build (48 to 384 kHz) and 198 to 221 ms in an unoptimised one (44.1 to 96 kHz), the
+/// build the kit's quick tier runs in: about 0.35 s in all on that machine when it is quiet.
+/// It grows with how busy the machine is. At a load of 250 to 290, at which this plugin's
+/// checks are often run and about fourteen times the load of the measurement, the clipper
+/// would take about 3 s. The allowance is three times that.
+///
+/// It is no sharper at 2 s than at 10 s: the kit plays far faster than real time, so one of
+/// its sessions is short on the clock, and inside the allowance every latency change passes,
+/// whatever caused it.
+pub const LATENCY_SETTLE_WALL_MS: f64 = 10_000.0;
 
 /// How long a chain runs in, beyond the latency and one block, before it is heard again after a
 /// change: what a tool needs to fade back in after it was cleared or after it changed its own

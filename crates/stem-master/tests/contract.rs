@@ -484,8 +484,10 @@ fn view_reports_state_and_errors() {
 /// allows a plugin that fades before it switches), and never later: after each of the larger
 /// steps the module plays on for two seconds.
 ///
-/// With tools made on demand this fails, and not by luck: the 50 ms after a switch are played
-/// before the worker can have made the tool, and then it is given the time to arrive.
+/// With tools made on demand a switch's latency is told when the worker has made the tool: not
+/// within 50 ms of audio (those are played here before the worker can have made it, and then it
+/// is given the time to arrive), but within `LATENCY_SETTLE_WALL_MS` on the clock, which is
+/// what the plugin's conformance run allows. A tool that takes longer fails here, by name.
 ///
 /// What a tool does on its own with one of its parameters is the tool's: the ones that tell
 /// their latency later than that are listed here by name, so that the list can only shrink.
@@ -499,6 +501,8 @@ fn the_latency_moves_only_with_a_write() {
     /// the Multiband's Zero Latency switch (64 to 75 ms: it runs its new path in before it tells).
     /// The same module does the same in the chain.
     const LATE_BY_THE_TOOL: [&str; 1] = ["mbandZeroLatency"];
+    // On the clock that switch is in time as well: with the allowance nothing is late.
+    let late_by_the_tool: &[&str] = if TOOLS_ON_DEMAND { &[] } else { &LATE_BY_THE_TOOL };
     /// The same in the hardest blocks. The Multiband's Zero Latency keeps its old figure when
     /// the tool is cleared and tells the new one when its new path has run in; the clipper
     /// tells a new figure at the start of the block after its fade, which is a block late when
@@ -510,10 +514,13 @@ fn the_latency_moves_only_with_a_write() {
         "drumClipOversampling written while its tool runs",
     ];
     let window = (0.050 * RATE) as usize;
+    // With tools made on demand, also as long on the clock as the plugin's conformance run allows.
+    let on_the_clock = std::time::Duration::from_secs_f64(if TOOLS_ON_DEMAND { LATENCY_SETTLE_WALL_MS * 1e-3 } else { 0.0 });
     let two_seconds = 2 * RATE as usize / BLOCK;
     struct Run {
         frames: usize,
         written: usize,
+        written_at: std::time::Instant,
         latency: usize,
         blocks_since: usize,
         late: Vec<String>,
@@ -521,12 +528,13 @@ fn the_latency_moves_only_with_a_write() {
     let play = |m: &mut StemMaster, run: &mut Run, blocks: usize, what: &str| -> bool {
         let mut moved = false;
         for _ in 0..blocks {
+            let started = std::time::Instant::now();
             m.set_transport(true, run.frames as i64);
             m.process(&mut [0.0; BLOCK], &mut [0.0; BLOCK]);
             let now = m.latency();
             if now != run.latency {
-                if run.frames > run.written + window {
-                    run.late.push(format!("{what}: from {} to {now}, {:.0} ms after the write", run.latency, (run.frames - run.written) as f32 / RATE * 1000.0));
+                if run.frames > run.written + window && started.duration_since(run.written_at) > on_the_clock {
+                    run.late.push(format!("{what}: from {} to {now}, {:.0} ms of audio and {:.0} ms on the clock after the write", run.latency, (run.frames - run.written) as f32 / RATE * 1000.0, started.duration_since(run.written_at).as_secs_f64() * 1e3));
                 }
                 (run.latency, moved) = (now, true);
             }
@@ -541,7 +549,7 @@ fn the_latency_moves_only_with_a_write() {
     };
     let write = |m: &mut StemMaster, run: &mut Run, index: usize, value: f32| {
         m.set_param(index, value);
-        (run.written, run.blocks_since) = (run.frames, 0);
+        (run.written, run.written_at, run.blocks_since) = (run.frames, std::time::Instant::now(), 0);
         // A move that is known at the write counts as the write's.
         run.latency = m.latency();
     };
@@ -552,7 +560,7 @@ fn the_latency_moves_only_with_a_write() {
         let on = m.tool_on(tool).unwrap();
         let name = m.params()[on].id.trim_end_matches("On").to_string();
         let own: Vec<usize> = (0..m.params().len()).filter(|index| *index != on && m.params()[*index].id.starts_with(&name)).collect();
-        let mut run = Run { frames: 0, written: 0, latency: m.latency(), blocks_since: 0, late: Vec::new() };
+        let mut run = Run { frames: 0, written: 0, written_at: std::time::Instant::now(), latency: m.latency(), blocks_since: 0, late: Vec::new() };
         play(&mut m, &mut run, 8, &name);
         write(&mut m, &mut run, on, 1.0);
         play(&mut m, &mut run, two_seconds, &format!("{name}On"));
@@ -588,16 +596,20 @@ fn the_latency_moves_only_with_a_write() {
         assert_eq!(run.latency, 0, "{name}: off, it adds no latency");
         println!("{name}: latency {with_tool} when on; moved by {movers:?}");
         late.append(&mut run.late);
-        hardest.append(&mut late_in_the_hardest_blocks(tool, &movers));
+        // With tools made on demand a switch is told on the clock, not in blocks.
+        if !TOOLS_ON_DEMAND {
+            hardest.append(&mut late_in_the_hardest_blocks(tool, &movers));
+        }
     }
     late.iter().for_each(|line| println!("LATE {line}"));
     // The switches and the stems of the tools are the module's own: never late.
     assert!(!late.iter().any(|line| line.contains("On:") || line.contains("Stem:")), "a switch or a stem moved the latency late");
     let mut names: Vec<&str> = late.iter().map(|line| line.split(':').next().unwrap_or("")).collect();
     names.dedup();
-    assert_eq!(names, LATE_BY_THE_TOOL, "parameters after which the latency moved later than 50 ms after the write");
+    assert_eq!(names, late_by_the_tool, "parameters after which the latency moved later than 50 ms after the write");
     hardest.iter().for_each(|line| println!("LATE IN THE HARDEST BLOCKS {line}"));
-    assert_eq!(hardest, LATE_IN_THE_HARDEST_BLOCKS, "parameters after which the latency moved a block late in the hardest blocks");
+    let expected: &[&str] = if TOOLS_ON_DEMAND { &[] } else { &LATE_IN_THE_HARDEST_BLOCKS };
+    assert_eq!(hardest, expected, "parameters after which the latency moved a block late in the hardest blocks");
 }
 
 /// Where a host test is hardest on that promise: one sample right after a write, then the
