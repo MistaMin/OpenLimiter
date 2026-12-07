@@ -43,6 +43,8 @@ pub(crate) fn removal_note(done: Removal) -> String {
     }
 }
 
+pub(crate) const UNSAVED: &str = "Not saved in the session yet: the host has not taken it";
+
 pub(crate) const PLACE_CHANGED: &str = "Nothing was removed: the place changed since it was shown";
 
 #[derive(Default)]
@@ -222,7 +224,11 @@ impl Storage {
         if hold.record().is_some_and(|record| hold.session.as_ref().is_some_and(|session| Record::decode(&session.get()) != Some(record))) {
             hold.write();
         }
-        StorageView { answer: hold.answer, folder, folder_state, loaded: hold.loaded.clone(), identifier: hold.place.identifier, note: hold.note.clone() }
+        // Still not taken (with ARA, every source another instance's, or no thread of the host's
+        // has asked since): the page says so.
+        let unsaved = hold.record().is_some_and(|record| hold.session.as_ref().is_some_and(|session| Record::decode(&session.get()) != Some(record)));
+        let note = if unsaved { Some(UNSAVED.to_string()) } else { hold.note.clone() };
+        StorageView { answer: hold.answer, folder, folder_state, loaded: hold.loaded.clone(), identifier: hold.place.identifier, note }
     }
 
     /// "Choose folder", "Locate", "Choose another": the stems are kept in `folder` from now on;

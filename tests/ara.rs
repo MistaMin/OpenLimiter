@@ -473,7 +473,8 @@ fn reaper_parameters() {
 }
 
 /// Stem Mastering's record lives in the document's archive when the instance is bound to ARA:
-/// the answer and the folder in the document's data, the identifier in each played source's. A
+/// the whole record in the data of each source the instance plays (the document's data is every
+/// instance's, and holds nothing of one). A
 /// session saved and opened again (the archive stored, then restored into a new document) gives
 /// a new instance the same place, and a restore into a document an instance is already bound to
 /// reaches its module as a load.
@@ -502,8 +503,8 @@ fn stem_mastering_keeps_its_place_in_the_ara_archive() {
     let storage = ara.stems_storage().expect("Stem Mastering's storage");
     let identifier = storage.view().identifier.expect("an identifier once prepared");
     let doc = entry::link(link).unwrap().document().unwrap();
-    assert_eq!(doc.data().and_then(Record::decode), Some(Record::default()), "the answer (none yet) in the document's data");
-    assert_eq!(doc.source_data(SourceKey(1)).and_then(Record::decode).and_then(|record| record.identifier), Some(identifier), "the identifier in the source's");
+    assert_eq!(doc.data(), None, "nothing of one instance in the document's data, which every instance shares");
+    assert_eq!(doc.source_data(SourceKey(1)).and_then(Record::decode), Some(Record { identifier: Some(identifier), ..Record::default() }), "the record in the source's data");
     storage.choose_folder(folder.clone());
     // With stems on disk the choice is a move: the record names the folder once it is done.
     let begun = std::time::Instant::now();
@@ -511,8 +512,8 @@ fn stem_mastering_keeps_its_place_in_the_ara_archive() {
         assert!(begun.elapsed() < std::time::Duration::from_secs(10), "the move ends");
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    let chosen = Record { answer: Answer::Folder, identifier: None, folder: Some(folder.clone()) };
-    assert_eq!(entry::link(link).unwrap().document().unwrap().data().and_then(Record::decode), Some(chosen));
+    let chosen = Record { answer: Answer::Folder, identifier: Some(identifier), folder: Some(folder.clone()) };
+    assert_eq!(entry::link(link).unwrap().document().unwrap().source_data(SourceKey(1)).and_then(Record::decode), Some(chosen));
     let archive = entry::store(first, true, &[SourceKey(1)]).expect("the archive");
     drop(ara);
     entry::link_free(link);
@@ -547,4 +548,64 @@ fn stem_mastering_keeps_its_place_in_the_ara_archive() {
     entry::link_free(link);
     entry::close(third);
     let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// Review of the session storage, finding 9: a source that holds another instance's record is
+/// never written over, and a write the host refuses (off its model thread) is shown on the page,
+/// then done on the model thread at the next event.
+#[test]
+fn stem_mastering_names_only_its_own_sources_and_shows_a_refused_write() {
+    let a = music(2.0, 5, 2);
+    let files = Arc::new(Files { audio: Mutex::new(vec![(1, a.clone()), (2, a.clone())]), reads: Mutex::new(Vec::new()) });
+    let doc = DocumentKey(0x01A0_0021);
+    entry::open(doc, Some(files.clone()));
+    entry::editing(doc, true);
+    for (key, id) in [(1u64, "take-one"), (2, "take-two")] {
+        entry::source_set(doc, SourceFields { key, persistent_id: id.into(), sample_rate: RATE, sample_count: a[0].len() as u64, channels: 2, ..Default::default() });
+    }
+    entry::region_set(doc, fields(Clip(41, 1, 0.0, 0.0, 2.0)));
+    entry::region_set(doc, fields(Clip(42, 2, 2.0, 0.0, 2.0)));
+    entry::editing(doc, false);
+    // Another instance of the document named the second source.
+    let other = entry::link_new();
+    entry::link_bind(other, doc, 8, 8);
+    let theirs = Record { answer: Answer::KeepHere, identifier: Some(*b"other one 12"), folder: None };
+    assert!(entry::link(other).unwrap().set_source_data(SourceKey(2), theirs.encode().unwrap()));
+    let link = entry::link_new();
+    entry::link_bind(link, doc, 7, 7);
+    entry::link_assign(link, Role::PlaybackRenderer, &[41, 42], &[]);
+    let mut ara = instance();
+    ara.set_ara(entry::link(link).unwrap());
+    let storage = ara.stems_storage().expect("Stem Mastering's storage");
+    let source = |key: u64| entry::link(link).unwrap().document().unwrap().source_data(SourceKey(key)).and_then(Record::decode);
+    assert_eq!(source(2), Some(theirs.clone()), "another instance's source is not written over");
+    let mine = storage.view().identifier;
+    assert!(mine.is_some() && source(1).and_then(|record| record.identifier) == mine, "{:?} {mine:?}", source(1));
+    // An answer from another thread: the host refuses the write there, and the page, asking from
+    // that thread too, says so. (Asked from the model thread, the page writes it at once.)
+    // The answer is a move (to the same place) the worker ends; its write, from the worker's thread, is refused too.
+    let note = std::thread::scope(|threads| threads.spawn(|| {
+        storage.keep_here();
+        let begun = std::time::Instant::now();
+        loop {
+            let view = storage.view();
+            if view.answer == Answer::KeepHere || begun.elapsed() > std::time::Duration::from_secs(10) {
+                return view.note;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }).join().unwrap());
+    assert!(note.as_deref().is_some_and(|note| note.contains("Not saved")), "{note:?}");
+    assert_ne!(source(1).map(|record| record.answer), Some(Answer::KeepHere), "refused off the model thread");
+    // The next event on the model thread writes it.
+    entry::editing(doc, true);
+    entry::editing(doc, false);
+    assert_eq!(source(1).map(|record| record.answer), Some(Answer::KeepHere));
+    assert_eq!(storage.view().note, None);
+    assert_eq!(source(2), Some(theirs));
+    drop(ara);
+    for each in [link, other] {
+        entry::link_free(each);
+    }
+    entry::close(doc);
 }

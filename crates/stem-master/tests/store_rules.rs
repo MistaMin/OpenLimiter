@@ -385,14 +385,19 @@ fn a_sweep_counts_temporaries_and_reaps_only_old_inactive_ones() {
     let mut writing = fs::File::options().write(true).create_new(true).open(&active).unwrap();
     writing.lock().unwrap();
     writing.write_all(b"abc").unwrap();
+    writing.sync_all().unwrap();
     fs::write(&old, b"abc").unwrap();
     fs::write(&young, b"abc").unwrap();
-    for file in [&old, &active] {
-        fs::File::options().write(true).open(file).unwrap().set_modified(SystemTime::now() - Duration::from_secs(3700)).unwrap();
-    }
+    // An hour and more ago, set by a handle that writes nothing, after the data is on disk: the
+    // system may stamp a file again when a handle that wrote it closes (seen once under a load of
+    // 46 to 65), and the test is about the lock and the age, not about when that happens.
+    let age = |file: &PathBuf| fs::File::options().write(true).open(file).unwrap().set_modified(SystemTime::now() - Duration::from_secs(3700)).unwrap();
+    age(&old);
+    age(&active);
     assert_eq!(sweep(&dir.0, u64::MAX, &BTreeSet::new(), PAGES), 6);
     assert!(!old.exists() && young.exists() && active.exists());
     drop(writing);
+    age(&active);
     assert_eq!(sweep(&dir.0, 0, &BTreeSet::new(), PAGES), 3);
     assert!(!active.exists() && young.exists());
 }

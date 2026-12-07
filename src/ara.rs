@@ -141,6 +141,7 @@ impl Feed {
                 }
                 if let Some(session) = Weak::upgrade(&heard) {
                     session.heard();
+                    session.catch_up();
                 }
             }
         });
@@ -158,12 +159,16 @@ impl Feed {
 type Listener = Arc<dyn Fn(&[u8]) + Send + Sync>;
 
 /// The modules' session (`olm_api::SessionData`) when the instance is bound to ARA: Stem
-/// Mastering's record split by what it belongs to and kept in the host's ARA archive. The answer
-/// and the folder belong to the session: the document's data. The identifier belongs to the
-/// audio: the data of each source this instance plays. The module reads and writes one record,
-/// as without ARA; a restore of the archive reaches it as a load.
-// shortcut: one identifier for every source this instance plays (the module keeps one list); a
-// list per source, as the design has it, comes when the store can hold several (the plan's step 5).
+/// Mastering's record kept in the host's ARA archive, whole, in the data of each source this
+/// instance plays. The document's data is shared by every instance of the document, so nothing
+/// of one instance goes there. A source that holds another instance's record is never written:
+/// the first instance to name a source keeps it. The module reads and writes one record, as
+/// without ARA; a restore of the archive reaches it as a load. A write the host refuses (not on
+/// the ARA model thread) is written again on the model thread at the next event, after the module
+/// has heard any load; until then the session does not hold the module's record, and its page
+/// says so.
+// shortcut: one record (one list) for all the sources this instance plays; a list per source, as
+// the design has it, comes when the store can hold several (the plan's step 5).
 pub(crate) struct AraSession {
     me: Weak<AraSession>,
     link: Link,
@@ -175,6 +180,9 @@ pub(crate) struct AraSession {
     /// A write of the module's own is under way: the events it causes are not loads (the module
     /// may hold its own lock while it writes).
     writing: AtomicBool,
+    /// The module's record as it last set it, and whether that write is still to be done.
+    own: Mutex<Option<Vec<u8>>>,
+    pending: AtomicBool,
 }
 
 /// Takes a listener off when it is dropped.
@@ -190,7 +198,7 @@ impl Drop for Off {
 
 impl AraSession {
     pub(crate) fn new(link: &Link) -> Arc<Self> {
-        let session = Arc::new_cyclic(|me| Self { me: me.clone(), link: link.clone(), listeners: Mutex::new(Vec::new()), next: AtomicU64::new(0), last: Mutex::new(Vec::new()), generation: AtomicU64::new(0), writing: AtomicBool::new(false) });
+        let session = Arc::new_cyclic(|me| Self { me: me.clone(), link: link.clone(), listeners: Mutex::new(Vec::new()), next: AtomicU64::new(0), last: Mutex::new(Vec::new()), generation: AtomicU64::new(0), writing: AtomicBool::new(false), own: Mutex::new(None), pending: AtomicBool::new(false) });
         *session.last.lock().unwrap_or_else(PoisonError::into_inner) = session.compose();
         session
     }
@@ -203,16 +211,43 @@ impl AraSession {
         keys
     }
 
-    /// The record the archive holds for this instance: the document's answer and folder, the
-    /// identifier of the first source it plays that has one. Empty when there is nothing.
+    /// The record the archive holds for this instance: of the sources it plays (by key), the first
+    /// whose record names the module's identifier; else one that every source it plays holds, with
+    /// one identifier (a restored instance: it named them all). Sources that disagree, or some not
+    /// named, may be another instance's: then empty, and the module keeps its own identifier.
     fn compose(&self) -> Vec<u8> {
         let Some(doc) = self.link.document() else { return Vec::new() };
-        let from_document = doc.data().and_then(Record::decode);
-        let identifier = self.sources().into_iter().find_map(|source| doc.source_data(source).and_then(Record::decode)?.identifier);
-        if from_document.is_none() && identifier.is_none() {
-            return Vec::new();
+        let mine = self.own.lock().unwrap_or_else(PoisonError::into_inner).as_deref().and_then(Record::decode).and_then(|record| record.identifier);
+        let records: Vec<Option<Record>> = self.sources().into_iter().map(|source| doc.source_data(source).and_then(Record::decode)).collect();
+        if let Some(own) = records.iter().flatten().find(|record| mine.is_some() && record.identifier == mine) {
+            return own.encode().unwrap_or_default();
         }
-        Record { identifier, ..from_document.unwrap_or_default() }.encode().unwrap_or_default()
+        let first = records.first().cloned().flatten();
+        let all = first.as_ref().is_some_and(|first| records.iter().all(|record| record.as_ref().is_some_and(|record| record.identifier == first.identifier)));
+        first.filter(|_| all).and_then(|record| record.encode()).unwrap_or_default()
+    }
+
+    /// Writes `bytes` (the module's record) into each source this instance plays that holds no
+    /// record, one without an identifier, or this very identifier's; never over another
+    /// instance's. False when the archive refused a write (not on the ARA model thread, the
+    /// document gone) or no source could take it.
+    fn write_own(&self, bytes: &[u8]) -> bool {
+        let (Some(record), Some(doc)) = (Record::decode(bytes), self.link.document()) else { return false };
+        self.writing.store(true, Release);
+        let (mut written, mut taken) = (true, false);
+        for source in self.sources() {
+            let there = doc.source_data(source).and_then(Record::decode);
+            if there.is_some_and(|there| there.identifier.is_some() && there.identifier != record.identifier) {
+                continue;
+            }
+            taken = true;
+            if doc.source_data(source) != Some(bytes) {
+                written &= self.link.set_source_data(source, bytes.to_vec());
+            }
+        }
+        *self.last.lock().unwrap_or_else(PoisonError::into_inner) = self.compose();
+        self.writing.store(false, Release);
+        written && taken
     }
 
     /// The archive may have changed (a restore, another instance's write): the modules hear it
@@ -233,6 +268,19 @@ impl AraSession {
         let listeners: Vec<Listener> = self.listeners.lock().unwrap_or_else(PoisonError::into_inner).iter().map(|(_, listener)| Arc::clone(listener)).collect();
         listeners.iter().for_each(|listener| listener(&now));
     }
+
+    /// On the model thread, after the module heard any load: a write that was refused is done now,
+    /// and a source assigned since, that holds no record, gets the module's.
+    pub(crate) fn catch_up(&self) {
+        if self.writing.load(Acquire) {
+            return;
+        }
+        let Some(own) = self.own.lock().unwrap_or_else(PoisonError::into_inner).clone() else { return };
+        let unnamed = self.link.document().is_some_and(|doc| self.sources().into_iter().any(|source| doc.source_data(source).is_none()));
+        if self.pending.load(Acquire) || unnamed {
+            self.pending.store(!self.write_own(&own), Release);
+        }
+    }
 }
 
 impl olm_api::SessionData for AraSession {
@@ -240,28 +288,15 @@ impl olm_api::SessionData for AraSession {
         Arc::from(self.compose())
     }
 
-    /// The answer and the folder to the document, the identifier to every source this instance
-    /// plays. False when the archive cannot be written now (not on the ARA model thread, the
-    /// document gone): the module writes its record again at its next change.
+    /// The record into each source this instance plays that is free for it (`write_own`). False
+    /// when that could not be done now; it is tried again on the model thread (`catch_up`).
     fn set(&self, bytes: &[u8]) -> bool {
-        let Some(record) = Record::decode(bytes) else { return false };
-        let Some(doc) = self.link.document() else { return false };
-        self.writing.store(true, Release);
-        let mut written = true;
-        let document = Record { identifier: None, ..record.clone() }.encode().unwrap_or_default();
-        if doc.data() != Some(&document[..]) {
-            written &= self.link.set_document_data(document);
+        if Record::decode(bytes).is_none() {
+            return false;
         }
-        if let Some(identifier) = record.identifier {
-            let source_bytes = Record { identifier: Some(identifier), ..Record::default() }.encode().unwrap_or_default();
-            for source in self.sources() {
-                if doc.source_data(source) != Some(&source_bytes[..]) {
-                    written &= self.link.set_source_data(source, source_bytes.clone());
-                }
-            }
-        }
-        *self.last.lock().unwrap_or_else(PoisonError::into_inner) = self.compose();
-        self.writing.store(false, Release);
+        *self.own.lock().unwrap_or_else(PoisonError::into_inner) = Some(bytes.to_vec());
+        let written = self.write_own(bytes);
+        self.pending.store(!written, Release);
         self.generation.fetch_add(1, Release);
         written
     }
