@@ -499,6 +499,78 @@ fn render(island: &Island, parts: &[Part], plays: &[Play], channels: usize, gain
 mod tests {
     use super::*;
 
+    /// Step 1 of the ARA plan copies the modules in front of Stem Mastering and renders the song
+    /// through the copies; their stems are found again by a key over that audio only if a copy
+    /// gives the very samples the live chain gives. So: for every module that can sit in front,
+    /// at its defaults, is its output the same to the bit (1) in blocks of random sizes as in
+    /// fixed blocks, and (2) after a stretch of silence as from a fresh object, and if not, after how
+    /// long a silence (up to a minute) it is? A measurement: it
+    /// prints the table and fails only on output that is not a number.
+    #[test]
+    fn every_module_in_front_measured_for_bit_exactness() {
+        const BLOCK: usize = 512;
+        const MOST: usize = 2048;
+        let rate = 48_000.0f32;
+        let n = (4.0 * rate) as usize;
+        let silence = (1.5 * rate) as usize;
+        // Music-like: noise through a slow level, with a burst every 0.3 s.
+        let mut seed = 0x2545_F491_4F6C_DD1Du64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 40) as f32 / (1u64 << 24) as f32 * 2.0 - 1.0
+        };
+        let input: Vec<[f32; 2]> = (0..n).map(|i| {
+            let t = i as f32 / rate;
+            let level = 0.25 * (1.0 + 0.8 * (t * 0.7).sin()) * if (t % 0.3) < 0.02 { 3.0 } else { 1.0 };
+            [next() * level, next() * level]
+        }).collect();
+        let run = |key: &str, lead: usize, sizes: &mut dyn FnMut() -> usize| -> Vec<[f32; 2]> {
+            let (_, _, mut module) = crate::modules(None).into_iter().find(|m| m.0 == key).unwrap();
+            module.prepare(rate, MOST);
+            let mut padded = vec![[0.0f32; 2]; lead];
+            padded.extend_from_slice(&input);
+            let (mut l, mut r): (Vec<f32>, Vec<f32>) = padded.iter().map(|s| (s[0], s[1])).unzip();
+            let mut at = 0;
+            while at < l.len() {
+                let len = sizes().clamp(1, MOST).min(l.len() - at);
+                module.process(&mut l[at..at + len], &mut r[at..at + len]);
+                at += len;
+            }
+            l.iter().zip(&r).skip(lead).map(|(a, b)| [*a, *b]).collect()
+        };
+        let compare = |a: &[[f32; 2]], b: &[[f32; 2]]| -> (usize, f32) {
+            let differ = a.iter().zip(b).filter(|(x, y)| x[0].to_bits() != y[0].to_bits() || x[1].to_bits() != y[1].to_bits()).count();
+            let most = a.iter().zip(b).map(|(x, y)| (x[0] - y[0]).abs().max((x[1] - y[1]).abs())).fold(0.0f32, f32::max);
+            (differ, if most > 0.0 { 20.0 * most.log10() } else { f32::NEG_INFINITY })
+        };
+        let mut lcg = 12345u32;
+        let mut random = move || {
+            lcg = lcg.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            1 + (lcg >> 16) as usize % MOST
+        };
+        println!("module                    random blocks vs {BLOCK}: samples differing, largest difference | after {silence} samples of silence vs fresh: the same");
+        for (key, name, _) in crate::modules(None) {
+            if key == "stems" {
+                continue;
+            }
+            let fixed = run(key, 0, &mut || BLOCK);
+            assert!(fixed.iter().all(|s| s[0].is_finite() && s[1].is_finite()), "{name}");
+            let (blocks, blocks_db) = compare(&fixed, &run(key, 0, &mut random));
+            let (late, late_db) = compare(&fixed, &run(key, silence, &mut || BLOCK));
+            println!("{name:<26}{blocks:>9} of {n}, {blocks_db:>7.1} dB | {late:>9} of {n}, {late_db:>7.1} dB");
+            if late > 0 {
+                // How long a silence makes it as new, if any length up to a minute does.
+                let settled = [3.0f32, 6.0, 12.0, 30.0, 60.0].into_iter().find(|s| compare(&fixed, &run(key, (s * rate) as usize, &mut || BLOCK)).0 == 0);
+                match settled {
+                    Some(s) => println!("{name:<26}as new after {s} s of silence"),
+                    None => println!("{name:<26}not as new after 60 s of silence"),
+                }
+            }
+        }
+    }
+
     const RATE: f64 = 48_000.0;
     const PAGE: i64 = Door::PAGE as i64;
 
