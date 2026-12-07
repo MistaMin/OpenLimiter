@@ -156,6 +156,33 @@ fn read_whole(path: &Path, most: u64) -> Option<Vec<u8>> {
     (bytes.len() as u64 <= most).then_some(bytes)
 }
 
+/// A file of the store's own, as `ordinary`, but never through a symbolic link at its name: one
+/// there is not opened (`O_NOFOLLOW` on Unix, a look at the entry first everywhere).
+fn own_file(path: &Path, most: u64) -> Option<(fs::File, fs::Metadata)> {
+    if !fs::symlink_metadata(path).ok()?.is_file() {
+        return None;
+    }
+    let mut options = cache_options();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // O_NONBLOCK and O_NOFOLLOW, on Linux and on macOS.
+        let flags = if cfg!(target_os = "linux") { 0o4000 | 0o400000 } else { 0x0004 | 0x0100 };
+        options.custom_flags(flags);
+    }
+    let file = options.read(true).open(path).ok()?;
+    let data = file.metadata().ok()?;
+    (data.is_file() && data.len() <= most).then_some((file, data))
+}
+
+/// The whole of a file of the store's own of at most `most` bytes (`own_file`).
+fn read_own(path: &Path, most: u64) -> Option<Vec<u8>> {
+    let (file, data) = own_file(path, most)?;
+    let mut bytes = Vec::with_capacity(data.len() as usize);
+    file.take(most + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= most).then_some(bytes)
+}
+
 /// The hash of a whole ordinary file, in pieces.
 fn hash_file(path: &Path, hasher: &mut Sha256) -> Option<()> {
     let (mut file, _) = ordinary(path, u64::MAX)?;
@@ -301,21 +328,61 @@ fn unpack(body: &[u8]) -> Option<(Page, Mix)> {
 fn put(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
     fs::create_dir_all(dir)?;
     let temporary = dir.join(format!("{name}.{}.part", hex(&new_identifier()[..8])));
-    publish(&temporary, &dir.join(name), bytes)
+    publish(&temporary, &dir.join(name), bytes, true)
 }
 
-fn publish(temporary: &Path, destination: &Path, bytes: &[u8]) -> io::Result<()> {
+/// As `put`, for a stem file: nothing that has its name is ever replaced. A stem file of the
+/// store's own there holds these very pages (its name is their hash), so it is taken as written;
+/// anything else there is left, and the write fails.
+fn put_new(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
+    let destination = dir.join(name);
+    let taken = || if open_stems(&destination).is_some() { Ok(()) } else { Err(io::Error::other("a file that is not the store's has a stem file's name")) };
+    if fs::symlink_metadata(&destination).is_ok() {
+        return taken();
+    }
+    fs::create_dir_all(dir)?;
+    let temporary = dir.join(format!("{name}.{}.part", hex(&new_identifier()[..8])));
+    match publish(&temporary, &destination, bytes, false) {
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => taken(),
+        other => other,
+    }
+}
+
+/// Writes `bytes` to `temporary`, on disk, then gives it the name `destination`: over what is
+/// there when `replace`, else only while the name is free (a second name, which fails when it is
+/// taken; on a drive without second names the name is looked at, then taken). The folder is
+/// synced after, so the name is on disk too.
+fn publish(temporary: &Path, destination: &Path, bytes: &[u8], replace: bool) -> io::Result<()> {
     let mut file = fs::File::options().write(true).create_new(true).open(temporary)?;
     let written = (|| {
         file.lock()?;
         file.write_all(bytes)?;
         file.sync_all()?;
-        fs::rename(temporary, destination)
+        if replace {
+            return fs::rename(temporary, destination);
+        }
+        match fs::hard_link(temporary, destination) {
+            Ok(()) => fs::remove_file(temporary),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(error),
+            Err(_) if fs::symlink_metadata(destination).is_err() => fs::rename(temporary, destination),
+            Err(error) => Err(error),
+        }
     })();
     if written.is_err() {
         let _ = fs::remove_file(temporary);
+    } else if let Some(dir) = destination.parent() {
+        sync_dir(dir);
     }
     written
+}
+
+fn sync_dir(dir: &Path) {
+    #[cfg(unix)]
+    if let Ok(dir) = fs::File::open(dir) {
+        let _ = dir.sync_all();
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
 }
 
 /// One page of a list: its key, the stem file it is in and its slot there, and the checksum of
@@ -360,18 +427,26 @@ pub(crate) fn write_stems(dir: &Path, pages: &mut [Fresh]) -> (Vec<(usize, Entry
     bytes[8..12].copy_from_slice(&(entries.len() as u32).to_le_bytes());
     let name = hash(&entries.iter().flat_map(|(_, entry)| [&entry.key[..], &entry.sum[..]]).collect::<Vec<_>>());
     entries.iter_mut().for_each(|(_, entry)| entry.file = name);
-    let written = if entries.is_empty() { Ok(()) } else { put(dir, &format!("{}.stems", hex(&name)), &bytes) };
+    let written = if entries.is_empty() { Ok(()) } else { put_new(dir, &format!("{}.stems", hex(&name)), &bytes) };
     (entries, written)
 }
 
 /// How many pages the stem file at `path` holds when it is one of this store's, complete: its
 /// mark, its version, a count a writer can have written, and exactly the length that goes with it.
 fn open_stems(path: &Path) -> Option<(fs::File, usize)> {
-    let (mut file, data) = ordinary(path, (STEMS_HEAD + FILE_PAGES * SLOT) as u64)?;
+    let (mut file, data) = own_file(path, STEMS_MOST)?;
+    let count = stems_count(&mut file, &data)?;
+    Some((file, count))
+}
+
+const STEMS_MOST: u64 = (STEMS_HEAD + FILE_PAGES * SLOT) as u64;
+
+/// `open_stems`'s judgment of a file opened at its start.
+fn stems_count(file: &mut fs::File, data: &fs::Metadata) -> Option<usize> {
     let mut head = [0u8; STEMS_HEAD];
     file.read_exact(&mut head).ok()?;
     let count = word(&head, 8)? as usize;
-    (&head[..4] == STEMS_MARK && word(&head, 4)? == VERSION && (1..=FILE_PAGES).contains(&count) && data.len() == (STEMS_HEAD + count * SLOT) as u64).then_some((file, count))
+    (&head[..4] == STEMS_MARK && word(&head, 4)? == VERSION && (1..=FILE_PAGES).contains(&count) && data.len() == (STEMS_HEAD + count * SLOT) as u64).then_some(count)
 }
 
 /// The pages of a stem file that `wanted` names, in that order, each with the audio it was made
@@ -436,12 +511,19 @@ fn list_bytes(list: &List) -> Vec<u8> {
 /// Writes the list of the instance `identifier`. The list that is on disk under that name is
 /// read first, and its pages at places this list neither has nor gave up (`gone`) are kept:
 /// two objects with one identifier then add to each other's list and do not replace it.
-pub(crate) fn write_list(dir: &Path, identifier: &[u8; 12], list: &List, gone: &BTreeSet<usize>, pages: usize) -> io::Result<()> {
+/// The read, the join and the replacing are one step for every process with this holding place
+/// (`publication`); a file at the list's name that is not a list is never replaced.
+pub(crate) fn write_list(home: &Path, dir: &Path, identifier: &[u8; 12], list: &List, gone: &BTreeSet<usize>, pages: usize) -> io::Result<()> {
+    let _one = publication(home)?;
+    let path = list_path(dir, identifier);
     let mut joined = list.clone();
-    if let Some(there) = read_list(&list_path(dir, identifier), pages).filter(|there| there.rate == list.rate && there.model == list.model) {
-        for (index, entry) in there.entries {
-            if !gone.contains(&index) {
-                joined.entries.entry(index).or_insert(entry);
+    if fs::symlink_metadata(&path).is_ok() {
+        let there = read_list(&path, ANY_PAGES).ok_or_else(|| io::Error::other("a file that is not a list has the list's name"))?;
+        if there.rate == list.rate && there.model == list.model {
+            for (index, entry) in there.entries {
+                if index < pages && !gone.contains(&index) {
+                    joined.entries.entry(index).or_insert(entry);
+                }
             }
         }
     }
@@ -455,7 +537,18 @@ pub(crate) fn write_list(dir: &Path, identifier: &[u8; 12], list: &List, gone: &
 /// as its length holds, each at a place of its own inside the timeline, in a slot a stem file
 /// can have. Repeated audio can name the same slot from distinct timeline positions.
 pub(crate) fn read_list(path: &Path, pages: usize) -> Option<List> {
-    let bytes = read_whole(path, (LIST_HEAD + pages.min(u32::MAX as usize) * ENTRY + 32) as u64)?;
+    parse_list(&read_own(path, list_most(pages))?, pages)
+}
+
+fn list_most(pages: usize) -> u64 {
+    (LIST_HEAD + pages.min(u32::MAX as usize) * ENTRY + 32) as u64
+}
+
+/// A timeline no list of any instance is longer than, for the question whether a file is a list
+/// at all, and which stem files lists name: a day at 48 kHz in pages of 4096 samples, and more.
+const ANY_PAGES: usize = 1 << 20;
+
+fn parse_list(bytes: &[u8], pages: usize) -> Option<List> {
     let (body, sum) = bytes.split_at_checked(bytes.len().checked_sub(32)?)?;
     if body.get(..4)? != LIST_MARK || word(body, 4)? != VERSION || sum != hash(&[body]) {
         return None;
@@ -486,6 +579,47 @@ fn remember(home: &Path, list: PathBuf) {
         last.retain(|(place, _)| place != home);
         last.push((home.to_path_buf(), list));
     }
+}
+
+/// The folders the user of this computer said yes to, as their canonical paths, kept in the holding
+/// place and so outside any session: a session's folder is written to, and removed from, only when
+/// it is one of them. A folder the user picks in the dialog is approved by that act.
+// shortcut: the list lives in the holding place, so clearing the caches forgets the answers and the
+// page asks again; move it to the preferences folder if users find that too often.
+const APPROVED: &str = ".approved";
+
+pub(crate) fn approved_folders(home: &Path) -> Vec<PathBuf> {
+    let Some(text) = read_whole(&home.join(APPROVED), 1 << 20).and_then(|bytes| String::from_utf8(bytes).ok()) else { return Vec::new() };
+    text.lines().filter(|line| !line.is_empty()).map(PathBuf::from).collect()
+}
+
+/// Adds `folder` to the approved folders; its canonical path, which is what is approved.
+pub(crate) fn approve(home: &Path, folder: &Path) -> io::Result<PathBuf> {
+    let folder = fs::canonicalize(folder)?;
+    let text = folder.to_str().filter(|text| !text.contains(['\n', '\r'])).ok_or_else(|| io::Error::other("the folder's name is not text"))?;
+    let _one = publication(home)?;
+    let mut all = approved_folders(home);
+    if !all.contains(&folder) {
+        let mut joined: String = all.iter().filter_map(|path| path.to_str()).flat_map(|path| [path, "\n"]).collect();
+        joined.push_str(text);
+        joined.push('\n');
+        put(home, APPROVED, joined.as_bytes())?;
+        all.push(folder.clone());
+    }
+    Ok(folder)
+}
+
+/// One at a time, in every process with this holding place: what reads a list and replaces it,
+/// what removes, and what changes the approved folders. Neither sees the other half done.
+fn publication(home: &Path) -> io::Result<fs::File> {
+    let dir = home.join(".holds");
+    fs::create_dir_all(&dir)?;
+    let file = cache_options().read(true).write(true).create(true).truncate(false).open(dir.join("publish"))?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("not a cache lock file"));
+    }
+    file.lock()?;
+    Ok(file)
 }
 
 /// The files of `dir` that end in `ending`, the newest first.
@@ -536,7 +670,7 @@ fn old_enough(used: SystemTime, now: SystemTime, age: Duration) -> bool {
 }
 
 fn remove_temporary(path: &Path, now: SystemTime) -> bool {
-    let Some((file, data)) = ordinary(path, u64::MAX) else { return false };
+    let Some((file, data)) = own_file(path, u64::MAX) else { return false };
     file.try_lock().is_ok()
         && data.modified().is_ok_and(|used| old_enough(used, now, ABANDONED))
         && fs::remove_file(path).is_ok()
@@ -624,6 +758,63 @@ fn stem_entries(path: &Path) -> Option<Vec<Entry>> {
     if path.file_stem()?.to_str()? != hex(&key) { return None; }
     entries.iter_mut().for_each(|entry| entry.file = key);
     Some(entries)
+}
+
+/// What a removal did: files of the store's own it removed, and files it left (held by an open
+/// instance, not the store's own, or not removable). For the page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Removal {
+    pub removed: usize,
+    pub left: usize,
+}
+
+impl Removal {
+    fn add(&mut self, other: Removal) {
+        (self.removed, self.left) = (self.removed + other.removed, self.left + other.left);
+    }
+}
+
+/// Removes the file at `path` when it is one of the store's own (a list, or a stem file), as judged
+/// on the handle it was opened with, never through a symbolic link, and only while the name still
+/// is that very file.
+// shortcut: between the last look at the name and the unlink there is still a moment in which a
+// folder above it could be swapped; Unix's unlinkat on an opened folder closes it, with a crate
+// for the call (an owner's word), if that is ever wanted.
+fn unlink_checked(path: &Path, list: bool) -> bool {
+    let most = if list { list_most(ANY_PAGES) } else { STEMS_MOST };
+    let Some((mut file, data)) = own_file(path, most) else { return false };
+    let own = if list {
+        let mut bytes = Vec::with_capacity(data.len() as usize);
+        (&mut file).take(most + 1).read_to_end(&mut bytes).is_ok() && parse_list(&bytes, ANY_PAGES).is_some()
+    } else {
+        stems_count(&mut file, &data).is_some()
+    };
+    own && fs::symlink_metadata(path).is_ok_and(|now| now.is_file() && same_file(&now, &data)) && fs::remove_file(path).is_ok()
+}
+
+#[cfg(unix)]
+fn same_file(a: &fs::Metadata, b: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    (a.dev(), a.ino()) == (b.dev(), b.ino())
+}
+
+// shortcut: without a file's number on stable Rust for Windows, its length and time stand for it.
+#[cfg(not(unix))]
+fn same_file(a: &fs::Metadata, b: &fs::Metadata) -> bool {
+    a.len() == b.len() && a.modified().ok() == b.modified().ok()
+}
+
+/// The stem file's key that `path` is named by.
+fn key_of(path: &Path) -> Option<Key> {
+    if !named(path, 64, ".stems") {
+        return None;
+    }
+    let name = path.file_stem()?.to_str()?;
+    let mut key = [0u8; 32];
+    for (byte, pair) in key.iter_mut().zip(name.as_bytes().chunks(2)) {
+        *byte = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
+    }
+    Some(key)
 }
 
 /// An instance's stems on disk: where they are, which list is its own, and what the list says.
@@ -766,7 +957,6 @@ impl Disk {
     }
 
     fn hold_list(&mut self, path: &Path) -> bool {
-        if path.parent() != Some(self.home.as_path()) { return true; }
         if !self.pin(path) { return false; }
         self.held_lists.insert(path.to_path_buf());
         true
@@ -908,7 +1098,8 @@ impl Disk {
         self.release_unused_pins();
         let dir = self.folder.clone().unwrap_or_else(|| self.home.clone());
         self.hold_list(&list_path(&self.home, &self.identifier));
-        let written = write_list(&dir, &self.identifier, &self.list, &self.gone, self.pages).or_else(|_| write_list(&self.home, &self.identifier, &self.list, &self.gone, self.pages));
+        let home = self.home.clone();
+        let written = write_list(&home, &dir, &self.identifier, &self.list, &self.gone, self.pages).or_else(|_| write_list(&home, &home, &self.identifier, &self.list, &self.gone, self.pages));
         self.dirty = written.is_err();
         if written.is_ok() {
             self.gone.clear();
@@ -996,8 +1187,8 @@ impl Disk {
         self.tried.insert(file);
         let (from, to) = (stems_path(&self.home, &file), stems_path(&folder, &file));
         if open_stems(&from).is_some() && fs::hard_link(&from, &to).is_err() {
-            if let Some(bytes) = read_whole(&from, (STEMS_HEAD + FILE_PAGES * SLOT) as u64) {
-                let _ = put(&folder, &format!("{}.stems", hex(&file)), &bytes);
+            if let Some(bytes) = read_own(&from, STEMS_MOST) {
+                let _ = put_new(&folder, &format!("{}.stems", hex(&file)), &bytes);
             }
         }
         // The list goes where its files are.
@@ -1005,47 +1196,78 @@ impl Disk {
         missing.len() > 1
     }
 
-    /// "Remove": this instance's list goes from its folders, and the stem files it names that no
-    /// other list there names and no open instance holds. Only the store's own files, checked as
-    /// eviction checks them. What is analysed from now on is kept again.
-    pub(crate) fn remove(&mut self) {
+    /// "Remove": this instance's list goes from its folders, then the stem files it named that no
+    /// list in any place names (`named_anywhere`). A list another open copy of this instance holds
+    /// stays, and so do its files; so does a file another open instance holds, and anything that
+    /// is not a file of the store's own as eviction judges it, checked on the handle that is then
+    /// removed (`unlink_checked`). All of it while no list is published (`publication`). What is
+    /// analysed from now on is kept again.
+    pub(crate) fn remove(&mut self) -> Removal {
         let files = self.own_files();
         self.pins.clear();
         self.held_lists.clear();
-        let dirs: Vec<PathBuf> = self.dirs().map(Path::to_path_buf).collect();
+        let mut done = Removal::default();
+        let dirs: Vec<PathBuf> = self.dirs().filter_map(|dir| fs::canonicalize(dir).ok()).collect();
+        let Ok(_one) = publication(&self.home) else {
+            done.left += 1;
+            return done;
+        };
         for dir in &dirs {
             let own = list_path(dir, &self.identifier);
-            if read_list(&own, self.pages).is_some() {
-                let _ = fs::remove_file(&own);
+            if fs::symlink_metadata(&own).is_err() {
+                continue;
             }
-            self.remove_files(dir, files.iter().map(|file| stems_path(dir, file)).collect());
+            let free = lock_bucket(&own).and_then(|bucket| open_bucket(&self.home, bucket).ok()).filter(|lock| lock.try_lock().is_ok());
+            if free.is_some() && unlink_checked(&own, true) {
+                done.removed += 1;
+            } else {
+                done.left += 1;
+            }
+        }
+        let named = self.named_anywhere();
+        for dir in &dirs {
+            done.add(self.remove_files(dir, files.iter().filter(|file| !named.contains(*file)).map(|file| stems_path(dir, file)).collect()));
         }
         self.list.entries.clear();
         self.waiting.clear();
         (self.gone, self.dirty, self.others, self.kept) = (BTreeSet::new(), false, None, KEPT_NOTHING);
+        done
     }
 
-    /// Removes the stem files in the session's folder that no list there names.
-    pub(crate) fn remove_unused(&mut self) {
-        let Some(folder) = self.folder.clone() else { return };
-        let all: Vec<PathBuf> = newest(&folder, ".stems").into_iter().map(|file| file.2).filter(|path| named(path, 64, ".stems")).collect();
-        self.remove_files(&folder, all);
+    /// Removes the stem files in the session's folder that no list in any place names.
+    pub(crate) fn remove_unused(&mut self) -> Removal {
+        let Some(folder) = self.folder.as_deref().and_then(|folder| fs::canonicalize(folder).ok()) else { return Removal::default() };
+        let Ok(_one) = publication(&self.home) else { return Removal { removed: 0, left: 1 } };
+        let named = self.named_anywhere();
+        let unused = newest(&folder, ".stems").into_iter().map(|file| file.2).filter(|path| key_of(path).is_some_and(|key| !named.contains(&key))).collect();
+        self.remove_files(&folder, unused)
     }
 
-    /// Removes those of `paths` in `dir` that are the store's own stem files, that no list in
-    /// `dir` names, and that no open instance holds (the holding place's locks, as eviction takes them).
-    fn remove_files(&self, dir: &Path, paths: Vec<PathBuf>) {
-        let used: BTreeSet<PathBuf> = newest(dir, ".list").into_iter()
-            .filter(|file| named(&file.2, 24, ".list"))
-            .filter_map(|file| read_list(&file.2, self.pages))
-            .flat_map(|list| list.entries.into_values().map(|entry| stems_path(dir, &entry.file)))
-            .collect();
-        for path in paths.into_iter().filter(|path| !used.contains(path)) {
-            let Some(lock) = lock_bucket(&path).and_then(|bucket| open_bucket(&self.home, bucket).ok()) else { continue };
-            if lock.try_lock().is_ok() && open_stems(&path).is_some() {
-                let _ = fs::remove_file(&path);
+    /// The stem files that a list in any place names: the holding place, every approved folder,
+    /// and this instance's folders. Lists are read whatever their length.
+    fn named_anywhere(&self) -> BTreeSet<Key> {
+        let mut places: Vec<PathBuf> = [self.home.clone()].into_iter().chain(approved_folders(&self.home)).chain(self.folder.clone()).filter_map(|dir| fs::canonicalize(dir).ok()).collect();
+        places.sort();
+        places.dedup();
+        places.iter().flat_map(|dir| newest(dir, ".list")).filter(|file| named(&file.2, 24, ".list"))
+            .filter_map(|file| read_list(&file.2, ANY_PAGES))
+            .flat_map(|list| list.entries.into_values().map(|entry| entry.file))
+            .collect()
+    }
+
+    /// Removes those of `paths` that no open instance holds (the holding place's locks, as
+    /// eviction takes them) and that are the store's own stem files.
+    fn remove_files(&self, dir: &Path, paths: Vec<PathBuf>) -> Removal {
+        let mut done = Removal::default();
+        for path in paths.into_iter().filter(|path| fs::symlink_metadata(path).is_ok() && path.parent() == Some(dir)) {
+            let free = lock_bucket(&path).and_then(|bucket| open_bucket(&self.home, bucket).ok()).filter(|lock| lock.try_lock().is_ok());
+            if free.is_some() && unlink_checked(&path, false) {
+                done.removed += 1;
+            } else {
+                done.left += 1;
             }
         }
+        done
     }
 
     /// Keeps the holding place to its limit. Never the session's folder.
@@ -1079,7 +1301,7 @@ mod tests {
         let part = dir.join("writer.part");
         let final_name = dir.join("written.stems");
         fs::write(&part, b"other writer").unwrap();
-        assert_eq!(publish(&part, &final_name, b"new writer").unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(publish(&part, &final_name, b"new writer", true).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(fs::read(&part).unwrap(), b"other writer");
         assert!(!final_name.exists());
         fs::remove_dir_all(dir).unwrap();

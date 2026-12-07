@@ -153,6 +153,9 @@ impl Storage {
     /// "Choose folder", "Locate", "Choose another": the stems are kept in `folder` from now on;
     /// what the holding place has of this instance is brought there.
     pub fn choose_folder(&self, folder: PathBuf) {
+        // Picked by the user on this computer: approved for writing by that act.
+        let home = self.0.lock().place.home.clone();
+        let folder = home.and_then(|home| crate::store::approve(&home, &folder).ok()).unwrap_or(folder);
         self.answer(Answer::Folder, Some(folder));
     }
 

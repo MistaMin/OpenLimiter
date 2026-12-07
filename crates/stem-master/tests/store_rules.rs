@@ -647,3 +647,147 @@ fn a_restore_keeps_to_its_budget() {
     let mut again = dir.disk(Some(id));
     assert!(!again.restore(0, 1, Duration::ZERO).is_empty());
 }
+
+/// Review of the session storage (design/p0/review-stems-session.md), finding 1: whatever else has
+/// a list's name stays. (Read in the source: a failed list check did not stop the rename over it.)
+#[test]
+fn a_list_is_not_written_over_a_file_that_is_not_one() {
+    let dir = Scratch::new("foreign-list");
+    let id = [6; 12];
+    let mut disk = dir.disk(Some(id));
+    fs::create_dir_all(dir.home()).unwrap();
+    let path = list_path(&dir.home(), &id);
+    fs::write(&path, b"the user's notes").unwrap();
+    keep(&mut disk, 0, [2; 32], [0.25; 4]);
+    disk.flush();
+    assert_eq!(fs::read(&path).unwrap(), b"the user's notes");
+    assert_eq!(disk.kept, KEPT_FAILED, "the list could not be written, and that is told");
+}
+
+/// Finding 1: whatever else has a stem file's name stays. (Read in the source: publication renamed
+/// over it.)
+#[test]
+fn a_stem_file_is_not_written_over_a_file_that_is_not_one() {
+    let named = Scratch::new("foreign-stems-name");
+    keep(&mut named.disk(Some([7; 12])), 0, [2; 32], [0.25; 4]);
+    let name = stems_files(&named.home())[0].file_name().unwrap().to_owned();
+    let dir = Scratch::new("foreign-stems");
+    fs::create_dir_all(dir.home()).unwrap();
+    let path = dir.home().join(&name);
+    fs::write(&path, b"not a stem file").unwrap();
+    let mut disk = dir.disk(Some([7; 12]));
+    keep(&mut disk, 0, [2; 32], [0.25; 4]);
+    assert_eq!(fs::read(&path).unwrap(), b"not a stem file");
+    assert_eq!(disk.kept, KEPT_FAILED);
+}
+
+/// Finding 6: two writers of one list at the same moment both keep what they added. (Confirmed in a
+/// model of the order of events: both read the old list, and the later rename dropped a page.)
+#[test]
+fn two_writers_at_once_lose_nothing_of_the_list() {
+    let dir = Scratch::new("racing-writers");
+    let id = [8; 12];
+    let key = |n: usize| {
+        let mut key = [1u8; 32];
+        key[..8].copy_from_slice(&(n as u64).to_le_bytes());
+        key
+    };
+    for round in 0..PAGES / 2 {
+        let (mut a, mut b) = (dir.disk(Some(id)), dir.disk(Some(id)));
+        keep(&mut a, 2 * round, key(2 * round), [0.25; 4]);
+        keep(&mut b, 2 * round + 1, key(2 * round + 1), [0.25; 4]);
+        let both = std::sync::Barrier::new(2);
+        std::thread::scope(|threads| {
+            threads.spawn(|| {
+                both.wait();
+                a.flush();
+            });
+            threads.spawn(|| {
+                both.wait();
+                b.flush();
+            });
+        });
+        let list = read_list(&list_path(&dir.home(), &id), PAGES).unwrap();
+        assert!((0..2 * round + 2).all(|index| list.entries.contains_key(&index)), "round {round}: {:?}", list.entries.keys().collect::<Vec<_>>());
+    }
+}
+
+/// Finding 3: Remove leaves a stem file that a list in another place names. (Read in the source: the
+/// check looked only in the folder being cleaned, so the copy in the holding place that a closed
+/// session's folder list names was removed.)
+#[test]
+fn remove_keeps_what_a_list_in_another_approved_place_names() {
+    let dir = Scratch::new("remove-elsewhere");
+    let folder = dir.0.join("session");
+    fs::create_dir(&folder).unwrap();
+    // A closed session: its list in its folder, its stem file still in the holding place.
+    let mut closed = dir.disk(Some([9; 12]));
+    keep(&mut closed, 0, [2; 32], [0.25; 4]);
+    closed.set_folder(Some(folder.clone()));
+    closed.flush();
+    drop(closed);
+    approve(&dir.home(), &folder).unwrap();
+    assert!(list_path(&folder, &[9; 12]).exists() && stems_files(&folder).is_empty());
+    // Another instance made the very same stems, and removes its own.
+    let mut other = dir.disk(Some([10; 12]));
+    keep(&mut other, 0, [2; 32], [0.25; 4]);
+    other.flush();
+    other.remove();
+    assert!(!list_path(&dir.home(), &[10; 12]).exists(), "its own list goes");
+    assert_eq!(stems_files(&dir.home()).len(), 1, "the closed session's list still names the stem file");
+}
+
+/// Finding 3: Remove-unused leaves a stem file that a list names at a place past this instance's
+/// timeline. (Read in the source: lists were read with the caller's page bound, and a longer one
+/// counted as no list.)
+#[test]
+fn remove_unused_keeps_what_a_longer_list_names() {
+    let dir = Scratch::new("unused-bounds");
+    let folder = dir.0.join("session");
+    fs::create_dir(&folder).unwrap();
+    approve(&dir.home(), &folder).unwrap();
+    let place = Place { home: Some(dir.home()), folder: Some(folder.clone()), identifier: Some([11; 12]) };
+    let mut long = Disk::open(&place, 48_000, Some(&dir.model()), 4 * PAGES).unwrap();
+    keep(&mut long, 3 * PAGES, [2; 32], [0.25; 4]);
+    long.flush();
+    drop(long);
+    let place = Place { identifier: Some([12; 12]), ..place };
+    Disk::open(&place, 48_000, Some(&dir.model()), PAGES).unwrap().remove_unused();
+    assert_eq!(stems_files(&folder).len(), 1);
+}
+
+/// Finding 3: Remove leaves a list that another open copy of the instance holds. (Read in the
+/// source: the list was unlinked without its lock.)
+#[test]
+fn remove_leaves_a_list_another_open_copy_holds() {
+    let dir = Scratch::new("remove-held");
+    let id = [13; 12];
+    let (mut a, mut b) = (dir.disk(Some(id)), dir.disk(Some(id)));
+    keep(&mut a, 0, [2; 32], [0.25; 4]);
+    a.flush();
+    keep(&mut b, 1, [3; 32], [0.25; 4]);
+    b.flush();
+    a.remove();
+    assert!(list_path(&dir.home(), &id).exists(), "the other copy still uses it");
+    assert_eq!(stems_files(&dir.home()).len(), 2, "and the files it names");
+    drop(b);
+    a.remove();
+    assert!(!list_path(&dir.home(), &id).exists());
+}
+
+/// Finding 4: Remove does not act through a symbolic link. (Read in the source: the checks followed
+/// the link, and the unlink then took the link's name.)
+#[test]
+fn remove_does_not_go_through_a_symbolic_link() {
+    let dir = Scratch::new("remove-link");
+    let mut disk = dir.disk(Some([14; 12]));
+    keep(&mut disk, 0, [2; 32], [0.25; 4]);
+    disk.flush();
+    let real = stems_files(&dir.home())[0].clone();
+    let aside = dir.0.join("aside.stems");
+    fs::rename(&real, &aside).unwrap();
+    std::os::unix::fs::symlink(&aside, &real).unwrap();
+    disk.remove();
+    assert!(fs::symlink_metadata(&real).unwrap().file_type().is_symlink(), "an entry that is a link is left as it is");
+    assert!(aside.exists());
+}

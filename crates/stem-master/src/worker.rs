@@ -586,10 +586,10 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
         let asked = std::mem::take(&mut shelf.lock().orders);
         if let Some(open) = &mut disk {
             for order in asked {
-                match order {
+                let _done = match order {
                     Order::Remove => open.remove(),
                     Order::RemoveUnused => open.remove_unused(),
-                }
+                };
             }
             busy |= open.bring();
         }
