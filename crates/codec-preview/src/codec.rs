@@ -95,6 +95,11 @@ fn diag_key(codec: usize, bitrate: u32) -> u64 {
 }
 
 const CELLS: u32 = (crate::CODECS.len() * crate::BITRATES_KBPS.len()) as u32;
+// A rate row is returned as a u8 and every cell is one bit of the u32 atomics: the tables have
+// to stay inside both. A ninth rate or a fifth codec stops the build here instead of the shift
+// at run time.
+const _: () = assert!(crate::BITRATES_KBPS.len() <= u8::BITS as usize);
+const _: () = assert!(CELLS <= u32::BITS);
 
 static PROBE: std::sync::LazyLock<Probe> = std::sync::LazyLock::new(|| Probe {
     known: std::sync::atomic::AtomicU32::new(0),
@@ -362,9 +367,19 @@ pub(super) fn available_cell(codec: usize, bitrate: u32) -> bool {
     PROBE.available.load(std::sync::atomic::Ordering::Acquire) & (1 << cell(codec, bitrate)) != 0
 }
 
+/// The mask of a row with `rates` answered cells. The shift is only taken below the width of the
+/// row, so the mask cannot overflow for any rate count up to (or past) that width.
+const fn rate_mask(rates: usize) -> u8 {
+    if rates < u8::BITS as usize {
+        (1u8 << rates) - 1
+    } else {
+        u8::MAX
+    }
+}
+
 /// A codec can only be struck through when the whole row has answered.
 pub(super) fn all_rates_known(codec: usize) -> bool {
-    known_rates(codec) == (1 << crate::BITRATES_KBPS.len()) - 1
+    known_rates(codec) == rate_mask(crate::BITRATES_KBPS.len())
 }
 
 pub(super) fn available_codec(codec: usize) -> bool {

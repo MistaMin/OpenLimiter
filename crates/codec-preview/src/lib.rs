@@ -830,4 +830,32 @@ mod tests {
         let mut short = [1.0; 10];
         assert_eq!(CodecPreview::default().view(&mut short), 10);
     }
+
+    /// A codec's row is known exactly when every rate in it has answered: a row with no answer
+    /// is not known, a full row is, and one missing rate keeps the row unknown. The old mask was
+    /// `(1 << BITRATES_KBPS.len()) - 1` in a u8, which is `1u8 << 8`; once the shift wraps it is
+    /// 0, so an empty row read as known and a full row as unknown.
+    #[test]
+    fn a_codec_row_is_known_exactly_when_every_rate_in_it_has_answered() {
+        const ROW: usize = 2;
+        const OTHER: usize = 1;
+        // The crate's own test hooks feed a single probe answer at a time.
+        for &rate in BITRATES_KBPS.iter() {
+            codec::test_unknown(ROW, rate);
+            codec::test_unknown(OTHER, rate);
+        }
+        assert!(!codec::all_rates_known(ROW), "a row with no answer must not be known");
+        assert!(!codec::all_rates_known(OTHER), "a row with no answer must not be known");
+        for &rate in BITRATES_KBPS.iter() {
+            codec::test_mark(ROW, rate, true);
+        }
+        assert!(codec::all_rates_known(ROW), "a row with every rate answered must be known");
+        assert!(!codec::all_rates_known(OTHER), "the other row must not be known");
+        let missing = BITRATES_KBPS[BITRATES_KBPS.len() / 2];
+        codec::test_unknown(ROW, missing);
+        assert!(!codec::all_rates_known(ROW), "one missing rate must leave the row unknown");
+        for &rate in BITRATES_KBPS.iter() {
+            codec::test_unknown(ROW, rate);
+        }
+    }
 }
