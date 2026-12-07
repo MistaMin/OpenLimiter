@@ -280,6 +280,20 @@ def bare():
     h.quit()
 
 
+def opens():
+    """A.6: the session opened three times with its stems on disk and three times with an empty holding place, in turn, each in
+    a fresh REAPER (OPENLIMITER_STEMS_DIR = the folder with the stems; EMPTY = an empty one)."""
+    got = {}
+    for k in range(3):
+        for label, folder in (("with stems", os.environ["OPENLIMITER_STEMS_DIR"]), ("without", os.environ["EMPTY"])):
+            h = hl.Host(NAME + "-o", env={"OPENLIMITER_STEM_MODEL": hl.MODEL, "OPENLIMITER_STEMS_DIR": folder})
+            r = h.call("open2", path="%s/proj/%s.rpp" % (hl.QA, NAME), track=0, fx=0, timeout=300)
+            got.setdefault(label, []).append(round(r["seconds"], 2))
+            say("   open %d %s: %.2f s, load %s" % (k, label, r["seconds"], hl.uptime().split("load averages:")[-1].strip()))
+            h.quit()
+    say("   seconds to open: %s" % got)
+
+
 def by_name(ps):
     """Looked up by name: the indices move between builds."""
     at = {p["name"]: p["index"] for p in ps}
@@ -402,6 +416,6 @@ def catch():
         say("   REAPER quit (the probe rings are written when the objects are destroyed)")
 
 
-STEPS = {"bare": bare, "init": init_state, "catch": catch, "batch": batch, "rest": rest, "sequence": sequence, "restart": restart, "repeat": repeat, "discover": discover, "base": base, "play": play, "renders": renders, "save": save_session, "online": online}
+STEPS = {"opens": opens, "bare": bare, "init": init_state, "catch": catch, "batch": batch, "rest": rest, "sequence": sequence, "restart": restart, "repeat": repeat, "discover": discover, "base": base, "play": play, "renders": renders, "save": save_session, "online": online}
 for s in steps:
     STEPS[s]()

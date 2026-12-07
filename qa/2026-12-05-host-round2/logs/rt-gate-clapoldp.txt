@@ -1,0 +1,11 @@
+== step 2, setup 21:00:04 21:00  up  6:10, 25 users, load averages: 19.47 39.80 61.82
+hot song: gain 21.14 dB, peak 20.00 dBFS, 1152001 frames -> /Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/host/songs/songA_hot20.wav
+   CLAP: files the host holds open: ['/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/vendor/src-703/dist-oldprobe/OpenLimiter.clap/Contents/MacOS/OpenLimiter']
+   plug-in loaded from: []
+   3888 parameters
+   Stems On (index 3883) was Off -> Off
+   Classic Limiter On: On ; Threshold: 0.0 dB ; Output: 0.0 dB ; Gain L/R: 0.0 dB 0.0 dB
+saved /Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/proj/rt-vst3-clapoldp.rpp
+== step 2, 201 full-speed offline renders of the hot song (limiter on, ceiling 0 dBFS) 21:00:14 21:00  up  6:10, 24 users, load averages: 23.60 40.01 61.64
+   project reopened (full speed) in 0.81 s
+   render 0: 2.4 s taken (peak 0.00 dBFS), the reference for this run

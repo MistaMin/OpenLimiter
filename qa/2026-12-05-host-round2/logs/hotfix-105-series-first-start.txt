@@ -1,0 +1,8 @@
+== corrected release, acceptance under load 2026-12-07 21:07:44 load before 39.0
+   released: 1983 parameters; Classic Limiter On On, Threshold 0.0, Output 0.0; host holds release104/VST3/OpenLimiter.vst3/Contents/MacOS/OpenLimiter sha1 b821b4d9dea33fbee361dddbd0f5f85dbb2c0e6e
+   corrected: 1983 parameters; Classic Limiter On On, Threshold 0.0, Output 0.0; host holds hotfix105/OpenLimiter.vst3/Contents/MacOS/OpenLimiter sha1 986c53c5793811926e82f25293747123dd639666
+   clap: 1983 parameters; Classic Limiter On On, Threshold 0.0 dB, Output 0.0 dB; host holds hotfix105/OpenLimiter.clap/Contents/MacOS/OpenLimiter sha1 d2e8c0f6b7795e482c15744054d731ed0682da26
+   load made by this script: 60 processes `perl -e 'alarm shift; 1 while 1' 5400` on 10 cores
+   load after 90 s: 166.4
+-- turn 1, released 21:09:28
+   released reference (made under load 174.7): 1152000 frames, peak +8.980450 dBFS, samples over 1.0: 1548; against the quiet-machine render: largest difference 3.3 (one 24-bit step is 1.2e-07): NOT equal

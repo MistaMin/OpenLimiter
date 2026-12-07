@@ -1,0 +1,15 @@
+== A.7 confirmation 19:59:54 19:59  up  5:09, 25 users, load averages: 86.93 65.31 49.83
+   plug-in from ['/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/vendor/src-703/dist-0f3a/OpenLimiter.vst3/Contents/MacOS/OpenLimiter']
+   played both tracks once; lists (pages): [283, 283]
+   after-both, mix of both tracks, render 1: share of A's change 1.000, of D's 0.005
+   after-both, mix of both tracks, render 2: share of A's change 1.000, of D's 0.005
+   after-both, mix of both tracks, render 3: share of A's change 1.000, of D's 0.005
+   after-both, track A alone: share 1.000; bit equal to module-off: False
+   after-both, track D alone: share 0.000; bit equal to module-off: True
+   played song D again by itself; lists (pages): [280, 283, 283, 283]
+   after-D-again, mix of both tracks, render 1: share of A's change 0.002, of D's 1.000
+   after-D-again, mix of both tracks, render 2: share of A's change 0.002, of D's 0.999
+   after-D-again, mix of both tracks, render 3: share of A's change 0.002, of D's 0.999
+   after-D-again, track A alone: share 0.000; bit equal to module-off: True
+   after-D-again, track D alone: share 0.999; bit equal to module-off: False
+   load 37.47 55.30 48.33

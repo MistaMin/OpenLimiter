@@ -1,0 +1,13 @@
+== D: after the analysis 20:42:04 20:42  up  5:52, 26 users, load averages: 59.57 61.59 73.38
+   plug-in from ['/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/vendor/src-703/dist-0f3a/OpenLimiter.vst3/Contents/MacOS/OpenLimiter']
+   Other level: -6.0
+   analysed: lists [283]
+   control, whole song: share 1.000; share in the first 4096 frames 0.977
+   1. 10 s to 16 s only: share 1.000; share in the first 4096 frames 0.931; rest -70.2 dBFS rms
+   2. item 0.5 s later, render 0: difference from module-off -999.0 dBFS rms (expected change -32.2); share of the change moved with the item 0.000, of the change at the old place 0.000; per second share [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+   2. item 0.5 s later, render 1: difference from module-off -999.0 dBFS rms (expected change -32.2); share of the change moved with the item 0.000, of the change at the old place 0.000; per second share [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+   moved back: share 0.998
+   3. render at 44100 Hz: difference from module-off -32.1 dBFS rms (at 48 kHz the expected change is -32.3); bit equal to module-off: False; peak of the difference -12.9
+   3. render at 96000 Hz: difference from module-off -32.1 dBFS rms (at 48 kHz the expected change is -32.3); bit equal to module-off: False; peak of the difference -12.9
+   back at 48 kHz after those: share 0.998
+   lists now: [280, 283, 277, 281] 115.91 79.62 79.07
