@@ -504,14 +504,12 @@ fn the_latency_moves_only_with_a_write() {
     // On the clock that switch is in time as well: with the allowance nothing is late.
     let late_by_the_tool: &[&str] = if TOOLS_ON_DEMAND { &[] } else { &LATE_BY_THE_TOOL };
     /// The same in the hardest blocks. The Multiband's Zero Latency keeps its old figure when
-    /// the tool is cleared and tells the new one when its new path has run in; the clipper
-    /// tells a new figure at the start of the block after its fade, which is a block late when
-    /// that block is a large one. Both modules do the same in the chain.
-    const LATE_IN_THE_HARDEST_BLOCKS: [&str; 4] = [
+    /// the tool is cleared and tells the new one when its new path has run in. The clipper tells
+    /// at the bottom of its dip, about 5 ms after the write, in whatever block that falls.
+    /// Both modules do the same in the chain.
+    const LATE_IN_THE_HARDEST_BLOCKS: [&str; 2] = [
         "mbandZeroLatency written while its tool is off",
         "mbandZeroLatency written right after the switch",
-        "drumClipAa written while its tool runs",
-        "drumClipOversampling written while its tool runs",
     ];
     let window = (0.050 * RATE) as usize;
     // With tools made on demand, also as long on the clock as the plugin's conformance run allows.

@@ -30,6 +30,10 @@ fn review_reported_latency_during_transition() {
             let mut old = [0.0; 512];
             old[0] = 0.01;
             let mut right = old;
+            // The dip reaches zero 5 ms (241 samples at 48 kHz) after the write; the call that
+            // holds that sample is the one in which the switch lands.
+            const DIP: usize = 241;
+            let mut at = 0;
             for (l, r) in old
                 .chunks_mut(block)
                 .zip(right.chunks_mut(block))
@@ -38,9 +42,10 @@ fn review_reported_latency_during_transition() {
                 m.process(l, r);
                 assert_eq!(
                     m.latency(),
-                    125,
+                    if at + l.len() >= DIP { expected } else { 125 },
                     "parameter {id}, block {block}, fading out"
                 );
+                at += l.len();
             }
             let peak = |signal: &[f32]| {
                 signal

@@ -316,6 +316,11 @@ fn db_to_gain(db: f32) -> f32 {
     10f32.powf(db / 20.0)
 }
 
+/// Round down so any final fade-out sample can run in a chunk of its own.
+fn fade_left(dip: f32, dip_step: f32) -> usize {
+    ((dip / dip_step) as usize).max(1)
+}
+
 fn lin_to_db(v: f32) -> f32 {
     if v > 1e-9 { 20.0 * v.log10() } else { VIEW_FLOOR_DB }
 }
@@ -1186,7 +1191,14 @@ impl Module for ClipBands {
         if frames == 0 || self.max_block == 0 {
             return;
         }
-        // The chain uses one delay for downstream keys throughout this call.
+        // A latency switch lands at the bottom of the dip: the chunk ends where the dip reaches
+        // zero and the topology is applied right after that chunk. The chain reads one latency
+        // figure after this call and delays the keys of later modules (and their timeline
+        // position) by it over the whole call: it describes the samples from the switch on, while
+        // those before the switch in this call are still at the old figure, off by the figure's
+        // step for at most the rest of the fade-out (the dip, 5 ms). Nothing of that is heard: the
+        // switch is where this module is at the bottom of its dip, and the stretch before it fades
+        // into that silence. The check here applies a switch whose dip ended in an earlier call.
         if self.dip <= 0.0 && self.latency_transition_pending() {
             self.apply_topology();
         }
@@ -1194,10 +1206,16 @@ impl Module for ClipBands {
         let mut start = 0;
         let mut first = true;
         while start < frames {
-            let n = (frames - start).min(self.max_block);
+            let mut n = (frames - start).min(self.max_block);
+            if self.latency_transition_pending() && self.dip > 0.0 {
+                n = n.min(fade_left(self.dip, self.dip_step));
+            }
             self.run(&mut left[start..start + n], &mut right[start..start + n], first);
             start += n;
             first = false;
+            if self.dip <= 0.0 && self.latency_transition_pending() {
+                self.apply_topology();
+            }
         }
     }
 
@@ -1213,5 +1231,95 @@ impl Module for ClipBands {
         let n = out.len().min(view::LEN);
         out[..n].copy_from_slice(&self.view_data[..n]);
         n
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use olm_api::Module;
+
+    /// The `process` body before a switch landed at the bottom of the dip: the topology is applied
+    /// at the start of a call whose dip has already ended, and chunks end only at `max_block`.
+    fn process_old(m: &mut ClipBands, left: &mut [f32], right: &mut [f32]) {
+        let frames = left.len().min(right.len());
+        if frames == 0 || m.max_block == 0 {
+            return;
+        }
+        if m.dip <= 0.0 && m.latency_transition_pending() {
+            m.apply_topology();
+        }
+        m.streaming = true;
+        let mut start = 0;
+        let mut first = true;
+        while start < frames {
+            let n = (frames - start).min(m.max_block);
+            m.run(&mut left[start..start + n], &mut right[start..start + n], first);
+            start += n;
+            first = false;
+        }
+    }
+
+    /// Samples until the fade-out reaches zero at 48 kHz.
+    const DIP: usize = (DIP_MS * 1e-3 * DEFAULT_SAMPLE_RATE) as usize + 1;
+
+    fn render(block: usize, write_at: usize, id: usize, value: f32, old: bool) -> (Vec<f32>, Vec<f32>) {
+        let n = write_at + 12_288;
+        let mut l = Vec::with_capacity(n);
+        let mut r = Vec::with_capacity(n);
+        for i in 0..n {
+            let t = i as f32;
+            l.push(0.3 * (t * 0.05).sin() + 0.2 * (t * 0.31).sin());
+            r.push(0.25 * (t * 0.07).cos() + 0.2 * (t * 0.23).sin());
+        }
+        // Silent through the switchover: the two switch times clear the clipper state at different
+        // samples, so a signal playing through the switchover would differ for the short transient
+        // after the fade-in. Silent there, only the silence between the fades changes.
+        for s in l.iter_mut().chain(r.iter_mut()).skip(write_at).take(4096) {
+            *s = 0.0;
+        }
+        let mut m = ClipBands::default();
+        m.prepare(DEFAULT_SAMPLE_RATE, block);
+        let mut at = 0;
+        while at < n {
+            if at == write_at {
+                m.set_param(id, value);
+            }
+            if old {
+                process_old(&mut m, &mut l[at..at + block], &mut r[at..at + block]);
+            } else {
+                m.process(&mut l[at..at + block], &mut r[at..at + block]);
+            }
+            at += block;
+        }
+        (l, r)
+    }
+
+    /// The old code switched at the start of the first call after the dip had ended.
+    fn old_switch(write_at: usize, block: usize) -> usize {
+        let dip_end = write_at + DIP;
+        dip_end.div_ceil(block) * block
+    }
+
+    #[test]
+    fn the_split_keeps_the_samples_outside_the_dip_bit_for_bit() {
+        let write_at = 4096;
+        for (id, value) in [(P_ZERO_LATENCY, 1.0), (P_AA, 2.0), (P_OVERSAMPLING, 1.0)] {
+            for block in [1usize, 64, 512, 4096] {
+                let (ol, or) = render(block, write_at, id, value, true);
+                let (nl, nr) = render(block, write_at, id, value, false);
+                let past = old_switch(write_at, block) + DIP;
+                for i in 0..ol.len() {
+                    if i >= write_at && i < past {
+                        continue;
+                    }
+                    assert_eq!(
+                        (ol[i].to_bits(), or[i].to_bits()),
+                        (nl[i].to_bits(), nr[i].to_bits()),
+                        "param {id} value {value}, block {block}, sample {i}"
+                    );
+                }
+            }
+        }
     }
 }
