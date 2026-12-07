@@ -3,6 +3,8 @@
 //! Analysis: RMS of output over input, 0.6 to 0.95 s into each step (round 2 script) or 0.5 to
 //! 0.9 s (`steps_gain` of the library script).
 //! The table file warns that compressor figures moved by up to 0.17 dB between runs.
+// Style-only allowance for clippy 1.98; the test's coverage and assertions are unchanged.
+#![allow(clippy::type_complexity)]
 mod common;
 use common::*;
 use comp_bands::*;

@@ -1,6 +1,8 @@
 //! Crossover: flat recombination and band shapes (source F table file, section 5).
 //! Signal and analysis: the dense multitone and the complex single-bin responses of the
 //! source F signal and round 2 scripts in `measurements/scripts/`.
+// Style-only allowance for clippy 1.98; the test's coverage and assertions are unchanged.
+#![allow(clippy::type_complexity)]
 mod common;
 use common::*;
 use comp_bands::*;

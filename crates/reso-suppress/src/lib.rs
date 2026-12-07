@@ -22,6 +22,17 @@ use olm_api::{Kind, Meters, Module, ParamDesc};
 
 pub const FOCUS_REGIONS: usize = 4;
 
+/// The settle time is this many times the longest release time in use. The per-bin reduction
+/// decays with the release time constant and can start at 40 dB (Hard Mode); at 17 times the
+/// release the residual effect on the output is below [`SETTLE_BOUND`].
+pub const SETTLE_FACTOR: f32 = 17.0;
+/// The 20 ms detector keeps the level, and so the cut, alive for about 0.4 s after the input
+/// goes silent; the Release only starts after that. This is added to the settle time unchanged.
+pub const SETTLE_DETECTOR_S: f32 = 0.5;
+/// The largest change the settle may make to the output of the signal after it: 1e-6 of full
+/// scale (-120 dBFS).
+pub const SETTLE_BOUND: f32 = 1.0e-6;
+
 pub const P_DEPTH: usize = 0;
 pub const P_SHARPNESS: usize = 1;
 pub const P_SELECTIVITY: usize = 2;
@@ -166,6 +177,17 @@ impl ResonanceSuppressor {
             s.focus_count += 1;
         }
         s
+    }
+
+    /// Seconds of exact digital silence after which `process` resets the module to its fresh
+    /// state. Follows the Release setting, the longest time constant in the module.
+    pub fn settle_seconds(&self) -> f32 {
+        SETTLE_FACTOR * (self.values[P_RELEASE] * 0.001).clamp(0.02, 2.0) + SETTLE_DETECTOR_S
+    }
+
+    /// [`Self::settle_seconds`] at the sample rate of the last `prepare`.
+    pub fn settle_samples(&self) -> u64 {
+        Engine::settle_samples_for(self.sample_rate as f64, self.values[P_RELEASE] * 0.001)
     }
 
     /// Current reduction in readout band `band` (0..120) for channel set 0 or 1, dB.

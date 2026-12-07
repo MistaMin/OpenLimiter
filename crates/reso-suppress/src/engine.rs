@@ -99,6 +99,10 @@ pub struct Engine {
     bin_band: Vec<i32>,
     seen: u64,
     primed: bool,
+    /// Length of the current run of exact digital silence, in samples.
+    silent: u64,
+    /// The silence run has reached the settle time and the state is fresh already.
+    settled: bool,
     /// Reduction per readout band per channel (L/R, or M/S in mid/side mode), dB, positive.
     pub display: [[f32; DISPLAY_BANDS]; 2],
 }
@@ -171,6 +175,8 @@ impl Engine {
             bin_band,
             seen: 0,
             primed: false,
+            silent: 0,
+            settled: false,
             display: [[0.0; DISPLAY_BANDS]; 2],
         };
         e.reset();
@@ -178,6 +184,11 @@ impl Engine {
     }
 
     pub fn reset(&mut self) {
+        // A fresh object and a settled one skip leading digital zeros (see process); the first
+        // sound then resets once more, which is what makes a setting changed during the pause
+        // and a prepare at a new rate land on the fresh state.
+        self.silent = u64::MAX;
+        self.settled = true;
         for r in self.input.iter_mut().chain(self.output.iter_mut()) {
             r.fill(0.0);
         }
@@ -198,6 +209,15 @@ impl Engine {
         (1usize << order) - 1
     }
 
+    /// Samples of exact digital silence after which [`Engine::process`] resets the engine:
+    /// [`crate::SETTLE_FACTOR`] times the release time in use, with the same clamp as the release
+    /// coefficient, plus [`crate::SETTLE_DETECTOR_S`] for the detector's hold. The per-bin
+    /// reduction decays with the release time constant and can start at 40 dB.
+    pub fn settle_samples_for(sample_rate: f64, release_s: f32) -> u64 {
+        let seconds = crate::SETTLE_FACTOR * release_s.clamp(0.02, 2.0) + crate::SETTLE_DETECTOR_S;
+        (seconds as f64 * sample_rate).ceil() as u64
+    }
+
     pub fn sample_rate(&self) -> f64 {
         self.sample_rate
     }
@@ -207,7 +227,33 @@ impl Engine {
         let n = left.len().min(right.len());
         let keyed = key.is_some();
         let size = self.fft_size as u64;
+        let settle = Self::settle_samples_for(self.sample_rate, s.release_s);
         for i in 0..n {
+            // A run of exact digital silence: the key pair counts too when there is a key. Once
+            // it has lasted the settle time, the reset below makes every field the value a fresh
+            // object has; the run is then skipped whole, so the frame phase stays at zero.
+            let key_silent = match key {
+                Some((a, b)) => a.get(i).copied().unwrap_or(0.0) == 0.0 && b.get(i).copied().unwrap_or(0.0) == 0.0,
+                None => true,
+            };
+            if left[i] == 0.0 && right[i] == 0.0 && key_silent {
+                self.silent = self.silent.saturating_add(1);
+                if self.silent >= settle {
+                    if !self.settled {
+                        self.reset();
+                        self.settled = true;
+                    }
+                    left[i] = 0.0;
+                    right[i] = 0.0;
+                    continue;
+                }
+            } else {
+                if self.settled {
+                    self.reset();
+                }
+                self.silent = 0;
+                self.settled = false;
+            }
             let slot = (self.seen % size) as usize;
             self.input[0][slot] = left[i];
             self.input[1][slot] = right[i];
@@ -218,7 +264,7 @@ impl Engine {
             self.input[2][slot] = kl;
             self.input[3][slot] = kr;
             self.seen += 1;
-            if self.seen % self.hop as u64 == 0 {
+            if self.seen.is_multiple_of(self.hop as u64) {
                 self.process_frame(keyed, s);
             }
             let emit = self.seen as i64 - 1 - self.latency() as i64;
@@ -265,7 +311,7 @@ impl Engine {
         }
     }
 
-    fn to_mid_side(&mut self, a: usize, b: usize) {
+    fn apply_mid_side(&mut self, a: usize, b: usize) {
         for k in 0..self.bins {
             let (l, r) = (self.spectrum[a][k], self.spectrum[b][k]);
             self.spectrum[a][k] = l.add(r).scale(0.5);
@@ -273,7 +319,7 @@ impl Engine {
         }
     }
 
-    fn to_left_right(&mut self) {
+    fn apply_left_right(&mut self) {
         let n = self.fft_size;
         for k in 0..self.bins {
             let (m, s) = (self.spectrum[0][k], self.spectrum[1][k]);
@@ -324,9 +370,9 @@ impl Engine {
             self.analyse(3);
         }
         if s.mid_side {
-            self.to_mid_side(0, 1);
+            self.apply_mid_side(0, 1);
             if keyed {
-                self.to_mid_side(2, 3);
+                self.apply_mid_side(2, 3);
             }
         }
         self.update_focus(s);
@@ -407,7 +453,7 @@ impl Engine {
         let release_coef = (-self.hop_seconds / s.release_s.clamp(0.02, 2.0)).exp();
         let mix = s.mix.clamp(0.0, 1.0);
         let mut shown = [[0.0f32; DISPLAY_BANDS]; 2];
-        for ch in 0..2 {
+        for (ch, sh) in shown.iter_mut().enumerate() {
             for k in 0..bins {
                 let target = self.wanted[ch][k];
                 let cur = &mut self.reduction[ch][k];
@@ -422,12 +468,12 @@ impl Engine {
                 let band = self.bin_band[k];
                 if band >= 0 {
                     let b = band as usize;
-                    shown[ch][b] = shown[ch][b].max(*cur);
+                    sh[b] = sh[b].max(*cur);
                 }
             }
         }
         if s.mid_side {
-            self.to_left_right();
+            self.apply_left_right();
         }
         for ch in 0..2 {
             self.add_frame(ch);

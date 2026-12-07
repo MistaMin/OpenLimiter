@@ -24,7 +24,7 @@ fn noise(slope: f32, level_db: f32, seed: u64) -> Vec<f32> {
             let w = *v;
             b0 = 0.99886 * b0 + w * 0.0555179;
             b1 = 0.99332 * b1 + w * 0.0750759;
-            b2 = 0.96900 * b2 + w * 0.1538520;
+            b2 = 0.96900 * b2 + w * 0.153852;
             b3 = 0.86650 * b3 + w * 0.3104856;
             b4 = 0.55000 * b4 + w * 0.5329522;
             b5 = -0.7616 * b5 - w * 0.0168980;
@@ -306,8 +306,8 @@ fn view_and_meters() {
 #[test]
 fn every_parameter_extreme_stays_bounded() {
     let x = noise(0.0, -20.0, 77);
-    for i in 0..NPARAMS {
-        for v in [PARAMS[i].min, PARAMS[i].max, PARAMS[i].default] {
+    for (i, p) in PARAMS.iter().enumerate() {
+        for v in [p.min, p.max, p.default] {
             let mut m = ResonanceSuppressor::default();
             m.set_param(0, 100.0);
             m.set_param(i, v);
@@ -316,7 +316,7 @@ fn every_parameter_extreme_stays_bounded() {
             for k in 0..24000 / 500 {
                 m.process(&mut l[k * 500..k * 500 + 500], &mut r[k * 500..k * 500 + 500]);
             }
-            assert!(l.iter().chain(&r).all(|s| s.is_finite() && s.abs() < 100.0), "{} = {v}", PARAMS[i].id);
+            assert!(l.iter().chain(&r).all(|s| s.is_finite() && s.abs() < 100.0), "{} = {v}", p.id);
         }
     }
     let mut ids: Vec<&str> = PARAMS.iter().map(|p| p.id).collect();

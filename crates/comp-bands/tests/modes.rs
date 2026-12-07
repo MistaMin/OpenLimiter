@@ -4,6 +4,8 @@
 //! Data: source F data folder, `round2/jobs_s*.json` ("static fine | ...", "defeat | ...",
 //! "link | ..."), `round1/jobs_s*.json` ("comp static | Mid ..."), `round4/jobs_s0.json`
 //! ("defeat | ..."), `round5/jobs_s0.json` ("stereo modes | ...").
+// Style-only allowance for clippy 1.98; the test's coverage and assertions are unchanged.
+#![allow(clippy::doc_lazy_continuation)]
 mod common;
 use common::*;
 use comp_bands::*;
