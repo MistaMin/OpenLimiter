@@ -1,0 +1,120 @@
+-- 16:46:50  17.52 13.37 12.72, heavy slot 80312
+== sequence vst3 run -fix 16:46:51 16:46  up  1:56, 20 users, load averages: 16.76 13.28 12.69
+== discover vst3 16:46:51 16:46  up  1:56, 20 users, load averages: 16.76 13.28 12.69
+REAPER started in 1 s, pid 20186; the model in its environment: ['OPENLIMITER_STEM_MODEL=/Volumes/Developer/OpenGrid/OpenLimiter/crates/stems/build/4stems_fp16.onnx']
+track and plugin: {'fx': 0, 'index': 0, 'items': 1}
+host loaded: ['/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2', '/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/host/a-vst3-fix/reaper.log', '/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/host/songs/peaks/songA.wav.reapeaks', '/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/host/songs/songA.wav', '/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/vendor/src-9860/dist-fix/OpenLimiter.vst3/Contents/MacOS/OpenLimiter']
+3889 parameters in 0 s
+   first: 0 Gain L 0:0 0.0
+   first: 1 Gain R 1:1 0.0
+   first: 2 Threshold 2:2 0.0
+   names with 'stem': 1225; first ones: [(2660, 'Stems Vocals Level'), (2661, 'Stems Vocals Solo'), (2662, 'Stems Vocals Mute'), (2663, 'Stems Drums Level'), (2664, 'Stems Drums Solo'), (2665, 'Stems Drums Mute'), (2666, 'Stems Bass Level'), (2667, 'Stems Bass Solo'), (2668, 'Stems Bass Mute'), (2669, 'Stems Other Level'), (2670, 'Stems Other Solo'), (2671, 'Stems Other Mute')]
+   names with 'other': 3; first ones: [(2669, 'Stems Other Level'), (2670, 'Stems Other Solo'), (2671, 'Stems Other Mute')]
+plugin info: {'latency': '39', 'fx': 0, 'name': 'VST3: OpenLimiter (OpenGrid)', 'numParams': 3889}
+== base (module off) 16:46:52 16:46  up  1:56, 20 users, load averages: 16.76 13.28 12.69
+Classic Limiter (on by default) off: Off
+module off: Off
+module off, two renders: 1152001 frames, taken 1.0 s and 1.0 s; null: (-999.0, -999.0, 1152001, True)
+module off against the song file:  (-999.0, -999.0, 1152001, True)
+== A.1 play once in real time 16:46:56 16:46  up  1:56, 20 users, load averages: 16.29 13.24 12.68
+   holding place before: 0 stem files, 0.0 MB; lists: none; other files 0; total 0.0 MB
+module on: On
+other level -6 dB: -6.0
+plugin latency reported: 0
+played in real time: 25.70 s of wall clock, the play position at the stop 23.98 s (song 24.00 s); 16:47  up  1:57, 20 users, load averages: 13.75 12.88 12.57
+ready after 14 s more (list of 283 pages; the song has 281 full pages of 4096 frames)
+   holding place after play: 1 stem files, 23.2 MB; lists: 52caae..: 283 pages; other files 0; total 23.2 MB
+A.2 offline render after the play: 1152001 frames, taken 1.6 s
+   A.2: stems in from frame 304; pages unprocessed after the first: [] of 281; stretches equal to the module-off render after frame 2048 (start, frames): []
+   holding place after A.2: 1 stem files, 23.2 MB; lists: 52caae..: 283 pages; other files 0; total 23.2 MB
+A.3 offline render after the play: 1152001 frames, taken 1.1 s
+   A.3: stems in from frame 304; pages unprocessed after the first: [] of 281; stretches equal to the module-off render after frame 2048 (start, frames): []
+   holding place after A.3: 1 stem files, 23.2 MB; lists: 52caae..: 283 pages; other files 0; total 23.2 MB
+session saved: /Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/proj/a-vst3-fix.rpp 115612 bytes
+   holding place after the save: 1 stem files, 23.2 MB; lists: 52caae..: 283 pages; other files 0; total 23.2 MB
+   holding place after reopening (speed 0): 1 stem files, 23.2 MB; lists: 52caae..: 283 pages; other files 0; total 23.2 MB
+   speed 0 render taken 1.0 s, session opened in 0.63 s; load 12.16 12.59 12.47
+   speed 0: stems in from frame 304; pages unprocessed after the first: [] of 281; stretches equal to the module-off render after frame 2048 (start, frames): []
+   holding place after the speed-0 render: 1 stem files, 23.2 MB; lists: 52caae..: 283 pages; other files 0; total 23.2 MB
+   holding place after reopening (speed 2): 1 stem files, 23.2 MB; lists: 52caae..: 283 pages; other files 0; total 23.2 MB
+   speed 2 render taken 24.6 s, session opened in 0.64 s; load 10.97 12.27 12.36
+   speed 2: stems in from frame 304; pages unprocessed after the first: [] of 281; stretches equal to the module-off render after frame 2048 (start, frames): []
+   holding place after the speed-2 render: 1 stem files, 23.2 MB; lists: 52caae..: 283 pages; other files 0; total 23.2 MB
+   holding place after reopening (speed 0): 1 stem files, 23.2 MB; lists: 52caae..: 283 pages; other files 0; total 23.2 MB
+   speed 0 render taken 1.0 s, session opened in 0.69 s; load 11.46 12.35 12.38
+   speed 0: stems in from frame 304; pages unprocessed after the first: [] of 281; stretches equal to the module-off render after frame 2048 (start, frames): []
+   holding place after the speed-0 render: 1 stem files, 23.2 MB; lists: 52caae..: 283 pages; other files 0; total 23.2 MB
+== A.4 render in real time (the project's render speed: Online Render) 16:48:11 16:48  up  1:58, 20 users, load averages: 11.46 12.35 12.38
+online: project reopened in 0.65 s; Stems On On, Other Level -6.0, Classic Limiter Off
+   render online: 1152001 frames, taken 24.6 s (song 24.0 s); 16:48  up  1:58, 20 users, load averages: 9.15 11.74 12.16
+   holding place after online: 1 stem files, 23.2 MB; lists: 52caae..: 283 pages; other files 0; total 23.2 MB
+   online render against the module-off render
+  per second: difference (on - off) | what it should be | the rest (difference - expected), dBFS rms
+    0 s    -30.4 |   -30.4 |   -66.8
+    1 s    -28.8 |   -28.8 |  -157.8
+    2 s    -28.5 |   -28.5 |  -160.0
+    3 s    -27.7 |   -27.7 |  -127.3
+    4 s    -35.0 |   -35.0 |  -122.5
+    5 s    -35.4 |   -35.4 |  -121.4
+    6 s    -33.8 |   -33.8 |  -122.0
+    7 s    -35.9 |   -35.9 |  -122.7
+    8 s    -39.9 |   -39.9 |  -124.9
+    9 s    -36.7 |   -36.7 |  -132.5
+   10 s    -35.9 |   -35.9 |  -139.3
+   11 s    -32.4 |   -32.4 |  -122.8
+   12 s    -31.3 |   -31.3 |  -122.0
+   13 s    -34.2 |   -34.2 |  -115.9
+   14 s    -33.6 |   -33.6 |  -110.9
+   15 s    -33.8 |   -33.8 |  -111.4
+   16 s    -29.4 |   -29.4 |  -111.9
+   17 s    -30.8 |   -30.8 |  -111.9
+   18 s    -37.2 |   -37.2 |  -111.7
+   19 s    -30.3 |   -30.3 |  -111.0
+   20 s    -35.6 |   -35.6 |  -112.4
+   21 s    -39.8 |   -39.8 |  -111.9
+   22 s    -32.8 |   -32.8 |  -112.7
+  the first frames:
+     128 frames    -61.2 |   -41.0 |   -41.4
+     512 frames    -41.1 |   -39.9 |   -47.1
+    2048 frames    -40.0 |   -39.8 |   -53.1
+    8192 frames    -37.4 |   -37.4 |   -59.1
+   48000 frames    -30.4 |   -30.4 |   -66.8
+   first frame from which the rest stays under -80 dBFS: 320
+== A.4 render in real time (the project's render speed: Online Render) 16:48:43 16:48  up  1:58, 20 users, load averages: 11.70 12.23 12.33
+online: project reopened in 0.64 s; Stems On On, Other Level -6.0, Classic Limiter Off
+   render online: 1152001 frames, taken 24.7 s (song 24.0 s); 16:49  up  1:59, 20 users, load averages: 11.90 12.21 12.32
+   holding place after online: 1 stem files, 23.2 MB; lists: 52caae..: 283 pages; other files 0; total 23.2 MB
+   online render against the module-off render
+  per second: difference (on - off) | what it should be | the rest (difference - expected), dBFS rms
+    0 s    -30.4 |   -30.4 |   -66.8
+    1 s    -28.8 |   -28.8 |  -157.8
+    2 s    -28.5 |   -28.5 |  -160.0
+    3 s    -27.7 |   -27.7 |  -127.3
+    4 s    -35.0 |   -35.0 |  -122.5
+    5 s    -35.4 |   -35.4 |  -121.4
+    6 s    -33.8 |   -33.8 |  -122.0
+    7 s    -35.9 |   -35.9 |  -122.7
+    8 s    -39.9 |   -39.9 |  -124.9
+    9 s    -36.7 |   -36.7 |  -132.5
+   10 s    -35.9 |   -35.9 |  -139.3
+   11 s    -32.4 |   -32.4 |  -122.8
+   12 s    -31.3 |   -31.3 |  -122.0
+   13 s    -34.2 |   -34.2 |  -115.9
+   14 s    -33.6 |   -33.6 |  -110.9
+   15 s    -33.8 |   -33.8 |  -111.4
+   16 s    -29.4 |   -29.4 |  -111.9
+   17 s    -30.8 |   -30.8 |  -111.9
+   18 s    -37.2 |   -37.2 |  -111.7
+   19 s    -30.3 |   -30.3 |  -111.0
+   20 s    -35.6 |   -35.6 |  -112.4
+   21 s    -39.8 |   -39.8 |  -111.9
+   22 s    -32.8 |   -32.8 |  -112.7
+  the first frames:
+     128 frames    -61.2 |   -41.0 |   -41.4
+     512 frames    -41.1 |   -39.9 |   -47.1
+    2048 frames    -40.0 |   -39.8 |   -53.1
+    8192 frames    -37.4 |   -37.4 |   -59.1
+   48000 frames    -30.4 |   -30.4 |   -66.8
+   first frame from which the rest stays under -80 dBFS: 320
+   against the first offline render (A.2): largest sample difference, rms, frames, bit equal: (-999.0, -999.0, 1152001, True)
+1x offline: project reopened in 0.69 s; Stems On On, Other Level -6.0, Classic Limiter Off

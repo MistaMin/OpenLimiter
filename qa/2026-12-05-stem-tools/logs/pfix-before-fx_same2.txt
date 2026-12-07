@@ -1,0 +1,10 @@
+12:02  up 1 day,  1:15, 16 users, load averages: 8.69 23.96 38.29
+Sat Dec  5 12:02:24 CET 2026
+   crate alone, mode 0: 24 states written
+   crate alone, mode 1: 24 states written
+   crate alone, mode 2: 24 states written
+   crate alone, mode 3: 24 states written
+   crate alone, mode 4: 24 states written
+exit 0
+Sat Dec  5 12:02:53 CET 2026
+12:02  up 1 day,  1:16, 16 users, load averages: 7.49 22.21 37.16

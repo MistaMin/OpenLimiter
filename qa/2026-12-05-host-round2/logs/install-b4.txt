@@ -1,0 +1,5 @@
+build 4 (9b9798e) installed to the user folders, Sat Dec  5 14:06:28 CET 2026
+sha1 27f9bafa09424e5a885ef70a17646b4782363756  sha256 8578c9bc898acfa9823622ff9821ee7718642e946fdff9ccaf2fea15bde0a016  Library/Audio/Plug-Ins/CLAP/OpenLimiter.clap/Contents/MacOS/OpenLimiter  (dist copy equal: yes)
+sha1 61504ea582f5041dcd7b29f05291976ccd99ae6a  sha256 b337a4a9ef2d753017b49817c6100e3dd62a03141fb1fd9271a7b5c06f802dd5  Library/Audio/Plug-Ins/VST3/OpenLimiter.vst3/Contents/MacOS/OpenLimiter  (dist copy equal: yes)
+sha1 bb9ed176b02dedd44b3db517ddd749a4700e45a4  sha256 89a511cb486702b64a71244177107b185785d7413be187cb3baf84a609eee891  Library/Audio/Plug-Ins/Components/OpenLimiter.component/Contents/MacOS/OpenLimiter  (dist copy equal: yes)
+x86_64 arm64

@@ -1,0 +1,21 @@
+11:37  up 1 day, 50 mins, 16 users, load averages: 116.22 76.10 50.71
+Sat Dec  5 11:37:20 CET 2026
+== crate alone, Linear Phase, flat: noise, a reset, noise; holes = samples after the reset and the latency that are not the delayed input
+-- as fast as it goes (an offline bounce)
+   Low      (latency  1024): 0 holes (first None, last None) | 0 holes (first None, last None) | 0 holes (first None, last None) | 0 holes (first None, last None); all 4 trials bit equal: false
+   Medium   (latency  2048): 0 holes (first None, last None) | 0 holes (first None, last None) | 0 holes (first None, last None) | 0 holes (first None, last None); all 4 trials bit equal: false
+   High     (latency  4096): 0 holes (first None, last None) | 0 holes (first None, last None) | 0 holes (first None, last None) | 0 holes (first None, last None); all 4 trials bit equal: false
+   Maximum  (latency  8192): 0 holes (first None, last None) | 0 holes (first None, last None) | 0 holes (first None, last None) | 0 holes (first None, last None); all 4 trials bit equal: false
+-- in real time
+   Low      (latency  1024): 0 holes (first None, last None) | 0 holes (first None, last None) | 0 holes (first None, last None); all 3 trials bit equal: true
+   Medium   (latency  2048): 0 holes (first None, last None) | 0 holes (first None, last None) | 0 holes (first None, last None); all 3 trials bit equal: true
+   High     (latency  4096): 0 holes (first None, last None) | 0 holes (first None, last None) | 0 holes (first None, last None); all 3 trials bit equal: true
+   Maximum  (latency  8192): 0 holes (first None, last None) | 0 holes (first None, last None) | 0 holes (first None, last None); all 3 trials bit equal: true
+
+== the stem module, the real vocals: PrecisionEQ on the vocals, flat, vocals alone; reset, then a pass at once; against the vocals with the tool off, aligned by the reported latency, from 0.1 s
+stems ready after 5 s, 98304 samples at 48000 Hz
+   a pass right after the reset (an offline bounce): latency 2048; four passes: 0 samples off (first None, last None), largest -141.0 dBFS | 0 samples off (first None, last None), largest -141.0 dBFS | 0 samples off (first None, last None), largest -141.0 dBFS | 0 samples off (first None, last None), largest -141.0 dBFS; bit equal to each other: false
+   a pass 1.5 s after the reset: latency 2048; four passes: 0 samples off (first None, last None), largest -141.0 dBFS | 0 samples off (first None, last None), largest -141.0 dBFS | 0 samples off (first None, last None), largest -141.0 dBFS | 0 samples off (first None, last None), largest -141.0 dBFS; bit equal to each other: false
+exit 0
+Sat Dec  5 11:38:52 CET 2026
+11:38  up 1 day, 52 mins, 16 users, load averages: 104.98 83.01 56.06

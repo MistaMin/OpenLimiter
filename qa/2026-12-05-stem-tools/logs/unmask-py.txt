@@ -1,0 +1,12 @@
+module, Suppressor on other, key partials: gain at the key's partials -18.0, -15.1, -15.4, -16.7, -15.1, -15.5, -10.8, -10.8 dB; midway between them -0.02, -0.01, -0.03, -0.09, -0.00, -0.00, -0.00 dB
+module, Suppressor on other, key silent-key: gain at the key's partials -0.0, -0.0, -0.0, -0.0, -0.0, -0.0, -0.0, +0.0 dB; midway between them -0.00, -0.00, -0.00, -0.00, -0.00, -0.00, -0.00 dB
+module, Suppressor on vocals, key partials: gain at the key's partials -18.0, -15.1, -15.2, -16.8, -15.1, -15.3, -11.4, -10.8 dB; midway between them -0.03, -0.10, -0.01, -0.03, -0.00, -0.01, -0.01 dB
+module, Suppressor on vocals, key silent-key: gain at the key's partials -0.0, -0.0, -0.0, -0.0, -0.0, +0.0, -0.0, -0.0 dB; midway between them -0.00, -0.00, -0.00, -0.00, -0.00, -0.00, -0.00 dB
+keyed by vocals: bins where the vocal stem is -40..200 dBFS: 794 bins, median gain -17.9 dB, cut by more than 6 dB in 100 %
+keyed by vocals: bins where the vocal stem is -60..-40 dBFS: 10061 bins, median gain -17.5 dB, cut by more than 6 dB in 99 %
+keyed by vocals: bins where the vocal stem is -80..-60 dBFS: 35960 bins, median gain -14.4 dB, cut by more than 6 dB in 92 %
+keyed by vocals: bins where the vocal stem is -300..-90 dBFS: 11851 bins, median gain -2.0 dB, cut by more than 6 dB in 22 %
+crate-other: gain at the partials -18.0, -15.1, -15.4, -16.7, -15.1, -15.5, -10.8, -10.8; midway -0.02, -0.01, -0.03, -0.09, -0.00, -0.00, -0.00
+crate-other-20dB: gain at the partials -18.0, -15.1, -15.4, -16.7, -15.1, -15.5, -10.8, -10.8; midway -0.02, -0.01, -0.03, -0.09, -0.00, -0.00, -0.00
+crate-vocals: gain at the partials -18.0, -15.1, -15.2, -16.8, -15.1, -15.3, -11.4, -10.8; midway -0.03, -0.10, -0.01, -0.03, -0.00, -0.01, -0.01
+the same stem 20 dB quieter: gain in every time and frequency bin above -90 dBFS differs by 0.000 dB at most, 99.9th percentile 0.0001 dB (112476 bins)

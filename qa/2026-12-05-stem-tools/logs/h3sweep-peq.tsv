@@ -1,0 +1,89 @@
+index	id	result	detail
+1127	peqOn	conditional	state 1
+1128	peqStem	conditional	state 1
+1129	peqB1On	conditional	state 1
+1130	peqB1Type	acts	at 47, -6.4 dBFS
+1131	peqB1Freq	conditional	state 2
+1132	peqB1Gain	acts	at -30, -31.8 dBFS
+1133	peqB1Q	conditional	state 6
+1134	peqB1Slope	conditional	state 10
+1135	peqB1Placement	DEAD	
+1136	peqB1Pan	DEAD	
+1137	peqB1Solo	conditional	state 2
+1138	peqB1Phase	conditional	state 2
+1139	peqB2On	conditional	state 1
+1140	peqB2Type	acts	at 47, -6.5 dBFS
+1141	peqB2Freq	conditional	state 7
+1142	peqB2Gain	acts	at -30, -25.2 dBFS
+1143	peqB2Q	conditional	state 7
+1144	peqB2Slope	conditional	state 13
+1145	peqB2Placement	DEAD	
+1146	peqB2Pan	DEAD	
+1147	peqB2Solo	conditional	state 7
+1148	peqB2Phase	conditional	state 7
+1149	peqB3On	conditional	state 1
+1150	peqB3Type	acts	at 47, -6.6 dBFS
+1151	peqB3Freq	conditional	state 1
+1152	peqB3Gain	acts	at -30, -19.1 dBFS
+1153	peqB3Q	conditional	state 1
+1154	peqB3Slope	conditional	state 15
+1155	peqB3Placement	DEAD	
+1156	peqB3Pan	DEAD	
+1157	peqB3Solo	conditional	state 1
+1158	peqB3Phase	conditional	state 1
+1159	peqB4On	conditional	state 1
+1160	peqB4Type	acts	at 47, -7.0 dBFS
+1161	peqB4Freq	conditional	state 1
+1162	peqB4Gain	acts	at -30, -14.3 dBFS
+1163	peqB4Q	conditional	state 1
+1164	peqB4Slope	conditional	state 3
+1165	peqB4Placement	DEAD	
+1166	peqB4Pan	DEAD	
+1167	peqB4Solo	conditional	state 1
+1168	peqB4Phase	conditional	state 1
+1169	peqB5On	conditional	state 1
+1170	peqB5Type	acts	at 47, -8.4 dBFS
+1171	peqB5Freq	conditional	state 1
+1172	peqB5Gain	acts	at -30, -11.0 dBFS
+1173	peqB5Q	conditional	state 4
+1174	peqB5Slope	conditional	state 13
+1175	peqB5Placement	DEAD	
+1176	peqB5Pan	DEAD	
+1177	peqB5Solo	conditional	state 1
+1178	peqB5Phase	conditional	state 1
+1179	peqB6On	conditional	state 1
+1180	peqB6Type	acts	at 47, -9.3 dBFS
+1181	peqB6Freq	conditional	state 1
+1182	peqB6Gain	acts	at -30, -9.4 dBFS
+1183	peqB6Q	conditional	state 1
+1184	peqB6Slope	conditional	state 1
+1185	peqB6Placement	DEAD	
+1186	peqB6Pan	DEAD	
+1187	peqB6Solo	conditional	state 1
+1188	peqB6Phase	conditional	state 1
+1189	peqB7On	conditional	state 1
+1190	peqB7Type	acts	at 47, -9.6 dBFS
+1191	peqB7Freq	conditional	state 1
+1192	peqB7Gain	acts	at -30, -9.0 dBFS
+1193	peqB7Q	conditional	state 1
+1194	peqB7Slope	conditional	state 6
+1195	peqB7Placement	DEAD	
+1196	peqB7Pan	DEAD	
+1197	peqB7Solo	conditional	state 1
+1198	peqB7Phase	conditional	state 1
+1199	peqB8On	conditional	state 1
+1200	peqB8Type	acts	at 47, -10.3 dBFS
+1201	peqB8Freq	conditional	state 1
+1202	peqB8Gain	acts	at -30, -9.3 dBFS
+1203	peqB8Q	conditional	state 2
+1204	peqB8Slope	conditional	state 12
+1205	peqB8Placement	DEAD	
+1206	peqB8Pan	DEAD	
+1207	peqB8Solo	conditional	state 1
+1208	peqB8Phase	conditional	state 1
+1209	peqLinearPhaseQuality	conditional	state 1
+1210	peqWindowShape	conditional	state 1
+1211	peqWindowParameter	conditional	state 1
+1212	peqOutputGain	acts	at -24, -7.0 dBFS
+1213	peqGainScale	conditional	state 2
+1214	peqAutoGain	conditional	state 1

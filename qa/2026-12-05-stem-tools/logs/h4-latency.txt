@@ -1,0 +1,53 @@
+10:30  up 23:43, 16 users, load averages: 4.97 10.84 20.18
+Sat Dec  5 10:30:04 CET 2026
+stems ready after 2 s, 98304 samples at 48000 Hz
+each tool alone: do nothing | as it comes (difference to the delayed input, dBFS)
+  voxComp      latency    87:  -240.0 |  -240.0
+  voxSone      latency  2160:  -240.0 |   -28.2
+  drumSone     latency  2160:  -240.0 |   -15.9
+  drumRestore  latency   103:  -240.0 |   -11.1
+  mband        latency  3047:  -144.5 |   -13.6
+  drumPunch    latency    32:  -240.0 |  -240.0
+  drumClip     latency  2686:  -144.5 |  -144.5
+  bassOver     latency     1:  -240.0 |   -58.2
+  drumOver     latency     1:  -240.0 |   -39.6
+  voxOver      latency     1:  -240.0 |   -49.1
+  supp         latency  2047:  -141.0 |  -141.0
+  deq          latency     0:  -240.0 |  -240.0
+  peq          latency  2048:  -138.5 |  -138.5
+
+cases (table = REPORT 9.8 at 48 kHz): reported latency, null at it / one earlier / one later, best lag by correlation
+  nothing on
+    reported     0 (table     0) | null  -240.0 / -240.0 /   -6.7 dBFS | best lag     0 | repeat same | as they come -240.0 dBFS -> ok
+  DynEQ
+    reported     0 (table     0) | null  -240.0 / -240.0 /   -6.7 dBFS | best lag     0 | repeat same | as they come -240.0 dBFS -> ok
+  DynEQ, look-ahead 20 ms
+    reported   960 (table   960) | null  -240.0 /   -6.7 /   -6.7 dBFS | best lag   960 | repeat same | as they come -240.0 dBFS -> ok
+  Suppressor
+    reported  2047 (table  2047) | null  -141.0 /   -6.7 /   -6.7 dBFS | best lag  2047 | repeat same | as they come -141.0 dBFS -> ok
+  PrecisionEQ, Low
+    reported  1024 (table  1024) | null  -138.5 /   -6.7 /   -6.7 dBFS | best lag  1024 | repeat same | as they come -138.5 dBFS -> ok
+  PrecisionEQ, Medium
+    reported  2048 (table  2048) | null  -138.5 /   -6.7 /   -6.7 dBFS | best lag  2048 | repeat same | as they come -138.5 dBFS -> ok
+  PrecisionEQ, High
+    reported  4096 (table  4096) | null  -142.6 /   -6.7 /   -6.7 dBFS | best lag  4096 | repeat same | as they come -142.6 dBFS -> ok
+  PrecisionEQ, Maximum
+    reported  8192 (table  8192) | null  -138.5 /   -6.7 /   -6.7 dBFS | best lag  8192 | repeat same | as they come -138.5 dBFS -> ok
+  Suppressor and PrecisionEQ on the vocals
+    reported  4095 (table  4095) | null  -138.5 /   -6.7 /   -6.7 dBFS | best lag  4095 | repeat same | as they come -138.5 dBFS -> ok
+  Suppressor on the vocals, PrecisionEQ on the drums
+    reported  2048 (table  2048) | null  -136.5 /   -6.7 /   -6.7 dBFS | best lag  2048 | repeat same | as they come -136.5 dBFS -> ok
+PrecisionEQ render did not repeat
+  Suppressor, DynEQ, PrecisionEQ, compressor, DualSone on the vocals
+    reported  6342 (table  6342) | null  -138.5 /   -6.7 /   -6.7 dBFS | best lag  6342 | repeat same | as they come  -26.5 dBFS -> ok
+  drum overtones, Punch & Energy, clipper
+    reported  2719 (table  2719) | null  -150.5 /   -6.7 /   -6.7 dBFS | best lag  2719 | repeat same | as they come  -39.6 dBFS -> ok
+PrecisionEQ render did not repeat
+  every tool on, each on its start stem
+    reported  8029 (table  8029) | null  -138.5 /   -6.7 /   -6.7 dBFS | best lag  8029 | repeat same | as they come  -14.3 dBFS -> ok
+PrecisionEQ render did not repeat
+  worst case: all on the vocals that can be, PrecisionEQ Maximum, DynEQ look-ahead 20 ms
+    reported 16494 (table 16494) | null  -138.5 /   -6.7 /   -6.7 dBFS | best lag 16494 | repeat same | as they come  -14.2 dBFS -> ok
+exit 0
+Sat Dec  5 10:31:20 CET 2026
+10:31  up 23:44, 16 users, load averages: 5.09 9.64 18.94

@@ -1,0 +1,40 @@
+== step 2, setup 15:08:02 15:08  up 1 day,  4:21, 16 users, load averages: 6.87 7.51 15.95
+hot song: gain 7.14 dB, peak 6.00 dBFS, 1152001 frames -> /Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/host/songs/songA_hot.wav
+   plug-in loaded from: ['/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/release104/VST3/OpenLimiter.vst3/Contents/MacOS/OpenLimiter']
+   1985 parameters
+   Classic Limiter On: On ; Threshold: 0.0 ; Output: 0.0 ; Gain L/R: 0.0 0.0 ; Stems On: -
+saved /Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/proj/rt-vst3-104.rpp
+== step 2, 40 full-speed offline renders of the hot song (limiter on, ceiling 0 dBFS) 15:08:09 15:08  up 1 day,  4:21, 16 users, load averages: 7.36 7.60 15.94
+   project reopened (full speed) in 0.16 s
+   render 0: 0.6 s taken (peak 0.00 dBFS), the reference for this run
+   0 of 39 renders (after the reference) have a hole; frames lost []; frames over the ceiling []; worst peak over -
+== step 2, 200 full-speed offline renders of the hot song (limiter on, ceiling 0 dBFS) 15:09:28 15:09  up 1 day,  4:22, 16 users, load averages: 8.35 7.91 15.31
+   project reopened (full speed) in 0.14 s
+   render 0: 0.6 s taken (peak 0.00 dBFS), the reference for this run
+   0 of 199 renders (after the reference) have a hole; frames lost []; frames over the ceiling []; worst peak over -
+REAPER quit (the objects' rings are written when they are destroyed)
+== step 2, quiet online renders (nothing done to the track) 15:19:14 15:19  up 1 day,  4:32, 16 users, load averages: 5.54 7.38 11.81
+   project reopened (online render) in 0.19 s
+render 0: 24.3 s taken; load 4.52 6.99 11.54
+   render 0 gate: 0 calls that took the gate {}; hold max - us; wait (us) median -, p90 -, max -;  ungated state calls: 0;  runs of dry blocks: 0 (blocks [], frames [], frames total 0, peak of the dry output [] dB)
+render 1: 24.3 s taken; load 5.95 7.11 11.45
+   render 1 gate: 0 calls that took the gate {}; hold max - us; wait (us) median -, p90 -, max -;  ungated state calls: 0;  runs of dry blocks: 0 (blocks [], frames [], frames total 0, peak of the dry output [] dB)
+render 2: 24.3 s taken; load 8.44 7.57 11.49
+   render 2 gate: 0 calls that took the gate {}; hold max - us; wait (us) median -, p90 -, max -;  ungated state calls: 0;  runs of dry blocks: 0 (blocks [], frames [], frames total 0, peak of the dry output [] dB)
+   render 2 against render 1 render: 1152000 frames; peak 0.00 dBFS (baseline 0.00); frames differing from the baseline: 0 in 0 stretches []; frames over the baseline's peak: 0; peak inside the stretches [] dBFS
+render 3: 24.3 s taken; load 7.38 7.37 11.30
+   render 3 gate: 0 calls that took the gate {}; hold max - us; wait (us) median -, p90 -, max -;  ungated state calls: 0;  runs of dry blocks: 0 (blocks [], frames [], frames total 0, peak of the dry output [] dB)
+   render 3 against render 1 render: 1152000 frames; peak 0.00 dBFS (baseline 0.00); frames differing from the baseline: 0 in 0 stretches []; frames over the baseline's peak: 0; peak inside the stretches [] dBFS
+render 4: 24.3 s taken; load 6.78 7.23 11.14
+   render 4 gate: 0 calls that took the gate {}; hold max - us; wait (us) median -, p90 -, max -;  ungated state calls: 0;  runs of dry blocks: 0 (blocks [], frames [], frames total 0, peak of the dry output [] dB)
+   render 4 against render 1 render: 1152000 frames; peak 0.00 dBFS (baseline 0.00); frames differing from the baseline: 0 in 0 stretches []; frames over the baseline's peak: 0; peak inside the stretches [] dBFS
+render 5: 24.2 s taken; load 5.84 6.97 10.93
+   render 5 gate: 0 calls that took the gate {}; hold max - us; wait (us) median -, p90 -, max -;  ungated state calls: 0;  runs of dry blocks: 0 (blocks [], frames [], frames total 0, peak of the dry output [] dB)
+   render 5 against render 1 render: 1152000 frames; peak 0.00 dBFS (baseline 0.00); frames differing from the baseline: 0 in 0 stretches []; frames over the baseline's peak: 0; peak inside the stretches [] dBFS
+render 6: 24.3 s taken; load 4.88 6.65 10.70
+   render 6 gate: 0 calls that took the gate {}; hold max - us; wait (us) median -, p90 -, max -;  ungated state calls: 0;  runs of dry blocks: 0 (blocks [], frames [], frames total 0, peak of the dry output [] dB)
+   render 6 against render 1 render: 1152000 frames; peak 0.00 dBFS (baseline 0.00); frames differing from the baseline: 0 in 0 stretches []; frames over the baseline's peak: 0; peak inside the stretches [] dBFS
+render 7: 24.2 s taken; load 4.44 6.40 10.49
+   render 7 gate: 0 calls that took the gate {}; hold max - us; wait (us) median -, p90 -, max -;  ungated state calls: 0;  runs of dry blocks: 0 (blocks [], frames [], frames total 0, peak of the dry output [] dB)
+   render 7 against render 1 render: 1152000 frames; peak 0.00 dBFS (baseline 0.00); frames differing from the baseline: 0 in 0 stretches []; frames over the baseline's peak: 0; peak inside the stretches [] dBFS
+REAPER quit (the objects' rings are written when they are destroyed)

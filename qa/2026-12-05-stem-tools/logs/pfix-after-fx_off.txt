@@ -1,0 +1,28 @@
+11:51  up 1 day,  1:04, 16 users, load averages: 8.55 38.68 53.16
+Sat Dec  5 11:51:11 CET 2026
+   voxComp      3 parameters move the latency (base 87); at the write / in the block of the write / late: while off [3, 0, 0], right after the switch [3, 0, 0], while running [3, 0, 0]
+   voxSone      no parameter moves the latency (base 2160)
+   drumSone     no parameter moves the latency (base 2160)
+   drumRestore  1 parameters move the latency (base 103); at the write / in the block of the write / late: while off [1, 0, 0], right after the switch [1, 0, 0], while running [1, 0, 0]
+   mband        17 parameters move the latency (base 3047); at the write / in the block of the write / late: while off [16, 0, 1], right after the switch [16, 0, 1], while running [16, 0, 1]
+        LATE mbandZeroLatency written while the tool is off: at once 3047, then [3047, 3047, 3047, 2560], settled Some(2560) (target 2560)
+        LATE mbandZeroLatency written right after the switch: at once 3047, then [3047, 3047, 3047, 2560], settled Some(2560) (target 2560)
+        LATE mbandZeroLatency written while the tool runs: at once 3047, then [3047, 2560, 2560, 2560], settled Some(2560) (target 2560)
+   drumPunch    1 parameters move the latency (base 32); at the write / in the block of the write / late: while off [1, 0, 0], right after the switch [1, 0, 0], while running [1, 0, 0]
+   drumClip     2 parameters move the latency (base 2686); at the write / in the block of the write / late: while off [2, 0, 0], right after the switch [2, 0, 0], while running [0, 0, 2]
+        LATE drumClipAa written while the tool runs: at once 2686, then [2686, 2686, 2685, 2685], settled Some(2685) (target 2685)
+        LATE drumClipOversampling written while the tool runs: at once 2686, then [2686, 2686, 2711, 2711], settled Some(2711) (target 2711)
+   bassOver     1 parameters move the latency (base 1); at the write / in the block of the write / late: while off [1, 0, 0], right after the switch [1, 0, 0], while running [1, 0, 0]
+   drumOver     1 parameters move the latency (base 1); at the write / in the block of the write / late: while off [1, 0, 0], right after the switch [1, 0, 0], while running [1, 0, 0]
+   voxOver      1 parameters move the latency (base 1); at the write / in the block of the write / late: while off [1, 0, 0], right after the switch [1, 0, 0], while running [1, 0, 0]
+   supp         no parameter moves the latency (base 2047)
+   deq          1 parameters move the latency (base 0); at the write / in the block of the write / late: while off [1, 0, 0], right after the switch [1, 0, 0], while running [1, 0, 0]
+   peq          1 parameters move the latency (base 2048); at the write / in the block of the write / late: while off [1, 0, 0], right after the switch [1, 0, 0], while running [0, 0, 1]
+        LATE peqLinearPhaseQuality written while the tool runs: at once 2048, then [2048, 1024, 1024, 1024], settled Some(1024) (target 1024)
+   voxVerb      no parameter moves the latency (base 0)
+
+   29 parameters move the latency; at the write / in the block of the write / late: while the tool is off [28, 0, 1], right after the switch [28, 0, 1], while it runs [25, 0, 4]
+   6 cases late or not ending at the figure the tool has
+exit 0
+Sat Dec  5 11:51:53 CET 2026
+11:51  up 1 day,  1:05, 16 users, load averages: 8.02 34.34 50.81

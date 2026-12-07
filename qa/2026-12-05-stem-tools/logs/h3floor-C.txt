@@ -1,0 +1,19 @@
+ 9:40  up 22:53, 16 users, load averages: 22.47 43.82 73.92
+Sat Dec  5 09:40:37 CET 2026
+13689482 samples at 48000 Hz; the Suppressor's default Depth is 0 %, Floor -80 dB
+depth 0 floor -80 done (latency 2047)
+depth 0 floor -70 done (latency 2047)
+depth 0 floor -60 done (latency 2047)
+depth 0 floor -50 done (latency 2047)
+depth 50 floor -80 done (latency 2047)
+depth 50 floor -70 done (latency 2047)
+depth 50 floor -60 done (latency 2047)
+depth 50 floor -50 done (latency 2047)
+depth 100 floor -80 done (latency 2047)
+depth 100 floor -70 done (latency 2047)
+depth 100 floor -60 done (latency 2047)
+depth 100 floor -50 done (latency 2047)
+done
+exit 0
+Sat Dec  5 09:43:06 CET 2026
+ 9:43  up 22:56, 16 users, load averages: 36.60 43.01 68.91

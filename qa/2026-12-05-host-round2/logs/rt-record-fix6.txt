@@ -1,0 +1,19 @@
+== real-time recording of the output 15:48:53 load 9.74 9.69 9.53 heavy slot held by pid 14538
+   plug-in loaded from: ['/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/vendor/src-9860/dist-fix/OpenLimiter.vst3/Contents/MacOS/OpenLimiter']
+   reference (offline, full speed): peak 0.00 dBFS
+   quiet changes   0 of   0; recorded 1204224 frames from 0.000 s; peak -0.00 dBFS; samples over the ceiling 0; largest difference from the reference 5.4 dBFS; stretches above -60 dBFS: 1 [(0, 1152000)]; load 9.77 9.77 9.57; heavy slot held by pid 14538
+   blip  changes   0 of   0; recorded 1202688 frames from 0.000 s; peak -0.00 dBFS; samples over the ceiling 0; largest difference from the reference 5.4 dBFS; stretches above -60 dBFS: 1 [(0, 1152000)]; load 8.82 9.56 9.50; heavy slot held by pid 14538
+   save  changes  12 of  12; recorded 1208832 frames from 0.000 s; peak -0.00 dBFS; samples over the ceiling 0; largest difference from the reference 5.4 dBFS; stretches above -60 dBFS: 1 [(0, 1152000)]; load 7.79 9.23 9.37; heavy slot held by pid 14538
+   name  changes 300 of 300; recorded 1199104 frames from 0.000 s; peak -0.00 dBFS; samples over the ceiling 0; largest difference from the reference 5.4 dBFS; stretches above -60 dBFS: 1 [(0, 1152000)]; load 8.64 9.28 9.39; heavy slot held by pid 21904
+   color changes 300 of 300; recorded 1200128 frames from 0.000 s; peak -0.00 dBFS; samples over the ceiling 0; largest difference from the reference 5.4 dBFS; stretches above -60 dBFS: 1 [(0, 1152000)]; load 8.71 9.25 9.37; heavy slot held by pid 21904
+   undo  changes 150 of 150; recorded 1199104 frames from 0.000 s; peak -0.00 dBFS; samples over the ceiling 0; largest difference from the reference 5.4 dBFS; stretches above -60 dBFS: 1 [(0, 1152000)]; load 8.49 9.15 9.33; heavy slot held by pid 21904
+== real-time recording of the output 15:53:03 load 6.51 8.53 9.09 heavy slot held by pid 21904
+   plug-in loaded from: ['/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/vendor/src-9860/dist-fix/OpenLimiter.vst3/Contents/MacOS/OpenLimiter']
+   reference (offline, full speed): peak 0.00 dBFS
+-- the same takes read again, aligned 15:53:39
+   quiet lag -1024; 1150976 frames compared; peak -0.00 dBFS; samples over the ceiling 0; largest difference from the reference -144.7 dBFS; frames above -60 dBFS 0 in 0 stretches []
+   blip  lag -1024; 1150976 frames compared; peak -0.00 dBFS; samples over the ceiling 0; largest difference from the reference -9.1 dBFS; frames above -60 dBFS 7160 in 9 stretches [(668160, 670476), (671177, 673296), (674110, 676519), (677165, 678273), (680326, 685432), (686236, 686397)]
+   save  lag -1024; 1150976 frames compared; peak -0.00 dBFS; samples over the ceiling 0; largest difference from the reference -144.7 dBFS; frames above -60 dBFS 0 in 0 stretches []
+   name  lag -1024; 1150976 frames compared; peak -0.00 dBFS; samples over the ceiling 0; largest difference from the reference -144.7 dBFS; frames above -60 dBFS 0 in 0 stretches []
+   color lag -1024; 1150976 frames compared; peak -0.00 dBFS; samples over the ceiling 0; largest difference from the reference -144.7 dBFS; frames above -60 dBFS 0 in 0 stretches []
+   undo  lag -1024; 1150976 frames compared; peak -0.00 dBFS; samples over the ceiling 0; largest difference from the reference -144.7 dBFS; frames above -60 dBFS 0 in 0 stretches []

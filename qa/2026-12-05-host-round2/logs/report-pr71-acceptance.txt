@@ -1,0 +1,59 @@
+Acceptance of pull request 71 (render-hole fix) before the merge: PASSED on its head, SDK 0f3a7b1.
+No render differs, no sample over the ceiling, real time equal to the offline render. (4ed7cce, the head before, passed too.)
+
+Builds: plug-in 703dab6 (branch next), unchanged, against git-archive copies of the SDK; the build's SDK pin check overridden,
+every SDK crate recompiled. arm64.
+  0f3a7b1: VST3 sha1 1b59d6044fed, CLAP sha1 579a8639c229 (vendor/src-703/dist-0f3a; logs/build-0f3a.log). 19:06 to 19:28.
+  4ed7cce: VST3 sha1 e5738635d304 (vendor/src-703/dist-acc; logs/build-acc.log). 17:53 to 18:07.
+Host: REAPER 7.80, private config, 48 kHz, block 512, limiter on, ceiling 0.00 dBFS, stems off. 2026-12-07.
+Evidence (0f3a7b1): logs/acceptance-0f3a.txt (summary), rt-gate-0f3a20.txt, rt-gate-0f3a6.txt, rt-record-0f3a6.txt,
+rt-gate-clap20.txt; takes in host/rec-0f3a6. (4ed7cce): logs/acceptance-acc.txt and its three logs.
+
+BOUNCE: full-speed offline render, 32-bit float, renders after a reference; "differ" = any sample not equal to the reference
+                           0f3a7b1 (NEW)      4ed7cce            first fix 0235f72   build 4 (9b9798e + 247999b)
+VST3, song +20 dBFS
+  renders that differ      0 of 199           0 of 199           0 of 199            probe build 7 of 199; clean* 3 of 199
+  largest peak, dBFS       0.00               0.00               0.00                probe build +8.56
+  samples over 0 dBFS      0                  0                  0                   probe build 114 to 473 per hole
+  load, 1 min (median)     6.5-25.2 (10.9)    6.5-39.7 (13.3)    31-34               4-10
+VST3, song +6 dBFS
+  renders that differ      0 of 199           0 of 199           0 of 199            clean* 6 of 199; probe build 1 of 29
+  largest peak, dBFS       0.00               0.00               0.00                not measured (24-bit)
+  samples over 0 dBFS      0                  0                  0                   not measured (24-bit)
+  load, 1 min (median)     7.6-75.1 (9.6)     6.1-11.4 (9.5)     9-10                4-10
+CLAP, song +20 dBFS
+  renders that differ      0 of 50            not run            not run             not run
+  largest peak / over      0.00 / 0
+  load (start; after)      15.6-16.5; 9.2
+* clean bundle = 24-bit renders: anything over full scale is clipped in the file.
+CLAP needed only the build and a path (clap_path_macos-aarch64 in my private config). The host held open my build's CLAP, not
+the one in the user's plug-in folder (rt-gate-clap20.txt). Its last render is sample-equal to the VST3's last of the same song.
+Heavy slot (two places, others' runs; mine ended before each series): VST3 +20 both held in 83 of 92 samples, +6 in 85 of 90;
+not sampled for CLAP. 4ed7cce (one place then): 71 of 71 and 55 of 59.
+
+REAL TIME (VST3): transport play, master muted, the plug-in's output recorded in float and compared sample by sample with an
+offline render of the same project. 25 s per pass. A frame is "off" when it differs by more than -60 dBFS.
+                           0f3a7b1 (NEW)             4ed7cce                  first fix 0235f72
+  load, 1 min (median)     17.4-58.7 (30.6)          9.4-15.4 (11.9)          6.5-14.9
+  quiet                    0 off, -144.7 dBFS        same                     same
+  12 project saves         0 off, -144.7 dBFS        same                     same
+  300 renames              0 off, -144.7 dBFS        same                     same
+  300 colour changes       0 off, -144.7 dBFS        same                     same
+  150 undo points          0 off, -144.7 dBFS        same                     same
+  samples over 0 dBFS      0 in every pass           0                        0
+  CONTROL: host bypass     18923 off, 4 over         15209 off, 0 over        7160 off, 0 over
+All changes were made (12/12, 300/300, 300/300, 150/150). The control is one bypass for one script-loop run at 14 s; on 0f3a7b1
+it also shows samples over the ceiling, so an over would have been seen. Both heavy places held in 36 of 36 samples (0f3a7b1).
+The take lies 1024 frames early: 1150976 of 1152000 frames are compared, the song's first 1024 are not seen.
+Build 4 in real time (probe build, 12-05, load 4 to 9): 0 dry blocks in the same four passes.
+
+NOT SHOWN BY THIS RUN
+  - The SDK's dry_blocks and waited_blocks counts: REAPER does not show them and these builds carry no probe.
+  - CLAP: no real-time run, no +6 series, and no CLAP series was ever run on an unfixed build, so it is not known that this
+    one would have shown the fault. AU, AAX, LV2, other hosts: not run.
+  - A save during an online render (REAPER does not run its script loop then). This plug-in's state is parameters only, so the
+    real-time saves take no gate. (The call that cut build 4's holes is the host's track-info call after each load, read from the
+    12-05 probe runs, not re-measured here.)
+
+CORRECTION to logs/report-pr71-part2.txt: its bounce table is headed "32-bit float"; the build 4 clean-bundle and released
+1.0.4-Beta rows were 24-bit renders. Their counts of differing renders stand; their files cannot show a level over full scale.

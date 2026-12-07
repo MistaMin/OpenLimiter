@@ -1,0 +1,15 @@
+12:54  up 1 day,  2:08, 16 users, load averages: 106.90 75.17 46.67
+Sat Dec  5 12:54:51 CET 2026
+stems ready after 5 s, 98304 samples at 48000 Hz
+case 0: compressor on vocals done
+case 1: compressor behind a Suppressor done
+case 2: Dynamics Restore on drums done
+case 3: Dynamics Restore behind PrecisionEQ done
+case 4: Multiband on drums done
+case 5: Multiband behind PrecisionEQ done
+case 6: DynEQ on bass done
+case 7: DynEQ on vocals behind a Suppressor done
+case 8: Suppressor on vocals done
+99 renders
+exit 0
+Sat Dec  5 12:56:08 CET 2026

@@ -1,0 +1,12 @@
+12:41  up 1 day,  1:54, 16 users, load averages: 21.79 24.23 18.15
+Sat Dec  5 12:41:40 CET 2026
+stems ready after 2 s, 98304 samples at 48000 Hz
+compressor           on stem vocals: latency    87; gain beyond 1.5 dB first at +0 samples from the burst (burst 960 samples long), largest change -26.2 dB at +960, last at +16864
+Dynamics Restore     on stem drums : latency   103; gain beyond 1.5 dB first at +64 samples from the burst (burst 960 samples long), largest change 5.3 dB at +928, last at +4320
+multiband            on stem drums : latency  3047; gain beyond 1.5 dB first at -2912 samples from the burst (burst 960 samples long), largest change -17.7 dB at -1344, last at +22464
+multiband, key delayed by its latency on stem drums : latency  3047; gain beyond 1.5 dB first at +128 samples from the burst (burst 960 samples long), largest change -17.7 dB at +2592, last at +25472
+DynEQ                on stem bass  : latency     0; gain beyond 1.5 dB first at +192 samples from the burst (burst 960 samples long), largest change -23.2 dB at +2080, last at +9792
+Suppressor, Unmask   on stem vocals: latency  2047; gain beyond 1.5 dB first at -1184 samples from the burst (burst 960 samples long), largest change -17.9 dB at +1792, last at +17056
+exit 0
+Sat Dec  5 12:41:43 CET 2026
+12:41  up 1 day,  1:55, 16 users, load averages: 21.79 24.23 18.15

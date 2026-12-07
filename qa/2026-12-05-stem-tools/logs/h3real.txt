@@ -1,0 +1,28 @@
+ 9:39  up 22:53, 16 users, load averages: 19.94 47.79 77.25
+Sat Dec  5 09:39:44 CET 2026
+stems ready after 2 s, 98304 samples at 48000 Hz
+(a) correlation between the stems (a scaled-copy model gives 1.000 for every pair):
+    vocals / drums  +0.020   levels  -23.3 /  -24.3 dBFS rms
+    vocals / bass   +0.001   levels  -23.3 /  -26.2 dBFS rms
+    vocals / other  +0.064   levels  -23.3 /  -27.9 dBFS rms
+    drums  / bass   +0.100   levels  -24.3 /  -26.2 dBFS rms
+    drums  / other  +0.038   levels  -24.3 /  -27.9 dBFS rms
+    bass   / other  +0.089   levels  -26.2 /  -27.9 dBFS rms
+(b) one tool on each stem at once: compressor on vocals, clipper on drums, overtones on bass, Suppressor on the rest unmasking for the vocals
+    vocals: with all four on vs its own tool alone  -240.0 dBFS; vs tools off   -7.1 dBFS, mean level change -19.8 dB; latency 2686 vs 87 alone
+    drums : with all four on vs its own tool alone  -240.0 dBFS; vs tools off    8.1 dBFS, mean level change +17.7 dB; latency 2686 vs 2686 alone
+    bass  : with all four on vs its own tool alone  -240.0 dBFS; vs tools off  -37.0 dBFS, mean level change -0.0 dB; latency 2686 vs 1 alone
+    other : with all four on vs its own tool alone  -240.0 dBFS; vs tools off  -13.7 dBFS, mean level change -5.4 dB; latency 2686 vs 2047 alone
+(c) DynEQ band at 80 Hz on the bass, dynamic, range -18 dB, threshold -45 dB, keyed by a stem:
+    keyed by drums : bass reduction up to 18.4 dB, mean 10.3; correlation of the reduction with each stem's level: vocals +0.05, drums +0.19, bass -0.25, other -0.05
+    keyed by vocals: bass reduction up to 14.3 dB, mean 7.5; correlation of the reduction with each stem's level: vocals +0.55, drums +0.17, bass +0.18, other -0.47
+(d) Suppressor on the rest, Unmask, keyed by the vocals:
+stems ready after 2 s, 98304 samples at 48000 Hz
+    excerpt with vocals: vocal stem -23.3 dBFS rms (loudest window -16.2); Floor -80 dB: mean cut of the rest where the vocal stem is over -35 dBFS: 5.4 dB over 86 windows; under -60 dBFS: -
+    excerpt with vocals: vocal stem -23.3 dBFS rms (loudest window -16.2); Floor -60 dB: mean cut of the rest where the vocal stem is over -35 dBFS: 1.7 dB over 86 windows; under -60 dBFS: -
+stems ready after 2 s, 81920 samples at 48000 Hz
+    intro without vocals: vocal stem -61.7 dBFS rms (loudest window -43.3); Floor -80 dB: mean cut of the rest where the vocal stem is over -35 dBFS: -; under -60 dBFS: 0.0 dB over 74 windows
+    intro without vocals: vocal stem -61.7 dBFS rms (loudest window -43.3); Floor -60 dB: mean cut of the rest where the vocal stem is over -35 dBFS: -; under -60 dBFS: 0.0 dB over 74 windows
+exit 0
+Sat Dec  5 09:39:53 CET 2026
+ 9:39  up 22:53, 16 users, load averages: 20.43 46.97 76.61

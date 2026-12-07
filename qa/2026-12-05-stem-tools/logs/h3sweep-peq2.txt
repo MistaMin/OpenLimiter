@@ -1,0 +1,8 @@
+10:00  up 23:14, 16 users, load averages: 11.68 17.12 33.37
+Sat Dec  5 10:00:52 CET 2026
+stems ready after 5 s, 98304 samples at 48000 Hz
+1216 parameters
+first pass: 17 act, 71 suspects
+group peq: 0 dead after the retries
+group peq.B1: 2 dead after the retries
+stopped by the worker at 10:19 to free the machine for the rerun at 01c9584; first pass identical (17 act, 71 suspects), B1 retries identical (2 dead: Placement, Pan)

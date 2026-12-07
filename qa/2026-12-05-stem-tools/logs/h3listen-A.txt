@@ -1,0 +1,29 @@
+ 9:57  up 23:11, 16 users, load averages: 15.05 20.66 38.06
+Sat Dec  5 09:57:57 CET 2026
+stems ready after 2 s, 1152001 samples at 48000 Hz
+A: 1152001 samples at 48000 Hz; module defaults: Depth 0 %, Floor -80 dB
+Other solo, tools off, against the stem as separated: -240.0 dBFS from 0.25 s on, -30.4 from the start (the stems' 5 ms gate opens after a reset; latency 0)
+depth 0 floor -80 done
+depth 0 floor -70 done
+depth 0 floor -60 done
+depth 0 floor -50 done
+depth 50 floor -80 done
+depth 50 floor -70 done
+depth 50 floor -60 done
+depth 50 floor -50 done
+module vs the Suppressor crate on the module's own stems, Depth 100 Floor -80: -240.0 dBFS from 0.25 s on, -30.4 from the start (latency 2047)
+depth 100 floor -80 done
+depth 100 floor -70 done
+module vs the Suppressor crate on the module's own stems, Depth 100 Floor -60: -240.0 dBFS from 0.25 s on, -30.4 from the start (latency 2047)
+depth 100 floor -60 done
+depth 100 floor -50 done
+silent plugin sidechain as the key, Depth 100 Floor -80, against tools off: -138.5 dBFS
+listening files for 0_tool-off written
+listening files for 1_unmask-off_depth100 written
+listening files for 2_unmask_floor-80_depth100 written
+listening files for 3_unmask_floor-60_depth100 written
+listening files for 4_unmask_floor-80_depth50 written
+listening files for 5_unmask_floor-60_depth50 written
+exit 0
+Sat Dec  5 09:58:35 CET 2026
+ 9:58  up 23:11, 16 users, load averages: 14.50 19.88 37.07

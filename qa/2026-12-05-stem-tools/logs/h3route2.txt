@@ -1,0 +1,27 @@
+ 9:06  up 22:19, 16 users, load averages: 123.66 129.26 117.89
+Sat Dec  5 09:06:17 CET 2026
+stems ready after 5 s, 98304 samples at 48000 Hz
+voxComp      on vocals : changed: vocals 6/7, drums 0/7 (-240 dB), bass 0/7 (-240 dB), other 0/7 (-240 dB) -> only its own stem; whole mix change = sum of the stems' changes within -102 dBFS
+voxSone      on vocals : changed: vocals 7/7, drums 0/7 (-240 dB), bass 0/7 (-240 dB), other 0/7 (-240 dB) -> only its own stem; whole mix change = sum of the stems' changes within -138 dBFS
+drumSone     on drums  : changed: vocals 0/7 (-240 dB), drums 7/7, bass 0/7 (-240 dB), other 0/7 (-240 dB) -> only its own stem; whole mix change = sum of the stems' changes within -132 dBFS
+drumRestore  on drums  : changed: vocals 0/7 (-240 dB), drums 7/7, bass 0/7 (-240 dB), other 0/7 (-240 dB) -> only its own stem; whole mix change = sum of the stems' changes within -138 dBFS
+mband        on vocals : changed: vocals 7/7, drums 0/7 (-240 dB), bass 0/7 (-240 dB), other 0/7 (-240 dB) -> only its own stem; whole mix change = sum of the stems' changes within -90 dBFS
+mband        on drums  : changed: vocals 0/7 (-240 dB), drums 7/7, bass 0/7 (-240 dB), other 0/7 (-240 dB) -> only its own stem; whole mix change = sum of the stems' changes within -123 dBFS
+mband        on bass   : changed: vocals 0/7 (-240 dB), drums 0/7 (-240 dB), bass 7/7, other 0/7 (-240 dB) -> only its own stem; whole mix change = sum of the stems' changes within -114 dBFS
+mband        on other  : changed: vocals 0/7 (-240 dB), drums 0/7 (-240 dB), bass 0/7 (-240 dB), other 7/7 -> only its own stem; whole mix change = sum of the stems' changes within -120 dBFS
+drumPunch    on drums  : changed: vocals 0/7 (-240 dB), drums 6/7, bass 0/7 (-240 dB), other 0/7 (-240 dB) -> only its own stem; whole mix change = sum of the stems' changes within -126 dBFS
+drumClip     on drums  : changed: vocals 0/7 (-240 dB), drums 6/7, bass 0/7 (-240 dB), other 0/7 (-240 dB) -> only its own stem; whole mix change = sum of the stems' changes within -132 dBFS
+bassOver     on bass   : changed: vocals 0/7 (-240 dB), drums 0/7 (-240 dB), bass 7/7, other 0/7 (-240 dB) -> only its own stem; whole mix change = sum of the stems' changes within -142 dBFS
+drumOver     on drums  : changed: vocals 0/7 (-240 dB), drums 7/7, bass 0/7 (-240 dB), other 0/7 (-240 dB) -> only its own stem; whole mix change = sum of the stems' changes within -144 dBFS
+voxOver      on vocals : changed: vocals 7/7, drums 0/7 (-240 dB), bass 0/7 (-240 dB), other 0/7 (-240 dB) -> only its own stem; whole mix change = sum of the stems' changes within -141 dBFS
+supp         on vocals : changed: vocals 5/7, drums 0/7 (-240 dB), bass 0/7 (-240 dB), other 0/7 (-240 dB) -> only its own stem; whole mix change = sum of the stems' changes within -144 dBFS
+supp         on other  : changed: vocals 0/7 (-240 dB), drums 0/7 (-240 dB), bass 0/7 (-240 dB), other 6/7 -> only its own stem; whole mix change = sum of the stems' changes within -144 dBFS
+deq          on vocals : changed: vocals 6/7, drums 0/7 (-240 dB), bass 0/7 (-240 dB), other 0/7 (-240 dB) -> only its own stem; whole mix change = sum of the stems' changes within -126 dBFS
+deq          on drums  : changed: vocals 0/7 (-240 dB), drums 6/7, bass 0/7 (-240 dB), other 0/7 (-240 dB) -> only its own stem; whole mix change = sum of the stems' changes within -42 dBFS
+deq          on bass   : changed: vocals 0/7 (-240 dB), drums 0/7 (-240 dB), bass 6/7, other 0/7 (-240 dB) -> only its own stem; whole mix change = sum of the stems' changes within -126 dBFS
+deq          on other  : changed: vocals 0/7 (-240 dB), drums 0/7 (-240 dB), bass 0/7 (-240 dB), other 6/7 -> only its own stem; whole mix change = sum of the stems' changes within -102 dBFS
+PrecisionEQ render did not repeat
+  did not repeat: peq state 0 stem vocals
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+  did not repeat: peq state 1 stem vocals

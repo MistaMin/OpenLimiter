@@ -1,0 +1,20 @@
+11:48  up 1 day,  1:01, 16 users, load averages: 24.83 60.14 62.35
+== crate alone, flat, noise in real time, blocks of 32 samples; times in samples after the write (239 samples are 5 ms at 48 kHz)
+   quality Medium -> Maximum (Linear Phase): latency 2048 -> 8192; told 2048 at once after the write; the figure moves Some(224) samples after it, the audio leaves the old delay Some(0) and has the new one Some(8736);
+        told ahead of the audio for 0 samples, told behind it for 0; silent 8448 samples, mixed 17536
+   quality Maximum -> Low (Linear Phase): latency 8192 -> 1024; told 8192 at once after the write; the figure moves Some(224) samples after it, the audio leaves the old delay Some(224) and has the new one Some(1568);
+        told ahead of the audio for 0 samples, told behind it for 0; silent 1280 samples, mixed 19104
+   quality Low -> High (Linear Phase): latency 1024 -> 4096; told 1024 at once after the write; the figure moves Some(224) samples after it, the audio leaves the old delay Some(224) and has the new one Some(4640);
+        told ahead of the audio for 0 samples, told behind it for 0; silent 4352 samples, mixed 17152
+   mode Linear Phase -> Zero Latency: latency 2048 -> 0; told 2048 at once after the write; the figure moves Some(224) samples after it, the audio leaves the old delay Some(224) and has the new one Some(288);
+        told ahead of the audio for 0 samples, told behind it for 0; silent 0 samples, mixed 17856
+   mode Zero Latency -> Linear Phase (Medium): latency 0 -> 2048; told 0 at once after the write; the figure moves Some(224) samples after it, the audio leaves the old delay Some(192) and has the new one Some(2624);
+        told ahead of the audio for 0 samples, told behind it for 0; silent 2304 samples, mixed 17632
+
+== the stem module (no model), PrecisionEQ on the vocals, flat: the whole output against the input
+   quality Medium -> Maximum: latency 2048 -> 8192; told 2048 at once after the write; the figure moves Some(224) samples after it, the audio leaves the old delay Some(320) and has the new one Some(416);
+        told ahead of the audio for 96 samples, told behind it for 0; silent 0 samples, mixed 19584
+   quality Maximum -> Low: latency 8192 -> 1024; told 8192 at once after the write; the figure moves Some(224) samples after it, the audio leaves the old delay Some(160) and has the new one Some(416);
+        told ahead of the audio for 96 samples, told behind it for 0; silent 0 samples, mixed 19616
+exit 0
+11:49  up 1 day,  1:03, 16 users, load averages: 12.45 48.51 57.75

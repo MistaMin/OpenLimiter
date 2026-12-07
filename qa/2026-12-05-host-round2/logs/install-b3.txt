@@ -1,0 +1,6 @@
+build 3 (4b05db2) installed to the user folders, Sat Dec  5 13:18:44 CET 2026
+sha1 802dddeeb286f5e621e7508874987097a91675be  sha256 4fd73e5a8a032c7ed3b6caee607b2c3dd3793d10cf6f9dd33920d1100fa38b9d  Library/Audio/Plug-Ins/CLAP/OpenLimiter.clap/Contents/MacOS/OpenLimiter  (dist copy equal: yes)
+sha1 532a4e90d565c325e9d0703335582d18d32b2e4b  sha256 b628d13c6f6006a4aa1caae327f0a839bcffa9ccd841b6743fb1381b46c54c99  Library/Audio/Plug-Ins/VST3/OpenLimiter.vst3/Contents/MacOS/OpenLimiter  (dist copy equal: yes)
+sha1 eb6531d425bb0fb9b4c87a79f093406a69a6d5c0  sha256 b396b5a84b7fe9fb8091b934eb3c210beb972367472be61e698d5cce214564b6  Library/Audio/Plug-Ins/Components/OpenLimiter.component/Contents/MacOS/OpenLimiter  (dist copy equal: yes)
+Identifier=com.opengrid.openlimiter.vst3
+Signature=adhoc

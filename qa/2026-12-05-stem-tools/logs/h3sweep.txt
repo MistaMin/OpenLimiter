@@ -1,0 +1,372 @@
+ 2:11  up 15:24, 19 users, load averages: 255.58 202.95 158.28
+stems ready after 6 s, 98304 samples at 48000 Hz
+1216 parameters
+100 of 1216 parameters, 226 renders
+200 of 1216 parameters, 438 renders
+300 of 1216 parameters, 649 renders
+400 of 1216 parameters, 902 renders
+500 of 1216 parameters, 1142 renders
+600 of 1216 parameters, 1385 renders
+700 of 1216 parameters, 1627 renders
+800 of 1216 parameters, 1868 renders
+900 of 1216 parameters, 2100 renders
+1000 of 1216 parameters, 2332 renders
+PrecisionEQ render did not repeat
+did not repeat: peqOn at 1
+UNREPEATABLE reference of peq
+UNREPEATABLE reference of peq
+PrecisionEQ render did not repeat
+UNREPEATABLE reference of peq
+PrecisionEQ render did not repeat
+did not repeat: peqStem at 0
+PrecisionEQ render did not repeat
+did not repeat: peqLinearPhaseQuality at 0
+PrecisionEQ render did not repeat
+did not repeat: peqWindowShape at 0
+PrecisionEQ render did not repeat
+did not repeat: peqWindowParameter at 0
+PrecisionEQ render did not repeat
+did not repeat: peqOutputGain at -24
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+did not repeat: peqGainScale at -200
+PrecisionEQ render did not repeat
+did not repeat: peqAutoGain at 0
+REFERENCE CHANGED while the parameters of peq were tried: ["peqStem", "peqLinearPhaseQuality", "peqWindowShape", "peqWindowParameter", "peqOutputGain", "peqGainScale", "peqAutoGain"]
+UNREPEATABLE reference of peq.B1
+PrecisionEQ render did not repeat
+UNREPEATABLE reference of peq.B1
+UNREPEATABLE reference of peq.B1
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+did not repeat: peqB1Type at 0
+PrecisionEQ render did not repeat
+did not repeat: peqB1Freq at 20
+did not repeat: peqB1Gain at -30
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+did not repeat: peqB1Q at 0.025
+PrecisionEQ render did not repeat
+did not repeat: peqB1Slope at 0
+PrecisionEQ render did not repeat
+did not repeat: peqB1Placement at 0
+PrecisionEQ render did not repeat
+did not repeat: peqB1Pan at -100
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+did not repeat: peqB1Solo at 0
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+did not repeat: peqB1Phase at 100
+PrecisionEQ render did not repeat
+REFERENCE CHANGED while the parameters of peq.B1 were tried: ["peqB1On", "peqB1Type", "peqB1Freq", "peqB1Gain", "peqB1Q", "peqB1Slope", "peqB1Placement", "peqB1Pan", "peqB1Solo", "peqB1Phase"]
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+UNREPEATABLE reference of peq.B2
+PrecisionEQ render did not repeat
+UNREPEATABLE reference of peq.B2
+UNREPEATABLE reference of peq.B2
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+did not repeat: peqB2On at 0
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+did not repeat: peqB2Type at 0
+PrecisionEQ render did not repeat
+did not repeat: peqB2Freq at 20
+PrecisionEQ render did not repeat
+did not repeat: peqB2Gain at -30
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+did not repeat: peqB2Q at 0.025
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+did not repeat: peqB2Slope at 0
+PrecisionEQ render did not repeat
+did not repeat: peqB2Placement at 0
+did not repeat: peqB2Pan at -100
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+did not repeat: peqB2Solo at 0
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+did not repeat: peqB2Phase at -100
+REFERENCE CHANGED while the parameters of peq.B2 were tried: ["peqB2On", "peqB2Type", "peqB2Freq", "peqB2Gain", "peqB2Q", "peqB2Slope", "peqB2Placement", "peqB2Pan", "peqB2Solo", "peqB2Phase"]
+PrecisionEQ render did not repeat
+UNREPEATABLE reference of peq.B3
+UNREPEATABLE reference of peq.B3
+UNREPEATABLE reference of peq.B3
+PrecisionEQ render did not repeat
+did not repeat: peqB3On at 0
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+did not repeat: peqB3Type at 0
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+did not repeat: peqB3Freq at 20
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+did not repeat: peqB3Gain at -30
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+did not repeat: peqB3Placement at 0
+did not repeat: peqB3Pan at -100
+PrecisionEQ render did not repeat
+did not repeat: peqB3Solo at 0
+REFERENCE CHANGED while the parameters of peq.B3 were tried: ["peqB3On", "peqB3Type", "peqB3Freq", "peqB3Gain", "peqB3Q", "peqB3Slope", "peqB3Placement", "peqB3Pan", "peqB3Solo", "peqB3Phase"]
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+UNREPEATABLE reference of peq.B4
+PrecisionEQ render did not repeat
+UNREPEATABLE reference of peq.B4
+UNREPEATABLE reference of peq.B4
+PrecisionEQ render did not repeat
+did not repeat: peqB4On at 1
+PrecisionEQ render did not repeat
+did not repeat: peqB4Type at 0
+PrecisionEQ render did not repeat
+did not repeat: peqB4Freq at 20
+did not repeat: peqB4Gain at -30
+PrecisionEQ render did not repeat
+did not repeat: peqB4Q at 0.025
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+did not repeat: peqB4Slope at 0
+did not repeat: peqB4Placement at 0
+PrecisionEQ render did not repeat
+did not repeat: peqB4Pan at -100
+did not repeat: peqB4Solo at 0
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+did not repeat: peqB5On at 0
+did not repeat: peqB5Type at 0
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+did not repeat: peqB5Gain at -30
+PrecisionEQ render did not repeat
+did not repeat: peqB5Q at 0.025
+did not repeat: peqB5Slope at 0
+did not repeat: peqB5Placement at 0
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+did not repeat: peqB5Pan at -100
+PrecisionEQ render did not repeat
+did not repeat: peqB5Solo at 0
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+REFERENCE CHANGED while the parameters of peq.B5 were tried: ["peqB5On", "peqB5Type", "peqB5Freq", "peqB5Gain", "peqB5Q", "peqB5Slope", "peqB5Placement", "peqB5Pan", "peqB5Solo", "peqB5Phase"]
+PrecisionEQ render did not repeat
+UNREPEATABLE reference of peq.B6
+UNREPEATABLE reference of peq.B6
+PrecisionEQ render did not repeat
+UNREPEATABLE reference of peq.B6
+PrecisionEQ render did not repeat
+did not repeat: peqB6On at 0
+did not repeat: peqB6Type at 0
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+did not repeat: peqB6Freq at 20
+PrecisionEQ render did not repeat
+did not repeat: peqB6Gain at -30
+PrecisionEQ render did not repeat
+did not repeat: peqB6Q at 0.025
+PrecisionEQ render did not repeat
+did not repeat: peqB6Slope at 0
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+did not repeat: peqB6Placement at 0
+PrecisionEQ render did not repeat
+did not repeat: peqB6Pan at -100
+PrecisionEQ render did not repeat
+did not repeat: peqB6Solo at 0
+PrecisionEQ render did not repeat
+did not repeat: peqB6Phase at -100
+REFERENCE CHANGED while the parameters of peq.B6 were tried: ["peqB6On", "peqB6Type", "peqB6Freq", "peqB6Gain", "peqB6Q", "peqB6Slope", "peqB6Placement", "peqB6Pan", "peqB6Solo", "peqB6Phase"]
+PrecisionEQ render did not repeat
+UNREPEATABLE reference of peq.B7
+PrecisionEQ render did not repeat
+UNREPEATABLE reference of peq.B7
+PrecisionEQ render did not repeat
+UNREPEATABLE reference of peq.B7
+PrecisionEQ render did not repeat
+did not repeat: peqB7On at 0
+did not repeat: peqB7Type at 0
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+did not repeat: peqB7Freq at 20000
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+did not repeat: peqB7Gain at -30
+PrecisionEQ render did not repeat
+did not repeat: peqB7Q at 0.025
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+did not repeat: peqB7Slope at 0
+PrecisionEQ render did not repeat
+did not repeat: peqB7Placement at 0
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+did not repeat: peqB7Pan at -100
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+did not repeat: peqB7Solo at 0
+PrecisionEQ render did not repeat
+did not repeat: peqB7Phase at -100
+PrecisionEQ render did not repeat
+REFERENCE CHANGED while the parameters of peq.B7 were tried: ["peqB7On", "peqB7Type", "peqB7Freq", "peqB7Gain", "peqB7Q", "peqB7Slope", "peqB7Placement", "peqB7Pan", "peqB7Solo", "peqB7Phase"]
+PrecisionEQ render did not repeat
+UNREPEATABLE reference of peq.B8
+PrecisionEQ render did not repeat
+UNREPEATABLE reference of peq.B8
+PrecisionEQ render did not repeat
+UNREPEATABLE reference of peq.B8
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+did not repeat: peqB8On at 0
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+did not repeat: peqB8Type at 0
+PrecisionEQ render did not repeat
+did not repeat: peqB8Freq at 20
+did not repeat: peqB8Gain at -30
+PrecisionEQ render did not repeat
+did not repeat: peqB8Q at 0.025
+1100 of 1216 parameters, 2590 renders
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+did not repeat: peqB8Slope at 100
+PrecisionEQ render did not repeat
+did not repeat: peqB8Placement at 0
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+did not repeat: peqB8Pan at -100
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+did not repeat: peqB8Solo at 0
+PrecisionEQ render did not repeat
+did not repeat: peqB8Phase at -100
+PrecisionEQ render did not repeat
+REFERENCE CHANGED while the parameters of peq.B8 were tried: ["peqB8On", "peqB8Type", "peqB8Freq", "peqB8Gain", "peqB8Q", "peqB8Slope", "peqB8Placement", "peqB8Pan", "peqB8Solo", "peqB8Phase"]
+1200 of 1216 parameters, 2815 renders
+first pass: 590 act, 626 suspects
+group bassOver: 1 dead after the retries
+group deq: 0 dead after the retries
+group deq.B1: 4 dead after the retries
+group deq.B2: 1 dead after the retries
+group deq.B3: 0 dead after the retries
+group deq.B4: 1 dead after the retries
+group deq.B5: 1 dead after the retries
+group deq.B6: 0 dead after the retries
+group deq.B7: 0 dead after the retries
+group deq.B8: 0 dead after the retries
+group drumClip: 0 dead after the retries
+group drumClip.B1: 0 dead after the retries
+group drumClip.B2: 0 dead after the retries
+group drumClip.B3: 0 dead after the retries
+group drumClip.B4: 0 dead after the retries
+group drumClip.B5: 0 dead after the retries
+group drumClip.B6: 0 dead after the retries
+group drumOver: 0 dead after the retries
+group drumPunch: 0 dead after the retries
+group drumRestore: 0 dead after the retries
+group mband: 0 dead after the retries
+group mband.B1Comp: 0 dead after the retries
+group mband.B1Decomp: 0 dead after the retries
+group mband.B1Deexp: 0 dead after the retries
+group mband.B1Gate: 0 dead after the retries
+group mband.B2Comp: 0 dead after the retries
+group mband.B2Decomp: 0 dead after the retries
+group mband.B2Deexp: 0 dead after the retries
+group mband.B2Gate: 0 dead after the retries
+group mband.B3Comp: 0 dead after the retries
+group mband.B3Decomp: 0 dead after the retries
+group mband.B3Deexp: 0 dead after the retries
+group mband.B3Gate: 0 dead after the retries
+group mband.B4Comp: 0 dead after the retries
+group mband.B4Decomp: 1 dead after the retries
+group mband.B4Deexp: 0 dead after the retries
+group mband.B4Gate: 0 dead after the retries
+group mband.B5: 0 dead after the retries
+group mband.B5Comp: 0 dead after the retries
+group mband.B5Decomp: 0 dead after the retries
+group mband.B5Deexp: 0 dead after the retries
+group mband.B5Gate: 0 dead after the retries
+group mband.B6: 0 dead after the retries
+group mband.B6Comp: 0 dead after the retries
+group mband.B6Decomp: 0 dead after the retries
+group mband.B6Deexp: 0 dead after the retries
+group mband.B6Gate: 0 dead after the retries
+group mband.Limit: 0 dead after the retries
+PrecisionEQ render did not repeat
+group peq: 0 dead after the retries
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+group peq.B1: 1 dead after the retries
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+group peq.B2: 0 dead after the retries
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+group peq.B3: 0 dead after the retries
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+group peq.B4: 0 dead after the retries
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+group peq.B5: 0 dead after the retries
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+group peq.B6: 0 dead after the retries
+PrecisionEQ render did not repeat
+group peq.B7: 0 dead after the retries
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+PrecisionEQ render did not repeat
+group peq.B8: 0 dead after the retries
+group supp: 0 dead after the retries
+group voxComp: 0 dead after the retries
+group voxOver: 0 dead after the retries
+acts 590, conditional 616, DEAD 10 of 1216; renders that did not repeat: 170 (12741 renders)
+exit 0
+ 3:21  up 16:34, 19 users, load averages: 8.85 12.22 42.18

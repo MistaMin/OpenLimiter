@@ -1,0 +1,67 @@
+== G2: stem tools' keys through a host sidechain 16:41:33 load 5.27 8.03 11.58, heavy slot held stems folder stems-dir-g2
+   send: {'sends': 1, 'send': 0}
+   analysed: lists [283]
+   all tools off: key muted against key playing: equal True
+   VComp key switch external (['External']), Ext Key Sidechain: key on against key off: equal False; difference rms -22.9 dBFS in the burst seconds, -85.2 in the second half of the silent seconds; tool against all-off (key muted) -999.0 dBFS; render peak -1.14; load 6.28 7.89 11.35, heavy slot held
+   VComp key switch internal (['Internal']), Ext Key Sidechain: key on against key off: equal True; difference rms -999.0 dBFS in the burst seconds, -999.0 in the second half of the silent seconds; tool against all-off (key muted) -23.5 dBFS; render peak -2.71; load 6.42 7.89 11.33, heavy slot held
+      settings: {'VComp On': 'On', 'VComp Threshold 1': '-39.0', 'VComp Ratio 1': '1000.0'}
+   DRest key switch external (['External']), Ext Key Sidechain: key on against key off: equal False; difference rms -20.0 dBFS in the burst seconds, -80.1 in the second half of the silent seconds; tool against all-off (key muted) -23.5 dBFS; render peak 0.48; load 5.73 7.69 11.22, heavy slot held
+   DRest key switch internal (['Internal']), Ext Key Sidechain: key on against key off: equal True; difference rms -999.0 dBFS in the burst seconds, -999.0 in the second half of the silent seconds; tool against all-off (key muted) -19.5 dBFS; render peak 0.93; load 6.32 7.78 11.23, heavy slot held
+      settings: {'DRest On': 'On', 'DRest Threshold': '-36.0', 'DRest Range': '24.0'}
+   MB    key switch external (['External']), Ext Key Sidechain: key on against key off: equal False; difference rms -23.9 dBFS in the burst seconds, -56.5 in the second half of the silent seconds; tool against all-off (key muted) -23.4 dBFS; render peak -3.63; load 6.13 7.69 11.15, heavy slot held
+   MB    key switch internal (['Internal']), Ext Key Sidechain: key on against key off: equal True; difference rms -999.0 dBFS in the burst seconds, -999.0 in the second half of the silent seconds; tool against all-off (key muted) -20.1 dBFS; render peak -5.77; load 6.16 7.65 11.10, heavy slot held
+      settings: {'MB On': 'On', 'MB B1 Comp Threshold': '-42.0', 'MB B2 Comp Threshold': '-42.0', 'MB B3 Comp Threshold': '-42.0', 'MB B4 Comp Threshold': '-42.0', 'MB B1 Comp On': 'On', 'MB B2 Comp On': 'On', 'MB B3 Comp On': 'On', 'MB B4 Comp On': 'On'}
+   Supp  key switch external (['On']), Ext Key Sidechain: key on against key off: equal False; difference rms -74.0 dBFS in the burst seconds, -80.6 in the second half of the silent seconds; tool against all-off (key muted) -23.5 dBFS; render peak -2.73; load 6.31 7.63 11.05, heavy slot held
+   Supp  key switch internal (['Off']), Ext Key Sidechain: key on against key off: equal True; difference rms -999.0 dBFS in the burst seconds, -999.0 in the second half of the silent seconds; tool against all-off (key muted) -23.3 dBFS; render peak -2.69; load 6.20 7.58 11.01, heavy slot held
+      settings: {'Supp On': 'On', 'Supp Depth': '80'}
+   DEQ   key switch external (['External']), Ext Key Sidechain: key on against key off: equal False; difference rms -32.6 dBFS in the burst seconds, -999.0 in the second half of the silent seconds; tool against all-off (key muted) -23.5 dBFS; render peak -2.71; load 6.96 7.70 11.01, heavy slot held
+   DEQ   key switch internal (['Follow']), Ext Key Sidechain: key on against key off: equal True; difference rms -999.0 dBFS in the burst seconds, -999.0 in the second half of the silent seconds; tool against all-off (key muted) -13.8 dBFS; render peak 5.42; load 6.64 7.62 10.97, heavy slot held
+      settings: {'DEQ On': 'On', 'DEQ Band 1 Dynamic': 'On', 'DEQ Band 1 Range': '30.0', 'DEQ Band 1 Threshold': '-42.0'}
+== G2: stem tools' keys through a host sidechain 16:43:53 load 6.34 7.50 10.83, heavy slot held stems folder stems-dir-g2
+   send: {'sends': 1, 'send': 0}
+   analysed: lists [283]
+   all tools off: key muted against key playing: equal True
+   VComp key switch external (['External']), Ext Key Sidechain: key on against key off: equal False; difference rms -22.9 dBFS in the burst seconds, -85.2 in the second half of the silent seconds; tool against all-off (key muted) -999.0 dBFS; render peak -1.14; load 10.41 8.46 11.01, heavy slot held
+   VComp key switch internal (['Internal']), Ext Key Sidechain: key on against key off: equal True; difference rms -999.0 dBFS in the burst seconds, -999.0 in the second half of the silent seconds; tool against all-off (key muted) -23.5 dBFS; render peak -2.71; load 12.22 8.86 11.14, heavy slot held
+      settings: {'VComp On': 'On', 'VComp Threshold 1': '-39.0', 'VComp Ratio 1': '1000.0'}
+   DRest key switch external (['External']), Ext Key Sidechain: key on against key off: equal False; difference rms -20.0 dBFS in the burst seconds, -80.1 in the second half of the silent seconds; tool against all-off (key muted) -999.0 dBFS; render peak 2.88; load 16.63 9.97 11.49, heavy slot held
+   DRest key switch internal (['Internal']), Ext Key Sidechain: key on against key off: equal True; difference rms -999.0 dBFS in the burst seconds, -999.0 in the second half of the silent seconds; tool against all-off (key muted) -21.3 dBFS; render peak 3.44; load 17.70 10.30 11.60, heavy slot held
+      settings: {'DRest On': 'On', 'DRest Threshold': '-36.0', 'DRest Range': '24.0'}
+   MB    key switch external (['External']), Ext Key Sidechain: key on against key off: equal False; difference rms -23.9 dBFS in the burst seconds, -56.5 in the second half of the silent seconds; tool against all-off (key muted) -41.7 dBFS; render peak -1.13; load 22.67 11.64 12.06, heavy slot held
+   MB    key switch internal (['Internal']), Ext Key Sidechain: key on against key off: equal True; difference rms -999.0 dBFS in the burst seconds, -999.0 in the second half of the silent seconds; tool against all-off (key muted) -23.1 dBFS; render peak -1.13; load 25.20 12.55 12.38, heavy slot held
+      settings: {'MB On': 'On', 'MB B1 Comp Threshold': '-42.0', 'MB B2 Comp Threshold': '-42.0', 'MB B3 Comp Threshold': '-42.0', 'MB B4 Comp Threshold': '-42.0', 'MB B1 Comp On': 'On', 'MB B2 Comp On': 'On', 'MB B3 Comp On': 'On', 'MB B4 Comp On': 'On'}
+   Supp  key switch external (['On']), Ext Key Sidechain: key on against key off: equal False; difference rms -46.1 dBFS in the burst seconds, -57.9 in the second half of the silent seconds; tool against all-off (key muted) -160.9 dBFS; render peak -1.14; load 24.47 12.61 12.40, heavy slot held
+   Supp  key switch internal (['Off']), Ext Key Sidechain: key on against key off: equal True; difference rms -999.0 dBFS in the burst seconds, -999.0 in the second half of the silent seconds; tool against all-off (key muted) -26.8 dBFS; render peak -1.60; load 24.48 13.01 12.55, heavy slot held
+      settings: {'Supp On': 'On', 'Supp Depth': '80'}
+   DEQ   key switch external (['External']), Ext Key Sidechain: key on against key off: equal False; difference rms -32.6 dBFS in the burst seconds, -999.0 in the second half of the silent seconds; tool against all-off (key muted) -999.0 dBFS; render peak -0.17; load 23.73 13.04 12.56, heavy slot held
+   DEQ   key switch internal (['Follow']), Ext Key Sidechain: key on against key off: equal True; difference rms -999.0 dBFS in the burst seconds, -999.0 in the second half of the silent seconds; tool against all-off (key muted) -14.3 dBFS; render peak 6.55; load 22.57 13.16 12.61, heavy slot held
+      settings: {'DEQ On': 'On', 'DEQ Band 1 Dynamic': 'On', 'DEQ Band 1 Range': '30.0', 'DEQ Band 1 Threshold': '-42.0'}
+   no sidechain, VComp: external against internal: equal False, difference -23.5 dBFS rms; external against tool off -999.0; internal against tool off -23.5
+   no sidechain, DRest: external against internal: equal False, difference -21.3 dBFS rms; external against tool off -999.0; internal against tool off -21.3
+   no sidechain, MB   : external against internal: equal False, difference -24.2 dBFS rms; external against tool off -41.7; internal against tool off -23.1
+   no sidechain, Supp : external against internal: equal False, difference -26.8 dBFS rms; external against tool off -160.9; internal against tool off -26.8
+   no sidechain, DEQ  : external against internal: equal False, difference -14.3 dBFS rms; external against tool off -999.0; internal against tool off -14.3
+== G2: stem tools' keys through a host sidechain 19:38:15 load 30.68 30.44 22.17, heavy slot 2 of 2 held stems folder stems-dir-cm-g2
+   send: {'send': 0, 'sends': 1}
+   analysed: lists [283]
+   all tools off: key muted against key playing: equal True
+   VComp key switch external (['External']), Ext Key Sidechain: key on against key off: equal False; difference rms -22.9 dBFS in the burst seconds, -85.2 in the second half of the silent seconds; tool against all-off (key muted) -999.0 dBFS; render peak -1.14; load 24.79 28.85 22.01, heavy slot 2 of 2 held
+   VComp key switch internal (['Internal']), Ext Key Sidechain: key on against key off: equal True; difference rms -999.0 dBFS in the burst seconds, -999.0 in the second half of the silent seconds; tool against all-off (key muted) -23.5 dBFS; render peak -2.71; load 22.35 28.20 21.85, heavy slot 2 of 2 held
+      settings: {'VComp On': 'On', 'VComp Threshold 1': '-39.0', 'VComp Ratio 1': '1000.0'}
+   DRest key switch external (['External']), Ext Key Sidechain: key on against key off: equal False; difference rms -20.0 dBFS in the burst seconds, -80.1 in the second half of the silent seconds; tool against all-off (key muted) -999.0 dBFS; render peak 2.88; load 21.44 27.91 21.79, heavy slot 2 of 2 held
+   DRest key switch internal (['Internal']), Ext Key Sidechain: key on against key off: equal True; difference rms -999.0 dBFS in the burst seconds, -999.0 in the second half of the silent seconds; tool against all-off (key muted) -21.3 dBFS; render peak 3.44; load 21.10 27.51 21.75, heavy slot 2 of 2 held
+      settings: {'DRest On': 'On', 'DRest Threshold': '-36.0', 'DRest Range': '24.0'}
+   MB    key switch external (['External']), Ext Key Sidechain: key on against key off: equal False; difference rms -23.9 dBFS in the burst seconds, -56.5 in the second half of the silent seconds; tool against all-off (key muted) -41.7 dBFS; render peak -1.13; load 18.85 26.70 21.56, heavy slot 2 of 2 held
+   MB    key switch internal (['Internal']), Ext Key Sidechain: key on against key off: equal True; difference rms -999.0 dBFS in the burst seconds, -999.0 in the second half of the silent seconds; tool against all-off (key muted) -23.1 dBFS; render peak -1.13; load 18.06 26.41 21.49, heavy slot 2 of 2 held
+      settings: {'MB On': 'On', 'MB B1 Comp Threshold': '-42.0', 'MB B2 Comp Threshold': '-42.0', 'MB B3 Comp Threshold': '-42.0', 'MB B4 Comp Threshold': '-42.0', 'MB B1 Comp On': 'On', 'MB B2 Comp On': 'On', 'MB B3 Comp On': 'On', 'MB B4 Comp On': 'On'}
+   Supp  key switch external (['On']), Ext Key Sidechain: key on against key off: equal False; difference rms -46.1 dBFS in the burst seconds, -57.9 in the second half of the silent seconds; tool against all-off (key muted) -160.9 dBFS; render peak -1.14; load 15.73 25.34 21.22, heavy slot 2 of 2 held
+   Supp  key switch internal (['Off']), Ext Key Sidechain: key on against key off: equal True; difference rms -999.0 dBFS in the burst seconds, -999.0 in the second half of the silent seconds; tool against all-off (key muted) -26.8 dBFS; render peak -1.60; load 15.83 25.20 21.20, heavy slot 2 of 2 held
+      settings: {'Supp On': 'On', 'Supp Depth': '80'}
+   DEQ   key switch external (['External']), Ext Key Sidechain: key on against key off: equal False; difference rms -32.6 dBFS in the burst seconds, -999.0 in the second half of the silent seconds; tool against all-off (key muted) -999.0 dBFS; render peak -0.17; load 14.10 24.36 20.97, heavy slot 2 of 2 held
+   DEQ   key switch internal (['Follow']), Ext Key Sidechain: key on against key off: equal True; difference rms -999.0 dBFS in the burst seconds, -999.0 in the second half of the silent seconds; tool against all-off (key muted) -14.3 dBFS; render peak 6.55; load 14.95 24.20 20.95, heavy slot 2 of 2 held
+      settings: {'DEQ On': 'On', 'DEQ Band 1 Dynamic': 'On', 'DEQ Band 1 Range': '30.0', 'DEQ Band 1 Threshold': '-42.0'}
+   no sidechain, VComp: external against internal: equal False, difference -23.5 dBFS rms; external against tool off -999.0; internal against tool off -23.5
+   no sidechain, DRest: external against internal: equal False, difference -21.3 dBFS rms; external against tool off -999.0; internal against tool off -21.3
+   no sidechain, MB   : external against internal: equal False, difference -24.2 dBFS rms; external against tool off -41.7; internal against tool off -23.1
+   no sidechain, Supp : external against internal: equal False, difference -26.8 dBFS rms; external against tool off -160.9; internal against tool off -26.8
+   no sidechain, DEQ  : external against internal: equal False, difference -14.3 dBFS rms; external against tool off -999.0; internal against tool off -14.3

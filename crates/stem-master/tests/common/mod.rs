@@ -256,7 +256,7 @@ pub fn play_blocks(m: &mut StemMaster, left: &[f32], right: &[f32], start: i64, 
     let (mut i, mut k) = (0, 0);
     while i < l.len() {
         let n = sizes[k % sizes.len()].min(l.len() - i);
-        m.set_transport(true, start + i as i64);
+        m.set_transport(true, start.saturating_add(i as i64));
         m.process(&mut l[i..i + n], &mut r[i..i + n]);
         i += n;
         k += 1;

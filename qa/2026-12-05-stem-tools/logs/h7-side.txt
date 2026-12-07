@@ -1,0 +1,20 @@
+12:44  up 1 day,  1:57, 16 users, load averages: 25.25 23.74 18.86
+Sat Dec  5 12:44:14 CET 2026
+stems ready after 4 s, 98304 samples at 48000 Hz
+== (a) the sidechain read-out, view()[6]; the view has 7 values
+   fresh module, no block yet: Some(0.0)
+   after a render with no sidechain              : view[6] = Some(0.0) (state Some(4.0), active Some(0.0))
+   after a render with a silent sidechain        : view[6] = Some(0.0) (state Some(4.0), active Some(0.0))
+   after a render with a sidechain with noise    : view[6] = Some(0.0) (state Some(4.0), active Some(0.0))
+   after a render with no sidechain again        : view[6] = Some(0.0) (state Some(4.0), active Some(0.0))
+   after a render with a silent sidechain again  : view[6] = Some(0.0) (state Some(4.0), active Some(0.0))
+
+== (b) the Suppressor's Floor
+   stem tool: suppFloor min -100 max 0 default -60; suppDepth default 0
+   a second fresh module, before prepare: suppFloor default -60
+   chain Suppressor (reso_suppress::ResonanceSuppressor, what the chain makes): floor default -80, depth default 0
+   Unmask on the other stem keyed by the vocals, Depth 100: Floor untouched vs set to -60: -240.0 dBFS; vs set to -80: -17.4 dBFS
+   other stem against the tool off, in 21 frames where the vocals are above -40 dBFS / 0 frames below -60 dBFS: Floor -80 -4.9 / 0.0 dB, -60 -1.8 / 0.0 dB, untouched -1.8 / 0.0 dB
+exit 0
+Sat Dec  5 12:44:19 CET 2026
+12:44  up 1 day,  1:57, 16 users, load averages: 26.59 24.04 19.00

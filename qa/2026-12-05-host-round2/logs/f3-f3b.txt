@@ -1,0 +1,13 @@
+music: gain -4.86 dB, peak -6.00 dBFS
+== F3, music 16:12:41 16:12  up 1 day,  5:25, 16 users, load averages: 16.50 14.88 12.23
+   plug-in loaded from: ['/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/installed-b4/VST3/OpenLimiter.vst3/Contents/MacOS/OpenLimiter']
+   Classic Limiter -> Off ; OpenClip On -> On
+   OpenClip Output Ceiling On/value: On -1.0 ; Input Gain: 0.0 ; Zero Latency: Off
+   played 3.1 s (position 3.07 s), load 17.29 15.10 12.33
+   shot /Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/host/f3-vst3-f3b/music-play3-now.png: 1200x913
+   shot /Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/host/f3-vst3-f3b/music-play3-2s-later.png: 1200x913
+   played 9.3 s (position 9.24 s), load 17.72 15.30 12.46
+   shot /Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/host/f3-vst3-f3b/music-play9-now.png: 1200x913
+   shot /Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/host/f3-vst3-f3b/music-play9-2s-later.png: 1200x913
+bursts: noise 0.5 s every 1.5 s at -30 dBFS peak
+== F3, bursts 16:14:06 16:14  up 1 day,  5:27, 16 users, load averages: 16.98 15.52 12.73

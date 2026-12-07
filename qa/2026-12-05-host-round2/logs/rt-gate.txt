@@ -1,0 +1,50 @@
+== step 2, setup 14:57:18 14:57  up 1 day,  4:10, 16 users, load averages: 6.39 9.66 25.97
+hot song: gain 7.14 dB, peak 6.00 dBFS, 1152001 frames -> /Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/host/songs/songA_hot.wav
+   Stems On -> Off
+   Classic Limiter On: On ; Threshold: 0.0 ; Output: 0.0 ; Gain L/R: 0.0 0.0 ; Stems On: Off
+saved /Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/proj/rt-vst3.rpp
+== step 2, quiet online renders (nothing done to the track) 14:57:24 14:57  up 1 day,  4:10, 16 users, load averages: 6.52 9.63 25.87
+   project reopened (online render) in 0.71 s
+render 0: 24.5 s taken; load 5.87 9.18 25.14
+   render 0 gate: 4 calls that took the gate {'set_track_info': 4} threads ['ThreadId(8)/-']; hold max 1 us; wait (us) median 1, p90 1, max 1;  ungated state calls: 6 (['load_bytes', 'save_bytes']; us max 50);  runs of dry blocks: 0 (blocks [], frames [], frames total 0, peak of the dry output [] dB)
+render 1: 24.6 s taken; load 6.29 9.01 24.62
+   render 1 gate: 4 calls that took the gate {'set_track_info': 4} threads ['ThreadId(8)/-']; hold max 2 us; wait (us) median 0, p90 0, max 0;  ungated state calls: 6 (['load_bytes', 'save_bytes']; us max 62);  runs of dry blocks: 0 (blocks [], frames [], frames total 0, peak of the dry output [] dB)
+render 2: 24.6 s taken; load 6.22 8.78 24.08
+   render 2 gate: 4 calls that took the gate {'set_track_info': 4} threads ['ThreadId(8)/-']; hold max 1 us; wait (us) median 1, p90 1, max 1;  ungated state calls: 6 (['load_bytes', 'save_bytes']; us max 51);  runs of dry blocks: 0 (blocks [], frames [], frames total 0, peak of the dry output [] dB)
+   render 2 against render 1 render: 1152000 frames; peak 0.00 dBFS (baseline 0.00); frames differing from the baseline: 0 in 0 stretches []; frames over the baseline's peak: 0; peak inside the stretches [] dBFS
+== step 2, online render with the track's name changed: 400 changes, one every 2 loop runs 14:58:46 14:58  up 1 day,  4:12, 16 users, load averages: 6.20 8.73 23.98
+   project reopened (online render) in 0.63 s
+   render 24.6 s taken; the host's script loop made 8 of 400 changes during it (running 1, 25.1 s)
+   name gate: 4 calls that took the gate {'set_track_info': 4} threads ['ThreadId(8)/-']; hold max 2 us; wait (us) median 0, p90 0, max 0;  ungated state calls: 6 (['load_bytes', 'save_bytes']; us max 53);  runs of dry blocks: 0 (blocks [], frames [], frames total 0, peak of the dry output [] dB)
+   name render: 1152000 frames; peak 0.00 dBFS (baseline 0.00); frames differing from the baseline: 0 in 0 stretches []; frames over the baseline's peak: 0; peak inside the stretches [] dBFS
+== step 2, online render with the track's colour changed: 400 changes, one every 2 loop runs 14:59:12 14:59  up 1 day,  4:12, 16 users, load averages: 6.58 8.61 23.49
+   project reopened (online render) in 0.74 s
+   render 25.0 s taken; the host's script loop made 11 of 400 changes during it (running 1, 25.5 s)
+   color gate: 4 calls that took the gate {'set_track_info': 4} threads ['ThreadId(8)/-']; hold max 1 us; wait (us) median 0, p90 1, max 1;  ungated state calls: 6 (['load_bytes', 'save_bytes']; us max 34);  runs of dry blocks: 0 (blocks [], frames [], frames total 0, peak of the dry output [] dB)
+   color render: 1152000 frames; peak 0.00 dBFS (baseline 0.00); frames differing from the baseline: 0 in 0 stretches []; frames over the baseline's peak: 0; peak inside the stretches [] dBFS
+== step 2, online render with the track's project save changed: 12 changes, one every 60 loop runs 14:59:39 14:59  up 1 day,  4:12, 16 users, load averages: 5.76 8.27 22.94
+   project reopened (online render) in 0.80 s
+   render 24.7 s taken; the host's script loop made 0 of 12 changes during it (running 1, 25.1 s)
+   save gate: 4 calls that took the gate {'set_track_info': 4} threads ['ThreadId(8)/-']; hold max 1 us; wait (us) median 0, p90 1, max 1;  ungated state calls: 6 (['load_bytes', 'save_bytes']; us max 43);  runs of dry blocks: 0 (blocks [], frames [], frames total 0, peak of the dry output [] dB)
+   save render: 1152000 frames; peak 0.00 dBFS (baseline 0.00); frames differing from the baseline: 0 in 0 stretches []; frames over the baseline's peak: 0; peak inside the stretches [] dBFS
+== step 2, online render with the track's undo point changed: 200 changes, one every 4 loop runs 15:00:05 15:00  up 1 day,  4:13, 16 users, load averages: 4.75 7.77 22.24
+   project reopened (online render) in 0.65 s
+   render 24.6 s taken; the host's script loop made 6 of 200 changes during it (running 1, 25.4 s)
+   undo gate: 4 calls that took the gate {'set_track_info': 4} threads ['ThreadId(8)/-']; hold max 1 us; wait (us) median 0, p90 1, max 1;  ungated state calls: 6 (['load_bytes', 'save_bytes']; us max 46);  runs of dry blocks: 0 (blocks [], frames [], frames total 0, peak of the dry output [] dB)
+   undo render: 1152000 frames; peak 0.00 dBFS (baseline 0.00); frames differing from the baseline: 0 in 0 stretches []; frames over the baseline's peak: 0; peak inside the stretches [] dBFS
+== step 2, transport play in real time, master muted: save, name, colour in turn 15:00:38 15:00  up 1 day,  4:13, 16 users, load averages: 5.45 7.66 21.70
+   project reopened (online render) in 0.65 s
+   save: played 25.1 s (position 23.99 s); changes made: 12 of 12; load 6.19 7.64 21.21
+   play + save gate: 2 calls that took the gate {'set_track_info': 2} threads ['ThreadId(8)/-']; hold max 1 us; wait (us) median 0, p90 0, max 0;  ungated state calls: 27 (['load_bytes', 'save_bytes']; us max 336);  runs of dry blocks: 0 (blocks [], frames [], frames total 0, peak of the dry output [] dB)
+   name: played 25.1 s (position 23.97 s); changes made: 300 of 300; load 5.80 7.42 20.74
+   play + name gate: 0 calls that took the gate {}; hold max - us; wait (us) median -, p90 -, max -;  ungated state calls: 0;  runs of dry blocks: 0 (blocks [], frames [], frames total 0, peak of the dry output [] dB)
+   color: played 25.2 s (position 23.99 s); changes made: 300 of 300; load 5.50 7.20 20.27
+   play + color gate: 0 calls that took the gate {}; hold max - us; wait (us) median -, p90 -, max -;  ungated state calls: 0;  runs of dry blocks: 0 (blocks [], frames [], frames total 0, peak of the dry output [] dB)
+   undo: played 25.1 s (position 23.97 s); changes made: 150 of 150; load 7.30 7.48 19.99
+   play + undo gate: 1 calls that took the gate {'set_track_info': 1} threads ['ThreadId(8)/-']; hold max 1 us; wait (us) median 0, p90 0, max 0;  ungated state calls: 0;  runs of dry blocks: 0 (blocks [], frames [], frames total 0, peak of the dry output [] dB)
+== step 2, 30 full-speed offline renders of the hot song (limiter on, ceiling 0 dBFS) 15:02:53 15:02  up 1 day,  4:16, 16 users, load averages: 9.03 7.83 19.68
+   project reopened (full speed) in 0.67 s
+   render 0: 0.9 s taken (peak 0.00 dBFS), the reference for this run
+   render 3 (1.0 s, load 9.02 7.84 19.62): 4 gate calls (waits us [1, 110, 0, 51]); frames differing from render 0: 1063 in [(123865, 124928)]; dry runs in the SDK log: blocks [2] frames [1024] dry peak [-5.44] dB; frames over the ceiling: 0, peak 0.00 dBFS (ceiling 0.00)
+   1 of 29 renders (after the reference) have a hole; frames lost [1063]; frames over the ceiling [0]; worst peak over -
+REAPER quit (the objects' rings are written when they are destroyed)

@@ -1,0 +1,17 @@
+12:58  up 1 day,  2:11, 16 users, load averages: 110.25 94.23 61.32
+Sat Dec  5 12:58:30 CET 2026
+stems ready after 4 s, 98304 samples at 48000 Hz
+== (b) the Suppressor's Floor
+   stem tool: suppFloor min -100 max 0 default -80; suppDepth default 0
+   a second fresh module, before prepare: suppFloor default -80
+   chain Suppressor (reso_suppress::ResonanceSuppressor, what the chain makes): floor default -80, depth default 0
+   Unmask on the other stem keyed by the vocals, Depth 100: Floor untouched vs set to -60: -17.4 dBFS; vs set to -80: -240.0 dBFS
+   other stem against the tool off, in 21 frames where the vocals are above -40 dBFS / 0 frames below -60 dBFS: Floor -80 -4.9 / 0.0 dB, -60 -1.8 / 0.0 dB, untouched -4.9 / 0.0 dB
+
+== (a) the sidechain read-out, view()[6]; the view has 6 values
+   fresh rig, before any block of mine: view[6] = None
+   after the rig's own render (which ends with a block without a sidechain): view[6] = None
+   host stopped: view[6] after a block with no sidechain: None; a silent sidechain: None; a sidechain with noise: None; no sidechain again: None; noise again: None; a sidechain one sample too short: None
+   host playing: view[6] after a block with no sidechain: None; a silent sidechain: None; a sidechain with noise: None; no sidechain again: None; noise again: None; a sidechain one sample too short: None
+exit 0
+Sat Dec  5 12:58:37 CET 2026

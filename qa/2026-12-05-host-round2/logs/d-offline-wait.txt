@@ -1,0 +1,12 @@
+== offline render with Stems On, variable unset: (not set) 16:19:38 load 16.42 19.65 17.09, heavy slot held
+   render of 2.00 s (96000 frames): 0.6 s taken, load 16.42 19.65 17.09, heavy slot held
+   render of 24.00 s (1152000 frames): 1.2 s taken, load 17.03 19.72 17.13, heavy slot held
+   real-time play: 6.2 s of clock, position 6.15 s
+== offline render with Stems On, variable model: /Volumes/Developer/OpenGrid/OpenLimiter/crates/stems/build/4stems_fp16.onnx 16:20:48 load 12.67 18.03 16.69, heavy slot held
+   render of 2.00 s (96000 frames): 0.6 s taken, load 12.29 17.86 16.64, heavy slot held
+   render of 24.00 s (1152000 frames): 1.1 s taken, load 12.29 17.86 16.64, heavy slot held
+   real-time play: 6.2 s of clock, position 6.12 s
+== offline render with Stems On, variable missing: /Volumes/Developer/tmp/no-such-model.onnx 16:22:01 load 12.45 16.74 16.31, heavy slot held
+   render of 0.10 s (4800 frames): 255.5 s taken, load 12.70 14.67 15.59, heavy slot held
+   render of 0.20 s (9600 frames): 330.5 s taken, load 9.35 15.04 15.74, heavy slot held
+   real-time play: 6.2 s of clock, position 6.13 s

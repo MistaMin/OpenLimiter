@@ -1,0 +1,40 @@
+== discover vst3 14:44:54 14:44  up 1 day,  3:58, 16 users, load averages: 12.31 20.90 48.40
+REAPER started in 3 s, pid 53104; the model in its environment: ['OPENLIMITER_STEM_MODEL=/Volumes/Developer/OpenGrid/OpenLimiter/crates/stems/build/4stems_fp16.onnx']
+track and plugin: {'fx': 0, 'index': 0, 'items': 1}
+host loaded: ['~/Library/Audio/Plug-Ins/VST3/OpenLimiter.vst3/Contents/MacOS/OpenLimiter', '/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2', '/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/host/a-vst3ps/reaper.log', '/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/host/songs/peaks/songA.wav.reapeaks', '/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/host/songs/songA.wav']
+3886 parameters in 0 s
+   first: 0 Gain L 0:0 0.0
+   first: 1 Gain R 1:1 0.0
+   first: 2 Threshold 2:2 0.0
+   names with 'stem': 1225; first ones: [(2657, 'Stems Vocals Level'), (2658, 'Stems Vocals Solo'), (2659, 'Stems Vocals Mute'), (2660, 'Stems Drums Level'), (2661, 'Stems Drums Solo'), (2662, 'Stems Drums Mute'), (2663, 'Stems Bass Level'), (2664, 'Stems Bass Solo'), (2665, 'Stems Bass Mute'), (2666, 'Stems Other Level'), (2667, 'Stems Other Solo'), (2668, 'Stems Other Mute')]
+   names with 'other': 3; first ones: [(2666, 'Stems Other Level'), (2667, 'Stems Other Solo'), (2668, 'Stems Other Mute')]
+plugin info: {'latency': '39', 'fx': 0, 'name': 'VST3: OpenLimiter (OpenGrid)', 'numParams': 3886}
+== base (module off) 14:44:57 14:44  up 1 day,  3:58, 16 users, load averages: 12.31 20.90 48.40
+== base (module off) 14:45:02 14:45  up 1 day,  3:58, 16 users, load averages: 12.05 20.71 48.17
+Classic Limiter (on by default) off: Off
+module off: Off
+module off, two renders: 1152001 frames, taken 0.9 s and 0.9 s; null: (-999.0, -999.0, 1152001, True)
+module off against the song file:  (-999.0, -999.0, 1152001, True)
+== A.1 play once in real time 14:45:05 14:45  up 1 day,  3:58, 16 users, load averages: 11.64 20.48 47.92
+   holding place before: 4 stem files, 11.8 MB; lists: 0eb753..: 108 pages, 2c9792..: 81 pages; other files 0; total 11.8 MB
+module on: On
+other level -6 dB: -6.0
+plugin latency reported: 0
+played in real time: 25.90 s of wall clock, the play position at the stop 23.97 s (song 24.00 s); 14:45  up 1 day,  3:58, 16 users, load averages: 13.26 20.14 47.01
+ready after 12 s more (list of 283 pages; the song has 281 full pages of 4096 frames)
+   holding place after play: 5 stem files, 35.0 MB; lists: 0eb753..: 108 pages, 2c9792..: 81 pages, f15aaf..: 283 pages; other files 0; total 35.0 MB
+== catch: up to 60 renders, until 6 come out with unprocessed stretches 14:45:45 14:45  up 1 day,  3:59, 16 users, load averages: 12.75 19.69 46.38
+   render 9 (1.6 s taken, wall clock 1796478368998..1796478371003 ms, load 12.46 19.04 45.37): 1 unprocessed stretch(es):
+      frames 122368..134656 (2.549..2.805 s), 12288 frames = 3.00 pages = 24.0 blocks of 512; start mod 512 = 0, mod 4096 = 3584; end mod 512 = 0, mod 4096 = 3584; rest dBFS by 16 frames around the start: -148 -149 -149 -35 -27 -23 -28 | around the end: -33 -26 -26 -151 -149 -150 -150
+   render 10 (1.8 s taken, wall clock 1796478371095..1796478373288 ms, load 12.46 19.04 45.37): 1 unprocessed stretch(es):
+      frames 120832..142336 (2.517..2.965 s), 21504 frames = 5.25 pages = 42.0 blocks of 512; start mod 512 = 0, mod 4096 = 2048; end mod 512 = 0, mod 4096 = 3072; rest dBFS by 16 frames around the start: -148 -148 -149 -24 -22 -27 -26 | around the end: -23 -25 -26 -149 -149 -149 -148
+   render 11 (1.7 s taken, wall clock 1796478373387..1796478375508 ms, load 12.83 19.01 45.20): 1 unprocessed stretch(es):
+      frames 197632..198656 (4.117..4.139 s), 1024 frames = 0.25 pages = 2.0 blocks of 512; start mod 512 = 0, mod 4096 = 1024; end mod 512 = 0, mod 4096 = 2048; rest dBFS by 16 frames around the start: -125 -125 -125 -34 -36 -34 -40 | around the end: -36 -39 -41 -126 -126 -125 -125
+   render 16 (1.8 s taken, wall clock 1796478385155..1796478387433 ms, load 15.76 19.45 45.05): 1 unprocessed stretch(es):
+      frames 176640..184320 (3.680..3.840 s), 7680 frames = 1.88 pages = 15.0 blocks of 512; start mod 512 = 0, mod 4096 = 512; end mod 512 = 0, mod 4096 = 0; rest dBFS by 16 frames around the start: -131 -130 -131 -34 -36 -34 -41 | around the end: -35 -27 -28 -149 -149 -149 -148
+   render 22 (1.9 s taken, wall clock 1796478399786..1796478402184 ms, load 15.14 19.13 44.49): 1 unprocessed stretch(es):
+      frames 116224..119808 (2.421..2.496 s), 3584 frames = 0.88 pages = 7.0 blocks of 512; start mod 512 = 0, mod 4096 = 1536; end mod 512 = 0, mod 4096 = 1024; rest dBFS by 16 frames around the start: -150 -150 -149 -35 -24 -26 -37 | around the end: -39 -36 -30 -151 -148 -149 -149
+   render 25 (2.2 s taken, wall clock 1796478406733..1796478409384 ms, load 14.42 18.85 44.09): 1 unprocessed stretch(es):
+      frames 137216..142336 (2.859..2.965 s), 5120 frames = 1.25 pages = 10.0 blocks of 512; start mod 512 = 0, mod 4096 = 2048; end mod 512 = 0, mod 4096 = 3072; rest dBFS by 16 frames around the start: -150 -149 -148 -32 -28 -26 -28 | around the end: -23 -25 -26 -149 -149 -149 -148
+   6 failing renders in 26
+   REAPER quit (the probe rings are written when the objects are destroyed)

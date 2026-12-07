@@ -1,0 +1,142 @@
+--- src-b4/crates/stem-master/src/lib.rs	2026-12-05 13:42:35
++++ vendor/src-b4p/crates/stem-master/src/lib.rs	2026-12-05 14:13:05
+@@ -26,6 +26,7 @@
+ mod ring;
+ mod store;
+ mod unmask;
++mod probe;
+ mod worker;
+ 
+ use olm_api::{Kind, Module, ParamDesc};
+@@ -639,6 +640,7 @@
+     proof: Vec<f32>,
+     /// How many samples in a row were, to the bit, the audio a lent page was made from.
+     same: usize,
++    probe: probe::Probe,
+     playing: bool,
+     position: i64,
+     offline: bool,
+@@ -722,6 +724,7 @@
+             mix_scrap: None,
+             proof: Vec::new(),
+             same: 0,
++            probe: probe::Probe::new(),
+             playing: false,
+             position: 0,
+             offline: false,
+@@ -1009,6 +1012,7 @@
+         if self.max_block == 0 {
+             return;
+         }
++        self.probe.call(left.len());
+         self.take_tools();
+         self.order();
+         if self.offline {
+@@ -1061,10 +1065,20 @@
+                 }
+             }
+             let (index, page, mix) = match worker.updates.pop() {
+-                Some(Update::Put(index, page)) => (index, Some(page), None),
+-                Some(Update::Lend(index, page, mix)) => (index, Some(page), Some(mix)),
+-                Some(Update::Drop(index)) => (index, None, None),
++                Some(Update::Put(index, page)) => {
++                    self.probe.event(1, index);
++                    (index, Some(page), None)
++                }
++                Some(Update::Lend(index, page, mix)) => {
++                    self.probe.event(2, index);
++                    (index, Some(page), Some(mix))
++                }
++                Some(Update::Drop(index)) => {
++                    self.probe.event(3, index);
++                    (index, None, None)
++                }
+                 Some(Update::Trust(index)) => {
++                    self.probe.event(4, index);
+                     self.mix_scrap = self.lent.get_mut(index).and_then(Option::take);
+                     continue;
+                 }
+@@ -1144,6 +1158,11 @@
+         // Where a page is lent (it came from disk and is not trusted yet): the audio it was made from.
+         let (proof_l, proof_r) = self.proof.split_at_mut(mb);
+         read_mix(&self.lent, from, &mut proof_l[..n], &mut proof_r[..n]);
++        let probe_present = (0..STEMS).any(|stem| self.stems[stem * 2 * mb..stem * 2 * mb + n].iter().chain(self.stems[(stem * 2 + 1) * mb..(stem * 2 + 1) * mb + n].iter()).any(|v| *v != 0.0));
++        let probe_pf = from.is_some_and(|f| f >= 0 && self.pages.get(f as usize / PAGE).is_some_and(Option::is_some));
++        let probe_pl = from.is_some_and(|f| f >= 0 && self.pages.get((f as usize + n.saturating_sub(1)) / PAGE).is_some_and(Option::is_some));
++        let probe_lent = from.is_some_and(|f| f >= 0 && self.lent.get(f as usize / PAGE).is_some_and(Option::is_some));
++        let (mut probe_shut, mut probe_closed) = (0u32, 0u32);
+ 
+         // The tools take their places, as far as that can be done unheard.
+         self.rearrange();
+@@ -1171,6 +1190,7 @@
+             let lent = !self.proof[i].is_nan();
+             self.same = if lent && left[i] == self.proof[i] && right[i] == self.proof[mb + i] { self.same.saturating_add(1) } else { 0 };
+             let other_audio = lent && self.same < SAME_RUN;
++            probe_shut += u32::from(other_audio);
+             if other_audio {
+                 frame = [[0.0; 2]; STEMS];
+             }
+@@ -1192,6 +1212,7 @@
+                 (false, true) => (self.gate + step).min(1.0),
+                 (false, false) => (self.gate - step).max(0.0),
+             };
++            probe_closed += u32::from(self.gate == 0.0);
+             for (stem, values) in frame.iter_mut().enumerate() {
+                 for (c, value) in values.iter_mut().enumerate() {
+                     *value *= self.gate;
+@@ -1203,6 +1224,34 @@
+             }
+             self.residual[i] = x[0] - sum(&frame, 0);
+             self.residual[mb + i] = x[1] - sum(&frame, 1);
++        }
++        {
++            let mut rec = probe::Rec {
++                playing: self.playing,
++                position: self.position,
++                n: n as u32,
++                offline: self.offline,
++                from_some: from.is_some(),
++                page_first: probe_pf,
++                page_last: probe_pl,
++                lent_first: probe_lent,
++                present: probe_present,
++                same_end: self.same.min(u32::MAX as usize) as u32,
++                shut: probe_shut,
++                closed: probe_closed,
++                gate_end: self.gate,
++                ready_pages: self.ready_pages as u32,
++                ..Default::default()
++            };
++            for (k, p) in self.phase.iter().enumerate() {
++                rec.phases[k] = match p {
++                    Phase::Steady => 0,
++                    Phase::Leaving(_) => 1,
++                    Phase::Warming => 2,
++                    Phase::Entering(_) => 3,
++                };
++            }
++            self.probe.push(rec);
+         }
+         // Averages that have decayed to nothing must not linger as denormals.
+         if self.err < 1.0e-30 {
+@@ -1374,6 +1423,12 @@
+     }
+ }
+ 
++impl Drop for StemMaster {
++    fn drop(&mut self) {
++        self.probe.write(self.rate, self.max_block, self.restored_pages);
++    }
++}
++
+ impl Module for StemMaster {
+     fn params(&self) -> &'static [ParamDesc] {
+         self.table
+@@ -1536,6 +1591,7 @@
+     }
+ 
+     fn set_transport(&mut self, playing: bool, sample_pos: i64) {
++        self.probe.transport(playing, sample_pos);
+         self.playing = playing;
+         self.position = sample_pos;
+     }

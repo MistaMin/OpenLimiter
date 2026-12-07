@@ -1,0 +1,19 @@
+11:38  up 1 day, 52 mins, 16 users, load averages: 104.98 83.01 56.06
+Sat Dec  5 11:38:52 CET 2026
+== crate alone: the band's 2x2 gain at 1 kHz (dB) from impulses; measured / expected from the placement; FAIL when they are more than 0.5 dB apart
+   Linear Phase every Phase at 0            : 8 of 8 placements as the placement says
+   Linear Phase a band at Phase +50 elsewhere: 8 of 8 placements as the placement says
+   Analog       every Phase at 0            : 8 of 8 placements as the placement says
+   Analog       a band at Phase +50 elsewhere: 8 of 8 placements as the placement says
+   Mix          every Phase at 0            : 8 of 8 placements as the placement says
+   Mix          a band at Phase +50 elsewhere: 8 of 8 placements as the placement says
+   Analog ZL    every Phase at 0            : 8 of 8 placements as the placement says
+   Analog ZL    a band at Phase +50 elsewhere: 8 of 8 placements as the placement says
+
+== the stem module (Linear Phase), real vocals alone, a +12 dB bell at 1 kHz on band 1: differences between placements (largest sample difference, dBFS)
+stems ready after 2 s, 98304 samples at 48000 Hz
+   every Phase at 0: Stereo vs Mid Side at Pan -100 -1.5; Pan -100 vs +100 -1.1; identities Left/Stereo Pan -100 -240.0, Right/Stereo Pan +100 -240.0, Mid Side/Stereo at 0 -240.0
+   a band at Phase +50 elsewhere: Stereo vs Mid Side at Pan -100 -1.5; Pan -100 vs +100 -1.1; identities Left/Stereo Pan -100 -240.0, Right/Stereo Pan +100 -240.0, Mid Side/Stereo at 0 -240.0
+exit 0
+Sat Dec  5 11:39:25 CET 2026
+11:39  up 1 day, 52 mins, 16 users, load averages: 101.67 84.42 57.51

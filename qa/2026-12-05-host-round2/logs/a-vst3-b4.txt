@@ -1,0 +1,63 @@
+== sequence vst3 run -b4 14:06:57 14:06  up 1 day,  3:20, 16 users, load averages: 36.82 32.15 38.19
+== discover vst3 14:07:03 14:07  up 1 day,  3:20, 16 users, load averages: 42.74 33.54 38.61
+REAPER started in 6 s, pid 93560; the model in its environment: ['OPENLIMITER_STEM_MODEL=/Volumes/Developer/OpenGrid/OpenLimiter/crates/stems/build/4stems_fp16.onnx']
+track and plugin: {'fx': 0, 'items': 1, 'index': 0}
+host loaded: ['~/Library/Audio/Plug-Ins/VST3/OpenLimiter.vst3/Contents/MacOS/OpenLimiter', '/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2', '/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/host/a-vst3-b4/reaper.log', '/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/host/songs/peaks/songA.wav.reapeaks', '/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/host/songs/songA.wav']
+3886 parameters in 0 s
+   first: 0 Gain L 0:0 0.0
+   first: 1 Gain R 1:1 0.0
+   first: 2 Threshold 2:2 0.0
+   names with 'stem': 1225; first ones: [(2657, 'Stems Vocals Level'), (2658, 'Stems Vocals Solo'), (2659, 'Stems Vocals Mute'), (2660, 'Stems Drums Level'), (2661, 'Stems Drums Solo'), (2662, 'Stems Drums Mute'), (2663, 'Stems Bass Level'), (2664, 'Stems Bass Solo'), (2665, 'Stems Bass Mute'), (2666, 'Stems Other Level'), (2667, 'Stems Other Solo'), (2668, 'Stems Other Mute')]
+   names with 'other': 3; first ones: [(2666, 'Stems Other Level'), (2667, 'Stems Other Solo'), (2668, 'Stems Other Mute')]
+plugin info: {'numParams': 3886, 'name': 'VST3: OpenLimiter (OpenGrid)', 'latency': '39', 'fx': 0}
+== base (module off) 14:07:06 14:07  up 1 day,  3:20, 16 users, load averages: 42.74 33.54 38.61
+Classic Limiter (on by default) off: Off
+module off: Off
+module off, two renders: 1152001 frames, taken 1.2 s and 1.2 s; null: (-999.0, -999.0, 1152001, True)
+module off against the song file:  (-999.0, -999.0, 1152001, True)
+== A.1 play once in real time 14:07:10 14:07  up 1 day,  3:20, 16 users, load averages: 46.52 34.48 38.91
+   holding place before: 0 stem files, 0.0 MB; lists: none; other files 0; total 0.0 MB
+module on: On
+other level -6 dB: -6.0
+plugin latency reported: 0
+played in real time: 25.85 s of wall clock, the play position at the stop 23.98 s (song 24.00 s); 14:07  up 1 day,  3:20, 16 users, load averages: 60.32 38.72 40.31
+ready after 17 s more (list of 283 pages; the song has 281 full pages of 4096 frames)
+   holding place after play: 1 stem files, 23.2 MB; lists: d03f22..: 283 pages; other files 0; total 23.2 MB
+A.2 offline render after the play: 1152001 frames, taken 1.2 s
+   A.2: stems in from frame 304; pages unprocessed after the first: [] of 281; stretches equal to the module-off render after frame 2048 (start, frames): []
+   holding place after A.2: 1 stem files, 23.2 MB; lists: d03f22..: 283 pages; other files 0; total 23.2 MB
+A.3 offline render after the play: 1152001 frames, taken 1.4 s
+   A.3: stems in from frame 82432; pages unprocessed after the first: [(17, 1.45), (18, 1.54), (19, 1.62), (20, 1.71)] of 281; stretches equal to the module-off render after frame 2048 (start, frames): [(72192, 10240)]
+   holding place after A.3: 1 stem files, 23.2 MB; lists: d03f22..: 283 pages; other files 0; total 23.2 MB
+session saved: /Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/proj/a-vst3-b4.rpp 115521 bytes
+   holding place after the save: 1 stem files, 23.2 MB; lists: d03f22..: 283 pages; other files 0; total 23.2 MB
+   holding place after reopening (speed 0): 1 stem files, 23.2 MB; lists: d03f22..: 283 pages; other files 0; total 23.2 MB
+   speed 0 render taken 1.2 s, session opened in 0.84 s; load 68.60 42.43 41.61
+   speed 0: stems in from frame 304; pages unprocessed after the first: [(54, 4.61), (55, 4.69), (56, 4.78), (57, 4.86), (58, 4.95), (59, 5.03), (60, 5.12), (61, 5.21), (62, 5.29), (63, 5.38), (64, 5.46), (65, 5.55), (66, 5.63)] of 281; stretches equal to the module-off render after frame 2048 (start, frames): [(223744, 47616)]
+   holding place after the speed-0 render: 1 stem files, 23.2 MB; lists: d03f22..: 283 pages; other files 0; total 23.2 MB
+   holding place after reopening (speed 2): 1 stem files, 23.2 MB; lists: d03f22..: 283 pages; other files 0; total 23.2 MB
+   speed 2 render taken 24.8 s, session opened in 0.96 s; load 80.80 47.40 43.42
+   speed 2: stems in from frame 304; pages unprocessed after the first: [] of 281; stretches equal to the module-off render after frame 2048 (start, frames): []
+   holding place after the speed-2 render: 1 stem files, 23.2 MB; lists: d03f22..: 283 pages; other files 0; total 23.2 MB
+   holding place after reopening (speed 0): 1 stem files, 23.2 MB; lists: d03f22..: 283 pages; other files 0; total 23.2 MB
+   speed 0 render taken 1.1 s, session opened in 0.71 s; load 80.82 47.96 43.64
+   speed 0: stems in from frame 304; pages unprocessed after the first: [] of 281; stretches equal to the module-off render after frame 2048 (start, frames): []
+   holding place after the speed-0 render: 1 stem files, 23.2 MB; lists: d03f22..: 283 pages; other files 0; total 23.2 MB
+== batch: 16 times reopen, wait 0 s, render (and 0 more render(s) without reopening) 14:08:39 14:08  up 1 day,  3:21, 16 users, load averages: 76.54 48.15 43.76
+   0: opened in 0.85 s; unprocessed pages per render: [{'pages': [], 'runs': [], 'start': 304}]; lists [('d03f22', 283)]; load 76.54 48.15 43.76
+   1: opened in 0.00 s; unprocessed pages per render: [{'pages': [], 'runs': [], 'start': 304}]; lists [('d03f22', 283)]; load 72.49 47.78 43.66
+   2: opened in 0.00 s; unprocessed pages per render: [{'pages': [], 'runs': [], 'start': 304}]; lists [('d03f22', 283)]; load 72.49 47.78 43.66
+   3: opened in 0.00 s; unprocessed pages per render: [{'pages': [], 'runs': [], 'start': 304}]; lists [('d03f22', 283)]; load 70.53 47.79 43.68
+   4: opened in 0.00 s; unprocessed pages per render: [{'pages': [], 'runs': [], 'start': 304}]; lists [('d03f22', 283)]; load 70.53 47.79 43.68
+   5: opened in 0.00 s; unprocessed pages per render: [{'pages': [], 'runs': [], 'start': 304}]; lists [('d03f22', 283)]; load 68.49 47.74 43.69
+   6: opened in 0.00 s; unprocessed pages per render: [{'pages': [], 'runs': [], 'start': 304}]; lists [('d03f22', 283)]; load 68.49 47.74 43.69
+   7: opened in 0.00 s; unprocessed pages per render: [{'pages': [], 'runs': [], 'start': 304}]; lists [('d03f22', 283)]; load 68.49 47.74 43.69
+   8: opened in 0.00 s; unprocessed pages per render: [{'pages': [], 'runs': [], 'start': 304}]; lists [('d03f22', 283)]; load 69.01 48.19 43.87
+   9: opened in 0.00 s; unprocessed pages per render: [{'pages': [24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36], 'runs': [(98816, 49664)], 'start': 304}]; lists [('d03f22', 283)]; load 69.01 48.19 43.87
+   10: opened in 0.00 s; unprocessed pages per render: [{'pages': [], 'runs': [], 'start': 304}]; lists [('d03f22', 283)]; load 69.41 48.62 44.05
+   11: opened in 0.00 s; unprocessed pages per render: [{'pages': [32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44], 'runs': [(133632, 50688)], 'start': 304}]; lists [('d03f22', 283)]; load 69.41 48.62 44.05
+   12: opened in 0.00 s; unprocessed pages per render: [{'pages': [], 'runs': [], 'start': 304}]; lists [('d03f22', 283)]; load 66.25 48.31 43.97
+   13: opened in 0.00 s; unprocessed pages per render: [{'pages': [], 'runs': [], 'start': 304}]; lists [('d03f22', 283)]; load 66.25 48.31 43.97
+   14: opened in 0.00 s; unprocessed pages per render: [{'pages': [], 'runs': [], 'start': 304}]; lists [('d03f22', 283)]; load 66.25 48.31 43.97
+   15: opened in 0.00 s; unprocessed pages per render: [{'pages': [], 'runs': [], 'start': 304}]; lists [('d03f22', 283)]; load 63.51 48.04 43.90
+   first render after reopening had unprocessed stretches in 2 of 16; all renders in this batch: 2 of 16

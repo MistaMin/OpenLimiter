@@ -1,0 +1,16 @@
+ 8:01  up 21:15, 20 users, load averages: 9.92 9.83 9.72
+stems ready after 4 s, 98304 samples at 48000 Hz
+1216 parameters
+first pass: 17 act, 71 suspects
+group peq: 0 dead after the retries
+group peq.B1: 2 dead after the retries
+group peq.B2: 2 dead after the retries
+group peq.B3: 2 dead after the retries
+group peq.B4: 2 dead after the retries
+group peq.B5: 2 dead after the retries
+group peq.B6: 2 dead after the retries
+group peq.B7: 2 dead after the retries
+group peq.B8: 2 dead after the retries
+acts 17, conditional 55, DEAD 16 of 1216; renders that did not repeat: 0 (2464 renders)
+exit 0
+ 8:31  up 21:45, 16 users, load averages: 123.04 118.79 96.95

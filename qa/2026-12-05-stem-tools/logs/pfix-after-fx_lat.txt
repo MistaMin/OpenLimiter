@@ -1,0 +1,33 @@
+11:39  up 1 day, 52 mins, 16 users, load averages: 100.10 84.38 57.65
+Sat Dec  5 11:39:29 CET 2026
+== crate alone, flat, noise in real time; the write at block 0 of each list
+   quality Medium -> Maximum (Linear Phase): told at once after the write 2048 (before 2048); the figure moves Some(1) blocks after the write, the audio Some(1); blocks told wrong while the audio had one delay: 0; mixed (crossfade) blocks: 19
+        blocks 99..117: told 8192, audio mixed
+        blocks 118..218: told 8192, audio 8192
+   quality Maximum -> Low (Linear Phase): told at once after the write 8192 (before 8192); the figure moves Some(1) blocks after the write, the audio Some(1); blocks told wrong while the audio had one delay: 0; mixed (crossfade) blocks: 5
+        blocks 99..103: told 1024, audio mixed
+        blocks 104..218: told 1024, audio 1024
+   quality Low -> High (Linear Phase): told at once after the write 1024 (before 1024); the figure moves Some(1) blocks after the write, the audio Some(1); blocks told wrong while the audio had one delay: 0; mixed (crossfade) blocks: 11
+        blocks 99..109: told 4096, audio mixed
+        blocks 110..218: told 4096, audio 4096
+   mode Linear Phase -> Zero Latency: told at once after the write 2048 (before 2048); the figure moves Some(1) blocks after the write, the audio Some(1); blocks told wrong while the audio had one delay: 0; mixed (crossfade) blocks: 2
+        blocks 99..100: told 0, audio mixed
+        blocks 101..218: told 0, audio 0
+   mode Zero Latency -> Linear Phase (Medium): told at once after the write 0 (before 0); the figure moves Some(1) blocks after the write, the audio Some(1); blocks told wrong while the audio had one delay: 0; mixed (crossfade) blocks: 7
+        blocks 99..105: told 2048, audio mixed
+        blocks 106..218: told 2048, audio 2048
+   mode Linear Phase -> Analog (Medium): told at once after the write 2048 (before 2048); the figure moves None blocks after the write, the audio None; blocks told wrong while the audio had one delay: 0; mixed (crossfade) blocks: 0
+        blocks 99..218: told 2048, audio 2048
+
+== the stem module (no model), PrecisionEQ on the vocals, flat: the whole output against the input
+   quality Medium -> Maximum: told at once after the write 2048 (before 2048); the figure moves Some(1) blocks after the write, the audio Some(2); blocks told wrong while the audio had one delay: 1; mixed (crossfade) blocks: 1
+        blocks 0..0: told 8192, audio 2048
+        blocks 1..1: told 8192, audio mixed
+        blocks 2..159: told 8192, audio 8192
+   quality Maximum -> Low: told at once after the write 8192 (before 8192); the figure moves Some(1) blocks after the write, the audio Some(2); blocks told wrong while the audio had one delay: 1; mixed (crossfade) blocks: 1
+        blocks 0..0: told 1024, audio 8192
+        blocks 1..1: told 1024, audio mixed
+        blocks 2..159: told 1024, audio 1024
+exit 0
+Sat Dec  5 11:40:00 CET 2026
+11:40  up 1 day, 53 mins, 16 users, load averages: 138.00 95.18 62.64

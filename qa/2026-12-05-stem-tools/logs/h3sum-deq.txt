@@ -1,0 +1,11 @@
+ 9:29  up 22:42, 16 users, load averages: 107.85 117.17 113.32
+stems ready after 6 s, 98304 samples at 48000 Hz
+state  0: deviation  -240.0 dBFS at sample 0 (channel 0), latency 0; solo renders repeat [true, true, true, true], whole mix repeats true
+state  1: deviation  -114.4 dBFS at sample 23858 (channel 0), latency 960; solo renders repeat [true, true, true, true], whole mix repeats true
+state  2: deviation  -132.5 dBFS at sample 36079 (channel 0), latency 0; solo renders repeat [true, true, true, true], whole mix repeats true
+state  3: deviation   -42.1 dBFS at sample 23476 (channel 0), latency 960; solo renders repeat [true, true, true, true], whole mix repeats true
+state  4: deviation  -126.4 dBFS at sample 24748 (channel 0), latency 960; solo renders repeat [true, true, true, true], whole mix repeats true
+state  5: deviation  -138.5 dBFS at sample 23679 (channel 0), latency 960; solo renders repeat [true, true, true, true], whole mix repeats true
+state  6: deviation  -138.5 dBFS at sample 36256 (channel 1), latency 960; solo renders repeat [true, true, true, true], whole mix repeats true
+exit 0
+ 9:29  up 22:43, 16 users, load averages: 100.28 115.23 112.67

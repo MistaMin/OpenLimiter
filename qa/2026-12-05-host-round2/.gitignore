@@ -1,0 +1,13 @@
+# audio, binaries, builds and host folders of this round are not for git
+*.wav
+*.f32
+*.flac
+*.mp3
+src-b3/
+src-b4/
+installed-b3/
+vendor/
+installed-b2/
+host/
+reaper-*/
+__pycache__/

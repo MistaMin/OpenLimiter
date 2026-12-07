@@ -1,0 +1,26 @@
+== step 2, setup 16:28:07 16:28  up 1 day,  5:41, 18 users, load averages: 9.12 16.26 16.27
+hot song: gain 7.14 dB, peak 6.00 dBFS, 1152001 frames -> /Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/host/songs/songA_hot6.wav
+   plug-in loaded from: ['/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/vendor/src-9860/dist-fix/OpenLimiter.vst3/Contents/MacOS/OpenLimiter']
+   3889 parameters
+   Stems On (index 3883) was Off -> Off
+   Classic Limiter On: On ; Threshold: 0.0 ; Output: 0.0 ; Gain L/R: 0.0 0.0
+saved /Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/proj/rt-vst3-fix6.rpp
+== step 2, 200 full-speed offline renders of the hot song (limiter on, ceiling 0 dBFS) 16:28:12 16:28  up 1 day,  5:41, 18 users, load averages: 10.07 16.34 16.29
+   project reopened (full speed) in 0.64 s
+   render 0: 1.1 s taken (peak 0.00 dBFS), the reference for this run
+   0 of 199 renders (after the reference) have a hole; frames lost []; frames over the ceiling []; worst peak over -
+REAPER quit (the objects' rings are written when they are destroyed)
+-- before: 15:45:02 heavy slot: 14538 /bin/bash /Volumes/Developer/OpenGrid/OpenLimiter/build/release-work/p0/heavy.sh /bin/bash /Volumes/Developer/tmp/agent-501/-Volumes-Developer-OpenGrid/04308ef4-c496-4d7d-9228-3a1f3c6d0316/scratchpad/verify-overflow.sh; 15:45  up 55 mins, 21 users, load averages: 9.81 8.50 9.05
+/dev/disk3s1s1   971350180  19804060  68607168    23%  426713 686071680    0%   /
+== step 2, transport play in real time, master muted: save, name, colour in turn 15:45:04 15:45  up 55 mins, 21 users, load averages: 14.87 9.57 9.42
+   project reopened (online render) in 2.92 s
+   save: played 25.2 s (position 23.98 s); changes made: 12 of 12; load 12.77 9.50 9.41
+   play + save gate: 0 calls that took the gate {}; hold max - us; wait (us) median -, p90 -, max -;  ungated state calls: 0;  runs of dry blocks: 0 (blocks [], frames [], frames total 0, peak of the dry output [] dB)
+   name: played 25.2 s (position 23.99 s); changes made: 300 of 300; load 13.01 9.81 9.52
+   play + name gate: 0 calls that took the gate {}; hold max - us; wait (us) median -, p90 -, max -;  ungated state calls: 0;  runs of dry blocks: 0 (blocks [], frames [], frames total 0, peak of the dry output [] dB)
+   color: played 25.3 s (position 23.98 s); changes made: 300 of 300; load 11.56 9.76 9.51
+   play + color gate: 0 calls that took the gate {}; hold max - us; wait (us) median -, p90 -, max -;  ungated state calls: 0;  runs of dry blocks: 0 (blocks [], frames [], frames total 0, peak of the dry output [] dB)
+   undo: played 25.2 s (position 23.97 s); changes made: 150 of 150; load 11.61 9.87 9.56
+   play + undo gate: 0 calls that took the gate {}; hold max - us; wait (us) median -, p90 -, max -;  ungated state calls: 0;  runs of dry blocks: 0 (blocks [], frames [], frames total 0, peak of the dry output [] dB)
+REAPER quit (the objects' rings are written when they are destroyed)
+-- after: 15:47:49 heavy slot: 14538; 15:47  up 57 mins, 21 users, load averages: 10.01 9.83 9.56

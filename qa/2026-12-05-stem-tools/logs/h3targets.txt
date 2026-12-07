@@ -1,0 +1,13 @@
+ 8:43  up 21:56, 16 users, load averages: 55.13 73.82 86.83
+stems ready after 5 s, 98304 samples at 48000 Hz
+mbandB4DecompCeilingType: acts (state 2) at 0, -43.0 dBFS from the reference, and back to the reference's value the reference returns: true
+bassOverAntiAlias: acts (state 19) at 4, -96.4 dBFS from the reference, and back to the reference's value the reference returns: true
+deqB1Range: acts (state 9) at -30, -48.3 dBFS from the reference, and back to the reference's value the reference returns: true
+deqB1Knee: acts (state 21) at 0, -41.0 dBFS from the reference, and back to the reference's value the reference returns: true
+deqB2Knee: acts (state 2) at 0, -60.9 dBFS from the reference, and back to the reference's value the reference returns: true
+deqB4Knee: acts (state 31) at 0, -63.6 dBFS from the reference, and back to the reference's value the reference returns: true
+deqB5Knee: acts (state 5) at 0, -66.8 dBFS from the reference, and back to the reference's value the reference returns: true
+deqB1RelFreq: acts (state 4) at 20000, -41.2 dBFS from the reference, and back to the reference's value the reference returns: true
+deqB1RelQ: acts (state 1) at 0.025, -35.6 dBFS from the reference, and back to the reference's value the reference returns: true
+exit 0
+ 8:44  up 21:57, 16 users, load averages: 44.42 67.82 83.79

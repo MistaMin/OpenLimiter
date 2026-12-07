@@ -1,0 +1,22 @@
+== step 2, setup 15:35:24 15:35  up 1 day,  4:48, 16 users, load averages: 6.63 5.68 7.64
+hot song: gain 21.14 dB, peak 20.00 dBFS, 1152001 frames -> /Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/host/songs/songA_hot20.wav
+   plug-in loaded from: ['/Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/vendor/src-b4p/dist-probe/OpenLimiter.vst3/Contents/MacOS/OpenLimiter']
+   3886 parameters
+   Stems On -> Off
+   Classic Limiter On: On ; Threshold: 0.0 ; Output: 0.0 ; Gain L/R: 0.0 0.0 ; Stems On: Off
+saved /Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-05-host-round2/proj/rt-vst3-pf.rpp
+== step 2, 200 full-speed offline renders of the hot song (limiter on, ceiling 0 dBFS) 15:35:33 15:35  up 1 day,  4:48, 16 users, load averages: 6.47 5.68 7.61
+   project reopened (full speed) in 0.65 s
+   render 0: 1.0 s taken (peak 0.00 dBFS), the reference for this run
+   render 11 (1.1 s, load 7.78 6.00 7.68): 4 gate calls (waits us [0, 0, 1, 1162]); frames differing from render 0: 0 in []; dry runs in the SDK log: blocks [6] frames [3072] dry peak [-180.0] dB; frames over the ceiling: 0, peak 0.00 dBFS, inside the holes [] dBFS (ceiling 0.00)
+   render 55 (1.3 s, load 6.74 6.14 7.57): 4 gate calls (waits us [0, 1, 0, 22]); frames differing from render 0: 0 in []; dry runs in the SDK log: blocks [1] frames [512] dry peak [-180.0] dB; frames over the ceiling: 0, peak 0.00 dBFS, inside the holes [] dBFS (ceiling 0.00)
+   render 77 (1.0 s, load 8.00 6.59 7.67): 4 gate calls (waits us [0, 99, 0, 375]); frames differing from render 0: 70893 in [(74713, 141565), (142536, 154734), (155287, 157956), (160066, 160072)]; dry runs in the SDK log: blocks [1] frames [512] dry peak [5.48] dB; frames over the ceiling: 132, peak 5.48 dBFS, inside the holes [5.48, 0.0, -0.0, -2.52] dBFS (ceiling 0.00)
+   render 92 (1.0 s, load 8.15 6.71 7.69): 4 gate calls (waits us [0, 60, 0, 181]); frames differing from render 0: 116628 in [(88537, 206721), (209176, 211062), (211785, 223414), (225789, 226705)]; dry runs in the SDK log: blocks [4] frames [2048] dry peak [6.02] dB; frames over the ceiling: 473, peak 6.02 dBFS, inside the holes [6.02, -0.0, -0.83, -0.04] dBFS (ceiling 0.00)
+   render 118 (1.1 s, load 7.98 6.84 7.69): 4 gate calls (waits us [0, 1, 0, 0]); frames differing from render 0: 71576 in [(74201, 141565), (142536, 157956), (160066, 160072), (160873, 161900)]; dry runs in the SDK log: blocks [1] frames [512] dry peak [5.27] dB; frames over the ceiling: 114, peak 5.27 dBFS, inside the holes [5.27, 0.0, -2.52, 0.0] dBFS (ceiling 0.00)
+   render 129 (1.1 s, load 7.61 6.82 7.66): 4 gate calls (waits us [0, 133, 1, 137]); frames differing from render 0: 78885 in [(87001, 158299), (158861, 176734), (177441, 178371), (181803, 182322)]; dry runs in the SDK log: blocks [2] frames [1024] dry peak [7.13] dB; frames over the ceiling: 252, peak 7.13 dBFS, inside the holes [7.13, 0.0, -0.0, -0.0] dBFS (ceiling 0.00)
+   render 138 (1.0 s, load 7.44 6.82 7.65): 4 gate calls (waits us [0, 136, 1, 96]); frames differing from render 0: 72411 in [(85465, 158281), (159128, 166509), (167044, 173067), (174480, 174721)]; dry runs in the SDK log: blocks [1] frames [512] dry peak [7.0] dB; frames over the ceiling: 116, peak 7.00 dBFS, inside the holes [7.0, 0.0, 0.0, -0.0] dBFS (ceiling 0.00)
+   render 182 (1.0 s, load 7.89 7.09 7.69): 4 gate calls (waits us [0, 66, 0, 116]); frames differing from render 0: 71239 in [(83417, 158281), (159128, 163018), (163763, 166509), (167044, 168019)]; dry runs in the SDK log: blocks [1] frames [512] dry peak [5.86] dB; frames over the ceiling: 202, peak 5.86 dBFS, inside the holes [5.86, 0.0, 0.0, -0.0] dBFS (ceiling 0.00)
+   render 192 (1.1 s, load 9.11 7.39 7.78): 4 gate calls (waits us [0, 90, 0, 123]); frames differing from render 0: 86419 in [(123865, 206721), (209176, 211062), (211785, 223414), (225789, 226705)]; dry runs in the SDK log: blocks [1] frames [512] dry peak [8.56] dB; frames over the ceiling: 222, peak 8.56 dBFS, inside the holes [8.56, -0.0, -0.83, -0.04] dBFS (ceiling 0.00)
+   9 of 199 renders (after the reference) have a hole; frames lost [0, 0, 85900, 137934, 86965, 94161, 86477, 85278, 102606]; frames over the ceiling [0, 0, 132, 473, 114, 252, 116, 202, 222]; worst peak over -
+   peak of the output inside each hole (dBFS; the ceiling is 0.00): [-999.0, -999.0, 5.48, 6.02, 5.27, 7.13, 7.0, 5.86, 8.56]
+REAPER quit (the objects' rings are written when they are destroyed)

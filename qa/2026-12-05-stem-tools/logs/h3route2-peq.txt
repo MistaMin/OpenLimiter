@@ -1,0 +1,15 @@
+ 9:22  up 22:35, 16 users, load averages: 118.10 113.20 109.21
+Sat Dec  5 09:22:09 CET 2026
+stems ready after 5 s, 98304 samples at 48000 Hz
+peq          on vocals : changed: vocals 6/7, drums 0/7 (-240 dB), bass 0/7 (-240 dB), other 0/7 (-240 dB) -> only its own stem; whole mix change = sum of the stems' changes within -141 dBFS
+peq          on drums  : changed: vocals 0/7 (-240 dB), drums 6/7, bass 0/7 (-240 dB), other 0/7 (-240 dB) -> only its own stem; whole mix change = sum of the stems' changes within -72 dBFS
+peq          on bass   : changed: vocals 0/7 (-240 dB), drums 0/7 (-240 dB), bass 6/7, other 0/7 (-240 dB) -> only its own stem; whole mix change = sum of the stems' changes within -126 dBFS
+peq          on other  : changed: vocals 0/7 (-240 dB), drums 0/7 (-240 dB), bass 0/7 (-240 dB), other 6/7 -> only its own stem; whole mix change = sum of the stems' changes within -138 dBFS
+peq          moved vocals -> drums while playing: change against tools off, before / after, dBFS: vocals -10/-240, drums -240/-21, bass -240/-240, other -240/-240 -> ok
+peq          moved drums -> bass while playing: change against tools off, before / after, dBFS: vocals -240/-240, drums -16/-240, bass -240/-26, other -240/-240 -> ok
+peq          moved bass -> other while playing: change against tools off, before / after, dBFS: vocals -240/-240, drums -240/-240, bass -27/-240, other -240/-14 -> ok
+peq          moved other -> vocals while playing: change against tools off, before / after, dBFS: vocals -240/-11, drums -240/-240, bass -240/-240, other -20/-240 -> ok
+unexpected cases: 0 (189 renders)
+exit 0
+Sat Dec  5 09:28:21 CET 2026
+ 9:28  up 22:41, 16 users, load averages: 128.20 120.19 113.87

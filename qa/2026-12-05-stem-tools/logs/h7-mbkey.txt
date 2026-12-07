@@ -1,0 +1,25 @@
+12:44  up 1 day,  1:57, 16 users, load averages: 22.95 23.25 18.64
+Sat Dec  5 12:44:00 CET 2026
+stems ready after 3 s, 98304 samples at 48000 Hz
+as h3keys has it: Internal against tool off... own stem as key vs Internal -25.1 dBFS (from 0.25 s -25.1)
+gate, de-expander, limiter off: Internal against tool off... own stem as key vs Internal -24.1 dBFS (from 0.25 s -24.1)
+   sidechain = own stem shifted by -3047 samples: vs Internal -22.2 dBFS (from 0.25 s -22.2)
+   sidechain = own stem shifted by -1024 samples: vs Internal -22.3 dBFS (from 0.25 s -22.3)
+   sidechain = own stem shifted by  -256 samples: vs Internal -23.1 dBFS (from 0.25 s -23.1)
+   sidechain = own stem shifted by   -64 samples: vs Internal -23.8 dBFS (from 0.25 s -23.8)
+   sidechain = own stem shifted by   -16 samples: vs Internal -24.0 dBFS (from 0.25 s -24.0)
+   sidechain = own stem shifted by    -4 samples: vs Internal -24.1 dBFS (from 0.25 s -24.1)
+   sidechain = own stem shifted by    -2 samples: vs Internal -24.1 dBFS (from 0.25 s -24.1)
+   sidechain = own stem shifted by    -1 samples: vs Internal -24.1 dBFS (from 0.25 s -24.1)
+   sidechain = own stem shifted by    +0 samples: vs Internal -24.1 dBFS (from 0.25 s -24.1)
+   sidechain = own stem shifted by    +1 samples: vs Internal -24.1 dBFS (from 0.25 s -24.1)
+   sidechain = own stem shifted by    +2 samples: vs Internal -24.1 dBFS (from 0.25 s -24.1)
+   sidechain = own stem shifted by    +4 samples: vs Internal -24.1 dBFS (from 0.25 s -24.1)
+   sidechain = own stem shifted by   +16 samples: vs Internal -24.2 dBFS (from 0.25 s -24.2)
+   sidechain = own stem shifted by   +64 samples: vs Internal -24.5 dBFS (from 0.25 s -24.5)
+   sidechain = own stem shifted by  +256 samples: vs Internal -24.6 dBFS (from 0.25 s -24.6)
+   sidechain = own stem shifted by +1024 samples: vs Internal -24.5 dBFS (from 0.25 s -24.5)
+   sidechain = own stem shifted by +3047 samples: vs Internal -16.7 dBFS (from 0.25 s -16.7)
+exit 0
+Sat Dec  5 12:44:14 CET 2026
+12:44  up 1 day,  1:57, 16 users, load averages: 25.25 23.74 18.86

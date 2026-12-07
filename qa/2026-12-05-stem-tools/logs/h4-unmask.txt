@@ -1,0 +1,21 @@
+10:32  up 23:45, 16 users, load averages: 4.48 8.87 18.17
+Sat Dec  5 10:32:06 CET 2026
+stems ready after 2 s, 98304 samples at 48000 Hz
+Suppressor on other: latency 2047
+  silent key vs tool off -144.5 dBFS; depth 0 with a loud key vs off -144.5
+  no key vs off -14.1; sidechain switch off, loud key: unmask on vs unmask off -16.0
+  own stem as key vs no key: unmask on -240.0, unmask off -240.0 (bit equal: true / true)
+  Unmask ON, loud key: Sidechain switch off vs on -240.0 dBFS (bit equal: true); Unmask OFF, loud key: switch off vs on -16.0 dBFS (bit equal: false); Unmask on vs off with the switch on -18.2
+  stem key (vocals), Unmask ON: Sidechain switch off vs on -240.0 dBFS (bit equal: true); Unmask OFF with the switch off against tool off -14.1 dBFS
+  loud partial key vs off -15.8; keyed by vocals vs off -13.7; by drums vs off -11.6
+Suppressor on vocals: latency 2047
+  silent key vs tool off -141.0 dBFS; depth 0 with a loud key vs off -141.0
+  no key vs off -7.8; sidechain switch off, loud key: unmask on vs unmask off -10.4
+  own stem as key vs no key: unmask on -240.0, unmask off -240.0 (bit equal: true / true)
+  Unmask ON, loud key: Sidechain switch off vs on -240.0 dBFS (bit equal: true); Unmask OFF, loud key: switch off vs on -10.4 dBFS (bit equal: false); Unmask on vs off with the switch on -15.8
+  stem key (vocals), Unmask ON: Sidechain switch off vs on -240.0 dBFS (bit equal: true); Unmask OFF with the switch off against tool off -7.8 dBFS
+  loud partial key vs off -9.9; keyed by vocals vs off -7.8; by drums vs off -10.9
+outputs written to out/unmask-h4
+exit 0
+Sat Dec  5 10:32:14 CET 2026
+10:32  up 23:45, 16 users, load averages: 5.04 8.84 18.05

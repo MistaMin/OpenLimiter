@@ -1,0 +1,19 @@
+12:40  up 1 day,  1:53, 16 users, load averages: 24.05 24.79 17.75
+Sat Dec  5 12:40:29 CET 2026
+stems ready after 5 s, 98304 samples at 48000 Hz
+as before: defaults, 2 ms look-ahead in every section         : latency  3047; gain beyond 1.5 dB first at    -64 samples from the burst, largest change  -17.7 dB at   +640, last at +24928
+Decompressor look-ahead 10 ms (in front of the compressor)    : latency  3431; gain beyond 1.5 dB first at    -64 samples from the burst, largest change  -17.7 dB at   +640, last at +24928
+Gate look-ahead 10 ms (in front of the compressor)            : latency  3431; gain beyond 1.5 dB first at    -64 samples from the burst, largest change  -17.7 dB at   +640, last at +24928
+Decompressor and Gate 10 ms (both in front)                   : latency  3815; gain beyond 1.5 dB first at    -64 samples from the burst, largest change  -17.7 dB at   +640, last at +24928
+Decompressor and Gate 0 ms (both in front)                    : latency  3047; gain beyond 1.5 dB first at    -64 samples from the burst, largest change  -17.7 dB at   +640, last at +24928
+De-Expander 10 ms (behind the compressor)                     : latency  3431; gain beyond 1.5 dB first at    -64 samples from the burst, largest change  -17.7 dB at   +640, last at +24928
+Compressor look-ahead 10 ms (its own)                         : latency  3431; gain beyond 1.5 dB first at   -384 samples from the burst, largest change  -18.2 dB at   +640, last at +25472
+Compressor look-ahead 0 ms (its own)                          : latency  3047; gain beyond 1.5 dB first at     +0 samples from the burst, largest change  -17.5 dB at  +2592, last at +24928
+all four sections 0 ms                                        : latency  3047; gain beyond 1.5 dB first at     +0 samples from the burst, largest change  -17.5 dB at  +2592, last at +24928
+all four sections 10 ms                                       : latency  4583; gain beyond 1.5 dB first at   -384 samples from the burst, largest change  -18.2 dB at   +640, last at +25472
+Zero Latency on (no linear split)                             : latency  2560; gain beyond 1.5 dB first at     +0 samples from the burst, largest change  -17.5 dB at  +2592, last at +24928
+key delayed by 1000 samples                                   : latency  3047; gain beyond 1.5 dB first at   +960 samples from the burst, largest change  -17.9 dB at  +2592, last at +26144
+key delayed by its latency, 3047 samples                      : latency  3047; gain beyond 1.5 dB first at  +2976 samples from the burst, largest change  -15.5 dB at  +4320, last at +28224
+exit 0
+Sat Dec  5 12:40:37 CET 2026
+12:40  up 1 day,  1:53, 16 users, load averages: 24.89 24.94 17.89
