@@ -691,9 +691,6 @@ impl Drop for OpenEditor {
     }
 }
 
-/// A page window's gesture, handed to the host as the plug-in editor's own; a value's index is
-/// returned. The value is the shared state's already (`Shared::push_page_gesture`): written again
-/// here, it would undo a host that refused it from inside the call, or a newer value queued since.
 /// The plug-in window's way to the host. A value it hands on (a click, a fader, a page's knob or
 /// graph) is the plugin's copy just before the host has it: the ARA feed reads that copy, and a
 /// host that runs no blocks while stopped (REAPER's take FX) passes the change on only when it
@@ -712,6 +709,9 @@ fn to_host(host: EditorHost, copy: Rc<RefCell<Option<Arc<Shared>>>>) -> EditorHo
     .with_context_menu(move |param, x, y| menu.context_menu(param as usize, x as f32, y as f32))
 }
 
+/// A page window's gesture, handed to the host as the plug-in editor's own; a value's index is
+/// returned. The value is the shared state's already (`Shared::push_page_gesture`): written again
+/// here, it would undo a host that refused it from inside the call, or a newer value queued since.
 fn forward_page_gesture(host: &EditorHost, g: openplugin::core::Gesture) -> Option<usize> {
     let openplugin::core::Gesture::Perform(i, v) = g else {
         host.send(g);
@@ -1703,6 +1703,13 @@ impl Editor for OpenLimiterEditor {
         self.rebuild_if_asked();
         if self.ui.in_window {
             return;
+        }
+        // A/B, a state load or the host took away the module shown here: show what the chain has,
+        // as a removal here does (a page of a module that is gone pops out only to close again).
+        let selected = self.ui.selected;
+        if selected < LAYOUT.slots.len() && !self.ui.shown(selected) && self.ui.controls.pressed().is_none() && !self.ui.page_grab {
+            let next = self.ui.rack().chips.first().map_or(dither_page(), |(s, _)| *s);
+            self.open_page(next);
         }
         let theme_i = ThemeId::ALL.iter().position(|t| *t == self.ui.theme).unwrap_or(0);
         shared.set_look(theme_i, self.ui.target);

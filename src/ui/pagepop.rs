@@ -403,6 +403,10 @@ mod tests {
     fn a_page_window_draws_its_page_as_the_plugin_window_does() {
         for selected in 0..=dither_page() {
             let (mut main, shared) = editor(ThemeId::from_index(0));
+            // A module's page shows while the module is in the rack: the plug-in window leaves one that is not.
+            if selected < LAYOUT.slots.len() {
+                main.set_shown(selected, true);
+            }
             main.open_page(selected);
             main.tick(0.016);
             let mut win = PageWindow::new(selected, shared.clone());

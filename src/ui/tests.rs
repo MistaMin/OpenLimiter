@@ -447,6 +447,33 @@ fn a_host_that_refuses_the_plugin_windows_value_inside_the_call_keeps_its_own() 
     assert_eq!(shared.value(q), Some(INFO.params[q].default), "the host's value, after a click");
 }
 
+/// A/B or a state load that takes away the module the plug-in window shows: the window shows what
+/// the chain has (its first module), not a page whose pop-out button opens a window that the next
+/// tick closes again.
+#[test]
+fn the_plugin_window_leaves_a_module_that_ab_or_a_state_load_took_away() {
+    let bands = slot_of("bands");
+    // A state load: the host's values switch the module off, out of the rack.
+    let (mut e, _) = editor(ThemeId::Light);
+    e.param_changed(LAYOUT.slots[bands].on, 1.0);
+    e.open_page(bands);
+    e.tick(1.0 / 30.0);
+    assert_eq!(e.ui.selected, bands);
+    e.param_changed(LAYOUT.slots[bands].on, 0.0);
+    e.tick(1.0 / 30.0);
+    assert_eq!(e.ui.selected, 0, "the first module of the chain, after a state load");
+    // A/B: B has the module, A has not.
+    let (mut e, _) = editor(ThemeId::Light);
+    e.switch_ab();
+    e.add_module(bands);
+    e.tick(1.0 / 30.0);
+    assert_eq!(e.ui.selected, bands);
+    e.switch_ab();
+    e.tick(1.0 / 30.0);
+    assert!(!e.ui.shown(bands));
+    assert_eq!(e.ui.selected, 0, "the first module of the chain, after A/B");
+}
+
 #[test]
 fn the_threshold_grip_follows_the_pointer_while_the_first_limiter_is_on() {
     let (mut e, _) = editor(ThemeId::Light);
