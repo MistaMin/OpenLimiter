@@ -314,6 +314,13 @@ pub trait Page: Send {
         false
     }
 
+    /// The module cannot use the model the installer holds as installed (damaged or removed
+    /// since): the shell has the installer check it again, so the page can say so and offer to
+    /// install it again. Asked after each tick.
+    fn wants_model_check(&mut self) -> bool {
+        false
+    }
+
     /// How many views the page has that show different cells (selected band, tab, page).
     /// Over every view, with and without MORE, the cells must reach every parameter of
     /// the module; a test walks them.

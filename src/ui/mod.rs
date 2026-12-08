@@ -1482,6 +1482,11 @@ impl OpenLimiterEditor {
         if self.ui.page.wants_rebuild() {
             self.needs_rebuild = true;
         }
+        if self.ui.page.wants_model_check() {
+            if let Some(screen) = shared.model_screen.get() {
+                screen.check_again();
+            }
+        }
         if dirty && !self.ui.setup_open {
             let cx = self.ui.ctx(&values);
             for r in self.ui.page.paint_rects(&cx) {

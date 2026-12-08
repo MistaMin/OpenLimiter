@@ -250,6 +250,29 @@ pub fn paint(s: &mut Scene, t: &Theme, r: R, state: State, f: &Facts) {
     }
 }
 
+const NOTE_WRAP: usize = 72;
+
+/// A state the page stays usable in (InPlace: the model works, for this session) is told in a
+/// note in `r`, the header slot, instead of the screen: its words beside its buttons.
+pub fn note_buttons(r: R, n: usize) -> Vec<R> {
+    (0..n).map(|i| (r.0 + r.2 - (n - i) as f32 * (BUTTON.0 + 8.0) + 8.0, r.1 + (r.3 - BUTTON.1) / 2.0, BUTTON.0, BUTTON.1)).collect()
+}
+
+pub fn paint_note(s: &mut Scene, t: &Theme, r: R, state: State, f: &Facts) {
+    let list = buttons(state, f);
+    for (i, line) in wrap(&words(state, f), NOTE_WRAP).iter().take(2).enumerate() {
+        s.text(Point::new(r.0, r.1 + 10.0 + i as f32 * 10.0), line.as_str(), t.over, 8.0, false);
+    }
+    for ((label, _, _), b) in list.iter().zip(note_buttons(r, list.len())) {
+        kit::button(s, t, b, label, false);
+    }
+}
+
+pub fn hit_note(r: R, state: State, f: &Facts, x: f32, y: f32) -> Option<Hit> {
+    let list = buttons(state, f);
+    list.iter().zip(note_buttons(r, list.len())).find(|(b, r)| b.2 && kit::inside(*r, x, y)).map(|(b, _)| Hit::Button(b.1))
+}
+
 /// What a click at (x, y) asks for; a dimmed button asks nothing.
 pub fn hit(r: R, state: State, f: &Facts, x: f32, y: f32) -> Option<Hit> {
     let list = buttons(state, f);

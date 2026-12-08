@@ -452,12 +452,13 @@ impl Status {
 struct Geo {
     picture: R,
     control: R,
+    slot: R,
     tall: bool,
 }
 
 impl Geo {
     fn new(cx: &Ctx) -> Self {
-        Self { picture: cx.zones.picture, control: cx.zones.control, tall: cx.zones.tall }
+        Self { picture: cx.zones.picture, control: cx.zones.control, slot: cx.zones.slot, tall: cx.zones.tall }
     }
 
     fn strips(&self) -> [R; 4] {
@@ -488,6 +489,11 @@ impl Geo {
     /// The first-run screen: the picture under the status bar.
     fn screen(&self) -> R {
         (self.picture.0, self.picture.1 + 28.0, self.picture.2, self.picture.3 - 28.0)
+    }
+
+    /// The model's note (InPlace): the header slot, which this page leaves free.
+    fn note(&self) -> R {
+        (self.slot.0, self.slot.1 - 1.0, self.slot.2, 26.0)
     }
 
     /// The storage's line: the right part of the status bar.
@@ -553,11 +559,14 @@ struct Stems {
     /// built again because the screen came or went.
     model: Option<Shown>,
     rebuild: bool,
+    /// The installed model is to be checked again / was, for the module's present failure.
+    check: bool,
+    checked: bool,
 }
 
 impl Default for Stems {
     fn default() -> Self {
-        Self { layout: &LAYOUT, tool: 0, view: 0, status: Status::default(), sig: 0, storage: None, model: None, rebuild: false }
+        Self { layout: &LAYOUT, tool: 0, view: 0, status: Status::default(), sig: 0, storage: None, model: None, rebuild: false, check: false, checked: false }
     }
 }
 
@@ -841,6 +850,11 @@ impl Stems {
         })
     }
 
+    /// The model's note over the header slot (InPlace: the page stays usable).
+    fn note(&self) -> Option<&Shown> {
+        self.model.as_ref().filter(|m| m.state == ModelState::InPlace)
+    }
+
     fn control_cells(&self, cx: &Ctx) -> Vec<Cell> {
         let tool = self.tool();
         let view = self.view();
@@ -963,6 +977,9 @@ impl Page for Stems {
         if let Some(m) = self.screen() {
             first_run::paint(s, t, geo.screen(), m.state, &m.facts);
         }
+        if let Some(m) = self.note() {
+            first_run::paint_note(s, t, geo.note(), m.state, &m.facts);
+        }
 
         // Tools under the stems they are on.
         for (stem, strip) in geo.strips().iter().enumerate().filter(|_| self.screen().is_none()) {
@@ -1038,7 +1055,7 @@ impl Page for Stems {
     }
 
     fn paint_rects(&self, cx: &Ctx) -> Vec<R> {
-        vec![cx.zones.picture, cx.zones.control]
+        vec![cx.zones.picture, cx.zones.control, self.geo(cx).note()]
     }
 
     fn warning(&self, _cx: &Ctx) -> bool {
@@ -1047,6 +1064,13 @@ impl Page for Stems {
 
     fn tick(&mut self, cx: &Ctx, live: &Live) -> bool {
         let status = Status::read(live);
+        // Once for each failure of the module to use the model the installer holds as installed.
+        let unusable = status.state == STATE_ERROR as i32 && status.error == ERROR_MODEL_UNUSABLE as i32;
+        if !unusable {
+            self.checked = false;
+        } else if !self.checked && live.model.is_some_and(|m| m.state == ModelState::Installed) {
+            (self.check, self.checked) = (true, true);
+        }
         let sig = tool_signature(self.layout, cx);
         let storage = live.storage.cloned();
         let model = live.model.cloned();
@@ -1065,6 +1089,10 @@ impl Page for Stems {
 
     fn wants_rebuild(&mut self) -> bool {
         std::mem::take(&mut self.rebuild)
+    }
+
+    fn wants_model_check(&mut self) -> bool {
+        std::mem::take(&mut self.check)
     }
 
     fn states(&self) -> usize {
@@ -1098,6 +1126,12 @@ impl Page for Stems {
                     Answer::CleanUp => storage.remove_unused(shown),
                     Answer::Approve => storage.approve_folder(shown),
                 }
+                return Response::NONE;
+            }
+        }
+        if let Some(m) = self.note() {
+            if first_run::hit_note(geo.note(), m.state, &m.facts, x, y) == Some(Hit::Button(first_run::Action::InstallFromFile)) {
+                *io.want_file = true;
                 return Response::NONE;
             }
         }
@@ -1275,7 +1309,44 @@ mod tests {
         assert!(want_file, "Install from file asks for the file chooser");
         assert!(tick(&mut page, State::Installed), "installed: the screen goes");
         assert_eq!(page.cells(&cx).len(), plain);
-        assert!(!tick(&mut page, State::InPlace));
+        assert!(!tick(&mut page, State::InPlace), "in place: the stems stay");
+        assert_eq!(page.cells(&cx).len(), plain);
+        let note = page.geo(&cx).note();
+        let b = first_run::note_buttons(note, 1)[0];
+        let mut want_file = false;
+        let mut io = Io { host: &host, mods: openplugin::core::editor::Modifiers::NONE, values: &mut vals, touched: &mut touched, storage: None, want_folder: &mut want_folder, model: None, want_file: &mut want_file };
+        page.pointer(Pointer::Down { x: b.0 + 5.0, y: b.1 + 5.0, clicks: 1 }, &cx, &mut io);
+        assert!(want_file, "the note's Install from file asks for the file chooser");
+        assert!(page.paint_rects(&cx).contains(&note), "the note is repainted");
+    }
+
+    /// The installed model fails in the module (damaged or removed since): the installer is asked
+    /// to check it once, so the screen can say so and offer to install it again.
+    #[test]
+    fn a_model_the_module_cannot_use_is_checked_again_once() {
+        use crate::model_screen::Shown;
+        use super::super::first_run::{Facts, State};
+        let values: Vec<f32> = INFO.params.iter().map(|p| p.default).collect();
+        let cx = test_ctx(&values);
+        let hist = std::collections::VecDeque::new();
+        let mut page = Stems::default();
+        let facts = Facts { address: "https://models.invalid/m.onnx".into(), host: "models.invalid".into(), folder: "/models".into(), can_download: true, started: None, accepted: true };
+        let mut view = vec![0.0; stem_master::VIEW_LEN];
+        let mut tick = |page: &mut Stems, state: State, error: u32| {
+            view[VIEW_STATE] = (if error == 0 { STATE_READY } else { STATE_ERROR }) as f32;
+            view[VIEW_ERROR] = error as f32;
+            let shown = Shown { state, facts: facts.clone() };
+            let live = Live { view: &view, gr: 0.0, gr_hist: &hist, hist_rate: 30.0, audio: None, key: (false, -120.0), latency: 0, sample_rate: 48_000.0, dt: 1.0 / 30.0, storage: None, model: Some(&shown) };
+            page.tick(&cx, &live);
+            page.wants_model_check()
+        };
+        assert!(!tick(&mut page, State::Installed, 0));
+        assert!(!tick(&mut page, State::Installed, ERROR_NO_MODEL), "not yet found is not a failure");
+        assert!(tick(&mut page, State::Installed, ERROR_MODEL_UNUSABLE), "the installed model fails: checked again");
+        assert!(!tick(&mut page, State::Installed, ERROR_MODEL_UNUSABLE), "once for the failure");
+        assert!(!tick(&mut page, State::InPlace, ERROR_MODEL_UNUSABLE), "not an installed model");
+        assert!(!tick(&mut page, State::Installed, 0));
+        assert!(tick(&mut page, State::Installed, ERROR_MODEL_UNUSABLE), "a new failure: checked again");
     }
 
     fn test_ctx(values: &[f32]) -> Ctx<'_> {
