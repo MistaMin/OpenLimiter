@@ -15,7 +15,7 @@ use openplugin::core::Unit;
 use openplugin::dri::goodlookindri::scene::{Point, Rect, Scene};
 
 use stem_master::{
-    ERROR_ENGINE, ERROR_NO_MODEL, ERROR_STEM_NAMES, STATE_ANALYSING, STATE_CAPTURED, STATE_EMPTY, STATE_ERROR, STATE_READY, STEM_NAMES, Answer as StoreAnswer, FolderState, StorageView, VIEW_ACTIVE, VIEW_CAPTURED_S, VIEW_ERROR, VIEW_PROGRESS, VIEW_READY_S, VIEW_STATE,
+    ERROR_ENGINE, ERROR_MODEL_UNUSABLE, ERROR_NO_MODEL, ERROR_STEM_NAMES, STATE_ANALYSING, STATE_CAPTURED, STATE_EMPTY, STATE_ERROR, STATE_READY, STEM_NAMES, Answer as StoreAnswer, FolderState, StorageView, VIEW_ACTIVE, VIEW_CAPTURED_S, VIEW_ERROR, VIEW_PROGRESS, VIEW_READY_S, VIEW_STATE,
 };
 
 use crate::ui::kit::{self, Cell, Kind as CellKind, Size};
@@ -677,6 +677,7 @@ fn status_text(status: Status) -> (String, bool) {
             let text = match status.error {
                 e if e == ERROR_NO_MODEL as i32 => "No model installed — audio passes unchanged",
                 e if e == ERROR_ENGINE as i32 => "Stem engine failed — audio passes unchanged",
+                e if e == ERROR_MODEL_UNUSABLE as i32 => "The stem model file cannot be opened or is damaged — audio passes unchanged",
                 e if e == ERROR_STEM_NAMES as i32 => "The model lacks one of the four stems — audio passes unchanged",
                 _ => "Stem analysis failed — audio passes unchanged",
             };
@@ -1089,6 +1090,7 @@ mod tests {
         assert!(s(STATE_EMPTY, 0, 0, 0, 0).contains("No audio"));
         assert!(s(STATE_ERROR, ERROR_NO_MODEL, 0, 0, 0).contains("audio passes unchanged"));
         assert!(s(STATE_ERROR, ERROR_ENGINE, 0, 0, 0).contains("Stem engine failed"));
+        assert!(s(STATE_ERROR, ERROR_MODEL_UNUSABLE, 0, 0, 0).contains("cannot be opened or is damaged"));
         assert!(s(STATE_ERROR, ERROR_STEM_NAMES, 0, 0, 0).contains("four stems"));
         for text in [s(STATE_READY, 0, 1, 1, 100), s(STATE_ERROR, ERROR_NO_MODEL, 0, 0, 0)] {
             assert!(!text.contains('…'), "{text}");

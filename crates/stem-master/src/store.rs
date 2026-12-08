@@ -84,8 +84,8 @@ pub struct Place {
     pub home: Option<PathBuf>,
     /// The session's folder, once the user has chosen one.
     pub folder: Option<PathBuf>,
-    /// The instance's identifier. Without one, a new object takes the list that was used last
-    /// in `home`: its stems are let in only where they are what plays.
+    /// The instance's identifier, from its session. Without one an object has no list: it finds
+    /// stems by their content only, never through another instance's list.
     pub identifier: Option<[u8; 12]>,
 }
 
@@ -528,7 +528,6 @@ pub(crate) fn write_list(home: &Path, dir: &Path, identifier: &[u8; 12], list: &
         }
     }
     put(dir, &format!("{}.list", hex(identifier)), &list_bytes(&joined))?;
-    remember(dir, list_path(dir, identifier));
     Ok(())
 }
 
@@ -567,18 +566,6 @@ fn parse_list(bytes: &[u8], pages: usize) -> Option<List> {
         }
     }
     Some(list)
-}
-
-/// The list that was used last in each holding place, in this process: the first one a new
-/// object without an identifier looks at (the object a host builds in place of another for a
-/// render).
-static LAST: Mutex<Vec<(PathBuf, PathBuf)>> = Mutex::new(Vec::new());
-
-fn remember(home: &Path, list: PathBuf) {
-    if let Ok(mut last) = LAST.lock() {
-        last.retain(|(place, _)| place != home);
-        last.push((home.to_path_buf(), list));
-    }
 }
 
 /// The folders the user of this computer said yes to, as their canonical paths, kept in the holding
@@ -848,8 +835,6 @@ pub(crate) struct Disk {
     waiting: BTreeMap<usize, Pending>,
     /// The place came with an identifier: the list is the instance's own, by name.
     named: bool,
-    /// The pages it started with are another list's, taken without an identifier.
-    pub(crate) taken: bool,
     /// Pages of other lists in these folders, by key, and what the folders looked like then.
     others: Option<Others>,
     /// Locks for final names this instance is using in the holding place.
@@ -880,7 +865,6 @@ impl Disk {
             again: None,
             waiting: BTreeMap::new(),
             named: place.identifier.is_some(),
-            taken: false,
             others: None,
             held_lists: BTreeSet::new(),
             pins: BTreeMap::new(),
@@ -892,9 +876,9 @@ impl Disk {
 
     /// Works out the model's identity, if it is not known yet, and finds the instance's list:
     /// its own by its identifier, from the session's folder and the holding place joined, the
-    /// newer over the older; without an identifier the list used last here in this process, or
-    /// else the newest that is for this rate and model. `wait`: hash a large model now (the
-    /// worker's call). True when the identity is known.
+    /// newer over the older. Without an identifier none: the list used last, or the newest, was
+    /// another instance's as often as not (host round finding A7-F: two instances on two songs
+    /// shared one). `wait`: hash a large model now (the worker's call). True when the identity is known.
     pub(crate) fn identify(&mut self, wait: bool) -> bool {
         if self.identified {
             return true;
@@ -919,34 +903,6 @@ impl Disk {
                         }
                     }
                 }
-            }
-        } else {
-            let last = LAST.lock().ok().and_then(|last| last.iter().find(|(place, _)| *place == self.home).map(|(_, list)| list.clone()));
-            let mut missing = BTreeSet::new();
-            let mut visited = BTreeSet::new();
-            for path in last.into_iter().chain(newest(&self.home, ".list").into_iter().map(|file| file.2)) {
-                if !visited.insert(path.clone()) || !self.hold_list(&path) { continue; }
-                let Some(list) = read_list(&path, pages).filter(fits) else { continue };
-                let mut counts = HashMap::new();
-                let mut readable = BTreeMap::new();
-                let mut absent = BTreeSet::new();
-                for (index, entry) in list.entries {
-                    if self.taken && !missing.contains(&index) { continue; }
-                    let count = counts.entry(entry.file).or_insert_with(|| self.dirs()
-                        .filter_map(|dir| open_stems(&stems_path(dir, &entry.file)).map(|(_, count)| count)).max().unwrap_or(0));
-                    if entry.slot as usize >= *count { absent.insert(index); }
-                    else { readable.insert(index, Pending { entries: Arc::new(vec![entry]), next: 0, proven: false }); }
-                }
-                if readable.is_empty() { continue; }
-                if !self.taken {
-                    remember(&self.home, path);
-                    missing = absent;
-                    self.taken = true;
-                } else {
-                    missing.retain(|index| !readable.contains_key(index));
-                }
-                self.waiting.extend(readable);
-                if missing.is_empty() { break; }
             }
         }
         self.pin_waiting();
@@ -999,15 +955,6 @@ impl Disk {
     /// model's identity is not worked out, they may be.
     pub(crate) fn pending(&self) -> u32 {
         if self.identified { self.waiting.len().min(u32::MAX as usize) as u32 } else { u32::MAX }
-    }
-
-    /// Nothing of the list that was taken is this instance's: none of it waits or is kept.
-    pub(crate) fn give_back(&mut self) {
-        self.waiting.clear();
-        self.list.entries.clear();
-        self.held_lists.clear();
-        self.pins.clear();
-        (self.taken, self.dirty) = (false, false);
     }
 
     /// Reads pages that are waiting, from the place `from` on (then from the start), until
@@ -1166,7 +1113,7 @@ impl Disk {
     pub(crate) fn remodel(&mut self, model: &Path) {
         let all: Vec<usize> = self.list.entries.keys().copied().collect();
         all.into_iter().for_each(|index| self.forget(index));
-        (self.model, self.identified, self.others, self.taken) = (model.to_path_buf(), false, None, false);
+        (self.model, self.identified, self.others) = (model.to_path_buf(), false, None);
         self.waiting.clear();
         self.held_lists.clear();
         self.pins.clear();

@@ -423,7 +423,7 @@ fn a_repeated_orphan_page_can_be_found_and_listed_twice() {
 }
 
 #[test]
-fn both_lookups_try_the_next_candidate_after_a_missing_file() {
+fn a_lookup_by_content_tries_the_next_candidate_after_a_missing_file() {
     let dir = Scratch::new("missing-stems");
     let mut older = dir.disk(Some([1; 12]));
     let mut newer = dir.disk(Some([2; 12]));
@@ -439,9 +439,6 @@ fn both_lookups_try_the_next_candidate_after_a_missing_file() {
     let files = stems_files(&dir.home());
     let name = format!("{}.stems", missing.iter().map(|byte| format!("{byte:02x}")).collect::<String>());
     fs::remove_file(files.iter().find(|file| file.ends_with(&name)).unwrap()).unwrap();
-    let mut anonymous = dir.disk(None);
-    assert_eq!(anonymous.restore(0, SLOT as u64, Duration::from_secs(5)).len(), 1);
-    assert_eq!(anonymous.list.entries[&0].file, old);
     let mut by_audio = dir.disk(Some([3; 12]));
     assert_eq!(by_audio.find(&[(0, key)]), 1);
     assert_eq!(by_audio.restore(0, 3 * SLOT as u64, Duration::from_secs(5)).len(), 1);
@@ -505,23 +502,6 @@ fn two_objects_with_one_identifier_add_to_each_others_list() {
     keep(&mut b, 2, [5; 32], [0.25; 4]);
     b.flush();
     assert_eq!(list(), [0, 2], "what was given up is not brought back by the list on disk");
-}
-
-/// A list that is gone does not hide an older one. (Observed: with the list used last removed,
-/// an object without an identifier restored nothing though an older list was there.)
-#[test]
-fn a_list_that_is_gone_does_not_hide_an_older_one() {
-    let dir = Scratch::new("last");
-    let mut older = dir.disk(Some([1; 12]));
-    let kept = keep(&mut older, 0, [2; 32], [0.25; 4]);
-    older.flush();
-    let mut latest = dir.disk(Some([3; 12]));
-    keep(&mut latest, 0, [4; 32], [0.5, 0.25, 0.125, 0.0]);
-    latest.flush();
-    fs::remove_file(list_path(&dir.home(), &[3; 12])).unwrap();
-    let mut anonymous = dir.disk(None);
-    let lent = anonymous.restore(0, u64::MAX, Duration::from_secs(5));
-    assert!(lent.len() == 1 && lent[0].page[..] == kept[..] && !lent[0].proven, "the older list is taken, as lent pages");
 }
 
 /// A lookup by content sees a list that was written since it last looked. (Observed: an

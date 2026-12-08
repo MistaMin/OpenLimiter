@@ -53,6 +53,9 @@ pub const ERROR_NO_MODEL: u32 = 1;
 pub const ERROR_ENGINE: u32 = 2;
 /// The model does not give vocals, drums, bass and other.
 pub const ERROR_STEM_NAMES: u32 = 3;
+/// The model file cannot be opened or read (missing, moved, no permission, its drive gone), or
+/// the engine finds it damaged.
+pub const ERROR_MODEL_UNUSABLE: u32 = 4;
 
 pub(crate) type Make = fn() -> Box<dyn Module>;
 
@@ -534,7 +537,6 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
     // The first of its pages that audio plays over decides: the same audio, and the list is
     // this instance's; other audio, and none of the list stays (in a session with several
     // instances each would otherwise hold another one's song in memory).
-    let mut unproven = disk.as_ref().is_some_and(|disk| disk.taken);
     let mut job: Option<stems::Job> = None;
     // An analysis that was cancelled and has not ended: the next one waits for it, so there is
     // never more than one in the engine, and never two songs' worth of memory.
@@ -548,6 +550,8 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
     // Updates at the front of the outbox that were made for a list this object no longer has:
     // their drops leave no list (a page lent from the old one is not the new one's to forget).
     let mut unscoped = 0usize;
+    // The model could not be identified on the last pass: its file cannot be opened or read.
+    let mut unreadable = false;
     'work: while !shared.stop.load(Acquire) {
         let mut busy = false;
         if shared.model_version.load(Acquire) != model_version {
@@ -567,7 +571,6 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
             store.stale |= job.is_some();
             if let (Some(disk), Some(model)) = (&mut disk, &active_model) {
                 disk.remodel(model);
-                unproven = false;
             }
             shared.found.store(0, Release);
             error = ERROR_NONE;
@@ -589,7 +592,6 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
                     lent.into_iter().for_each(|index| store.remove(index));
                     unscoped = store.outbox.len();
                     disk = Disk::open(&place, rate.round() as u32, active_model.as_deref(), max_pages);
-                    unproven = disk.as_ref().is_some_and(|open| open.taken);
                 }
             }
             busy = true;
@@ -639,19 +641,7 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
             let Some(chunk) = capture.pop() else { break };
             let index = usize::try_from(chunk.position / PAGE as u64).unwrap_or(usize::MAX);
             playhead = index;
-            let lent = |store: &Store| store.pages.get(&index).is_some_and(|page| page.analysed);
-            let was = unproven && lent(&store);
             store.write(chunk.position, &chunk.frames[..chunk.len.min(CHUNK)]);
-            if was {
-                if !lent(&store) {
-                    let all: Vec<usize> = store.pages.iter().filter(|(_, page)| page.lent.is_some()).map(|(index, _)| *index).collect();
-                    all.into_iter().for_each(|index| store.remove(index));
-                    if let Some(disk) = &mut disk {
-                        disk.give_back();
-                    }
-                }
-                unproven = false;
-            }
             last_capture = Instant::now();
             busy = true;
         }
@@ -698,14 +688,16 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
         // What is on disk for this instance: the model's identity first (a large model is hashed
         // here, once), then the pages its list names, a stem file's worth a pass, from where the
         // capture is.
+        let mut readable = true;
         if let Some(disk) = &mut disk {
-            if disk.identify(true) && disk.waiting() > 0 {
-                unproven |= disk.taken;
+            readable = disk.identify(true);
+            if readable && disk.waiting() > 0 {
                 let lent = disk.restore(playhead, (8 << 20) as u64, Duration::from_millis(20));
                 store.take_in(disk, lent, &shared.found);
                 busy = true;
             }
-            shared.loading.store(disk.pending(), Release);
+            // A model that cannot be read: no page of it can come, so no block waits for one.
+            shared.loading.store(if readable { disk.pending() } else { 0 }, Release);
             shared.kept.store(disk.kept, Release);
         }
         if ending.as_ref().is_some_and(stems::Job::is_finished) {
@@ -714,6 +706,13 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
         if store.fresh {
             (store.fresh, error) = (false, ERROR_NONE);
         }
+        // Known at once, and no analysis is started with it; a file that is back clears it.
+        if !readable {
+            error = ERROR_MODEL_UNUSABLE;
+        } else if unreadable && error == ERROR_MODEL_UNUSABLE {
+            error = ERROR_NONE;
+        }
+        unreadable = !readable;
         if let Some(running) = &job {
             shared.progress.store(running.progress().to_bits(), Release);
             if store.stale {
@@ -732,6 +731,7 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
                         }
                     }
                     Some(Err(stems::Error::Cancelled)) | None => {}
+                    Some(Err(stems::Error::Model(_))) => error = ERROR_MODEL_UNUSABLE,
                     Some(Err(_)) => error = ERROR_ENGINE,
                 }
             }

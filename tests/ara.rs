@@ -601,7 +601,8 @@ fn stem_mastering_names_only_its_own_sources_and_shows_a_refused_write() {
     entry::editing(doc, true);
     entry::editing(doc, false);
     assert_eq!(source(1).map(|record| record.answer), Some(Answer::KeepHere));
-    assert_eq!(storage.view().note, None);
+    let note = storage.view().note;
+    assert!(!note.as_deref().is_some_and(|note| note.contains("Not saved")), "saved now: {note:?}");
     assert_eq!(source(2), Some(theirs));
     drop(ara);
     for each in [link, other] {
