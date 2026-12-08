@@ -927,6 +927,21 @@ impl StemMaster {
         }
     }
 
+    /// Tests only: each stem file of `folder` takes `time` longer to take into the lookup index
+    /// (`Duration::ZERO`: as fast as it can), as a large folder on a busy machine.
+    #[doc(hidden)]
+    pub fn hold_index(folder: &Path, time: Duration) {
+        if let Ok(mut hold) = store::INDEX_HOLD.lock() {
+            *hold = (!time.is_zero()).then(|| (folder.to_path_buf(), time));
+        }
+    }
+
+    /// Tests only: how many stem files `hold_index` has held so far, in all.
+    #[doc(hidden)]
+    pub fn index_held() -> u64 {
+        store::INDEX_HELD.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// Tests only: the next worker started on this thread (at `prepare`) stops for `time` before
     /// its first pass, as on a machine too busy to start it.
     #[doc(hidden)]

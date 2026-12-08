@@ -583,6 +583,84 @@ fn a_render_waits_within_one_bound_and_its_end_does_not_wait_without_one() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// The lookup index of a large folder is filled in steps the render sees, also by a store the
+/// worker opened itself (the model came after `prepare`): an offline render waits for it file by
+/// file, however long the whole takes.
+#[test]
+fn an_offline_render_waits_for_a_long_index_of_a_store_the_worker_opened() {
+    let home = scratch("content-offline-index");
+    let (reference, l, r, _) = analysed(&home, 171);
+    // Eight more songs, analysed elsewhere and copied in: new to the index, which takes them in
+    // before it answers.
+    let songs = scratch("content-offline-index-songs");
+    for seed in 172..180 {
+        let mut song = StemMaster::default();
+        song.set_place(Place { home: Some(songs.clone()), ..Place::default() });
+        drop(ready_with(song, PAGES, seed));
+    }
+    for file in files(&songs, ".stems") {
+        std::fs::copy(&file, home.join(file.file_name().unwrap())).unwrap();
+    }
+    assert_eq!(files(&home, ".stems").len(), 9);
+    let mut other = StemMaster::default();
+    other.set_place(Place { home: Some(home.clone()), identifier: Some([10; 12]), ..Place::default() });
+    other.prepare(RATE, BLOCK);
+    other.set_offline(true);
+    other.set_model(&model());
+    level(&mut other, VOCALS, -12.0);
+    other.reset();
+    StemMaster::hold_index(&home, Duration::from_millis(800));
+    let out = play(&mut other, &l, &r, 0).0;
+    StemMaster::hold_index(&home, Duration::ZERO);
+    assert!(out[BLOCK..] == reference[BLOCK..], "its stems, from the first render, after an index of eight more files");
+    for dir in [home, songs] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// One instance taking a large folder into the lookup index holds up no lookup of another
+/// instance in another folder. (Seen when two tests ran at once: a render's first lookup waited
+/// out its bound behind the index of another test's folder.)
+#[test]
+fn a_long_index_of_one_folder_holds_up_no_lookup_in_another() {
+    let (big, songs, small) = (scratch("index-big"), scratch("index-big-songs"), scratch("index-small"));
+    let (_, bl, br, _) = analysed(&big, 181);
+    for seed in 182..190 {
+        let mut song = StemMaster::default();
+        song.set_place(Place { home: Some(songs.clone()), ..Place::default() });
+        drop(ready_with(song, PAGES, seed));
+    }
+    for file in files(&songs, ".stems") {
+        std::fs::copy(&file, big.join(file.file_name().unwrap())).unwrap();
+    }
+    let (reference, l, r, _) = analysed(&small, 191);
+    let object = |home: &Path, identifier: [u8; 12]| {
+        let mut object = StemMaster::default();
+        object.set_place(Place { home: Some(home.to_path_buf()), identifier: Some(identifier), ..Place::default() });
+        let mut object = start(object, RATE);
+        level(&mut object, VOCALS, -12.0);
+        object.reset();
+        object
+    };
+    let (mut a, mut b) = (object(&big, [11; 12]), object(&small, [12; 12]));
+    StemMaster::hold_index(&big, Duration::from_millis(900));
+    std::thread::scope(|threads| {
+        let indexing = threads.spawn(|| play(&mut a, &bl, &br, 0));
+        // Once the big folder's index is being filled (eight files at 0.9 s each).
+        let before = StemMaster::index_held();
+        while StemMaster::index_held() == before {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let out = play(&mut b, &l, &r, 0).0;
+        assert!(out[BLOCK..] == reference[BLOCK..], "the other folder's stems, while the big one is indexed");
+        let _ = indexing.join();
+    });
+    StemMaster::hold_index(&big, Duration::ZERO);
+    for dir in [big, songs, small] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 /// The offline flake (another_instance_offline_has_the_stems_before_they_play failed once under
 /// load): a busy machine is not a disk that hangs. A worker whose passes are slow but end (here
 /// 0.9 s each, as on a starved machine) is waited for, and the render has every stem; only

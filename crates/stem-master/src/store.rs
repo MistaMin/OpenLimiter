@@ -540,6 +540,7 @@ impl Starts {
             }
             let Some(file) = key_of(&path).filter(|file| !self.files.contains(file)) else { continue };
             let starts = page_starts(&path);
+            index_hold(dir);
             beat.fetch_add(1, Relaxed);
             let Some(starts) = starts else { continue };
             self.files.insert(file);
@@ -556,19 +557,37 @@ impl Starts {
 /// and the folder changed since (a song analysed and rendered within the second). On a file
 /// system that keeps modification times in whole seconds, a file of the same second waits for the
 /// next second's look.
-static STARTS: Mutex<Vec<(PathBuf, Starts)>> = Mutex::new(Vec::new());
+/// Each folder's index has its own lock: one being filled holds up no lookup in another.
+static STARTS: Mutex<Vec<(PathBuf, Arc<Mutex<Starts>>)>> = Mutex::new(Vec::new());
 
 /// The stored pages in `dir` whose audio begins as `start` says.
+/// Tests only: each stem file of this folder takes this long to index (`StemMaster::hold_index`).
+pub(crate) static INDEX_HOLD: Mutex<Option<(PathBuf, Duration)>> = Mutex::new(None);
+
+/// Tests only: how many files `INDEX_HOLD` held.
+pub(crate) static INDEX_HELD: AtomicU64 = AtomicU64::new(0);
+
+fn index_hold(dir: &Path) {
+    let hold = INDEX_HOLD.lock().ok().and_then(|hold| hold.clone()).filter(|(held, _)| held == dir);
+    if let Some((_, time)) = hold {
+        INDEX_HELD.fetch_add(1, Relaxed);
+        std::thread::sleep(time);
+    }
+}
+
 fn by_start_in(dir: &Path, start: u64, beat: &AtomicU64) -> Vec<Entry> {
-    let Ok(mut all) = STARTS.lock() else { return Vec::new() };
-    let at = match all.iter().position(|(of, _)| of == dir) {
-        Some(at) => at,
-        None => {
-            all.push((dir.to_path_buf(), Starts::default()));
-            all.len() - 1
+    let folder = {
+        let Ok(mut all) = STARTS.lock() else { return Vec::new() };
+        match all.iter().find(|(of, _)| of == dir) {
+            Some((_, starts)) => Arc::clone(starts),
+            None => {
+                let starts = Arc::new(Mutex::new(Starts::default()));
+                all.push((dir.to_path_buf(), Arc::clone(&starts)));
+                starts
+            }
         }
     };
-    let starts = &mut all[at].1;
+    let Ok(mut starts) = folder.lock() else { return Vec::new() };
     let changed = || std::fs::metadata(dir).and_then(|meta| meta.modified()).ok();
     let due = starts.looked.is_none_or(|looked| looked.elapsed() >= Duration::from_secs(1));
     if due || (!starts.pages.contains_key(&start) && changed() != starts.changed) {
@@ -1066,8 +1085,6 @@ pub(crate) struct Disk {
     held_lists: BTreeSet<PathBuf>,
     pins: BTreeMap<u8, fs::File>,
     pub(crate) kept: u32,
-    /// The worker's steps (`Shared::passes`), counted while the lookup index is filled.
-    pub(crate) beats: Arc<AtomicU64>,
 }
 
 impl Disk {
@@ -1100,7 +1117,6 @@ impl Disk {
             leave_again: None,
             list_before: None,
             list_wrote: None,
-            beats: Arc::default(),
         };
         disk.identify(false);
         Some(disk)
@@ -1414,12 +1430,13 @@ impl Disk {
     /// `frames` does (`PREFIX` of them at least) and is these frames to the bit, of this rate and
     /// model; lent at `index`, with the pages after it in its file (an analysis is a run of the
     /// timeline), up to `ahead` more, each at the next place. All of them are proven as they play.
-    pub(crate) fn by_start(&mut self, index: usize, frames: &[[f32; 2]], ahead: usize) -> Vec<Lent> {
+    /// Each stem file taken into the lookup index counts a step on `beat` (the worker's passes).
+    pub(crate) fn by_start(&mut self, index: usize, frames: &[[f32; 2]], ahead: usize, beat: &AtomicU64) -> Vec<Lent> {
         let Some(start) = start_key(frames).filter(|_| self.identified) else { return Vec::new() };
         let (rate, model) = (self.list.rate, self.list.model);
         let dirs: Vec<PathBuf> = self.dirs().map(Path::to_path_buf).collect();
         for dir in dirs {
-            for entry in by_start_in(&dir, start, &self.beats) {
+            for entry in by_start_in(&dir, start, beat) {
                 let Some((page, mix)) = read_stems(&dir, &entry.file, &[entry]).pop().flatten() else { continue };
                 if mix[..frames.len()] != *frames || page_key(&mix[..], rate, &model) != entry.key {
                     continue;

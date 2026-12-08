@@ -152,6 +152,8 @@ pub(crate) struct Hold {
     pub(crate) moving: Option<Option<PathBuf>>,
     /// A worker with stems on disk runs, which moves them.
     pub(crate) mover: bool,
+    /// A worker was started: until then, whether there are stems on disk to move is not known.
+    pub(crate) started: bool,
     /// The store's last write meant for the folder went to the holding place instead.
     pub(crate) fell_back: bool,
     /// What the worker last saw of the folders (`look`).
@@ -271,7 +273,9 @@ impl Shelf {
     /// are all there (the worker moves them).
     pub(crate) fn answer(&self, answer: Answer, folder: Option<PathBuf>) {
         let mut hold = self.lock();
-        if hold.mover && hold.place.identifier.is_some() {
+        // Before the first worker (an answer before `prepare`), an instance with an identifier
+        // may have stems on disk: the worker that starts takes it, as a move if there are.
+        if (hold.mover || !hold.started) && hold.place.identifier.is_some() {
             // The stems go first; the record names the new place once they are all there.
             hold.note = Some(format!("Moving the stems to {}…", place_name(&folder)));
             (hold.moving, hold.owns) = (Some(folder), true);

@@ -611,6 +611,16 @@ fn an_answer_before_the_workers_first_pass_moves_the_stems() {
     m.storage().keep_here();
     until(&mut m, "the record names this computer", |_| session.record().is_some_and(|record| record.answer == Answer::KeepHere));
     assert_eq!((stems_in(&home), lists(&home)), (wanted, 1), "the record named this computer before the stems were here");
+    // Back to the folder; then the project opened again, and the answer given before `prepare`.
+    m.storage().choose_folder(a.clone());
+    until(&mut m, "the stems go back to the folder", |_| session.record().and_then(|record| record.folder).is_some() && stems_in(&a) == wanted && stems_in(&home) == 0 && lists(&home) == 0);
+    drop(m);
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    m.storage().keep_here();
+    let mut m = start(m, RATE);
+    until(&mut m, "the record names this computer", |_| session.record().is_some_and(|record| record.answer == Answer::KeepHere));
+    assert_eq!((stems_in(&home), lists(&home)), (wanted, 1), "before prepare: the record named this computer before the stems were here");
     drop(m);
     for dir in [home, a] {
         let _ = std::fs::remove_dir_all(dir);

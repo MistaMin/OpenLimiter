@@ -198,7 +198,7 @@ pub(crate) struct Shared {
     /// Passes the worker has ended, and the steps of a long pass (each tool made, each lookup
     /// answered, each stem file indexed): an offline render tells a slow worker from one that
     /// hangs. A single call that does not return (a disk that does not answer) shows no step.
-    pub(crate) passes: Arc<AtomicU64>,
+    pub(crate) passes: AtomicU64,
 }
 
 thread_local! {
@@ -255,7 +255,7 @@ impl Worker {
     /// `disk`: where the instance's stems are kept, and `restored` the pages that were read from
     /// there already, each with its place on the timeline and the audio it was made from.
     /// `shelf`: where the place may change from, with the change it was opened at.
-    pub(crate) fn start(rate: f64, max_pages: usize, (model, checked): (Option<PathBuf>, Option<model_install::Model>), plan: Arc<Plan>, mut disk: Option<Disk>, restored: Restored, shelf: (Arc<Shelf>, u32)) -> Option<Self> {
+    pub(crate) fn start(rate: f64, max_pages: usize, (model, checked): (Option<PathBuf>, Option<model_install::Model>), plan: Arc<Plan>, disk: Option<Disk>, restored: Restored, shelf: (Arc<Shelf>, u32)) -> Option<Self> {
         // Two seconds of input may wait for the worker; a page update is two words.
         let (capture, capture_rx) = ring::channel((2.0 * rate) as usize / CHUNK + 8);
         let (updates_tx, updates) = ring::channel(1024);
@@ -291,11 +291,8 @@ impl Worker {
             look_hold_ms: AtomicU64::new(0),
             slow_ms: AtomicU64::new(0),
             make_ms: AtomicU64::new(0),
-            passes: Arc::default(),
+            passes: AtomicU64::new(0),
         });
-        if let Some(disk) = &mut disk {
-            disk.beats = Arc::clone(&shared.passes);
-        }
         let state = Arc::clone(&shared);
         // An answer given before the worker's first pass is a move too, when there are stems
         // on disk: known from the start, not from that pass.
@@ -304,7 +301,10 @@ impl Worker {
             .name("stem-master".into())
             .spawn(move || run(rate, max_pages, &state, &plan, ends, disk, restored, shelf))
             .ok()?;
-        shelf_here.lock().mover = mover;
+        {
+            let mut hold = shelf_here.lock();
+            (hold.mover, hold.started) = (mover, true);
+        }
         Some(Self { shared, capture, updates, trash, mixes, orders, arrivals, scrap, asks, asked: 0, thread: Some(thread) })
     }
 
@@ -799,7 +799,16 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
         }
         let (asked, wanted) = {
             let mut hold = shelf.lock();
-            hold.mover = disk.is_some();
+            let mover = disk.is_some();
+            hold.mover = mover;
+            // An answer held for this worker (given before it started) with nothing on disk to
+            // move: taken as it is.
+            if let Some(folder) = hold.moving.take_if(|_| !mover) {
+                (hold.answer, hold.owns, hold.note) = (if folder.is_some() { crate::record::Answer::Folder } else { crate::record::Answer::KeepHere }, true, None);
+                hold.place.folder = folder;
+                hold.write();
+                shelf.moved();
+            }
             // Orders given after a change of place not taken in yet wait for the next pass: each
             // is checked against the place it was given for.
             let asked = if shelf.version.load(Acquire) == seen { std::mem::take(&mut hold.orders) } else { Vec::new() };
@@ -875,7 +884,7 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
         // An offline render asks for stored pages by how they begin, before it plays them.
         while let Some(ask) = asks.pop() {
             if let Some(disk) = &mut disk {
-                for Lent { index, page, mix, .. } in disk.by_start(ask.index, &ask.frames[..ask.len.min(ASK)], AHEAD) {
+                for Lent { index, page, mix, .. } in disk.by_start(ask.index, &ask.frames[..ask.len.min(ASK)], AHEAD, &shared.passes) {
                     if store.lend_over(index, page, mix) {
                         shared.found.fetch_add(1, Release);
                     }
