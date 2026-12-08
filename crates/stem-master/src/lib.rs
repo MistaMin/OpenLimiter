@@ -905,7 +905,11 @@ impl StemMaster {
     pub fn supply(&mut self, position: u64, left: &[f32], right: &[f32]) -> bool {
         let Some(worker) = &self.worker else { return false };
         let frames = left.iter().zip(right).map(|(l, r)| [*l, *r]).collect();
-        worker.shared.supplied.lock().map(|mut inbox| inbox.push((position, frames))).is_ok()
+        let shared = &worker.shared;
+        shared.supplied.lock().map(|mut inbox| {
+            inbox.push((position, frames));
+            shared.supplies.fetch_add(1, Release);
+        }).is_ok()
     }
 
     fn chain_latency(&self, stem: usize) -> usize {
@@ -1773,7 +1777,7 @@ impl Module for StemMaster {
         let mut values = [0.0; VIEW_LEN];
         let seconds = |samples: u64| (samples as f64 / f64::from(self.rate.max(1.0))) as f32;
         if let Some(worker) = &self.worker {
-            values[VIEW_STATE] = worker.shared.state.load(Acquire) as f32;
+            values[VIEW_STATE] = crate::worker::reported_state(&worker.shared) as f32;
             values[VIEW_PROGRESS] = f32::from_bits(worker.shared.progress.load(Acquire));
             values[VIEW_CAPTURED_S] = seconds(worker.shared.captured.load(Acquire));
             values[VIEW_ERROR] = worker.shared.error.load(Acquire) as f32;

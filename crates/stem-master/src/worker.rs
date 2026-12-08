@@ -164,6 +164,10 @@ pub(crate) struct Shared {
     /// Stretches of the song handed over whole (`StemMaster::supply`), with their timeline
     /// position. Main thread and worker only.
     pub(crate) supplied: Mutex<Vec<(u64, Vec<[f32; 2]>)>>,
+    /// Stretches handed over so far (counted as they go into `supplied`), and how many of them the
+    /// stored `state` accounts for: see `reported_state`.
+    pub(crate) supplies: AtomicU64,
+    pub(crate) supplies_seen: AtomicU64,
     /// Analyses started, and pages whose stems the worker took from disk: for the read-out.
     pub(crate) analyses: AtomicU32,
     pub(crate) found: AtomicU32,
@@ -249,6 +253,8 @@ impl Worker {
             model_version: AtomicU32::new(0),
             checked,
             supplied: Mutex::new(Vec::new()),
+            supplies: AtomicU64::new(0),
+            supplies_seen: AtomicU64::new(0),
             analyses: AtomicU32::new(0),
             found: AtomicU32::new(0),
             missed: AtomicU32::new(0),
@@ -814,7 +820,7 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
             last_capture = Instant::now();
             busy = true;
         }
-        let supplied = shared.supplied.lock().map(|mut inbox| std::mem::take(&mut *inbox)).unwrap_or_default();
+        let (supplied, seen) = shared.supplied.lock().map_or_else(|_| (Vec::new(), shared.supplies_seen.load(Acquire)), |mut inbox| (std::mem::take(&mut *inbox), shared.supplies.load(Acquire)));
         for (position, frames) in supplied {
             // In pieces, so a change is judged over a short stretch, as with captured input.
             for (k, piece) in frames.chunks(CHUNK).enumerate() {
@@ -956,6 +962,7 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
             () => STATE_CAPTURED,
         };
         shared.state.store(state, Release);
+        shared.supplies_seen.store(seen, Release);
         // Nothing arriving and nothing to do (the module is switched off, or the song is analysed):
         // look ten times a second. The capture ring holds two seconds.
         let resting = job.is_none() && store.outbox.is_empty() && made.is_empty() && last_capture.elapsed() >= RESTING;
@@ -969,6 +976,19 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
         disk.flush();
     }
     shelf.lock().mover = false;
+}
+
+/// The state as the page and the door report it: while a stretch handed over waits for the worker
+/// (more were handed over than the stored state accounts for), "ready" is "captured": the stems
+/// are not yet those of what was handed over.
+pub(crate) fn reported_state(shared: &Shared) -> u32 {
+    let seen = shared.supplies_seen.load(Acquire);
+    let state = shared.state.load(Acquire);
+    if state == STATE_READY && shared.supplies.load(Acquire) != seen {
+        STATE_CAPTURED
+    } else {
+        state
+    }
 }
 
 /// The reviewer's two tests of the store, from the review of 5be55ff, where each failed.
