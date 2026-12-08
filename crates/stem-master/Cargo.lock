@@ -1014,6 +1014,7 @@ dependencies = [
  "eq-dynamic",
  "eq-parametric",
  "harmonics",
+ "libc",
  "limiter-wall",
  "multiband",
  "olm-api",

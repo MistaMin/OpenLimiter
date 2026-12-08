@@ -741,6 +741,35 @@ fn remove_unused_keeps_what_a_longer_list_names() {
     assert_eq!(stems_files(&folder).len(), 1);
 }
 
+/// Second look, item 3: the same for a list of two hours at 768 kHz (1,350,000 pages, more than
+/// the bound lists were read with), and for a list that cannot be read at all: what such a list
+/// may name is never removed.
+#[test]
+fn remove_unused_keeps_what_a_list_of_any_length_or_one_it_cannot_read_names() {
+    let dir = Scratch::new("unused-768k");
+    let folder = dir.0.join("session");
+    fs::create_dir(&folder).unwrap();
+    approve(&dir.home(), &folder).unwrap();
+    let pages = (2.0 * 3600.0 * 768_000.0) as usize / 4096;
+    let place = Place { home: Some(dir.home()), folder: Some(folder.clone()), identifier: Some([15; 12]) };
+    let mut long = Disk::open(&place, 768_000, Some(&dir.model()), pages).unwrap();
+    keep(&mut long, pages - 1, [2; 32], [0.25; 4]);
+    long.flush();
+    drop(long);
+    let place = Place { identifier: Some([16; 12]), ..place };
+    Disk::open(&place, 48_000, Some(&dir.model()), PAGES).unwrap().remove_unused();
+    assert_eq!(stems_files(&folder).len(), 1, "the long list names it");
+    // That list damaged: it may still name the file.
+    let list = list_path(&folder, &[15; 12]);
+    let mut bytes = fs::read(&list).unwrap();
+    let last = bytes.len() - 1;
+    bytes[last] ^= 1;
+    fs::write(&list, &bytes).unwrap();
+    let done = Disk::open(&place, 48_000, Some(&dir.model()), PAGES).unwrap().remove_unused();
+    assert_eq!(stems_files(&folder).len(), 1, "a list it cannot read may name it");
+    assert!(done.left > 0, "and the page says something was left");
+}
+
 /// Finding 3: Remove leaves a list that another open copy of the instance holds. (Read in the
 /// source: the list was unlinked without its lock.)
 #[test]
@@ -762,6 +791,7 @@ fn remove_leaves_a_list_another_open_copy_holds() {
 
 /// Finding 4: Remove does not act through a symbolic link. (Read in the source: the checks followed
 /// the link, and the unlink then took the link's name.)
+#[cfg(unix)]
 #[test]
 fn remove_does_not_go_through_a_symbolic_link() {
     let dir = Scratch::new("remove-link");
@@ -819,6 +849,16 @@ fn a_write_the_folder_refuses_goes_to_the_holding_place_and_is_told() {
     keep(&mut disk, 0, [5; 32], [0.25; 4]);
     assert!(disk.fell_back, "the folder refused the write, and that is told");
     assert_eq!(stems_files(&dir.home()).len(), 1, "the stems are kept on this computer");
+    // Second look, item 10: the list itself can be written to the folder; the stems it names are
+    // still on this computer, and the store keeps saying so.
+    disk.flush();
+    assert!(list_path(&folder, &id).exists(), "the list went to the folder");
+    assert!(disk.fell_back, "its stems did not: that is still told");
+    // Once the folder takes them (the file in the way is gone), it no longer is.
+    fs::remove_dir(folder.join(&name)).unwrap();
+    keep(&mut disk, 1, [6; 32], [0.5; 4]);
+    disk.flush();
+    assert!(disk.fell_back, "page 0 is still only on this computer");
 }
 
 /// Review finding 10: a session's folder that was not there when the instance opened (a drive not
@@ -862,7 +902,7 @@ fn the_index_of_page_starts_is_bounded_and_holds_the_newest() {
         fs::File::options().write(true).open(&file).unwrap().set_modified(base + Duration::from_secs(k as u64)).unwrap();
     };
     (0..3).for_each(&mut add);
-    let start = |k: usize| start_key(&vec![[levels[k].iter().sum::<f32>(); 2]; PREFIX]).unwrap();
+    let start = |k: usize| start_key(&[[levels[k].iter().sum::<f32>(); 2]; PREFIX]).unwrap();
     let mut starts = Starts::default();
     starts.take_in(&dir.home(), 2);
     assert_eq!(starts.count, 2);
@@ -871,4 +911,28 @@ fn the_index_of_page_starts_is_bounded_and_holds_the_newest() {
     starts.take_in(&dir.home(), 2);
     assert_eq!(starts.count, 2);
     assert!(starts.pages.contains_key(&start(3)) && starts.pages.contains_key(&start(2)) && !starts.pages.contains_key(&start(1)), "full: started again from the newest");
+}
+
+/// Second look, item 1: what is approved is the folder the user picked, not its name: another
+/// folder put under that name (the first renamed away, or a link changed) is not written to,
+/// whether that happened before the store opened or while it was open.
+#[test]
+fn approval_is_of_the_folder_itself_not_of_its_name() {
+    let dir = Scratch::new("approval-identity");
+    let folder = dir.0.join("session");
+    fs::create_dir(&folder).unwrap();
+    approve(&dir.home(), &folder).unwrap();
+    let place = Place { home: Some(dir.home()), folder: Some(folder.clone()), identifier: Some([17; 12]) };
+    let mut open = Disk::open(&place, 48_000, Some(&dir.model()), PAGES).unwrap();
+    fs::rename(&folder, dir.0.join("session-old")).unwrap();
+    fs::create_dir(&folder).unwrap();
+    assert!(!is_approved(&dir.home(), &folder), "the folder now at that name was never approved");
+    keep(&mut open, 0, [2; 32], [0.25; 4]);
+    open.flush();
+    assert!(stems_files(&folder).is_empty() && !list_path(&folder, &[17; 12]).exists(), "nothing goes into it while open");
+    let mut later = Disk::open(&Place { identifier: Some([18; 12]), ..place }, 48_000, Some(&dir.model()), PAGES).unwrap();
+    keep(&mut later, 0, [3; 32], [0.25; 4]);
+    later.flush();
+    assert!(stems_files(&folder).is_empty(), "nor when opened after");
+    assert_eq!(stems_files(&dir.home()).len(), 2, "both are kept on this computer");
 }

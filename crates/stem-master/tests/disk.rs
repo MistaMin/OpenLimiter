@@ -356,16 +356,23 @@ fn stems_that_could_not_be_kept_are_told() {
 /// render does not wait for pages that cannot come (it waited 5 s for every block).
 #[test]
 fn a_model_that_cannot_be_used_renders_offline_at_full_speed_and_says_so() {
-    use std::os::unix::fs::PermissionsExt;
     let home = scratch("bad-model");
     std::fs::create_dir_all(&home).unwrap();
-    let unreadable = home.join("unreadable.onnx");
-    std::fs::write(&unreadable, b"a model nobody may read").unwrap();
-    std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0)).unwrap();
     let damaged = home.join("damaged.onnx");
     std::fs::write(&damaged, vec![7u8; 4096]).unwrap();
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut models = vec![home.join("missing.onnx"), damaged];
+    // A file nobody may read: by its mode, on Unix.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let unreadable = home.join("unreadable.onnx");
+        std::fs::write(&unreadable, b"a model nobody may read").unwrap();
+        std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o000)).unwrap();
+        models.push(unreadable);
+    }
     let (left, right) = music(2 * PAGE, 75);
-    for model in [home.join("missing.onnx"), unreadable, damaged] {
+    for model in models {
         let mut m = StemMaster::default();
         m.set_place(Place { home: Some(home.clone()), ..Place::default() });
         m.set_model(&model);
@@ -523,5 +530,55 @@ fn another_instance_offline_has_the_stems_before_they_play() {
     assert_eq!(other.analyses(), 0);
     assert!(out[BLOCK..] == reference[BLOCK..], "its stems, from the first render");
     assert_eq!(view(&other)[VIEW_MISSED_S], 0.0);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// Second look, item 7: the owner's put-back in a host that renders with the object that
+/// analysed: A analysed and rendered, then D at the same place, then A again in that same object,
+/// offline: A's stems from the first block of that render.
+#[test]
+fn a_version_put_back_renders_with_its_stems_in_the_same_object() {
+    let home = scratch("same-object");
+    let mut m = StemMaster::default();
+    m.set_place(Place { home: Some(home.clone()), ..Place::default() });
+    let mut m = start(m, RATE);
+    level(&mut m, VOCALS, -12.0);
+    let (la, ra) = music(PAGES * PAGE, 101);
+    play(&mut m, &la, &ra, 0);
+    wait_ready(&mut m, RATE, PAGES);
+    m.reset();
+    let out_a = play(&mut m, &la, &ra, 0).0;
+    let (ld, rd) = music(PAGES * PAGE, 102);
+    play(&mut m, &ld, &rd, 0);
+    wait_ready(&mut m, RATE, PAGES);
+    m.reset();
+    let analyses = m.analyses();
+    let out = play(&mut m, &la, &ra, 0).0;
+    assert!(out[BLOCK..] == out_a[BLOCK..], "A's stems, sample for sample");
+    assert_eq!(m.analyses(), analyses, "nothing analysed for it");
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// Second look, the waits: an offline render waits for the worker within one bound in all (here
+/// the worker does not answer for 20 s, as on a disk that hangs, while every page is asked for),
+/// and the object's end does not wait for it without a limit.
+#[test]
+fn a_render_waits_within_one_bound_and_its_end_does_not_wait_without_one() {
+    let home = scratch("bounded-waits");
+    std::fs::create_dir_all(&home).unwrap();
+    let mut m = StemMaster::default();
+    m.set_place(Place { home: Some(home.clone()), ..Place::default() });
+    let mut m = start(m, RATE);
+    let (l, r) = music(8 * PAGE, 111);
+    m.stall_worker(Duration::from_secs(20));
+    let begun = Instant::now();
+    let out = play(&mut m, &l, &r, 0);
+    let took = begun.elapsed();
+    assert!(took < Duration::from_secs(12), "eight pages asked for took {took:?}");
+    assert!(out.0 == l && out.1 == r, "without stems the input passes unchanged");
+    let begun = Instant::now();
+    drop(m);
+    let took = begun.elapsed();
+    assert!(took < Duration::from_secs(3), "the end waited {took:?} for a worker that does not answer");
     let _ = std::fs::remove_dir_all(&home);
 }

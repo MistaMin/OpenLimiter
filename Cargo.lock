@@ -1280,6 +1280,7 @@ dependencies = [
  "eq-dynamic",
  "eq-parametric",
  "harmonics",
+ "libc",
  "multiband",
  "olm-api",
  "reso-suppress",

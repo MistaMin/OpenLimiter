@@ -30,6 +30,7 @@ mod store;
 mod supply;
 mod unmask;
 mod worker;
+mod pin;
 
 use olm_api::{Kind, Module, ParamDesc};
 use std::path::{Path, PathBuf};
@@ -159,7 +160,10 @@ pub const LATENCY_SETTLE_WALL_MS: f64 = 10_000.0;
 /// an offline render gets the same.
 const RUN_IN_S: f32 = 0.05;
 
-/// In an offline render the audio thread waits this long for a tool that was just switched on.
+/// In an offline render the audio thread waits for the worker (a tool just switched on, pages on
+/// their way from disk, the answers to its look-ups, room for what it captured) at most this long
+/// in all: one bound for the whole render, from the start of its playback. A worker that does not
+/// answer (a disk that hangs) costs a render this once; the rest plays without what did not come.
 const OFFLINE_BUDGET: Duration = Duration::from_secs(5);
 
 /// One tool of a stem's chain.
@@ -668,6 +672,11 @@ pub struct StemMaster {
     /// (`Update::Lend`); one that is done with, on its way back to the worker; and that audio
     /// for the block at hand, not a number where no page is lent.
     lent: Vec<Option<Mix>>,
+    /// Per page, how the audio began the last time its start played (`store::start_key`; 0: not
+    /// yet): a page analysed or trusted here was made from that audio.
+    starts: Vec<u64>,
+    /// What is left of this render's time to wait for the worker (`OFFLINE_BUDGET`).
+    wait_left: Duration,
     mix_scrap: Option<Mix>,
     proof: Vec<f32>,
     /// How many samples in a row were, to the bit, the audio a lent page was made from.
@@ -759,6 +768,8 @@ impl StemMaster {
             ready_pages: 0,
             trash: None,
             lent: Vec::new(),
+            starts: Vec::new(),
+            wait_left: OFFLINE_BUDGET,
             mix_scrap: None,
             proof: Vec::new(),
             same: 0,
@@ -860,6 +871,16 @@ impl StemMaster {
         Storage(Arc::clone(&self.shelf))
     }
 
+    /// Tests only: the worker stops for `time` once, deaf to everything, as on a disk that does
+    /// not answer.
+    #[doc(hidden)]
+    pub fn stall_worker(&self, time: Duration) {
+        if let Some(worker) = &self.worker {
+            worker.shared.stall_ms.store(time.as_millis() as u64, Release);
+            worker.wake();
+        }
+    }
+
     /// Analyses this object has started. For tests and for the page's read-out.
     #[doc(hidden)]
     pub fn analyses(&self) -> u32 {
@@ -922,12 +943,21 @@ impl StemMaster {
     /// In an offline render a tool that was just switched on is waited for, so that a render
     /// does not depend on how fast the worker is. Never in real time.
     fn await_tools(&mut self) {
-        let deadline = Instant::now() + OFFLINE_BUDGET;
-        while self.worker.is_some() && self.tools.iter().any(|tool| tool.ordered) && Instant::now() < deadline {
+        self.wait_while(|m| {
+            m.take_tools();
+            m.worker.is_some() && m.tools.iter().any(|tool| tool.ordered)
+        });
+    }
+
+    /// Offline only: waits while `pending` says so (it is asked first, then every 0.2 ms), within
+    /// what is left of the render's one bound (`OFFLINE_BUDGET`).
+    fn wait_while(&mut self, mut pending: impl FnMut(&mut Self) -> bool) {
+        let begun = Instant::now();
+        while begun.elapsed() < self.wait_left && pending(self) {
             // rt-lint: allow(RT-4) offline render only: waiting is what makes the render repeatable
             std::thread::sleep(Duration::from_micros(200));
-            self.take_tools();
         }
+        self.wait_left = self.wait_left.saturating_sub(begun.elapsed());
     }
 
     /// In an offline render a block waits for the page at its place while the worker still reads
@@ -935,13 +965,11 @@ impl StemMaster {
     /// way. Never in real time.
     fn await_pages(&mut self) {
         let Some(page) = self.playing.then(|| usize::try_from(self.position).ok()).flatten().map(|at| at / PAGE) else { return };
-        let deadline = Instant::now() + OFFLINE_BUDGET;
         let loading = |worker: &Option<Worker>| worker.as_ref().is_some_and(|worker| worker.shared.loading.load(Acquire) > 0);
-        while self.pages.get(page).is_some_and(Option::is_none) && loading(&self.worker) && Instant::now() < deadline {
-            // rt-lint: allow(RT-4) offline render only: waiting is what makes the render repeatable
-            std::thread::sleep(Duration::from_micros(200));
-            self.poll();
-        }
+        self.wait_while(|m| {
+            m.poll();
+            m.pages.get(page).is_some_and(Option::is_none) && loading(&m.worker)
+        });
     }
 
     /// In an offline render, a page that starts in this buffer and has no stems for the audio that
@@ -954,6 +982,25 @@ impl StemMaster {
         let Some(position) = self.playing.then(|| usize::try_from(self.position).ok()).flatten() else { return };
         let n = left.len().min(right.len());
         let frame = |at: usize| [left[at], right[at]];
+        // How each page that starts here begins: in real time only noted, offline also compared.
+        let mut start = position.div_ceil(PAGE) * PAGE;
+        let mut changed = [None; 4];
+        while start + store::PREFIX <= position + n {
+            let (index, at) = (start / PAGE, start - position);
+            start += PAGE;
+            let mut first = [[0.0; 2]; store::PREFIX];
+            (0..store::PREFIX).for_each(|i| first[i] = frame(at + i));
+            let (Some(key), Some(seen)) = (store::start_key(&first), self.starts.get_mut(index)) else { continue };
+            if *seen != 0 && *seen != key {
+                if let Some(free) = changed.iter_mut().find(|slot| slot.is_none()) {
+                    *free = Some(index);
+                }
+            }
+            *seen = key;
+        }
+        if !self.offline {
+            return;
+        }
         let mut asks: [Option<Ask>; 4] = [None; 4];
         // A page that started at the end of the buffer before: its frames then, and these.
         if let Some((index, len, kept)) = self.tail.take().filter(|(index, len, _)| index * PAGE + len == position) {
@@ -969,6 +1016,8 @@ impl StemMaster {
             let unknown = match (self.pages.get(index), self.lent.get(index)) {
                 (Some(None), _) => true,
                 (Some(Some(_)), Some(Some(mix))) => (0..store::PREFIX.min(n - at)).any(|i| mix[i] != frame(at + i)),
+                // A page analysed or trusted here, made from audio that began otherwise.
+                (Some(Some(_)), _) => changed.contains(&Some(index)),
                 _ => false,
             };
             if !unknown {
@@ -991,13 +1040,11 @@ impl StemMaster {
         if sent == 0 {
             return;
         }
-        let deadline = Instant::now() + OFFLINE_BUDGET;
         let waiting = |worker: &Option<Worker>| worker.as_ref().is_some_and(|worker| worker.shared.answers.load(Acquire) < worker.asked);
-        while waiting(&self.worker) && Instant::now() < deadline {
-            // rt-lint: allow(RT-4) offline render only: waiting is what makes the render repeatable
-            std::thread::sleep(Duration::from_micros(200));
-            self.poll();
-        }
+        self.wait_while(|m| {
+            m.poll();
+            waiting(&m.worker)
+        });
         self.poll();
     }
 
@@ -1125,8 +1172,8 @@ impl StemMaster {
         self.poll();
         if self.offline {
             self.await_pages();
-            self.ask_starts(left, right);
         }
+        self.ask_starts(left, right);
         let n = left.len().min(right.len());
         let side = side.filter(|(l, r)| l.len() >= n && r.len() >= n);
         let mut start = 0;
@@ -1203,7 +1250,8 @@ impl StemMaster {
     fn send_chunk(&mut self) {
         if let (Some(chunk), Some(worker)) = (&mut self.chunk, &mut self.worker) {
             if chunk.len > 0 {
-                worker.send(*chunk, self.offline);
+                let wait = if self.offline { self.wait_left } else { Duration::ZERO };
+                self.wait_left = self.wait_left.saturating_sub(worker.send(*chunk, wait));
                 chunk.len = 0;
             }
         }
@@ -1502,6 +1550,7 @@ impl Module for StemMaster {
             self.worker = None;
             self.pages = (0..(MAX_TIMELINE_S * f64::from(rate)) as usize / PAGE).map(|_| None).collect();
             self.lent = self.pages.iter().map(|_| None).collect();
+            self.starts = vec![0; self.pages.len()];
             (self.trash, self.mix_scrap) = (None, None);
             self.chunk = Some(Chunk { position: 0, len: 0, frames: [[0.0; 2]; CHUNK] });
             // The stems this instance has on disk are read here, before the first block, so that
@@ -1679,11 +1728,18 @@ impl Module for StemMaster {
         if !playing || !self.playing || self.position != sample_pos {
             self.same = 0;
         }
+        // A render begins: its one bound for waiting.
+        if playing && !self.playing {
+            self.wait_left = OFFLINE_BUDGET;
+        }
         self.playing = playing;
         self.position = sample_pos;
     }
 
     fn set_offline(&mut self, offline: bool) {
+        if offline && !self.offline {
+            self.wait_left = OFFLINE_BUDGET;
+        }
         self.offline = offline;
         self.plan.offline.store(offline, Release);
         for module in self.tools.iter_mut().filter_map(|tool| tool.module.as_mut()) {

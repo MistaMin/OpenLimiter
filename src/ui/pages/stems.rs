@@ -1056,11 +1056,11 @@ impl Page for Stems {
                 match answer {
                     Answer::ChooseFolder => *io.want_folder = true,
                     Answer::KeepHere => storage.keep_here(),
-                    Answer::UseLoaded => storage.use_loaded(),
+                    Answer::UseLoaded => storage.use_loaded(shown),
                     Answer::KeepOwn => storage.keep_own(),
                     Answer::Remove => storage.remove(shown),
                     Answer::CleanUp => storage.remove_unused(shown),
-                    Answer::Approve => storage.approve_folder(),
+                    Answer::Approve => storage.approve_folder(shown),
                 }
                 return Response::NONE;
             }

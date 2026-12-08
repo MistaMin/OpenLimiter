@@ -45,6 +45,8 @@ pub(crate) fn removal_note(done: Removal) -> String {
 
 pub(crate) const UNSAVED: &str = "Not saved in the session yet: the host has not taken it";
 
+pub(crate) const SHOWN_CHANGED: &str = "Nothing was changed: the session changed since it was shown";
+
 pub(crate) const PLACE_CHANGED: &str = "Nothing was removed: the place changed since it was shown";
 
 #[derive(Default)]
@@ -142,16 +144,30 @@ impl Shelf {
         }
     }
 
-    /// The stems are all at `to` (a folder, or this computer): the record names it from now on.
-    pub(crate) fn arrived(&self, to: Option<PathBuf>) {
+    /// The stems of the instance `identifier` are all at `to` (a folder, or this computer): the
+    /// record names it from now on. Only while that move is still wanted and the instance is still
+    /// this one: a move called off, or ended after a load named another instance, changes nothing
+    /// (false).
+    pub(crate) fn arrived(&self, to: Option<PathBuf>, identifier: [u8; 12]) -> bool {
         let mut hold = self.lock();
-        if hold.moving.as_ref() == Some(&to) {
-            hold.moving = None;
+        if hold.moving.as_ref() != Some(&to) || hold.place.identifier != Some(identifier) {
+            return false;
         }
+        hold.moving = None;
         hold.note = Some(format!("Stems moved to {}", place_name(&to)));
         (hold.answer, hold.owns) = (if to.is_some() { Answer::Folder } else { Answer::KeepHere }, true);
         hold.place.folder = to;
         hold.write();
+        true
+    }
+
+    /// The session holds the instance's record as it is now (or there is no session to hold it).
+    pub(crate) fn saved(&self) -> bool {
+        let hold = self.lock();
+        match (&hold.session, hold.record()) {
+            (None, _) => true,
+            (Some(session), record) => record.is_some() && Record::decode(&session.get()) == record,
+        }
     }
 
     /// The move to `to` could not be completed: the old place stays, and the page says why.
@@ -253,9 +269,15 @@ impl Storage {
 
     /// "Use this folder here": the session's folder, read until now, is written to and removed
     /// from from now on.
-    pub fn approve_folder(&self) {
+    /// "Approve": the session's folder, if it is still the one `shown` (the view the page showed
+    /// when it was clicked); else nothing, and the note says why.
+    pub fn approve_folder(&self, shown: &StorageView) {
         let (home, folder) = {
-            let hold = self.0.lock();
+            let mut hold = self.0.lock();
+            if hold.place.folder != shown.folder || hold.place.identifier != shown.identifier {
+                hold.note = Some(SHOWN_CHANGED.to_string());
+                return;
+            }
             (hold.place.home.clone(), hold.place.folder.clone())
         };
         let (Some(home), Some(folder)) = (home, folder) else { return };
@@ -290,8 +312,14 @@ impl Storage {
 
     /// The load's record replaces this instance's: its place, its answer, its identifier. The
     /// page names its folder on the button, so the click approves it.
-    pub fn use_loaded(&self) {
+    /// "Use the loaded": the record a load brought, if it is still the one `shown`; else nothing,
+    /// and the note says why.
+    pub fn use_loaded(&self, shown: &StorageView) {
         let mut hold = self.0.lock();
+        if hold.loaded != shown.loaded {
+            hold.note = Some(SHOWN_CHANGED.to_string());
+            return;
+        }
         let Some(record) = hold.loaded.take() else { return };
         hold.moving = None;
         if let (Some(home), Some(folder)) = (&hold.place.home, &record.folder) {
@@ -343,4 +371,31 @@ pub(crate) fn changed(shelf: &Shelf, seen: &mut u32) -> Option<Place> {
         *seen = now;
         shelf.lock().place.clone()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Second look, item 1 (c): a move that ends after it was cancelled, or after a load named
+    /// another instance, changes nothing.
+    #[test]
+    fn a_move_that_ends_after_it_was_called_off_changes_nothing() {
+        let shelf = Shelf::default();
+        shelf.lock().place.identifier = Some([1; 12]);
+        let to = Some(PathBuf::from("/nowhere/b"));
+        // Called off: nothing is moving any more.
+        assert!(!shelf.arrived(to.clone(), [1; 12]));
+        assert_eq!(shelf.lock().place.folder, None);
+        // Another instance now: the move was this one's.
+        shelf.lock().moving = Some(to.clone());
+        shelf.lock().place.identifier = Some([2; 12]);
+        assert!(!shelf.arrived(to.clone(), [1; 12]));
+        let place = shelf.lock().place.clone();
+        assert_eq!((place.folder, place.identifier), (None, Some([2; 12])));
+        // Still wanted, by the same instance: it arrives.
+        shelf.lock().place.identifier = Some([1; 12]);
+        assert!(shelf.arrived(to.clone(), [1; 12]));
+        assert_eq!(shelf.lock().place.folder, to);
+    }
 }

@@ -7,9 +7,9 @@ use crate::store::{self, Disk, Fresh, Lent, Mix};
 use crate::session::{self, Order, Shelf};
 use crate::{ring, Page, PAGE, STEMS, STEM_NAMES};
 use olm_api::Module;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::Ordering::{Acquire, Release};
+use std::sync::atomic::Ordering::{AcqRel, Acquire, Release};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -30,8 +30,6 @@ const MOST: usize = store::FILE_PAGES;
 const CONTEXT: usize = 96;
 /// Without input for this long, and with nothing to analyse or hand over, the worker slows down.
 const RESTING: Duration = Duration::from_secs(2);
-/// In an offline render the audio thread may wait this long for room in the capture ring.
-const OFFLINE_BUDGET: Duration = Duration::from_secs(2);
 /// Input counts as the captured input while the difference stays 60 dB under it ...
 pub(crate) const MATCH: f32 = 1.0e-6;
 /// ... or under -100 dBFS (mean square per sample).
@@ -175,6 +173,8 @@ pub(crate) struct Shared {
     pub(crate) kept: AtomicU32,
     /// Asks answered: what they found is in the updates before this count goes up.
     pub(crate) answers: AtomicU64,
+    /// Tests only: the worker stops this many milliseconds once, as on a disk that does not answer.
+    pub(crate) stall_ms: AtomicU64,
 }
 
 pub(crate) struct Worker {
@@ -252,6 +252,7 @@ impl Worker {
             loading: AtomicU32::new(disk.as_ref().map_or(0, Disk::pending)),
             kept: AtomicU32::new(store::KEPT_NOTHING),
             answers: AtomicU64::new(0),
+            stall_ms: AtomicU64::new(0),
         });
         let state = Arc::clone(&shared);
         let thread = thread::Builder::new()
@@ -263,6 +264,13 @@ impl Worker {
 
     /// Asks for a stored page by how it begins (offline renders only), and wakes the worker. False
     /// when the ring is full: the page is not asked for.
+    /// Wakes the worker from its rest.
+    pub(crate) fn wake(&self) {
+        if let Some(thread) = &self.thread {
+            thread.thread().unpark();
+        }
+    }
+
     pub(crate) fn ask(&mut self, ask: Ask) -> bool {
         let sent = self.asks.push(ask).is_ok();
         if sent {
@@ -275,23 +283,29 @@ impl Worker {
     }
 
     /// Hands captured input to the worker. A full ring loses the chunk (that stretch is not
-    /// captured this time); only an offline render waits for room. In real time it is one try
-    /// and no look at the clock.
-    pub(crate) fn send(&mut self, chunk: Chunk, offline: bool) {
-        let Err(mut chunk) = self.capture.push(chunk) else { return };
-        if !offline {
-            return;
+    /// captured this time); only an offline render waits for room, at most `wait` (what is left of
+    /// its one bound). In real time `wait` is zero: one try and no look at the clock. Returns how
+    /// long it waited.
+    pub(crate) fn send(&mut self, chunk: Chunk, wait: Duration) -> Duration {
+        let Err(mut chunk) = self.capture.push(chunk) else { return Duration::ZERO };
+        if wait.is_zero() {
+            return Duration::ZERO;
         }
-        let deadline = Instant::now() + OFFLINE_BUDGET;
-        while Instant::now() < deadline {
+        let begun = Instant::now();
+        while begun.elapsed() < wait {
             thread::sleep(Duration::from_micros(200));
             match self.capture.push(chunk) {
-                Ok(()) => return,
+                Ok(()) => break,
                 Err(back) => chunk = back,
             }
         }
+        begun.elapsed()
     }
 }
+
+/// How long the end of an object waits for its worker. One that is still in a call that does not
+/// return (a disk that hangs) is left to end on its own, in code that stays loaded (`pin`).
+const END_WAIT: Duration = Duration::from_secs(1);
 
 impl Drop for Worker {
     fn drop(&mut self) {
@@ -299,7 +313,14 @@ impl Drop for Worker {
         if let Some(thread) = self.thread.take() {
             // It rests for up to a tenth of a second between two looks: woken, it ends at once.
             thread.thread().unpark();
-            let _ = thread.join();
+            let begun = Instant::now();
+            while !thread.is_finished() && begun.elapsed() < END_WAIT {
+                thread::sleep(Duration::from_millis(1));
+            }
+            // Still running: let go of it only where its code cannot be unloaded under it.
+            if thread.is_finished() || !crate::pin::pin() {
+                let _ = thread.join();
+            }
         }
     }
 }
@@ -335,17 +356,25 @@ struct Store {
     stale: bool,
     /// Something new was captured since the last failed analysis.
     fresh: bool,
+    /// Places holding a page found by how it begins (`lend_over`): not the instance's list's.
+    borrowed: BTreeSet<usize>,
+    /// Drops in the outbox of such pages: they leave the instance's list as it is.
+    spared: BTreeSet<usize>,
 }
 
 impl Store {
     fn invalidate(&mut self, index: usize) {
+        let mut dropped = false;
         if let Some(page) = self.pages.get_mut(&index) {
             if page.analysed {
                 page.analysed = false;
                 self.analysed -= 1;
-                self.outbox.push_back(Update::Drop(index));
+                dropped = true;
             }
             (page.looked, page.lent) = (false, None);
+        }
+        if dropped {
+            self.drop_page(index);
         }
         self.stale |= self.job.contains(&index);
     }
@@ -471,6 +500,7 @@ impl Store {
             }
             let Ok(page) = Page::try_from(page.into_boxed_slice()) else { return Err(ERROR_ENGINE) };
             self.outbox.push_back(Update::Put(index, page));
+            self.borrowed.remove(&index);
             if let Some(captured) = self.pages.get_mut(&index) {
                 (captured.analysed, self.analysed) = (true, self.analysed + 1);
             }
@@ -485,14 +515,30 @@ impl Store {
     fn lend_over(&mut self, index: usize, page: Page, mix: Mix) -> bool {
         match self.pages.get(&index) {
             _ if index >= self.max_pages => return false,
-            Some(there) if there.lent.is_none() => return false,
-            Some(_) => {}
+            // Audio captured here is replaced only when it is not what plays there now (which
+            // `by_start` proved the borrowed page's start is): another version, captured before.
+            Some(there) if there.lent.is_none() && there.audio[..store::PREFIX] == mix[..store::PREFIX] => return false,
+            Some(there) => {
+                (self.full, self.analysed) = (self.full + u64::from(there.count != PAGE), self.analysed + u64::from(!there.analysed));
+                self.stale |= self.job.contains(&index);
+            }
             None => (self.full, self.analysed) = (self.full + 1, self.analysed + 1),
         }
         let audio: Box<[[f32; 2]]> = mix.clone();
         self.pages.insert(index, Captured { audio, covered: [u64::MAX; PAGE / 64], count: PAGE, analysed: true, looked: true, lent: Some(Box::new([0; PAGE / 64])) });
         self.outbox.push_back(Update::Lend(index, page, mix));
+        self.borrowed.insert(index);
         true
+    }
+
+    /// Takes the page at `index` back from the audio thread. One the instance's list has there is
+    /// no longer the instance's; a borrowed one (`lend_over`) never was, and the list keeps what
+    /// it names there.
+    fn drop_page(&mut self, index: usize) {
+        if self.borrowed.remove(&index) {
+            self.spared.insert(index);
+        }
+        self.outbox.push_back(Update::Drop(index));
     }
 
     fn remove(&mut self, index: usize) {
@@ -500,7 +546,7 @@ impl Store {
             self.full -= u64::from(page.count == PAGE);
             if page.analysed {
                 self.analysed -= 1;
-                self.outbox.push_back(Update::Drop(index));
+                self.drop_page(index);
             }
         }
         self.stale |= self.job.contains(&index);
@@ -577,7 +623,7 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
     // Asks answered; told once what they found is on its way to the audio thread.
     let mut answered = 0u64;
     let mut made: VecDeque<Arrival> = VecDeque::new();
-    let mut store = Store { pages: BTreeMap::new(), max_pages, outbox: VecDeque::new(), full: 0, analysed: 0, job: 0..0, stale: false, fresh: false };
+    let mut store = Store { pages: BTreeMap::new(), max_pages, outbox: VecDeque::new(), full: 0, analysed: 0, job: 0..0, stale: false, fresh: false, borrowed: BTreeSet::new(), spared: BTreeSet::new() };
     let mut disk = disk;
     // Pages whose stems were read from disk: the audio thread has them already, and the audio
     // they were made from is here to tell whether the same audio plays.
@@ -613,6 +659,11 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
     // told the page of a folder that refused a write.
     let (mut looked_back, mut fell_back) = (Instant::now(), false);
     'work: while !shared.stop.load(Acquire) {
+        let stall = shared.stall_ms.swap(0, AcqRel);
+        if stall > 0 {
+            // Like a read from a disk that does not answer: deaf to the stop.
+            thread::sleep(Duration::from_millis(stall));
+        }
         let mut busy = false;
         if shared.model_version.load(Acquire) != model_version {
             if let Ok(model) = shared.model.lock() {
@@ -626,6 +677,7 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
             let old: Vec<usize> = store.pages.iter().filter(|(_, page)| page.analysed).map(|(index, _)| *index).collect();
             old.into_iter().for_each(|index| store.invalidate(index));
             store.outbox.clear();
+            store.spared.clear();
             unscoped = 0;
             store.pages.values_mut().for_each(|page| page.looked = false);
             store.stale |= job.is_some();
@@ -640,7 +692,10 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
         // its pages and brings its files; another one gives back what was lent and opens its own.
         if let Some(place) = session::changed(&shelf, &mut seen) {
             match &mut disk {
-                Some(open) if Some(open.identifier) == place.identifier => open.set_folder(place.folder),
+                // The same instance in another folder that holds its own list (a load of a copy
+                // of the project): that list is the instance's now, opened as below; what this
+                // object holds is never flushed into it.
+                Some(open) if Some(open.identifier) == place.identifier && !open.another_list_in(place.folder.as_deref()) => open.set_folder(place.folder),
                 _ => {
                     if let Some(open) = &mut disk {
                         open.flush();
@@ -683,9 +738,14 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
                 let dir = to.clone().unwrap_or_else(|| open.home().to_path_buf());
                 match open.move_step(&dir, placed) {
                     Ok(true) => busy = true,
+                    // All there: the record names the new place only if the move is still wanted by
+                    // this instance; else what it put there goes again.
                     Ok(false) => {
-                        open.arrive(to.clone());
-                        shelf.arrived(to.clone());
+                        if shelf.arrived(to.clone(), open.identifier) {
+                            open.arrive(to.clone());
+                        } else {
+                            open.take_back(&dir, placed);
+                        }
                         (moving, busy) = (None, true);
                     }
                     Err(why) => {
@@ -694,6 +754,13 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
                         moving = None;
                     }
                 }
+            }
+        }
+        // The old place of a move is cleared once the session holds the record of the new one.
+        if let Some(open) = disk.as_mut().filter(|open| open.leaving()) {
+            if shelf.saved() {
+                open.leave();
+                busy = true;
             }
         }
         // An offline render asks for stored pages by how they begin, before it plays them.
@@ -748,8 +815,11 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
         while scrap.pop().is_some() {}
         while let Some(update) = store.outbox.pop_front() {
             // A page that is taken back is no longer in the instance's list on disk.
-            if let (Update::Drop(index), Some(disk), 0) = (&update, &mut disk, unscoped) {
-                disk.forget(*index);
+            if let Update::Drop(index) = &update {
+                let spared = store.spared.remove(index);
+                if let (Some(disk), 0, false) = (&mut disk, unscoped, spared) {
+                    disk.forget(*index);
+                }
             }
             if let Err(back) = updates.push((model_version, update)) {
                 store.outbox.push_front(back.1);
@@ -881,6 +951,8 @@ mod tests {
             job: 0..0,
             stale: false,
             fresh: false,
+            borrowed: BTreeSet::new(),
+            spared: BTreeSet::new(),
         };
         store.write((2 * PAGE) as u64, &[[0.25, 0.25]; 2 * PAGE]);
         store.pages.get_mut(&2).unwrap().analysed = true;
@@ -900,6 +972,34 @@ mod tests {
         assert_eq!(store.analysed, 2);
     }
 
+    /// Second look, item 2: a page found by how it begins, taken back because the audio there is
+    /// not its audio, does not take the instance's own entry at that place out of its list.
+    #[test]
+    fn a_borrowed_page_taken_back_spares_the_lists_entry() {
+        let mut store = Store {
+            pages: BTreeMap::new(),
+            max_pages: 2,
+            outbox: VecDeque::new(),
+            full: 0,
+            analysed: 0,
+            job: 0..0,
+            stale: false,
+            fresh: false,
+            borrowed: BTreeSet::new(),
+            spared: BTreeSet::new(),
+        };
+        let mix = Mix::try_from(vec![[0.25f32; 2]; PAGE].into_boxed_slice()).unwrap();
+        let page = Page::try_from(vec![0.0f32; PAGE * STEMS * 2].into_boxed_slice()).unwrap();
+        // Something must be lent there first: `lend_over` replaces only lent pages.
+        store.pages.insert(0, Captured { audio: mix.clone(), covered: [u64::MAX; PAGE / 64], count: PAGE, analysed: true, looked: true, lent: Some(Box::new([0; PAGE / 64])) });
+        (store.full, store.analysed) = (1, 1);
+        assert!(store.lend_over(0, page, mix));
+        store.outbox.clear();
+        store.write(0, &[[0.5, -0.5]; 512]);
+        assert!(matches!(store.outbox.pop_front(), Some(Update::Drop(0))));
+        assert!(store.spared.contains(&0), "the flush leaves the list's entry at 0");
+    }
+
     // Review section: Worker, model and capture budget.
     // Give the worker a complete, correctly named model result with one NaN.
     // The worker must reject the result or withhold the non-finite value from the audio thread.
@@ -915,6 +1015,8 @@ mod tests {
             job: 0..0,
             stale: false,
             fresh: false,
+            borrowed: BTreeSet::new(),
+            spared: BTreeSet::new(),
         };
         store.write(0, &[[0.25, 0.25]; PAGE]);
         let mut result = stems::Stems {
@@ -949,6 +1051,8 @@ mod tests {
             job: 0..0,
             stale: false,
             fresh: false,
+            borrowed: BTreeSet::new(),
+            spared: BTreeSet::new(),
         };
         let samples = [[0.25, 0.25]; PAGE];
         for index in 0..READY {
