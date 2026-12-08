@@ -230,7 +230,9 @@ mod tests {
         screen.download();
         let shown = screen.shown().unwrap();
         assert_eq!(shown.state, State::Failed(Failure::Other { code: -1 }), "the refused download is told");
-        assert!(buttons(shown.state, &shown.facts).iter().any(|b| b.0 == "Try again"));
+        // Where nothing downloads (Linux), Install from file is offered instead.
+        let offered = if CAN_DOWNLOAD { "Try again" } else { "Install from file…" };
+        assert!(buttons(shown.state, &shown.facts).iter().any(|b| b.0 == offered), "{shown:?}");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -264,7 +266,9 @@ mod tests {
         screen.check_again();
         let shown = settled(&screen);
         assert_eq!(shown.state, State::Failed(Failure::Damaged));
-        assert!(buttons(shown.state, &shown.facts).iter().any(|b| b.0 == "Install again"));
+        // Where nothing downloads (Linux), Install from file is offered instead.
+        let offered = if CAN_DOWNLOAD { "Install again" } else { "Install from file…" };
+        assert!(buttons(shown.state, &shown.facts).iter().any(|b| b.0 == offered), "{shown:?}");
         screen.check_again();
         assert_eq!(settled(&screen).state, State::Failed(Failure::Damaged), "only an installed model is checked again");
         std::fs::write(&file, &bytes).unwrap();
