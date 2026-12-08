@@ -2,3 +2,10 @@
 # plug-in needs no Visual C++ Redistributable.
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
+
+# Every test run from this repository keeps the stem files it makes in the build folder, never in
+# the user's own stems folder: the plug-in reads this at run time (`stem_module` in src/lib.rs),
+# and only processes cargo starts get it, so the plug-in in a host is not touched. Not forced: an
+# explicit setting (CI's, a script's) wins.
+[env]
+OPENLIMITER_STEMS_DIR = { value = "target/test-stems", relative = true }

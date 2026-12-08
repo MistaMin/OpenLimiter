@@ -790,6 +790,27 @@ fn zero_abnormal(left: &mut [f32], rest: &mut [&mut [f32]], frames: usize) {
 
 #[cfg(test)]
 mod tests {
+    /// `.cargo/config.toml` hands every test process cargo starts a stems folder under `target/`
+    /// (an explicit setting wins), so no test run writes into the user's own stems folder.
+    #[test]
+    fn a_test_run_keeps_its_stems_out_of_the_users_folder() {
+        const CHILD: &str = "OPENLIMITER_STEMS_HOME_TEST_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            let home = super::stem_module(None).place().home.expect("a stems folder");
+            let user = stem_master::holding_place();
+            assert!(user.as_ref().is_none_or(|user| !home.starts_with(user)), "{home:?} is the user's own stems folder");
+            return;
+        }
+        // With a model, as tests/ara.rs sets one: only then does the plug-in keep stems on disk.
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::a_test_run_keeps_its_stems_out_of_the_users_folder"])
+            .env(CHILD, "1")
+            .env("OPENLIMITER_STEM_MODEL", "unused-model-fixture")
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
     #[test]
     fn stem_cache_location_can_be_overridden() {
         const CHILD: &str = "OPENLIMITER_STEM_DIR_TEST_CHILD";
