@@ -1019,3 +1019,35 @@ fn detached_views_paint_at_any_size() {
         std::fs::write(format!("{}/build/pop-{name}.ppm", env!("CARGO_MANIFEST_DIR")), out).expect("write");
     }
 }
+
+/// Stem Mastering's storage changes between two frames (50 times over): the damaged frame paints
+/// what a full repaint paints. (Observed on Linux: the storage and the installer were taken after
+/// the page's tick, so a frame painted their new state with the old damage and left stale pixels.)
+#[test]
+fn a_storage_change_between_frames_repaints_as_a_full_frame() {
+    let storage = stem_master::StemMaster::default().storage();
+    let (mut part, shared_a) = editor(ThemeId::Dark);
+    let (mut whole, shared_b) = editor(ThemeId::Dark);
+    for (e, shared) in [(&mut part, &shared_a), (&mut whole, &shared_b)] {
+        let _ = shared.stems_storage.set(storage.clone());
+        e.open_page(slot_of("stems"));
+        e.tick(1.0 / 30.0);
+        e.render(1.0);
+    }
+    for step in 0..50 {
+        if step % 2 == 0 {
+            storage.choose_folder(std::path::PathBuf::from("/nowhere/openlimiter-test/Song Stems"));
+        } else {
+            storage.keep_here();
+        }
+        for e in [&mut part, &mut whole] {
+            e.tick(1.0 / 30.0);
+        }
+        whole.damage.add_all();
+        whole.live_dirty = true;
+        let expected = whole.render(1.0).pixels.to_vec();
+        let got = part.render(1.0);
+        let bad = (0..got.pixels.len()).filter(|&i| got.pixels[i] != expected[i]).count();
+        assert_eq!(bad, 0, "step {step}: the damaged frame differs from a full repaint in {bad} pixels");
+    }
+}

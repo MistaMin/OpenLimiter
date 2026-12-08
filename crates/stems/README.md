@@ -12,6 +12,11 @@ checkpoint with:
 
     zsh crates/stems/tools/make-model.sh WORK_DIR
 
+It needs uv 0.11 or newer on `PATH`, a single program from its makers
+(`https://docs.astral.sh/uv/getting-started/installation/`, for example their standalone
+installer or `brew install uv`); it fetches Python 3.11 itself. The script runs uv with
+`UV_NO_CONFIG=1` and never from the download folder, so no file in the archive can steer it.
+
 `WORK_DIR` holds everything the procedure fetches and makes (the archive, a Python of its own, the
 virtual environment, every cache); nothing is installed elsewhere. The model goes to
 `build/4stems.onnx`, and the probe files of the `real_model_matches_reference_runtime` test beside it.
@@ -30,9 +35,13 @@ virtual environment, every cache); nothing is installed elsewhere. The model goe
   weight of the checkpoint is used (296 tensors, 39,307,036 numbers); the ONNX graph, run by
   onnxruntime, gives what TensorFlow gives from the checkpoint (worst difference 2.4e-5 on outputs
   up to 12.6).
-- Result (2026-12-08): 157,214,601 bytes, SHA-256
-  `bb44d308d7626d927a6ce05c02ad843303cbfd9e779b7ea9c79d3f0d449f8de4`. The graph holds 39,291,898
-  numbers: the converter folds the encoder's batch normalisations into its convolutions. The file
-  lost on 2026-12-07 (157,214,490 bytes, `873d9539…7522`) was made the same way with versions not
-  recorded; its bytes differ in the converter's names and version fields and in this file's two
-  metadata entries (`source`, `stems`).
+- Result (2026-12-08): 157,198,893 bytes, SHA-256
+  `2c1630678a5214459a6567ae72f891a184ca667f7a19060d4828b4f1b115b7b9`, the same bytes on every run
+  (checked twice): the converter orders independent branches and names merged equal weights as its
+  run happens to go, so `make_model.py` puts the graph in one form (nodes in topological order, ties
+  by name; weights named by first use) before writing it. The graph holds 39,291,898 numbers: the
+  converter folds the encoder's batch normalisations into its convolutions. The first file made again
+  (157,214,601 bytes, `bb44d308…8de4`) is this one in the converter's run-dependent order (it
+  gives these bytes when put in that form). The file lost on 2026-12-07 (157,214,490 bytes,
+  `873d9539…7522`) was made with versions not recorded and without this step; its bytes cannot be
+  had again.

@@ -1580,13 +1580,16 @@ impl Editor for OpenLimiterEditor {
         let dt = dt.clamp(0.0, 0.25);
         self.tick_meters(&shared, dt);
         self.tick_loudness(&shared);
+        // Taken before the page's tick, so that the damage it gives covers what it paints from
+        // them; a change repaints the whole window. A busy installer keeps what was shown.
+        let storage = shared.stems_storage.get().map(stem_master::Storage::view);
+        let model = shared.model_screen.get().and_then(crate::model_screen::ModelScreen::shown).or_else(|| self.ui.model.clone());
+        if storage != self.ui.storage || model != self.ui.model {
+            (self.ui.storage, self.ui.model) = (storage, model);
+            self.damage.add_all();
+        }
         self.tick_readout(dt, &shared);
         self.ui.clip_age = (self.ui.clip_age + dt).min(1e6);
-        self.ui.storage = shared.stems_storage.get().map(stem_master::Storage::view);
-        // A busy installer keeps what was shown.
-        if let Some(shown) = shared.model_screen.get().and_then(crate::model_screen::ModelScreen::shown) {
-            self.ui.model = Some(shown);
-        }
         self.tick_slots(&shared, dt);
         self.rebuild_if_asked();
         let theme_i = ThemeId::ALL.iter().position(|t| *t == self.ui.theme).unwrap_or(0);

@@ -17,6 +17,7 @@ TensorFlow gives from the checkpoint on a probe input. The probe and onnxruntime
 written to PROBE_DIR for the crate's `real_model_matches_reference_runtime` test.
 """
 
+import heapq
 import os
 import sys
 from functools import partial
@@ -90,6 +91,51 @@ def apply_unet(input_tensor, output_name):
     return Multiply(name=output_name)([up7, input_tensor])
 
 
+def canonical(model):
+    """The converted graph in one form, whatever order the converter took: the nodes in
+    topological order, ties by name; the weights named by their first use. The converter orders
+    independent branches and keeps one name of merged equal weights as its run happens to go, so
+    without this the same checkpoint gives other bytes each run."""
+    graph = model.graph
+    nodes = list(graph.node)
+    made_by = {out: i for i, node in enumerate(nodes) for out in node.output}
+    needs = [{made_by[name] for name in node.input if name in made_by} for node in nodes]
+    users = [[] for _ in nodes]
+    for i, sources in enumerate(needs):
+        for source in sources:
+            users[source].append(i)
+    waiting = [len(sources) for sources in needs]
+    ready = [(nodes[i].name, i) for i in range(len(nodes)) if waiting[i] == 0]
+    heapq.heapify(ready)
+    order = []
+    while ready:
+        _, i = heapq.heappop(ready)
+        order.append(i)
+        for user in users[i]:
+            waiting[user] -= 1
+            if waiting[user] == 0:
+                heapq.heappush(ready, (nodes[user].name, user))
+    assert len(order) == len(nodes), "the graph has a cycle"
+    raw = [nodes[i].SerializeToString() for i in order]
+    del graph.node[:]
+    for item in raw:
+        graph.node.add().ParseFromString(item)
+    weights = {tensor.name for tensor in graph.initializer}
+    new = {}
+    for node in graph.node:
+        for k, name in enumerate(node.input):
+            if name in weights:
+                node.input[k] = new.setdefault(name, f"w{len(new)}")
+    tensors = sorted(graph.initializer, key=lambda tensor: int(new[tensor.name][1:]) if tensor.name in new else len(new))
+    for tensor in tensors:
+        tensor.name = new.get(tensor.name, tensor.name)
+    raw = [tensor.SerializeToString() for tensor in tensors]
+    del graph.initializer[:]
+    for item in raw:
+        graph.initializer.add().ParseFromString(item)
+
+
+
 def main(checkpoint_dir, out_path, probe_dir):
     import onnxruntime
     import tf2onnx
@@ -122,6 +168,7 @@ def main(checkpoint_dir, out_path, probe_dir):
             reference = session.run(outputs, {mix: probe})
             frozen = tf.compat.v1.graph_util.convert_variables_to_constants(session, graph.as_graph_def(), INSTRUMENTS)
     model, _ = tf2onnx.convert.from_graph_def(frozen, input_names=["mix:0"], output_names=[f"{name}:0" for name in INSTRUMENTS], opset=13)
+    canonical(model)
     for item in [("source", "Spleeter 4stems v1.4.0 (deezer/spleeter, MIT)"), ("stems", ",".join(INSTRUMENTS))]:
         entry = model.metadata_props.add()
         entry.key, entry.value = item
