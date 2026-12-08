@@ -8,7 +8,7 @@ use crate::ui::kit;
 use crate::ui::raster::R;
 use crate::ui::theme::Theme;
 
-/// The model's size as every text says it (157,214,601 bytes).
+/// The model's size as every text says it (157,198,893 bytes).
 pub const MODEL_MB: u64 = 157;
 
 /// What the user accepts before a download: the model's licence, word for word with its
@@ -292,7 +292,7 @@ mod tests {
 
     fn facts(can_download: bool, started: Option<Start>, accepted: bool) -> Facts {
         Facts {
-            address: "https://models.example.org/stem-model-bb44d308.onnx".into(),
+            address: "https://models.example.org/stem-model-2c163067.onnx".into(),
             host: "models.example.org".into(),
             folder: "/Users/u/Library/Application Support/OpenGrid/OpenLimiter/models".into(),
             can_download,
@@ -304,8 +304,8 @@ mod tests {
     const ALL: [State; 18] = [
         State::Checking,
         State::NoModel,
-        State::Downloading { done: 34_000_000, total: 157_214_601 },
-        State::OtherInstalling { done: 1, total: 157_214_601 },
+        State::Downloading { done: 34_000_000, total: 157_198_893 },
+        State::OtherInstalling { done: 1, total: 157_198_893 },
         State::Installed,
         State::InPlace,
         State::Failed(Failure::NoNetwork),
@@ -316,7 +316,7 @@ mod tests {
         State::Failed(Failure::DiskFull),
         State::Failed(Failure::NoPermission),
         State::Failed(Failure::Sandbox),
-        State::Failed(Failure::Interrupted { done: 34_000_000, total: 157_214_601 }),
+        State::Failed(Failure::Interrupted { done: 34_000_000, total: 157_198_893 }),
         State::Failed(Failure::Damaged),
         State::Failed(Failure::Other { code: 7 }),
         State::Failed(Failure::NotPinned),
@@ -335,7 +335,7 @@ mod tests {
             assert_eq!(labels(state, f), want, "{state:?}");
         };
         check(State::NoModel, &f, "157 MB", &["Download", "Install from file…"]);
-        check(State::Downloading { done: 34_000_000, total: 157_214_601 }, &f, "34 of 157 MB", &["Cancel"]);
+        check(State::Downloading { done: 34_000_000, total: 157_198_893 }, &f, "34 of 157 MB", &["Cancel"]);
         check(State::OtherInstalling { done: 1, total: 2 }, &f, "Another OpenLimiter", &[]);
         check(State::Checking, &facts(true, None, true), "Checking the file", &[]);
         check(State::Checking, &file, "Checking the file", &["Cancel"]);
@@ -350,7 +350,7 @@ mod tests {
         check(State::Failed(Failure::DiskFull), &f, "needs 157 MB in /Users/u/", &["Try again"]);
         check(State::Failed(Failure::NoPermission), &f, "may not write to /Users/u/", &["Install from file…"]);
         check(State::Failed(Failure::Sandbox), &f, "all hosts share it", &["Install from file…"]);
-        check(State::Failed(Failure::Interrupted { done: 34_000_000, total: 157_214_601 }), &f, "stopped at 34 of 157 MB", &["Resume"]);
+        check(State::Failed(Failure::Interrupted { done: 34_000_000, total: 157_198_893 }), &f, "stopped at 34 of 157 MB", &["Resume"]);
         check(State::Failed(Failure::Damaged), &f, "damaged", &["Install again"]);
         check(State::Failed(Failure::Other { code: 7 }), &f, "error 7", &["Try again"]);
         check(State::Failed(Failure::NotPinned), &f, "another host", &["Install from file…"]);

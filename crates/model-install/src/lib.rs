@@ -46,15 +46,15 @@ pub struct Model {
 /// page shows, nowhere else.
 pub const STEM_MODEL: Model = Model {
     name: "stem-model",
-    size: 157_214_601,
-    sha256: "bb44d308d7626d927a6ce05c02ad843303cbfd9e779b7ea9c79d3f0d449f8de4",
+    size: 157_198_893,
+    sha256: "2c1630678a5214459a6567ae72f891a184ca667f7a19060d4828b4f1b115b7b9",
 };
 
 /// Where the model is downloaded from: a neutral file name on OpenGrid's server. The one place of
 /// the address.
 /// shortcut: a placeholder in the reserved `.invalid` domain (never resolves) until the owner names
 /// the server; the release cannot be cut before this is the real address.
-pub const MODEL_ADDRESS: &str = "https://models.invalid/openlimiter/stem-model-bb44d308.onnx";
+pub const MODEL_ADDRESS: &str = "https://models.invalid/openlimiter/stem-model-2c163067.onnx";
 
 /// Replaces [`MODEL_ADDRESS`] when set: a test and developer setting, never for users. Must be
 /// `https` in a build.
@@ -71,7 +71,7 @@ pub const DROP_WAIT: Duration = Duration::from_millis(100);
 const PAYLOAD: u64 = (1 << 56) - 1;
 
 impl Model {
-    /// The installed file's name, `stem-model-bb44d308.onnx`; `None` for a malformed model.
+    /// The installed file's name, `stem-model-2c163067.onnx`; `None` for a malformed model.
     pub fn file_name(&self) -> Option<String> {
         self.stem().map(|stem| format!("{stem}.onnx"))
     }

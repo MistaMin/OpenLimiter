@@ -354,10 +354,10 @@ fn the_stem_model_expected_is_the_one_the_stems_crate_makes() {
 #[test]
 fn the_stem_model_is_named_by_its_hash() {
     // A neutral name with the hash, on disk and in the address: the origin is in the terms only.
-    assert_eq!(STEM_MODEL.file_name().as_deref(), Some("stem-model-bb44d308.onnx"));
+    assert_eq!(STEM_MODEL.file_name().as_deref(), Some("stem-model-2c163067.onnx"));
     assert!(MODEL_ADDRESS.starts_with("https://"));
     assert!(fetch::check_address(MODEL_ADDRESS).is_some());
-    assert!(MODEL_ADDRESS.ends_with("/stem-model-bb44d308.onnx"), "{MODEL_ADDRESS}");
+    assert!(MODEL_ADDRESS.ends_with("/stem-model-2c163067.onnx"), "{MODEL_ADDRESS}");
     // Names that could leave the folder are refused.
     for name in ["../x", "a/b", "a\\b", "", "A"] {
         assert_eq!(Model { name, ..STEM_MODEL }.file_name(), None, "{name}");
