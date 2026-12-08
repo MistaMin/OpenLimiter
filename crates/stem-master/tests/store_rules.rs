@@ -799,3 +799,49 @@ fn a_folder_that_is_not_approved_is_read_but_never_written() {
     assert_eq!(stems_files(&folder).len(), 1, "once approved, new stems go there");
     assert!(list_path(&folder, &id).exists());
 }
+
+/// Review finding 10: a write the session's folder refuses (here something that is not a stem
+/// file holds the stem file's name) goes to the holding place, and the store tells so.
+#[test]
+fn a_write_the_folder_refuses_goes_to_the_holding_place_and_is_told() {
+    let dir = Scratch::new("refused");
+    let folder = dir.0.join("session");
+    fs::create_dir(&folder).unwrap();
+    approve(&dir.home(), &folder).unwrap();
+    let id = [21; 12];
+    let probe = Scratch::new("refused-probe");
+    let mut elsewhere = probe.disk(Some(id));
+    keep(&mut elsewhere, 0, [5; 32], [0.25; 4]);
+    let name = stems_files(&probe.home())[0].file_name().unwrap().to_owned();
+    fs::create_dir(folder.join(&name)).unwrap();
+    let place = Place { home: Some(dir.home()), folder: Some(folder.clone()), identifier: Some(id) };
+    let mut disk = Disk::open(&place, 48_000, Some(&dir.model()), PAGES).unwrap();
+    keep(&mut disk, 0, [5; 32], [0.25; 4]);
+    assert!(disk.fell_back, "the folder refused the write, and that is told");
+    assert_eq!(stems_files(&dir.home()).len(), 1, "the stems are kept on this computer");
+}
+
+/// Review finding 10: a session's folder that was not there when the instance opened (a drive not
+/// connected) and comes back is taken into use, and its list read, without opening again.
+#[test]
+fn a_folder_that_comes_back_is_read_again() {
+    let dir = Scratch::new("comes-back");
+    let folder = dir.0.join("session");
+    fs::create_dir(&folder).unwrap();
+    approve(&dir.home(), &folder).unwrap();
+    let id = [22; 12];
+    let place = Place { home: Some(dir.home()), folder: Some(folder.clone()), identifier: Some(id) };
+    let mut first = Disk::open(&place, 48_000, Some(&dir.model()), PAGES).unwrap();
+    let kept = keep(&mut first, 0, [6; 32], [0.25; 4]);
+    first.flush();
+    drop(first);
+    let away = dir.0.join("away");
+    fs::rename(&folder, &away).unwrap();
+    let mut next = Disk::open(&place, 48_000, Some(&dir.model()), PAGES).unwrap();
+    assert!(next.restore(0, u64::MAX, Duration::from_secs(5)).is_empty(), "nothing while the folder is gone");
+    assert!(!next.relocate(), "still gone");
+    fs::rename(&away, &folder).unwrap();
+    assert!(next.relocate(), "back");
+    let lent = next.restore(0, u64::MAX, Duration::from_secs(5));
+    assert!(lent.len() == 1 && lent[0].page[..] == kept[..], "its stems are read");
+}

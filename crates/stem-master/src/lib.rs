@@ -87,7 +87,10 @@ pub const VIEW_RESTORED_S: usize = 7;
 /// Whether what this object analysed is on disk: one of the `KEPT_*` values. `KEPT_FAILED` when a
 /// write failed (no room, a folder that cannot be written): the stems are then in memory only.
 pub const VIEW_KEPT: usize = 8;
-pub const VIEW_LEN: usize = 9;
+/// Seconds of the timeline that played (or were rendered) without stems that were on disk: found
+/// by their content only after their audio had gone by. For the page's warning.
+pub const VIEW_MISSED_S: usize = 9;
+pub const VIEW_LEN: usize = 10;
 
 /// Stems of a page that came from disk and is not trusted yet are let in only where what plays
 /// has been, for this many samples in a row, the audio they were made from to the bit.
@@ -1626,6 +1629,8 @@ impl Module for StemMaster {
         values[VIEW_SIDECHAIN] = f32::from(u8::from(self.sidechained));
         let found = self.worker.as_ref().map_or(0, |worker| worker.shared.found.load(Acquire) as usize);
         values[VIEW_RESTORED_S] = seconds(((self.restored_pages + found) * PAGE) as u64);
+        let missed = self.worker.as_ref().map_or(0, |worker| worker.shared.missed.load(Acquire) as usize);
+        values[VIEW_MISSED_S] = seconds((missed * PAGE) as u64);
         values[VIEW_KEPT] = self.worker.as_ref().map_or(KEPT_NOTHING, |worker| worker.shared.kept.load(Acquire)) as f32;
         let len = out.len().min(VIEW_LEN);
         out[..len].copy_from_slice(&values[..len]);

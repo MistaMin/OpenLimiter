@@ -167,6 +167,8 @@ pub(crate) struct Shared {
     /// Analyses started, and pages whose stems the worker took from disk: for the read-out.
     pub(crate) analyses: AtomicU32,
     pub(crate) found: AtomicU32,
+    /// Of those, the pages found by their content: their audio had gone by without them.
+    pub(crate) missed: AtomicU32,
     /// Pages of the instance's list that are still to be read from disk.
     pub(crate) loading: AtomicU32,
     /// Whether what was analysed is on disk (`store::KEPT_*`).
@@ -225,6 +227,7 @@ impl Worker {
             supplied: Mutex::new(Vec::new()),
             analyses: AtomicU32::new(0),
             found: AtomicU32::new(0),
+            missed: AtomicU32::new(0),
             loading: AtomicU32::new(disk.as_ref().map_or(0, Disk::pending)),
             kept: AtomicU32::new(store::KEPT_NOTHING),
         });
@@ -486,7 +489,7 @@ impl Store {
     /// Takes in pages that were read from disk. One that is proven (found by the key of the
     /// audio that is captured at its place) is a page like any that was analysed; one from the
     /// instance's list is lent, with the audio it was made from, where nothing was captured yet.
-    fn take_in(&mut self, disk: &mut Disk, lent: Vec<Lent>, found: &AtomicU32) {
+    fn take_in(&mut self, disk: &mut Disk, lent: Vec<Lent>, found: &AtomicU32, missed: &AtomicU32) {
         for Lent { index, page, mix, proven } in lent {
             if index >= self.max_pages {
                 continue;
@@ -496,6 +499,7 @@ impl Store {
                     (captured.analysed, self.analysed) = (true, self.analysed + 1);
                     self.outbox.push_back(Update::Put(index, page));
                     disk.adopt();
+                    missed.fetch_add(1, Release);
                 }
                 (None, false) => {
                     let audio: Box<[[f32; 2]]> = mix.clone();
@@ -552,6 +556,9 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
     let mut unscoped = 0usize;
     // The model could not be identified on the last pass: its file cannot be opened or read.
     let mut unreadable = false;
+    // When the worker last looked whether a missing session folder came back, and what it last
+    // told the page of a folder that refused a write.
+    let (mut looked_back, mut fell_back) = (Instant::now(), false);
     'work: while !shared.stop.load(Acquire) {
         let mut busy = false;
         if shared.model_version.load(Acquire) != model_version {
@@ -573,6 +580,7 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
                 disk.remodel(model);
             }
             shared.found.store(0, Release);
+            shared.missed.store(0, Release);
             error = ERROR_NONE;
         }
         // The user chose a folder, or a load named another instance: the same identifier keeps
@@ -693,12 +701,20 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
             readable = disk.identify(true);
             if readable && disk.waiting() > 0 {
                 let lent = disk.restore(playhead, (8 << 20) as u64, Duration::from_millis(20));
-                store.take_in(disk, lent, &shared.found);
+                store.take_in(disk, lent, &shared.found, &shared.missed);
                 busy = true;
             }
             // A model that cannot be read: no page of it can come, so no block waits for one.
             shared.loading.store(if readable { disk.pending() } else { 0 }, Release);
             shared.kept.store(disk.kept, Release);
+            if disk.fell_back != fell_back {
+                fell_back = disk.fell_back;
+                shelf.lock().fell_back = fell_back;
+            }
+            if looked_back.elapsed() >= Duration::from_secs(1) {
+                looked_back = Instant::now();
+                busy |= disk.relocate();
+            }
         }
         if ending.as_ref().is_some_and(stems::Job::is_finished) {
             ending = None;

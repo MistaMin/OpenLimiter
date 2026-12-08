@@ -64,6 +64,8 @@ pub(crate) struct Hold {
     pub(crate) moving: Option<Option<PathBuf>>,
     /// A worker with stems on disk runs, which moves them.
     pub(crate) mover: bool,
+    /// The store's last write meant for the folder went to the holding place instead.
+    pub(crate) fell_back: bool,
 }
 
 impl Hold {
@@ -208,13 +210,12 @@ impl Storage {
     pub fn view(&self) -> StorageView {
         let hold = self.0.lock();
         let folder = hold.place.folder.clone().filter(|_| hold.answer == Answer::Folder);
-        // shortcut: read-only is the folder's permission bits; a write that fails anyway falls back
-        // to the holding place (the store's rule). Upgrade if a host's sandbox needs a real probe.
+        // Read-only: its permission bits say so, or a write meant for it went to the holding place.
         let folder_state = match &folder {
             None => FolderState::None,
             Some(path) => match std::fs::metadata(path) {
                 Ok(data) if data.is_dir() && hold.place.home.as_deref().is_some_and(|home| !store::is_approved(home, path)) => FolderState::NotApproved,
-                Ok(data) if data.is_dir() && data.permissions().readonly() => FolderState::ReadOnly,
+                Ok(data) if data.is_dir() && (hold.fell_back || data.permissions().readonly()) => FolderState::ReadOnly,
                 Ok(data) if data.is_dir() => FolderState::Available,
                 _ => FolderState::Missing,
             },

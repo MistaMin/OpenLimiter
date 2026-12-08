@@ -835,6 +835,10 @@ pub(crate) struct Disk {
     waiting: BTreeMap<usize, Pending>,
     /// The place came with an identifier: the list is the instance's own, by name.
     named: bool,
+    /// The last write meant for the session's folder went to the holding place: the folder
+    /// refused it (a full drive, a sandbox, a folder that cannot be written whatever its
+    /// permission bits say). The page shows the folder as read-only while it is so.
+    pub(crate) fell_back: bool,
     /// Pages of other lists in these folders, by key, and what the folders looked like then.
     others: Option<Others>,
     /// Locks for final names this instance is using in the holding place.
@@ -869,6 +873,7 @@ impl Disk {
             held_lists: BTreeSet::new(),
             pins: BTreeMap::new(),
             kept: KEPT_NOTHING,
+            fell_back: false,
         };
         disk.identify(false);
         Some(disk)
@@ -883,30 +888,33 @@ impl Disk {
         if self.identified {
             return true;
         }
-        let named = self.named;
         let Some(model) = model_identity(&self.model, wait) else { return false };
         (self.list.model, self.identified) = (model, true);
-        let rate = self.list.rate;
-        let pages = self.pages;
-        let fits = |list: &List| list.rate == rate && list.model == model;
-        if named {
-            let mut lists: Vec<_> = self.dirs().filter_map(|dir| {
-                let path = list_path(dir, &self.identifier);
-                Some((fs::metadata(&path).ok()?.modified().ok()?, path))
-            }).collect();
-            lists.sort_by_key(|list| std::cmp::Reverse(list.0));
-            for (_, path) in lists {
-                if self.hold_list(&path) {
-                    if let Some(list) = read_list(&path, pages).filter(fits) {
-                        for (index, entry) in list.entries {
-                            self.waiting.entry(index).or_insert_with(|| Pending { entries: Arc::default(), next: 0, proven: false }).add(entry);
-                        }
+        if self.named {
+            let dirs: Vec<PathBuf> = self.dirs().map(Path::to_path_buf).collect();
+            self.read_lists(&dirs);
+        }
+        self.pin_waiting();
+        true
+    }
+
+    /// The instance's own lists in `dirs`, the newer over the older: their pages wait to be read.
+    fn read_lists(&mut self, dirs: &[PathBuf]) {
+        let (rate, model, pages) = (self.list.rate, self.list.model, self.pages);
+        let mut lists: Vec<_> = dirs.iter().filter_map(|dir| {
+            let path = list_path(dir, &self.identifier);
+            Some((fs::metadata(&path).ok()?.modified().ok()?, path))
+        }).collect();
+        lists.sort_by_key(|list| std::cmp::Reverse(list.0));
+        for (_, path) in lists {
+            if self.hold_list(&path) {
+                if let Some(list) = read_list(&path, pages).filter(|list| list.rate == rate && list.model == model) {
+                    for (index, entry) in list.entries {
+                        self.waiting.entry(index).or_insert_with(|| Pending { entries: Arc::default(), next: 0, proven: false }).add(entry);
                     }
                 }
             }
         }
-        self.pin_waiting();
-        true
     }
 
     fn pin(&mut self, path: &Path) -> bool {
@@ -1016,7 +1024,10 @@ impl Disk {
         let dir = self.write_dir();
         let (mut entries, mut written) = write_stems(&dir, pages);
         // The session's folder cannot be written (read-only, a drive gone): the holding place can.
-        if written.is_err() && dir != self.home {
+        if dir != self.home {
+            self.fell_back = written.is_err();
+        }
+        if self.fell_back && dir != self.home {
             (entries, written) = write_stems(&self.home, pages);
         }
         if written.is_ok() {
@@ -1056,7 +1067,13 @@ impl Disk {
         let dir = self.write_dir();
         self.hold_list(&list_path(&self.home, &self.identifier));
         let home = self.home.clone();
-        let written = write_list(&home, &dir, &self.identifier, &self.list, &self.gone, self.pages).or_else(|_| write_list(&home, &home, &self.identifier, &self.list, &self.gone, self.pages));
+        let mut written = write_list(&home, &dir, &self.identifier, &self.list, &self.gone, self.pages);
+        if dir != home {
+            self.fell_back = written.is_err();
+            if self.fell_back {
+                written = write_list(&home, &home, &self.identifier, &self.list, &self.gone, self.pages);
+            }
+        }
         self.dirty = written.is_err();
         if written.is_ok() {
             self.gone.clear();
@@ -1134,6 +1151,19 @@ impl Disk {
     /// Where what is kept now is written: the session's folder when it is there and approved.
     fn write_dir(&self) -> PathBuf {
         self.folder.clone().filter(|_| self.writable).unwrap_or_else(|| self.home.clone())
+    }
+
+    /// The session's folder was not there and is now (a drive connected again): it is taken into
+    /// use, and the instance's list in it read. True when that happened.
+    pub(crate) fn relocate(&mut self) -> bool {
+        if self.folder.is_some() || !self.identified || !self.named {
+            return false;
+        }
+        let Some(folder) = self.named_folder.clone().filter(|folder| folder.is_dir()) else { return false };
+        self.set_folder(Some(folder.clone()));
+        self.read_lists(&[folder]);
+        self.pin_waiting();
+        true
     }
 
     /// The holding place.

@@ -156,6 +156,8 @@ fn another_instance_on_the_same_audio_finds_the_stems_by_their_content() {
     let v = view(&other);
     assert_eq!(other.analyses(), 0, "found, not analysed");
     assert!((v[VIEW_RESTORED_S] - (PAGES * PAGE) as f32 / RATE).abs() < 1e-3, "{v:?}");
+    // Review finding 10: what played before they were found played without them, and is told.
+    assert!((v[VIEW_MISSED_S] - (PAGES * PAGE) as f32 / RATE).abs() < 1e-3, "played without the stems on disk: {v:?}");
     level(&mut other, VOCALS, -12.0);
     other.reset();
     assert!(play(&mut other, &l, &r, 0).0 == reference, "the same stems, sample for sample");

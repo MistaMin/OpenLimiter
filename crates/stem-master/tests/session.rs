@@ -500,6 +500,41 @@ fn a_late_load_restores_all_of_the_loaded_instances_pages() {
     }
     until(&mut m, "the second instance's stems come", |m| (view(m)[VIEW_READY_S] - all).abs() < 1e-3);
     assert_eq!(m.analyses(), 0);
+    assert_eq!(view(&m)[VIEW_MISSED_S], 0.0, "stems lent from the instance's list were not missed");
     drop(m);
     let _ = std::fs::remove_dir_all(&home);
+}
+
+/// Review finding 10: a folder that refuses writes though its permission bits allow them (here an
+/// immutable folder) is shown as read-only once a write went to this computer instead.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_folder_that_refuses_a_write_is_shown_as_read_only() {
+    let home = scratch("refusing-home");
+    let folder = scratch("refusing");
+    std::fs::create_dir_all(&folder).unwrap();
+    let session = Arc::new(Memory::default());
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    let mut m = start(m, RATE);
+    let storage = m.storage();
+    storage.choose_folder(folder.clone());
+    until(&mut m, "the folder is in use", |_| session.record().and_then(|record| record.folder).is_some() && storage.view().folder_state == FolderState::Available);
+    let flags = |flag: &str| std::process::Command::new("chflags").arg(flag).arg(&folder).status().unwrap().success();
+    assert!(flags("uchg"));
+    let (l, r) = music(PAGES * PAGE, 54);
+    play(&mut m, &l, &r, 0);
+    let begun = Instant::now();
+    while storage.view().folder_state != FolderState::ReadOnly && begun.elapsed() < WAIT {
+        m.set_transport(false, 0);
+        m.process(&mut [0.0; 16], &mut [0.0; 16]);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let shown = storage.view();
+    assert!(flags("nouchg"));
+    assert_eq!(shown.folder_state, FolderState::ReadOnly, "{shown:?}");
+    drop(m);
+    for dir in [home, folder] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

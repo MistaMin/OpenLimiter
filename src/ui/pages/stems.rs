@@ -15,7 +15,7 @@ use openplugin::core::Unit;
 use openplugin::dri::goodlookindri::scene::{Point, Rect, Scene};
 
 use stem_master::{
-    ERROR_ENGINE, ERROR_MODEL_UNUSABLE, ERROR_NO_MODEL, ERROR_STEM_NAMES, STATE_ANALYSING, STATE_CAPTURED, STATE_EMPTY, STATE_ERROR, STATE_READY, STEM_NAMES, Answer as StoreAnswer, FolderState, StorageView, VIEW_ACTIVE, VIEW_CAPTURED_S, VIEW_ERROR, VIEW_PROGRESS, VIEW_READY_S, VIEW_STATE,
+    ERROR_ENGINE, ERROR_MODEL_UNUSABLE, ERROR_NO_MODEL, ERROR_STEM_NAMES, KEPT_FAILED, VIEW_KEPT, VIEW_MISSED_S, STATE_ANALYSING, STATE_CAPTURED, STATE_EMPTY, STATE_ERROR, STATE_READY, STEM_NAMES, Answer as StoreAnswer, FolderState, StorageView, VIEW_ACTIVE, VIEW_CAPTURED_S, VIEW_ERROR, VIEW_PROGRESS, VIEW_READY_S, VIEW_STATE,
 };
 
 use crate::ui::kit::{self, Cell, Kind as CellKind, Size};
@@ -424,6 +424,10 @@ struct Status {
     ready: i32,
     error: i32,
     active: bool,
+    /// Seconds played without stems that were on disk (found by their content since).
+    missed: i32,
+    /// One of the `KEPT_*` values.
+    kept: i32,
 }
 
 impl Status {
@@ -436,6 +440,8 @@ impl Status {
             ready: v(VIEW_READY_S).round() as i32,
             error: v(VIEW_ERROR).round() as i32,
             active: v(VIEW_ACTIVE) > 0.5,
+            missed: v(VIEW_MISSED_S).round() as i32,
+            kept: v(VIEW_KEPT).round() as i32,
         }
     }
 }
@@ -671,7 +677,7 @@ fn choice_format(prefix: &str, id: &str) -> Option<fn(f32) -> String> {
     }
 }
 
-fn status_text(status: Status) -> (String, bool) {
+fn state_text(status: Status) -> (String, bool) {
     match status.state {
         s if s == STATE_ERROR as i32 => {
             let text = match status.error {
@@ -691,6 +697,20 @@ fn status_text(status: Status) -> (String, bool) {
     }
 }
 
+/// The status line: the state, then what went wrong with the stems on disk.
+fn status_text(status: Status) -> (String, bool) {
+    let (mut text, mut warn) = state_text(status);
+    if status.kept == KEPT_FAILED as i32 {
+        text += " — not kept on disk: no room, or no folder that can be written";
+        warn = true;
+    }
+    if status.missed > 0 {
+        text += &format!(" — {} s played without the stems that are on disk", status.missed);
+        warn = true;
+    }
+    (text, warn)
+}
+
 /// What the user can answer on the storage's line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Answer {
@@ -699,22 +719,28 @@ enum Answer {
     UseLoaded,
     KeepOwn,
     Remove,
+    CleanUp,
     Approve,
 }
 
 /// The storage's line: what it says, whether it warns, and its buttons (label, answer).
 fn storage_line(view: &StorageView) -> (String, bool, Vec<(&'static str, Answer)>) {
-    if view.loaded.is_some() {
-        return ("A loaded session or preset keeps its stems elsewhere".into(), true, vec![("Use loaded", Answer::UseLoaded), ("Keep these", Answer::KeepOwn)]);
-    }
     let name = |folder: &Option<std::path::PathBuf>| folder.as_ref().and_then(|f| f.file_name()).map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    if let Some(loaded) = &view.loaded {
+        let place = |answer: StoreAnswer, folder: &Option<std::path::PathBuf>| match (answer, folder) {
+            (StoreAnswer::Folder, Some(_)) => format!("\"{}\"", name(folder)),
+            _ => "this computer".to_string(),
+        };
+        let text = format!("A loaded session or preset keeps its stems in {}; these are in {}", place(loaded.answer, &loaded.folder), place(view.answer, &view.folder));
+        return (text, true, vec![("Use loaded", Answer::UseLoaded), ("Keep these", Answer::KeepOwn)]);
+    }
     let (text, warn, buttons) = match (view.answer, view.folder_state) {
         (StoreAnswer::NotAsked, _) => ("Where should this session's stems be kept?".into(), true, vec![("Choose folder", Answer::ChooseFolder), ("This computer", Answer::KeepHere)]),
-        (StoreAnswer::KeepHere, _) => ("Kept on this computer: not permanent, cleared with caches".into(), false, vec![("Choose folder", Answer::ChooseFolder), ("Remove", Answer::Remove)]),
+        (StoreAnswer::KeepHere, _) => ("On this computer, not permanent (cleared with caches); Remove stems takes this session's only".into(), false, vec![("Choose folder", Answer::ChooseFolder), ("Remove stems", Answer::Remove)]),
         (_, FolderState::Missing) => (format!("Folder \"{}\" not available: kept on this computer meanwhile", name(&view.folder)), true, vec![("Locate", Answer::ChooseFolder), ("This computer", Answer::KeepHere)]),
-        (_, FolderState::ReadOnly) => (format!("Folder \"{}\" is read-only: new stems kept on this computer", name(&view.folder)), true, vec![("Choose another", Answer::ChooseFolder), ("Remove", Answer::Remove)]),
+        (_, FolderState::ReadOnly) => (format!("Folder \"{}\" cannot be written: new stems kept on this computer", name(&view.folder)), true, vec![("Choose another", Answer::ChooseFolder), ("This computer", Answer::KeepHere)]),
         (_, FolderState::NotApproved) => (format!("Stems read from \"{}\": use this folder on this computer too?", name(&view.folder)), true, vec![("Use folder", Answer::Approve), ("This computer", Answer::KeepHere)]),
-        _ => (format!("Stems in \"{}\"", name(&view.folder)), false, vec![("Change", Answer::ChooseFolder), ("Remove", Answer::Remove)]),
+        _ => (format!("Stems in \"{}\"; Remove stems takes this session's only, Clean up what no session names", name(&view.folder)), false, vec![("Change", Answer::ChooseFolder), ("Clean up", Answer::CleanUp), ("Remove stems", Answer::Remove)]),
     };
     // What the last operation did, or why an answer was refused, until the next answer.
     match &view.note {
@@ -1033,6 +1059,7 @@ impl Page for Stems {
                     Answer::UseLoaded => storage.use_loaded(),
                     Answer::KeepOwn => storage.keep_own(),
                     Answer::Remove => storage.remove(shown),
+                    Answer::CleanUp => storage.remove_unused(shown),
                     Answer::Approve => storage.approve_folder(),
                 }
                 return Response::NONE;
@@ -1082,7 +1109,7 @@ mod tests {
     #[test]
     fn the_status_says_what_the_module_is_doing() {
         let s = |state: u32, error: u32, captured: i32, ready: i32, progress: i32| {
-            status_text(Status { state: state as i32, error: error as i32, captured, ready, progress, active: false }).0
+            status_text(Status { state: state as i32, error: error as i32, captured, ready, progress, active: false, missed: 0, kept: 0 }).0
         };
         assert!(s(STATE_CAPTURED, 0, 12, 0, 0).contains("12 s"));
         assert!(s(STATE_ANALYSING, 0, 12, 0, 42).contains("42%"));
@@ -1133,6 +1160,30 @@ mod tests {
         assert!(warn && text.contains("Song Stems") && buttons[0].0 == "Locate", "{text}");
         gone.loaded = Some(stem_master::Record::default());
         assert_eq!(storage_line(&gone).2.iter().map(|b| b.0).collect::<Vec<_>>(), ["Use loaded", "Keep these"]);
+    }
+
+    /// Review findings 10 and 12: the lines name the places, Remove says what it takes, a read-only
+    /// folder offers no Remove, and the status tells stems that were not used or not kept.
+    #[test]
+    fn the_storage_line_names_the_places_and_what_remove_takes() {
+        let labels = |line: (String, bool, Vec<(&'static str, Answer)>)| line.2.iter().map(|b| b.0).collect::<Vec<_>>();
+        let mut view = stem_master::StemMaster::default().storage().view();
+        (view.answer, view.folder, view.folder_state) = (StoreAnswer::Folder, Some("/Volumes/Music/Song Stems".into()), FolderState::Available);
+        let (text, _, _) = storage_line(&view);
+        assert!(text.contains("Song Stems") && text.contains("this session's"), "{text}");
+        assert_eq!(labels(storage_line(&view)), ["Change", "Clean up", "Remove stems"]);
+        view.folder_state = FolderState::ReadOnly;
+        assert_eq!(labels(storage_line(&view)), ["Choose another", "This computer"]);
+        view.answer = StoreAnswer::KeepHere;
+        let (text, _, _) = storage_line(&view);
+        assert!(text.contains("not permanent") && text.contains("this session's"), "{text}");
+        view.loaded = Some(stem_master::Record { answer: StoreAnswer::Folder, identifier: None, folder: Some("/Volumes/Other/Old Stems".into()) });
+        let (text, _, _) = storage_line(&view);
+        assert!(text.contains("Old Stems") && text.contains("this computer"), "{text}");
+        let status = |missed: i32, kept: u32| status_text(Status { state: STATE_READY as i32, error: 0, captured: 10, ready: 10, progress: 100, active: true, missed, kept: kept as i32 });
+        assert!(status(12, stem_master::KEPT_ON_DISK).0.contains("12 s played without the stems that are on disk") && status(12, stem_master::KEPT_ON_DISK).1);
+        assert!(status(0, KEPT_FAILED).0.contains("not kept on disk") && status(0, KEPT_FAILED).1);
+        assert!(!status(0, stem_master::KEPT_ON_DISK).1);
     }
 
     fn test_ctx(values: &[f32]) -> Ctx<'_> {
