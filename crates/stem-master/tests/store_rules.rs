@@ -385,14 +385,19 @@ fn a_sweep_counts_temporaries_and_reaps_only_old_inactive_ones() {
     let mut writing = fs::File::options().write(true).create_new(true).open(&active).unwrap();
     writing.lock().unwrap();
     writing.write_all(b"abc").unwrap();
+    writing.sync_all().unwrap();
     fs::write(&old, b"abc").unwrap();
     fs::write(&young, b"abc").unwrap();
-    for file in [&old, &active] {
-        fs::File::options().write(true).open(file).unwrap().set_modified(SystemTime::now() - Duration::from_secs(3700)).unwrap();
-    }
+    // An hour and more ago, set by a handle that writes nothing, after the data is on disk: the
+    // system may stamp a file again when a handle that wrote it closes (seen once under a load of
+    // 46 to 65), and the test is about the lock and the age, not about when that happens.
+    let age = |file: &PathBuf| fs::File::options().write(true).open(file).unwrap().set_modified(SystemTime::now() - Duration::from_secs(3700)).unwrap();
+    age(&old);
+    age(&active);
     assert_eq!(sweep(&dir.0, u64::MAX, &BTreeSet::new(), PAGES), 6);
     assert!(!old.exists() && young.exists() && active.exists());
     drop(writing);
+    age(&active);
     assert_eq!(sweep(&dir.0, 0, &BTreeSet::new(), PAGES), 3);
     assert!(!active.exists() && young.exists());
 }
@@ -418,7 +423,7 @@ fn a_repeated_orphan_page_can_be_found_and_listed_twice() {
 }
 
 #[test]
-fn both_lookups_try_the_next_candidate_after_a_missing_file() {
+fn a_lookup_by_content_tries_the_next_candidate_after_a_missing_file() {
     let dir = Scratch::new("missing-stems");
     let mut older = dir.disk(Some([1; 12]));
     let mut newer = dir.disk(Some([2; 12]));
@@ -434,9 +439,6 @@ fn both_lookups_try_the_next_candidate_after_a_missing_file() {
     let files = stems_files(&dir.home());
     let name = format!("{}.stems", missing.iter().map(|byte| format!("{byte:02x}")).collect::<String>());
     fs::remove_file(files.iter().find(|file| file.ends_with(&name)).unwrap()).unwrap();
-    let mut anonymous = dir.disk(None);
-    assert_eq!(anonymous.restore(0, SLOT as u64, Duration::from_secs(5)).len(), 1);
-    assert_eq!(anonymous.list.entries[&0].file, old);
     let mut by_audio = dir.disk(Some([3; 12]));
     assert_eq!(by_audio.find(&[(0, key)]), 1);
     assert_eq!(by_audio.restore(0, 3 * SLOT as u64, Duration::from_secs(5)).len(), 1);
@@ -500,23 +502,6 @@ fn two_objects_with_one_identifier_add_to_each_others_list() {
     keep(&mut b, 2, [5; 32], [0.25; 4]);
     b.flush();
     assert_eq!(list(), [0, 2], "what was given up is not brought back by the list on disk");
-}
-
-/// A list that is gone does not hide an older one. (Observed: with the list used last removed,
-/// an object without an identifier restored nothing though an older list was there.)
-#[test]
-fn a_list_that_is_gone_does_not_hide_an_older_one() {
-    let dir = Scratch::new("last");
-    let mut older = dir.disk(Some([1; 12]));
-    let kept = keep(&mut older, 0, [2; 32], [0.25; 4]);
-    older.flush();
-    let mut latest = dir.disk(Some([3; 12]));
-    keep(&mut latest, 0, [4; 32], [0.5, 0.25, 0.125, 0.0]);
-    latest.flush();
-    fs::remove_file(list_path(&dir.home(), &[3; 12])).unwrap();
-    let mut anonymous = dir.disk(None);
-    let lent = anonymous.restore(0, u64::MAX, Duration::from_secs(5));
-    assert!(lent.len() == 1 && lent[0].page[..] == kept[..] && !lent[0].proven, "the older list is taken, as lent pages");
 }
 
 /// A lookup by content sees a list that was written since it last looked. (Observed: an
@@ -646,4 +631,387 @@ fn a_restore_keeps_to_its_budget() {
     // With no room and no time at all, one page at the least, so that a call always gets on.
     let mut again = dir.disk(Some(id));
     assert!(!again.restore(0, 1, Duration::ZERO).is_empty());
+}
+
+/// Review of the session storage (design/p0/review-stems-session.md), finding 1: whatever else has
+/// a list's name stays. (Read in the source: a failed list check did not stop the rename over it.)
+#[test]
+fn a_list_is_not_written_over_a_file_that_is_not_one() {
+    let dir = Scratch::new("foreign-list");
+    let id = [6; 12];
+    let mut disk = dir.disk(Some(id));
+    fs::create_dir_all(dir.home()).unwrap();
+    let path = list_path(&dir.home(), &id);
+    fs::write(&path, b"the user's notes").unwrap();
+    keep(&mut disk, 0, [2; 32], [0.25; 4]);
+    disk.flush();
+    assert_eq!(fs::read(&path).unwrap(), b"the user's notes");
+    assert_eq!(disk.kept, KEPT_FAILED, "the list could not be written, and that is told");
+}
+
+/// Finding 1: whatever else has a stem file's name stays. (Read in the source: publication renamed
+/// over it.)
+#[test]
+fn a_stem_file_is_not_written_over_a_file_that_is_not_one() {
+    let named = Scratch::new("foreign-stems-name");
+    keep(&mut named.disk(Some([7; 12])), 0, [2; 32], [0.25; 4]);
+    let name = stems_files(&named.home())[0].file_name().unwrap().to_owned();
+    let dir = Scratch::new("foreign-stems");
+    fs::create_dir_all(dir.home()).unwrap();
+    let path = dir.home().join(&name);
+    fs::write(&path, b"not a stem file").unwrap();
+    let mut disk = dir.disk(Some([7; 12]));
+    keep(&mut disk, 0, [2; 32], [0.25; 4]);
+    assert_eq!(fs::read(&path).unwrap(), b"not a stem file");
+    assert_eq!(disk.kept, KEPT_FAILED);
+}
+
+/// Finding 6: two writers of one list at the same moment both keep what they added. (Confirmed in a
+/// model of the order of events: both read the old list, and the later rename dropped a page.)
+#[test]
+fn two_writers_at_once_lose_nothing_of_the_list() {
+    let dir = Scratch::new("racing-writers");
+    let id = [8; 12];
+    let key = |n: usize| {
+        let mut key = [1u8; 32];
+        key[..8].copy_from_slice(&(n as u64).to_le_bytes());
+        key
+    };
+    for round in 0..PAGES / 2 {
+        let (mut a, mut b) = (dir.disk(Some(id)), dir.disk(Some(id)));
+        keep(&mut a, 2 * round, key(2 * round), [0.25; 4]);
+        keep(&mut b, 2 * round + 1, key(2 * round + 1), [0.25; 4]);
+        let both = std::sync::Barrier::new(2);
+        std::thread::scope(|threads| {
+            threads.spawn(|| {
+                both.wait();
+                a.flush();
+            });
+            threads.spawn(|| {
+                both.wait();
+                b.flush();
+            });
+        });
+        let list = read_list(&list_path(&dir.home(), &id), PAGES).unwrap();
+        assert!((0..2 * round + 2).all(|index| list.entries.contains_key(&index)), "round {round}: {:?}", list.entries.keys().collect::<Vec<_>>());
+    }
+}
+
+/// Finding 3: Remove leaves a stem file that a list in another place names. (Read in the source: the
+/// check looked only in the folder being cleaned, so the copy in the holding place that a closed
+/// session's folder list names was removed.)
+#[test]
+fn remove_keeps_what_a_list_in_another_approved_place_names() {
+    let dir = Scratch::new("remove-elsewhere");
+    let folder = dir.0.join("session");
+    fs::create_dir(&folder).unwrap();
+    // A closed session: its list in its folder, its stem file still in the holding place.
+    let mut closed = dir.disk(Some([9; 12]));
+    keep(&mut closed, 0, [2; 32], [0.25; 4]);
+    approve(&dir.home(), &folder).unwrap();
+    closed.set_folder(Some(folder.clone()));
+    closed.flush();
+    drop(closed);
+    assert!(list_path(&folder, &[9; 12]).exists() && stems_files(&folder).is_empty());
+    // Another instance made the very same stems, and removes its own.
+    let mut other = dir.disk(Some([10; 12]));
+    keep(&mut other, 0, [2; 32], [0.25; 4]);
+    other.flush();
+    other.remove();
+    assert!(!list_path(&dir.home(), &[10; 12]).exists(), "its own list goes");
+    assert_eq!(stems_files(&dir.home()).len(), 1, "the closed session's list still names the stem file");
+}
+
+/// Finding 3: Remove-unused leaves a stem file that a list names at a place past this instance's
+/// timeline. (Read in the source: lists were read with the caller's page bound, and a longer one
+/// counted as no list.)
+#[test]
+fn remove_unused_keeps_what_a_longer_list_names() {
+    let dir = Scratch::new("unused-bounds");
+    let folder = dir.0.join("session");
+    fs::create_dir(&folder).unwrap();
+    approve(&dir.home(), &folder).unwrap();
+    let place = Place { home: Some(dir.home()), folder: Some(folder.clone()), identifier: Some([11; 12]) };
+    let mut long = Disk::open(&place, 48_000, Some(&dir.model()), 4 * PAGES).unwrap();
+    keep(&mut long, 3 * PAGES, [2; 32], [0.25; 4]);
+    long.flush();
+    drop(long);
+    let place = Place { identifier: Some([12; 12]), ..place };
+    Disk::open(&place, 48_000, Some(&dir.model()), PAGES).unwrap().remove_unused();
+    assert_eq!(stems_files(&folder).len(), 1);
+}
+
+/// Second look, item 3: the same for a list of two hours at 768 kHz (1,350,000 pages, more than
+/// the bound lists were read with), and for a list that cannot be read at all: what such a list
+/// may name is never removed.
+#[test]
+fn remove_unused_keeps_what_a_list_of_any_length_or_one_it_cannot_read_names() {
+    let dir = Scratch::new("unused-768k");
+    let folder = dir.0.join("session");
+    fs::create_dir(&folder).unwrap();
+    approve(&dir.home(), &folder).unwrap();
+    let pages = (2.0 * 3600.0 * 768_000.0) as usize / 4096;
+    let place = Place { home: Some(dir.home()), folder: Some(folder.clone()), identifier: Some([15; 12]) };
+    let mut long = Disk::open(&place, 768_000, Some(&dir.model()), pages).unwrap();
+    keep(&mut long, pages - 1, [2; 32], [0.25; 4]);
+    long.flush();
+    drop(long);
+    let place = Place { identifier: Some([16; 12]), ..place };
+    Disk::open(&place, 48_000, Some(&dir.model()), PAGES).unwrap().remove_unused();
+    assert_eq!(stems_files(&folder).len(), 1, "the long list names it");
+    // That list damaged: it may still name the file.
+    let list = list_path(&folder, &[15; 12]);
+    let mut bytes = fs::read(&list).unwrap();
+    let last = bytes.len() - 1;
+    bytes[last] ^= 1;
+    fs::write(&list, &bytes).unwrap();
+    let done = Disk::open(&place, 48_000, Some(&dir.model()), PAGES).unwrap().remove_unused();
+    assert_eq!(stems_files(&folder).len(), 1, "a list it cannot read may name it");
+    assert!(done.left > 0, "and the page says something was left");
+}
+
+/// Finding 3: Remove leaves a list that another open copy of the instance holds. (Read in the
+/// source: the list was unlinked without its lock.)
+#[test]
+fn remove_leaves_a_list_another_open_copy_holds() {
+    let dir = Scratch::new("remove-held");
+    let id = [13; 12];
+    let (mut a, mut b) = (dir.disk(Some(id)), dir.disk(Some(id)));
+    keep(&mut a, 0, [2; 32], [0.25; 4]);
+    a.flush();
+    keep(&mut b, 1, [3; 32], [0.25; 4]);
+    b.flush();
+    a.remove();
+    assert!(list_path(&dir.home(), &id).exists(), "the other copy still uses it");
+    assert_eq!(stems_files(&dir.home()).len(), 2, "and the files it names");
+    drop(b);
+    a.remove();
+    assert!(!list_path(&dir.home(), &id).exists());
+}
+
+/// Finding 4: Remove does not act through a symbolic link. (Read in the source: the checks followed
+/// the link, and the unlink then took the link's name.)
+#[cfg(unix)]
+#[test]
+fn remove_does_not_go_through_a_symbolic_link() {
+    let dir = Scratch::new("remove-link");
+    let mut disk = dir.disk(Some([14; 12]));
+    keep(&mut disk, 0, [2; 32], [0.25; 4]);
+    disk.flush();
+    let real = stems_files(&dir.home())[0].clone();
+    let aside = dir.0.join("aside.stems");
+    fs::rename(&real, &aside).unwrap();
+    std::os::unix::fs::symlink(&aside, &real).unwrap();
+    disk.remove();
+    assert!(fs::symlink_metadata(&real).unwrap().file_type().is_symlink(), "an entry that is a link is left as it is");
+    assert!(aside.exists());
+}
+
+/// Finding 1: a session's folder that the user of this computer has not approved is read, never
+/// written: new stems and the list go to the holding place until it is approved. (Read in the
+/// source: an instance wrote into whatever folder a session named.)
+#[test]
+fn a_folder_that_is_not_approved_is_read_but_never_written() {
+    let dir = Scratch::new("unapproved");
+    let folder = dir.0.join("session");
+    fs::create_dir(&folder).unwrap();
+    let id = [15; 12];
+    let place = Place { home: Some(dir.home()), folder: Some(folder.clone()), identifier: Some(id) };
+    let mut disk = Disk::open(&place, 48_000, Some(&dir.model()), PAGES).unwrap();
+    keep(&mut disk, 0, [2; 32], [0.25; 4]);
+    disk.flush();
+    assert!(fs::read_dir(&folder).unwrap().next().is_none(), "nothing is written into the folder");
+    assert!(list_path(&dir.home(), &id).exists());
+    approve(&dir.home(), &folder).unwrap();
+    disk.set_folder(Some(folder.clone()));
+    keep(&mut disk, 1, [3; 32], [0.25; 4]);
+    disk.flush();
+    assert_eq!(stems_files(&folder).len(), 1, "once approved, new stems go there");
+    assert!(list_path(&folder, &id).exists());
+}
+
+/// Review finding 10: a write the session's folder refuses (here something that is not a stem
+/// file holds the stem file's name) goes to the holding place, and the store tells so.
+#[test]
+fn a_write_the_folder_refuses_goes_to_the_holding_place_and_is_told() {
+    let dir = Scratch::new("refused");
+    let folder = dir.0.join("session");
+    fs::create_dir(&folder).unwrap();
+    approve(&dir.home(), &folder).unwrap();
+    let id = [21; 12];
+    let probe = Scratch::new("refused-probe");
+    let mut elsewhere = probe.disk(Some(id));
+    keep(&mut elsewhere, 0, [5; 32], [0.25; 4]);
+    let name = stems_files(&probe.home())[0].file_name().unwrap().to_owned();
+    fs::create_dir(folder.join(&name)).unwrap();
+    let place = Place { home: Some(dir.home()), folder: Some(folder.clone()), identifier: Some(id) };
+    let mut disk = Disk::open(&place, 48_000, Some(&dir.model()), PAGES).unwrap();
+    keep(&mut disk, 0, [5; 32], [0.25; 4]);
+    assert!(disk.fell_back, "the folder refused the write, and that is told");
+    assert_eq!(stems_files(&dir.home()).len(), 1, "the stems are kept on this computer");
+    // Second look, item 10: the list itself can be written to the folder; the stems it names are
+    // still on this computer, and the store keeps saying so.
+    disk.flush();
+    assert!(list_path(&folder, &id).exists(), "the list went to the folder");
+    assert!(disk.fell_back, "its stems did not: that is still told");
+    // Once the folder takes them (the file in the way is gone), it no longer is.
+    fs::remove_dir(folder.join(&name)).unwrap();
+    keep(&mut disk, 1, [6; 32], [0.5; 4]);
+    disk.flush();
+    assert!(disk.fell_back, "page 0 is still only on this computer");
+}
+
+/// Review finding 10: a session's folder that was not there when the instance opened (a drive not
+/// connected) and comes back is taken into use, and its list read, without opening again.
+#[test]
+fn a_folder_that_comes_back_is_read_again() {
+    let dir = Scratch::new("comes-back");
+    let folder = dir.0.join("session");
+    fs::create_dir(&folder).unwrap();
+    approve(&dir.home(), &folder).unwrap();
+    let id = [22; 12];
+    let place = Place { home: Some(dir.home()), folder: Some(folder.clone()), identifier: Some(id) };
+    let mut first = Disk::open(&place, 48_000, Some(&dir.model()), PAGES).unwrap();
+    let kept = keep(&mut first, 0, [6; 32], [0.25; 4]);
+    first.flush();
+    drop(first);
+    let away = dir.0.join("away");
+    fs::rename(&folder, &away).unwrap();
+    let mut next = Disk::open(&place, 48_000, Some(&dir.model()), PAGES).unwrap();
+    assert!(next.restore(0, u64::MAX, Duration::from_secs(5)).is_empty(), "nothing while the folder is gone");
+    assert!(!next.relocate(), "still gone");
+    fs::rename(&away, &folder).unwrap();
+    assert!(next.relocate(), "back");
+    let lent = next.restore(0, u64::MAX, Duration::from_secs(5));
+    assert!(lent.len() == 1 && lent[0].page[..] == kept[..], "its stems are read");
+}
+
+/// Host round finding A7-F: the index of stored pages by how they begin holds at most `most`
+/// pages, the newest files' first; a new file when it is full starts it again from the newest.
+#[test]
+fn the_index_of_page_starts_is_bounded_and_holds_the_newest() {
+    let dir = Scratch::new("starts");
+    let mut disk = dir.disk(Some([30; 12]));
+    fs::create_dir_all(dir.home()).unwrap();
+    let levels = [[0.25, 0.0, 0.0, 0.0], [0.5, 0.0, 0.0, 0.0], [0.125, 0.0, 0.0, 0.0], [0.375, 0.0, 0.0, 0.0]];
+    let base = SystemTime::now() - Duration::from_secs(100);
+    let mut add = |k: usize| {
+        let before = stems_files(&dir.home());
+        keep(&mut disk, k, [40 + k as u8; 32], levels[k]);
+        let file = stems_files(&dir.home()).into_iter().find(|file| !before.contains(file)).unwrap();
+        fs::File::options().write(true).open(&file).unwrap().set_modified(base + Duration::from_secs(k as u64)).unwrap();
+    };
+    (0..3).for_each(&mut add);
+    let start = |k: usize| start_key(&[[levels[k].iter().sum::<f32>(); 2]; PREFIX]).unwrap();
+    let mut starts = Starts::default();
+    starts.take_in(&dir.home(), 2);
+    assert_eq!(starts.count, 2);
+    assert!(starts.pages.contains_key(&start(2)) && starts.pages.contains_key(&start(1)) && !starts.pages.contains_key(&start(0)), "the newest two");
+    add(3);
+    starts.take_in(&dir.home(), 2);
+    assert_eq!(starts.count, 2);
+    assert!(starts.pages.contains_key(&start(3)) && starts.pages.contains_key(&start(2)) && !starts.pages.contains_key(&start(1)), "full: started again from the newest");
+}
+
+/// Second look, item 1: what is approved is the folder the user picked, not its name: another
+/// folder put under that name (the first renamed away, or a link changed) is not written to,
+/// whether that happened before the store opened or while it was open.
+#[test]
+fn approval_is_of_the_folder_itself_not_of_its_name() {
+    let dir = Scratch::new("approval-identity");
+    let folder = dir.0.join("session");
+    fs::create_dir(&folder).unwrap();
+    approve(&dir.home(), &folder).unwrap();
+    let place = Place { home: Some(dir.home()), folder: Some(folder.clone()), identifier: Some([17; 12]) };
+    let mut open = Disk::open(&place, 48_000, Some(&dir.model()), PAGES).unwrap();
+    fs::rename(&folder, dir.0.join("session-old")).unwrap();
+    fs::create_dir(&folder).unwrap();
+    assert!(!is_approved(&dir.home(), &folder), "the folder now at that name was never approved");
+    keep(&mut open, 0, [2; 32], [0.25; 4]);
+    open.flush();
+    assert!(stems_files(&folder).is_empty() && !list_path(&folder, &[17; 12]).exists(), "nothing goes into it while open");
+    let mut later = Disk::open(&Place { identifier: Some([18; 12]), ..place }, 48_000, Some(&dir.model()), PAGES).unwrap();
+    keep(&mut later, 0, [3; 32], [0.25; 4]);
+    later.flush();
+    assert!(stems_files(&folder).is_empty(), "nor when opened after");
+    assert_eq!(stems_files(&dir.home()).len(), 2, "both are kept on this computer");
+}
+
+/// Confirm of the last round, 1c: a move called off when it is complete (its list written there,
+/// the session not yet naming the folder) leaves the destination exactly as it was: no file the
+/// move placed, and this instance's list there as it was before, absent or older.
+#[test]
+fn a_move_called_off_at_its_end_leaves_the_destination_as_it_was() {
+    let dir = Scratch::new("move-called-off");
+    let to = dir.0.join("chosen");
+    fs::create_dir(&to).unwrap();
+    fs::write(to.join("notes.txt"), b"the user's").unwrap();
+    let id = [21; 12];
+    let place = Place { home: Some(dir.home()), folder: None, identifier: Some(id) };
+    let mut open = Disk::open(&place, 48_000, Some(&dir.model()), PAGES).unwrap();
+    keep(&mut open, 0, [4; 32], [0.25; 4]);
+    open.flush();
+    let snapshot = |d: &std::path::Path| -> std::collections::BTreeMap<std::ffi::OsString, Vec<u8>> { fs::read_dir(d).unwrap().flatten().map(|entry| (entry.file_name(), fs::read(entry.path()).unwrap())).collect() };
+    for older_list in [false, true] {
+        if older_list {
+            // An older list of this instance there, naming the first page only; the instance has
+            // a second page since.
+            fs::copy(list_path(&dir.home(), &id), list_path(&to, &id)).unwrap();
+            keep(&mut open, 1, [5; 32], [0.5; 4]);
+            open.flush();
+        }
+        let before = snapshot(&to);
+        let mut placed = Vec::new();
+        while open.move_step(&to, &mut placed).unwrap() {}
+        assert!(!placed.is_empty() && list_path(&to, &id).is_file(), "the move is complete: its files and its list are there");
+        open.take_back(&to, &placed);
+        let after = snapshot(&to);
+        assert!(after == before, "older list {older_list}: before {:?}, after {:?}", before.keys().collect::<Vec<_>>(), after.keys().collect::<Vec<_>>());
+    }
+}
+
+/// Confirm of the last round: an approved folder that cannot be read (a drive unplugged, a folder
+/// renamed away) may hold a list naming stems in the holding place (they fell back there when the
+/// folder refused them). Every removal that relies on lists stops: another instance's Remove
+/// and the clearing after another instance's move keep those stems.
+#[test]
+fn an_approved_folder_that_cannot_be_read_stops_removal() {
+    let dir = Scratch::new("offline-folder");
+    let home = dir.home();
+    let folder = dir.0.join("session-a");
+    fs::create_dir(&folder).unwrap();
+    approve(&home, &folder).unwrap();
+    let mut a = Disk::open(&Place { home: Some(home.clone()), folder: Some(folder.clone()), identifier: Some([31; 12]) }, 48_000, Some(&dir.model()), PAGES).unwrap();
+    keep(&mut a, 0, [6; 32], [0.25; 4]);
+    a.flush();
+    drop(a);
+    // Its stems fell back to the holding place: only its list is in the folder.
+    for file in stems_files(&folder) {
+        fs::rename(&file, home.join(file.file_name().unwrap())).unwrap();
+    }
+    assert_eq!(stems_files(&home).len(), 1);
+    fs::rename(&folder, dir.0.join("session-a-unplugged")).unwrap();
+
+    // Another instance with the same audio: the same stem file. Its Remove keeps it.
+    let mut b = Disk::open(&Place { home: Some(home.clone()), folder: None, identifier: Some([32; 12]) }, 48_000, Some(&dir.model()), PAGES).unwrap();
+    keep(&mut b, 0, [6; 32], [0.25; 4]);
+    b.flush();
+    assert_eq!(stems_files(&home).len(), 1, "one file for both");
+    b.remove();
+    assert_eq!(stems_files(&home).len(), 1, "Remove: the list in the folder that cannot be read may name it");
+    drop(b);
+
+    // A third moves to a folder of its own; clearing the holding place after keeps the file.
+    let other = dir.0.join("session-c");
+    fs::create_dir(&other).unwrap();
+    approve(&home, &other).unwrap();
+    let mut c = Disk::open(&Place { home: Some(home.clone()), folder: None, identifier: Some([33; 12]) }, 48_000, Some(&dir.model()), PAGES).unwrap();
+    keep(&mut c, 0, [6; 32], [0.25; 4]);
+    c.flush();
+    let mut placed = Vec::new();
+    while c.move_step(&other, &mut placed).unwrap() {}
+    c.arrive(Some(other.clone()));
+    assert!(c.leaving());
+    c.leave();
+    assert_eq!(stems_files(&home).len(), 1, "a move's clearing: the list in the folder that cannot be read may name it");
 }

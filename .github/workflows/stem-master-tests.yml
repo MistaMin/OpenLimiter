@@ -1,0 +1,42 @@
+# Runs the Stem Mastering crate's own tests (its store, session and disk rules) on Windows and
+# Linux: the owner's Mac runs them locally; these runners are the only place the Windows and Linux
+# file code runs before a release. The tests use the toy model of crates/stems: no network.
+# Runs on pushes to next and next-ara that change the crate or the stems crate, or by hand
+# (Actions tab, or `gh workflow run stem-master-tests.yml --ref <branch>`).
+name: Stem Mastering tests (Windows, Linux)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["next", "next-ara"]
+    paths: ["crates/stem-master/**", "crates/stems/**", "crates/api/**", ".github/workflows/stem-master-tests.yml"]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  tests:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Clippy
+        working-directory: crates/stem-master
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Tests, optimised
+        working-directory: crates/stem-master
+        shell: bash
+        run: OPENLIMITER_STEMS_DIR="$RUNNER_TEMP/stems" cargo test --release --locked
+      - name: Tests, debug
+        if: always()
+        working-directory: crates/stem-master
+        shell: bash
+        run: OPENLIMITER_STEMS_DIR="$RUNNER_TEMP/stems" cargo test --locked

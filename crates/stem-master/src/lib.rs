@@ -22,11 +22,15 @@
 //! `prepare` makes every tool (`TOOLS_ON_DEMAND` is off; on, the worker thread makes a tool when
 //! it is first switched on, and its latency is told only then).
 
+mod record;
 mod reverb;
 mod ring;
+mod session;
 mod store;
+mod supply;
 mod unmask;
 mod worker;
+mod pin;
 
 use olm_api::{Kind, Module, ParamDesc};
 use std::path::{Path, PathBuf};
@@ -34,10 +38,13 @@ use std::sync::atomic::Ordering::{Acquire, Release};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
-use worker::{Arrival, Chunk, Make, Plan, ToolPlan, Update, Worker, CHUNK, FLOOR, MATCH, WARM_S};
+use worker::{Arrival, Ask, Chunk, Make, Plan, ToolPlan, Update, Worker, ASK, CHUNK, FLOOR, MATCH, WARM_S};
 use store::Mix;
 pub use store::{holding_place, Place, HOLDING_PLACE_LIMIT, KEPT_FAILED, KEPT_NOTHING, KEPT_ON_DISK};
-pub use worker::{ERROR_ENGINE, ERROR_NONE, ERROR_NO_MODEL, ERROR_STEM_NAMES, STATE_ANALYSING, STATE_CAPTURED, STATE_EMPTY, STATE_ERROR, STATE_READY};
+pub use worker::{ERROR_ENGINE, ERROR_MODEL_UNUSABLE, ERROR_NONE, ERROR_NO_MODEL, ERROR_STEM_NAMES, STATE_ANALYSING, STATE_CAPTURED, STATE_EMPTY, STATE_ERROR, STATE_READY};
+pub use supply::Door;
+pub use record::{Answer, Record};
+pub use session::{FolderState, Storage, StorageView};
 
 pub const STEMS: usize = 4;
 /// The order of the stems everywhere in this module, whatever order the model uses.
@@ -81,7 +88,10 @@ pub const VIEW_RESTORED_S: usize = 7;
 /// Whether what this object analysed is on disk: one of the `KEPT_*` values. `KEPT_FAILED` when a
 /// write failed (no room, a folder that cannot be written): the stems are then in memory only.
 pub const VIEW_KEPT: usize = 8;
-pub const VIEW_LEN: usize = 9;
+/// Seconds of the timeline that played (or were rendered) without stems that were on disk: found
+/// by their content only after their audio had gone by. For the page's warning.
+pub const VIEW_MISSED_S: usize = 9;
+pub const VIEW_LEN: usize = 10;
 
 /// Stems of a page that came from disk and is not trusted yet are let in only where what plays
 /// has been, for this many samples in a row, the audio they were made from to the bit.
@@ -150,7 +160,10 @@ pub const LATENCY_SETTLE_WALL_MS: f64 = 10_000.0;
 /// an offline render gets the same.
 const RUN_IN_S: f32 = 0.05;
 
-/// In an offline render the audio thread waits this long for a tool that was just switched on.
+/// In an offline render the audio thread waits for the worker (a tool just switched on, pages on
+/// their way from disk, the answers to its look-ups, room for what it captured) at most this long
+/// in all: one bound for the whole render, from the start of its playback. A worker that does not
+/// answer (a disk that hangs) costs a render this once; the rest plays without what did not come.
 const OFFLINE_BUDGET: Duration = Duration::from_secs(5);
 
 /// One tool of a stem's chain.
@@ -648,6 +661,8 @@ pub struct StemMaster {
     max_block: usize,
     model: Option<PathBuf>,
     worker: Option<Worker>,
+    /// Where `supply` reaches the worker from other threads (`door`).
+    door: Door,
     /// Stems by timeline page; `None` where nothing is analysed.
     pages: Vec<Option<Page>>,
     ready_pages: usize,
@@ -657,10 +672,18 @@ pub struct StemMaster {
     /// (`Update::Lend`); one that is done with, on its way back to the worker; and that audio
     /// for the block at hand, not a number where no page is lent.
     lent: Vec<Option<Mix>>,
+    /// Per page, how the audio began the last time its start played (`store::start_key`; 0: not
+    /// yet): a page analysed or trusted here was made from that audio.
+    starts: Vec<u64>,
+    /// What is left of this render's time to wait for the worker (`OFFLINE_BUDGET`).
+    wait_left: Duration,
     mix_scrap: Option<Mix>,
     proof: Vec<f32>,
     /// How many samples in a row were, to the bit, the audio a lent page was made from.
     same: usize,
+    /// A page that must be looked up by how it begins and started in the last frames of the
+    /// buffer before (fewer than `store::PREFIX`): its place and those frames.
+    tail: Option<(usize, usize, [[f32; 2]; store::PREFIX])>,
     playing: bool,
     position: i64,
     offline: bool,
@@ -686,9 +709,12 @@ pub struct StemMaster {
     active: f32,
     /// The last block came with the plugin's sidechain.
     sidechained: bool,
-    /// Where the stems are kept, and how many pages were read from there while preparing.
-    place: Place,
+    /// Where the stems are kept and what the session says of it (`Storage`), and how many pages
+    /// were read from there while preparing.
+    shelf: Arc<session::Shelf>,
     restored_pages: usize,
+    /// The session's listener stays while this lives.
+    on_load: Option<Box<dyn std::any::Any + Send>>,
     err: f32,
     reference: f32,
 }
@@ -737,13 +763,17 @@ impl StemMaster {
             max_block: 0,
             model: None,
             worker: None,
+            door: Door::default(),
             pages: Vec::new(),
             ready_pages: 0,
             trash: None,
             lent: Vec::new(),
+            starts: Vec::new(),
+            wait_left: OFFLINE_BUDGET,
             mix_scrap: None,
             proof: Vec::new(),
             same: 0,
+            tail: None,
             playing: false,
             position: 0,
             offline: false,
@@ -759,8 +789,9 @@ impl StemMaster {
             gate: 0.0,
             active: 0.0,
             sidechained: false,
-            place: Place::default(),
+            shelf: Arc::default(),
             restored_pages: 0,
+            on_load: None,
             err: 0.0,
             reference: 0.0,
         }
@@ -826,13 +857,28 @@ impl StemMaster {
     /// before `prepare`: the stems the place holds for this instance are read when the module
     /// is prepared, and are in before the first block. Without a call nothing is kept on disk.
     pub fn set_place(&mut self, place: Place) {
-        self.place = place;
+        self.shelf.lock().place = place;
     }
 
     /// The place as it is in use: with the identifier the instance has, once it is prepared.
     /// This is what the session is to carry.
-    pub fn place(&self) -> &Place {
-        &self.place
+    pub fn place(&self) -> Place {
+        self.shelf.lock().place.clone()
+    }
+
+    /// Where the stems are kept, for the page, with the user's answers. Main thread.
+    pub fn storage(&self) -> Storage {
+        Storage(Arc::clone(&self.shelf))
+    }
+
+    /// Tests only: the worker stops for `time` once, deaf to everything, as on a disk that does
+    /// not answer.
+    #[doc(hidden)]
+    pub fn stall_worker(&self, time: Duration) {
+        if let Some(worker) = &self.worker {
+            worker.shared.stall_ms.store(time.as_millis() as u64, Release);
+            worker.wake();
+        }
     }
 
     /// Analyses this object has started. For tests and for the page's read-out.
@@ -897,12 +943,21 @@ impl StemMaster {
     /// In an offline render a tool that was just switched on is waited for, so that a render
     /// does not depend on how fast the worker is. Never in real time.
     fn await_tools(&mut self) {
-        let deadline = Instant::now() + OFFLINE_BUDGET;
-        while self.worker.is_some() && self.tools.iter().any(|tool| tool.ordered) && Instant::now() < deadline {
+        self.wait_while(|m| {
+            m.take_tools();
+            m.worker.is_some() && m.tools.iter().any(|tool| tool.ordered)
+        });
+    }
+
+    /// Offline only: waits while `pending` says so (it is asked first, then every 0.2 ms), within
+    /// what is left of the render's one bound (`OFFLINE_BUDGET`).
+    fn wait_while(&mut self, mut pending: impl FnMut(&mut Self) -> bool) {
+        let begun = Instant::now();
+        while begun.elapsed() < self.wait_left && pending(self) {
             // rt-lint: allow(RT-4) offline render only: waiting is what makes the render repeatable
             std::thread::sleep(Duration::from_micros(200));
-            self.take_tools();
         }
+        self.wait_left = self.wait_left.saturating_sub(begun.elapsed());
     }
 
     /// In an offline render a block waits for the page at its place while the worker still reads
@@ -910,13 +965,87 @@ impl StemMaster {
     /// way. Never in real time.
     fn await_pages(&mut self) {
         let Some(page) = self.playing.then(|| usize::try_from(self.position).ok()).flatten().map(|at| at / PAGE) else { return };
-        let deadline = Instant::now() + OFFLINE_BUDGET;
         let loading = |worker: &Option<Worker>| worker.as_ref().is_some_and(|worker| worker.shared.loading.load(Acquire) > 0);
-        while self.pages.get(page).is_some_and(Option::is_none) && loading(&self.worker) && Instant::now() < deadline {
-            // rt-lint: allow(RT-4) offline render only: waiting is what makes the render repeatable
-            std::thread::sleep(Duration::from_micros(200));
-            self.poll();
+        self.wait_while(|m| {
+            m.poll();
+            m.pages.get(page).is_some_and(Option::is_none) && loading(&m.worker)
+        });
+    }
+
+    /// In an offline render, a page that starts in this buffer and has no stems for the audio that
+    /// plays (none, or lent stems of other audio) is looked for among the stored pages by how it
+    /// begins, and waited for (within the offline budget): a version of a song put back where
+    /// other versions were analysed has its own stems in its first render. A page that starts in
+    /// the last frames of the buffer (fewer than `store::PREFIX`) is asked for with the next one:
+    /// its frames until then, and the proof's run after them, pass without stems. Never in real time.
+    fn ask_starts(&mut self, left: &[f32], right: &[f32]) {
+        let Some(position) = self.playing.then(|| usize::try_from(self.position).ok()).flatten() else { return };
+        let n = left.len().min(right.len());
+        let frame = |at: usize| [left[at], right[at]];
+        // How each page that starts here begins: in real time only noted, offline also compared.
+        let mut start = position.div_ceil(PAGE) * PAGE;
+        let mut changed = [None; 4];
+        while start + store::PREFIX <= position + n {
+            let (index, at) = (start / PAGE, start - position);
+            start += PAGE;
+            let mut first = [[0.0; 2]; store::PREFIX];
+            (0..store::PREFIX).for_each(|i| first[i] = frame(at + i));
+            let (Some(key), Some(seen)) = (store::start_key(&first), self.starts.get_mut(index)) else { continue };
+            if *seen != 0 && *seen != key {
+                if let Some(free) = changed.iter_mut().find(|slot| slot.is_none()) {
+                    *free = Some(index);
+                }
+            }
+            *seen = key;
         }
+        if !self.offline {
+            return;
+        }
+        let mut asks: [Option<Ask>; 4] = [None; 4];
+        // A page that started at the end of the buffer before: its frames then, and these.
+        if let Some((index, len, kept)) = self.tail.take().filter(|(index, len, _)| index * PAGE + len == position) {
+            let mut ask = Ask { index, len: (len + n).min(ASK), frames: [[0.0; 2]; ASK] };
+            ask.frames[..len].copy_from_slice(&kept[..len]);
+            (len..ask.len).for_each(|i| ask.frames[i] = frame(i - len));
+            asks[0] = Some(ask);
+        }
+        let mut start = position.div_ceil(PAGE) * PAGE;
+        while start < position + n {
+            let (index, at) = (start / PAGE, start - position);
+            start += PAGE;
+            let unknown = match (self.pages.get(index), self.lent.get(index)) {
+                (Some(None), _) => true,
+                (Some(Some(_)), Some(Some(mix))) => (0..store::PREFIX.min(n - at)).any(|i| mix[i] != frame(at + i)),
+                // A page analysed or trusted here, made from audio that began otherwise.
+                (Some(Some(_)), _) => changed.contains(&Some(index)),
+                _ => false,
+            };
+            if !unknown {
+                continue;
+            }
+            if n - at < store::PREFIX {
+                let mut kept = [[0.0; 2]; store::PREFIX];
+                (0..n - at).for_each(|i| kept[i] = frame(at + i));
+                self.tail = Some((index, n - at, kept));
+                continue;
+            }
+            let mut ask = Ask { index, len: (n - at).min(ASK), frames: [[0.0; 2]; ASK] };
+            (0..ask.len).for_each(|i| ask.frames[i] = frame(at + i));
+            if let Some(free) = asks.iter_mut().find(|slot| slot.is_none()) {
+                *free = Some(ask);
+            }
+        }
+        let Some(worker) = &mut self.worker else { return };
+        let sent = asks.into_iter().flatten().filter(|ask| worker.ask(*ask)).count();
+        if sent == 0 {
+            return;
+        }
+        let waiting = |worker: &Option<Worker>| worker.as_ref().is_some_and(|worker| worker.shared.answers.load(Acquire) < worker.asked);
+        self.wait_while(|m| {
+            m.poll();
+            waiting(&m.worker)
+        });
+        self.poll();
     }
 
     /// Puts every tool where its switch and its stem ask for, at once: for when nothing is heard.
@@ -1044,6 +1173,7 @@ impl StemMaster {
         if self.offline {
             self.await_pages();
         }
+        self.ask_starts(left, right);
         let n = left.len().min(right.len());
         let side = side.filter(|(l, r)| l.len() >= n && r.len() >= n);
         let mut start = 0;
@@ -1120,7 +1250,8 @@ impl StemMaster {
     fn send_chunk(&mut self) {
         if let (Some(chunk), Some(worker)) = (&mut self.chunk, &mut self.worker) {
             if chunk.len > 0 {
-                worker.send(*chunk, self.offline);
+                let wait = if self.offline { self.wait_left } else { Duration::ZERO };
+                self.wait_left = self.wait_left.saturating_sub(worker.send(*chunk, wait));
                 chunk.len = 0;
             }
         }
@@ -1419,13 +1550,16 @@ impl Module for StemMaster {
             self.worker = None;
             self.pages = (0..(MAX_TIMELINE_S * f64::from(rate)) as usize / PAGE).map(|_| None).collect();
             self.lent = self.pages.iter().map(|_| None).collect();
+            self.starts = vec![0; self.pages.len()];
             (self.trash, self.mix_scrap) = (None, None);
             self.chunk = Some(Chunk { position: 0, len: 0, frames: [[0.0; 2]; CHUNK] });
             // The stems this instance has on disk are read here, before the first block, so that
             // a new object for an instance that was analysed starts with its stems in place:
             // within a budget of bytes and of time, and what is left the worker reads. Each
             // page comes with the audio it was made from and is lent, not trusted (`lent`).
-            let mut disk = store::Disk::open(&self.place, rate.round() as u32, self.model.as_deref(), self.pages.len());
+            let seen = self.shelf.version.load(Acquire);
+            let place = self.place();
+            let mut disk = store::Disk::open(&place, rate.round() as u32, self.model.as_deref(), self.pages.len());
             let lent = disk.as_mut().map(|disk| disk.restore(0, store::PREPARE_BYTES, store::PREPARE_TIME)).unwrap_or_default();
             let mut restored = Vec::with_capacity(lent.len());
             for store::Lent { index, page, mix, .. } in lent {
@@ -1437,9 +1571,15 @@ impl Module for StemMaster {
             }
             (self.ready_pages, self.restored_pages) = (restored.len(), restored.len());
             if let Some(disk) = &disk {
-                self.place.identifier = Some(disk.identifier);
+                let mut hold = self.shelf.lock();
+                // A load since this place was looked at named one: the worker opens that.
+                if hold.place.identifier.is_none() {
+                    hold.place.identifier = Some(disk.identifier);
+                }
+                hold.write();
             }
-            self.worker = Worker::start(f64::from(rate), self.pages.len(), self.model.clone(), Arc::clone(&self.plan), disk, restored);
+            self.worker = Worker::start(f64::from(rate), self.pages.len(), self.model.clone(), Arc::clone(&self.plan), disk, restored, (Arc::clone(&self.shelf), seen));
+            self.door.open(self.worker.as_ref());
         }
         self.rate = rate;
         self.max_block = max_block.max(1);
@@ -1468,6 +1608,22 @@ impl Module for StemMaster {
             }
         }
         self.reset();
+    }
+
+    /// Reads the instance's record (`Record`): the identifier and the folder it names are the
+    /// place from now on; a session without one gets this instance's once it has an identifier.
+    /// The session's loads are listened to from now on (`Storage`).
+    fn set_session(&mut self, session: Arc<dyn olm_api::SessionData>) {
+        let before = self.shelf.lock().place.clone();
+        self.shelf.attach(Arc::clone(&session));
+        let moved = self.shelf.lock().place != before;
+        self.on_load = Some(session.on_load(session::listener(&self.shelf)));
+        // Prepared before the session came (VST3, the Audio Unit and AAX do that with a new
+        // object): the stems of the instance it names are read now, as `prepare` reads them.
+        if moved && self.worker.is_some() {
+            self.worker = None;
+            self.prepare(self.rate, self.max_block);
+        }
     }
 
     /// Clears the audio state. The captured timeline and its stems stay.
@@ -1572,11 +1728,18 @@ impl Module for StemMaster {
         if !playing || !self.playing || self.position != sample_pos {
             self.same = 0;
         }
+        // A render begins: its one bound for waiting.
+        if playing && !self.playing {
+            self.wait_left = OFFLINE_BUDGET;
+        }
         self.playing = playing;
         self.position = sample_pos;
     }
 
     fn set_offline(&mut self, offline: bool) {
+        if offline && !self.offline {
+            self.wait_left = OFFLINE_BUDGET;
+        }
         self.offline = offline;
         self.plan.offline.store(offline, Release);
         for module in self.tools.iter_mut().filter_map(|tool| tool.module.as_mut()) {
@@ -1606,6 +1769,8 @@ impl Module for StemMaster {
         values[VIEW_SIDECHAIN] = f32::from(u8::from(self.sidechained));
         let found = self.worker.as_ref().map_or(0, |worker| worker.shared.found.load(Acquire) as usize);
         values[VIEW_RESTORED_S] = seconds(((self.restored_pages + found) * PAGE) as u64);
+        let missed = self.worker.as_ref().map_or(0, |worker| worker.shared.missed.load(Acquire) as usize);
+        values[VIEW_MISSED_S] = seconds((missed * PAGE) as u64);
         values[VIEW_KEPT] = self.worker.as_ref().map_or(KEPT_NOTHING, |worker| worker.shared.kept.load(Acquire)) as f32;
         let len = out.len().min(VIEW_LEN);
         out[..len].copy_from_slice(&values[..len]);

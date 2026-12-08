@@ -1,0 +1,403 @@
+//! Where the instance's stems are, as the module, the session, the worker and the page share it.
+//!
+//! The host's session data is a reference the module keeps its own copy of. A load (a session
+//! or a preset: `on_load` cannot tell them apart) is taken as it comes while this object has
+//! nothing of its own yet: no record came with the session, nothing was analysed, the user has
+//! not answered. After that a load that brings another record waits for the user's word on the
+//! page, and a load without one (a preset from before session data, which empties the data)
+//! changes nothing: the instance's record is written back. While another record waits, the session
+//! holds the instance's own, so that a save keeps what the user accepted. A session's folder is
+//! read, but written to and removed from only once the user of this computer approved it (the
+//! store's approved folders). Nothing is moved, removed or replaced without the user's word.
+
+use crate::record::{Answer, Record};
+use crate::store::{self, Place, Removal};
+use olm_api::SessionData;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering::{Acquire, Release}};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
+
+/// What the page tells the worker to do with the files, with the place the page showed when it
+/// was clicked: the worker does it only there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Order {
+    /// Remove this instance's stems from its folders.
+    Remove { folder: Option<PathBuf>, identifier: Option<[u8; 12]> },
+    /// Remove the stems in the session's folder that no list names.
+    RemoveUnused { folder: Option<PathBuf> },
+}
+
+/// A place in the page's words.
+pub(crate) fn place_name(to: &Option<PathBuf>) -> String {
+    match to {
+        Some(folder) => format!("\"{}\"", folder.file_name().map_or_else(|| folder.display().to_string(), |name| name.to_string_lossy().into_owned())),
+        None => "this computer".to_string(),
+    }
+}
+
+/// What the page says of a removal.
+pub(crate) fn removal_note(done: Removal) -> String {
+    match done.left {
+        0 => format!("Removed {} files", done.removed),
+        left => format!("Removed {} files; {left} left (in use, or not OpenLimiter's)", done.removed),
+    }
+}
+
+pub(crate) const UNSAVED: &str = "Not saved in the session yet: the host has not taken it";
+
+pub(crate) const SHOWN_CHANGED: &str = "Nothing was changed: the session changed since it was shown";
+
+pub(crate) const PLACE_CHANGED: &str = "Nothing was removed: the place changed since it was shown";
+
+#[derive(Default)]
+pub(crate) struct Hold {
+    pub(crate) place: Place,
+    pub(crate) answer: Answer,
+    /// This object has a place of its own: the session gave one, it analysed, or the user answered.
+    pub(crate) owns: bool,
+    /// A load that brought another record, waiting for the user's word.
+    pub(crate) loaded: Option<Record>,
+    pub(crate) session: Option<Arc<dyn SessionData>>,
+    pub(crate) orders: Vec<Order>,
+    /// What the last operation did, or why an answer was refused, in the user's words.
+    pub(crate) note: Option<String>,
+    /// An answer whose stems are on their way: to that folder, or (`None`) to this computer. The
+    /// record names the new place only once they are all there (the worker's `arrived`).
+    pub(crate) moving: Option<Option<PathBuf>>,
+    /// A worker with stems on disk runs, which moves them.
+    pub(crate) mover: bool,
+    /// The store's last write meant for the folder went to the holding place instead.
+    pub(crate) fell_back: bool,
+}
+
+impl Hold {
+    /// What the instance's record says now; `None` while it has neither an identifier nor an answer.
+    pub(crate) fn record(&self) -> Option<Record> {
+        if self.place.identifier.is_none() && self.answer == Answer::NotAsked {
+            return None;
+        }
+        let folder = self.place.folder.clone().filter(|_| self.answer == Answer::Folder);
+        Some(Record { answer: self.answer, identifier: self.place.identifier, folder })
+    }
+
+    /// Writes the record into the session when the session says something else.
+    pub(crate) fn write(&self) {
+        let (Some(session), Some(record)) = (&self.session, self.record()) else { return };
+        if Record::decode(&session.get()).as_ref() != Some(&record) {
+            if let Some(bytes) = record.encode() {
+                session.set(&bytes);
+            }
+        }
+    }
+
+    /// Takes a record's place, answer and identifier (this one's when it has none).
+    pub(crate) fn take(&mut self, record: Record) {
+        self.place.identifier = record.identifier.or(self.place.identifier);
+        self.place.folder = record.folder;
+        self.answer = record.answer;
+    }
+}
+
+/// The hold, and a count that rises when the place changes, for the worker to look at cheaply.
+#[derive(Default)]
+pub(crate) struct Shelf {
+    hold: Mutex<Hold>,
+    pub(crate) version: AtomicU32,
+}
+
+impl Shelf {
+    pub(crate) fn lock(&self) -> MutexGuard<'_, Hold> {
+        self.hold.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) fn moved(&self) {
+        self.version.fetch_add(1, Release);
+    }
+
+    /// What a load brought (see the module's head).
+    pub(crate) fn loaded(&self, bytes: &[u8]) {
+        let mut hold = self.lock();
+        let loaded = Record::decode(bytes);
+        if loaded.is_some() && loaded == hold.record() {
+            hold.loaded = None;
+            return;
+        }
+        match loaded {
+            // The latest load is what the user did: a question about an earlier one ends.
+            None => {
+                hold.loaded = None;
+                hold.write();
+            }
+            Some(record) if !hold.owns => {
+                let before = hold.place.clone();
+                hold.owns = record.identifier.is_some() || record.answer != Answer::NotAsked;
+                hold.take(record);
+                hold.write();
+                if hold.place != before {
+                    self.moved();
+                }
+            }
+            Some(record) => {
+                hold.loaded = Some(record);
+                hold.write();
+            }
+        }
+    }
+
+    /// The stems of the instance `identifier` are all at `to` (a folder, or this computer): the
+    /// record names it from now on. Only while that move is still wanted and the instance is still
+    /// this one: a move called off, or ended after a load named another instance, changes nothing
+    /// (false).
+    pub(crate) fn arrived(&self, to: Option<PathBuf>, identifier: [u8; 12]) -> bool {
+        let mut hold = self.lock();
+        if hold.moving.as_ref() != Some(&to) || hold.place.identifier != Some(identifier) {
+            return false;
+        }
+        hold.moving = None;
+        hold.note = Some(format!("Stems moved to {}", place_name(&to)));
+        (hold.answer, hold.owns) = (if to.is_some() { Answer::Folder } else { Answer::KeepHere }, true);
+        hold.place.folder = to;
+        hold.write();
+        true
+    }
+
+    /// The session holds the instance's record as it is now (or there is no session to hold it).
+    pub(crate) fn saved(&self) -> bool {
+        let hold = self.lock();
+        match (&hold.session, hold.record()) {
+            (None, _) => true,
+            (Some(session), record) => record.is_some() && Record::decode(&session.get()) == record,
+        }
+    }
+
+    /// The move to `to` could not be completed: the old place stays, and the page says why.
+    pub(crate) fn not_moved(&self, to: Option<PathBuf>, why: &str) {
+        let mut hold = self.lock();
+        if hold.moving.as_ref() == Some(&to) {
+            hold.moving = None;
+        }
+        hold.note = Some(format!("Moving the stems to {} failed: {why}. They stay where they were", place_name(&to)));
+    }
+
+    /// The session from now on; what it holds is taken as a load is.
+    pub(crate) fn attach(&self, session: Arc<dyn SessionData>) {
+        self.lock().session = Some(Arc::clone(&session));
+        self.loaded(&session.get());
+    }
+}
+
+/// Where this instance's stems are kept, for the page, and the user's answers. Clones share it;
+/// any thread but the audio thread. The answers are written into the session at once; the files
+/// are moved and removed by the module's worker.
+#[derive(Clone)]
+pub struct Storage(pub(crate) Arc<Shelf>);
+
+/// Whether the session's folder can be used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FolderState {
+    /// No folder: the stems are in the holding place.
+    None,
+    Available,
+    /// Not there (moved, deleted, or on a drive that is not connected): "Locate", "Choose another".
+    Missing,
+    /// There, but stems cannot be written into it: they are read from it, new ones go to the
+    /// holding place.
+    ReadOnly,
+    /// There, and named by the session, but the user of this computer has not said yes to it:
+    /// stems are read from it, new ones go to the holding place, nothing in it is removed.
+    NotApproved,
+}
+
+/// What the page shows of the storage.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StorageView {
+    pub answer: Answer,
+    pub folder: Option<PathBuf>,
+    pub folder_state: FolderState,
+    /// A load brought another place: "Use the loaded" or "Keep this instance's".
+    pub loaded: Option<Record>,
+    pub identifier: Option<[u8; 12]>,
+    /// What the last operation did, or why an answer was refused.
+    pub note: Option<String>,
+}
+
+impl Storage {
+    /// What the page shows. Looks at the folder on disk: call it at the page's pace, not per sample.
+    pub fn view(&self) -> StorageView {
+        let hold = self.0.lock();
+        let folder = hold.place.folder.clone().filter(|_| hold.answer == Answer::Folder);
+        // Read-only: its permission bits say so, or a write meant for it went to the holding place.
+        let folder_state = match &folder {
+            None => FolderState::None,
+            Some(path) => match std::fs::metadata(path) {
+                Ok(data) if data.is_dir() && hold.place.home.as_deref().is_some_and(|home| !store::is_approved(home, path)) => FolderState::NotApproved,
+                Ok(data) if data.is_dir() && (hold.fell_back || data.permissions().readonly()) => FolderState::ReadOnly,
+                Ok(data) if data.is_dir() => FolderState::Available,
+                _ => FolderState::Missing,
+            },
+        };
+        // A write the host refused (with ARA, one from the worker's thread) is done again from here:
+        // the page asks on the host's main thread.
+        if hold.record().is_some_and(|record| hold.session.as_ref().is_some_and(|session| Record::decode(&session.get()) != Some(record))) {
+            hold.write();
+        }
+        // Still not taken (with ARA, every source another instance's, or no thread of the host's
+        // has asked since): the page says so.
+        let unsaved = hold.record().is_some_and(|record| hold.session.as_ref().is_some_and(|session| Record::decode(&session.get()) != Some(record)));
+        let note = if unsaved { Some(UNSAVED.to_string()) } else { hold.note.clone() };
+        StorageView { answer: hold.answer, folder, folder_state, loaded: hold.loaded.clone(), identifier: hold.place.identifier, note }
+    }
+
+    /// "Choose folder", "Locate", "Choose another": the stems are kept in `folder` from now on;
+    /// what the holding place has of this instance is brought there.
+    /// A folder the session cannot hold (its name is not text, or not `record::plain`) or that
+    /// cannot be used is refused, and the page says so.
+    pub fn choose_folder(&self, folder: PathBuf) {
+        // Picked by the user on this computer: approved for writing by that act.
+        let home = self.0.lock().place.home.clone();
+        let approved = match &home {
+            Some(home) => store::approve(home, &folder),
+            None => Ok(folder.clone()),
+        };
+        let refused = match approved {
+            // The session names it as picked (resolved, it would be a verbatim path on Windows);
+            // what it leads to is approved, and checked at each write (`store::is_approved`).
+            Ok(_) if Record { answer: Answer::Folder, identifier: None, folder: Some(folder.clone()) }.encode().is_some() => return self.answer(Answer::Folder, Some(folder)),
+            Ok(_) => "its name cannot be kept in the session".to_string(),
+            Err(error) => error.to_string(),
+        };
+        self.0.lock().note = Some(format!("The folder \"{}\" cannot be used: {refused}", folder.display()));
+    }
+
+    /// "Use this folder here": the session's folder, read until now, is written to and removed
+    /// from from now on.
+    /// "Approve": the session's folder, if it is still the one `shown` (the view the page showed
+    /// when it was clicked); else nothing, and the note says why.
+    pub fn approve_folder(&self, shown: &StorageView) {
+        let (home, folder) = {
+            let mut hold = self.0.lock();
+            if hold.place.folder != shown.folder || hold.place.identifier != shown.identifier {
+                hold.note = Some(SHOWN_CHANGED.to_string());
+                return;
+            }
+            (hold.place.home.clone(), hold.place.folder.clone())
+        };
+        let (Some(home), Some(folder)) = (home, folder) else { return };
+        match store::approve(&home, &folder) {
+            Ok(_) => {
+                self.0.lock().note = None;
+                self.0.moved();
+            }
+            Err(error) => self.0.lock().note = Some(format!("The folder \"{}\" cannot be used: {error}", folder.display())),
+        }
+    }
+
+    /// "Keep them on this computer": the holding place, and no more questions.
+    pub fn keep_here(&self) {
+        self.answer(Answer::KeepHere, None);
+    }
+
+    fn answer(&self, answer: Answer, folder: Option<PathBuf>) {
+        let mut hold = self.0.lock();
+        if hold.mover && hold.place.identifier.is_some() {
+            // The stems go first; the record names the new place once they are all there.
+            hold.note = Some(format!("Moving the stems to {}…", place_name(&folder)));
+            (hold.moving, hold.owns) = (Some(folder), true);
+            return;
+        }
+        (hold.answer, hold.owns, hold.note) = (answer, true, None);
+        hold.place.folder = folder;
+        hold.write();
+        drop(hold);
+        self.0.moved();
+    }
+
+    /// The load's record replaces this instance's: its place, its answer, its identifier. The
+    /// page names its folder on the button, so the click approves it.
+    /// "Use the loaded": the record a load brought, if it is still the one `shown`; else nothing,
+    /// and the note says why.
+    pub fn use_loaded(&self, shown: &StorageView) {
+        let mut hold = self.0.lock();
+        if hold.loaded != shown.loaded {
+            hold.note = Some(SHOWN_CHANGED.to_string());
+            return;
+        }
+        let Some(record) = hold.loaded.take() else { return };
+        hold.moving = None;
+        if let (Some(home), Some(folder)) = (&hold.place.home, &record.folder) {
+            let _ = store::approve(home, folder);
+        }
+        hold.take(record);
+        hold.write();
+        drop(hold);
+        self.0.moved();
+    }
+
+    /// This instance's record stays, and goes back into the session.
+    pub fn keep_own(&self) {
+        let mut hold = self.0.lock();
+        hold.loaded = None;
+        hold.write();
+    }
+
+    /// "Remove": this instance's stems go from its folders (only the store's files), if the place
+    /// is still the one `shown` (the view the page showed when it was clicked). What plays now
+    /// stays until the plugin is closed. The note says what was done.
+    pub fn remove(&self, shown: &StorageView) {
+        self.0.lock().orders.push(Order::Remove { folder: shown.folder.clone(), identifier: shown.identifier });
+    }
+
+    /// Removes the stems in the session's folder that no list names any more, if it is still `shown`'s.
+    pub fn remove_unused(&self, shown: &StorageView) {
+        self.0.lock().orders.push(Order::RemoveUnused { folder: shown.folder.clone() });
+    }
+}
+
+/// What `SessionData::on_load` takes.
+type Listener = Box<dyn Fn(&[u8]) + Send + Sync>;
+
+/// The session's listener: it reaches the shelf while the module lives, and nothing after.
+pub(crate) fn listener(shelf: &Arc<Shelf>) -> Listener {
+    let shelf: Weak<Shelf> = Arc::downgrade(shelf);
+    Box::new(move |bytes| {
+        if let Some(shelf) = shelf.upgrade() {
+            shelf.loaded(bytes);
+        }
+    })
+}
+
+/// The worker's look: the place, when it changed since `seen`.
+pub(crate) fn changed(shelf: &Shelf, seen: &mut u32) -> Option<Place> {
+    let now = shelf.version.load(Acquire);
+    (now != *seen).then(|| {
+        *seen = now;
+        shelf.lock().place.clone()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Second look, item 1 (c): a move that ends after it was cancelled, or after a load named
+    /// another instance, changes nothing.
+    #[test]
+    fn a_move_that_ends_after_it_was_called_off_changes_nothing() {
+        let shelf = Shelf::default();
+        shelf.lock().place.identifier = Some([1; 12]);
+        let to = Some(PathBuf::from("/nowhere/b"));
+        // Called off: nothing is moving any more.
+        assert!(!shelf.arrived(to.clone(), [1; 12]));
+        assert_eq!(shelf.lock().place.folder, None);
+        // Another instance now: the move was this one's.
+        shelf.lock().moving = Some(to.clone());
+        shelf.lock().place.identifier = Some([2; 12]);
+        assert!(!shelf.arrived(to.clone(), [1; 12]));
+        let place = shelf.lock().place.clone();
+        assert_eq!((place.folder, place.identifier), (None, Some([2; 12])));
+        // Still wanted, by the same instance: it arrives.
+        shelf.lock().place.identifier = Some([1; 12]);
+        assert!(shelf.arrived(to.clone(), [1; 12]));
+        assert_eq!(shelf.lock().place.folder, to);
+    }
+}

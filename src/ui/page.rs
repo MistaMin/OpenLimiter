@@ -142,6 +142,8 @@ pub struct Live<'a> {
     pub sample_rate: f32,
     /// Seconds since the last tick.
     pub dt: f32,
+    /// Where Stem Mastering keeps its stems, as the editor last looked.
+    pub storage: Option<&'a stem_master::StorageView>,
 }
 
 /// What a page may do to the host: gestures on parameters, by host index.
@@ -150,6 +152,10 @@ pub struct Io<'a> {
     pub(super) mods: openplugin::core::editor::Modifiers,
     pub(super) values: &'a mut [f32],
     pub(super) touched: &'a mut Vec<usize>,
+    /// Stem Mastering's storage, for the user's answers on its page.
+    pub(super) storage: Option<&'a stem_master::Storage>,
+    /// The page asks for the system's folder chooser.
+    pub(super) want_folder: &'a mut bool,
 }
 
 impl Io<'_> {

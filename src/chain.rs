@@ -248,6 +248,13 @@ impl Chain {
     }
 
     /// Tells every module whether the host renders offline.
+    /// The host's session for the modules' bytes: every module gets the same handle.
+    pub fn set_session(&mut self, session: std::sync::Arc<dyn olm_api::SessionData>) {
+        for slot in &mut self.slots {
+            slot.module.set_session(std::sync::Arc::clone(&session));
+        }
+    }
+
     pub fn set_offline(&mut self, offline: bool) {
         for slot in &mut self.slots {
             slot.module.set_offline(offline);
@@ -396,6 +403,60 @@ mod tests {
                 *s = *s * self.gain + self.offset;
             }
         }
+    }
+
+    /// Bytes in memory, as a format would keep them.
+    struct Memory(std::sync::Mutex<Vec<u8>>);
+
+    impl olm_api::SessionData for Memory {
+        fn get(&self) -> std::sync::Arc<[u8]> {
+            self.0.lock().unwrap().as_slice().into()
+        }
+        fn set(&self, bytes: &[u8]) -> bool {
+            *self.0.lock().unwrap() = bytes.to_vec();
+            true
+        }
+        fn on_load(&self, _listener: Box<dyn Fn(&[u8]) + Send + Sync>) -> Box<dyn std::any::Any + Send> {
+            Box::new(())
+        }
+        fn generation(&self) -> u64 {
+            0
+        }
+    }
+
+    /// Keeps the session it is handed.
+    struct Keeps(Option<std::sync::Arc<dyn olm_api::SessionData>>);
+
+    impl Module for Keeps {
+        fn params(&self) -> &'static [ParamDesc] {
+            &AFFINE
+        }
+        fn prepare(&mut self, _: f32, _: usize) {}
+        fn reset(&mut self) {}
+        fn set_param(&mut self, _: usize, _: f32) {}
+        fn latency(&self) -> usize {
+            0
+        }
+        fn process(&mut self, _: &mut [f32], _: &mut [f32]) {}
+        fn set_session(&mut self, session: std::sync::Arc<dyn olm_api::SessionData>) {
+            session.set(b"kept");
+            self.0 = Some(session);
+        }
+    }
+
+    #[test]
+    fn every_module_gets_the_same_session() {
+        let modules: Vec<(&'static str, &'static str, Box<dyn Module>)> = vec![
+            ("", "First", Box::new(Keeps(None))),
+            ("b", "Plain", Box::new(Affine { gain: 1.0, offset: 0.0, delay: 0 })),
+            ("c", "Third", Box::new(Keeps(None))),
+        ];
+        let mut c = Chain::new(modules);
+        let memory: std::sync::Arc<dyn olm_api::SessionData> = std::sync::Arc::new(Memory(std::sync::Mutex::new(Vec::new())));
+        c.set_session(std::sync::Arc::clone(&memory));
+        // Both modules that keep it hold the plugin's handle (the plain one ignores it), and wrote through it.
+        assert_eq!(std::sync::Arc::strong_count(&memory), 3);
+        assert_eq!(&*memory.get(), b"kept");
     }
 
     fn chain() -> Chain {

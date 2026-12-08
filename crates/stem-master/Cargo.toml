@@ -26,6 +26,10 @@ reso-suppress = { path = "../reso-suppress" }
 # The reverb engine of the vocals' send: the owner's own (MIT), copied unchanged.
 sp9ce-engine = { path = "crates/sp9ce-engine" }
 
+# The plug-in binary kept loaded while a worker that did not end in time ends on its own (`pin`).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 # Only the budget example measures it, for comparison.
 limiter-wall = { path = "../limiter-wall" }

@@ -459,7 +459,7 @@ fn view_reports_state_and_errors() {
     m.set_model(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"));
     wait_for(&mut m, STATE_ANALYSING);
     wait_for(&mut m, STATE_ERROR);
-    assert_eq!(view(&m)[VIEW_ERROR], ERROR_ENGINE as f32);
+    assert_eq!(view(&m)[VIEW_ERROR], ERROR_MODEL_UNUSABLE as f32, "a file the engine cannot take as a model is said so");
     m.set_model(&model().with_file_name("toy3.onnx"));
     wait_for(&mut m, STATE_ANALYSING);
     wait_for(&mut m, STATE_ERROR);

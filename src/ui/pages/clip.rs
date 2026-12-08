@@ -821,7 +821,7 @@ mod tests {
         let mut view = [0.0f32; vw::LEN];
         let mut page = Clip::default();
         let tick = |page: &mut Clip, view: &[f32]| {
-            let live = Live { view, gr: 0.0, gr_hist: &hist, hist_rate: 30.0, audio: None, key: (false, -120.0), latency: 0, sample_rate: 48_000.0, dt: 1.0 / 30.0 };
+            let live = Live { view, gr: 0.0, gr_hist: &hist, hist_rate: 30.0, audio: None, key: (false, -120.0), latency: 0, sample_rate: 48_000.0, dt: 1.0 / 30.0, storage: None };
             page.tick(&cx, &live)
         };
         let at = vw::hist_lane(2);
@@ -857,7 +857,8 @@ mod tests {
             let snapshot = values.clone();
             let cx = Ctx { t: theme(ThemeId::Dark), values: &snapshot, slot: Some(slot()), base: info.base, count: info.count, zones: Zones::new(true), more: false, sample_rate: 48_000.0, key_present: false };
             let mut touched = Vec::new();
-            let mut io = Io { host: &host, mods: Modifiers::NONE, values, touched: &mut touched };
+            let mut want_folder = false;
+            let mut io = Io { host: &host, mods: Modifiers::NONE, values, touched: &mut touched, storage: None, want_folder: &mut want_folder };
             page.pointer(ev, &cx, &mut io)
         };
         let at = |u: f32, v: f32| (g.curve_x(u), g.curve_y(v));

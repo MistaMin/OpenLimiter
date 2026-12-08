@@ -3,6 +3,9 @@
 mod clip;
 mod codec;
 mod stems;
+// shortcut: the first-run screen is not shown until the install crate is wired; it is then.
+#[allow(dead_code)]
+mod first_run;
 mod generic;
 
 mod decomp;

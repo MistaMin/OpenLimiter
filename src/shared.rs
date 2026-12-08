@@ -92,6 +92,10 @@ pub struct Shared {
     out_head: AtomicUsize,
     /// Every host parameter's plain value, so a new editor starts from the real state.
     values: Box<[AtomicU32]>,
+    /// Stem Mastering's door, for the ARA feed (`ara.rs`); set when the chain is made.
+    pub stems_door: std::sync::OnceLock<stem_master::Door>,
+    /// Where Stem Mastering keeps its stems, for the editor's page.
+    pub stems_storage: std::sync::OnceLock<stem_master::Storage>,
 }
 
 fn zeros(len: usize) -> Box<[AtomicU32]> {
@@ -140,6 +144,8 @@ impl Default for Shared {
             out: zeros(OUT_LEN),
             out_head: AtomicUsize::new(0),
             values: crate::INFO.params.iter().map(|p| AtomicU32::new(p.default.to_bits())).collect(),
+            stems_door: std::sync::OnceLock::new(),
+            stems_storage: std::sync::OnceLock::new(),
         }
     }
 }
