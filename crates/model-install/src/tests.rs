@@ -339,13 +339,25 @@ fn the_models_folder_per_system_and_its_override() {
     }
 }
 
+/// The model expected is the one the stems crate makes (`crates/stems/tools/make-model.sh`), when
+/// it is on disk (it is not in the repository).
+#[test]
+fn the_stem_model_expected_is_the_one_the_stems_crate_makes() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../stems/build/4stems.onnx");
+    if !path.is_file() {
+        eprintln!("skipped: {} not found", path.display());
+        return;
+    }
+    assert!(load_file(&STEM_MODEL, &path).is_ok(), "{} is not the model expected (its size or SHA-256)", path.display());
+}
+
 #[test]
 fn the_stem_model_is_named_by_its_hash() {
     // A neutral name with the hash, on disk and in the address: the origin is in the terms only.
-    assert_eq!(STEM_MODEL.file_name().as_deref(), Some("stem-model-873d9539.onnx"));
+    assert_eq!(STEM_MODEL.file_name().as_deref(), Some("stem-model-bb44d308.onnx"));
     assert!(MODEL_ADDRESS.starts_with("https://"));
     assert!(fetch::check_address(MODEL_ADDRESS).is_some());
-    assert!(MODEL_ADDRESS.ends_with("/stem-model-873d9539.onnx"), "{MODEL_ADDRESS}");
+    assert!(MODEL_ADDRESS.ends_with("/stem-model-bb44d308.onnx"), "{MODEL_ADDRESS}");
     // Names that could leave the folder are refused.
     for name in ["../x", "a/b", "a\\b", "", "A"] {
         assert_eq!(Model { name, ..STEM_MODEL }.file_name(), None, "{name}");

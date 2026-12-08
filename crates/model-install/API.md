@@ -7,8 +7,8 @@ caller's thread: `accept_terms` (see its row) and dropping the `Installer` (at m
 
 ## The model and where it lives
 
-- `STEM_MODEL: Model`: 157,214,490 bytes, SHA-256 `873d9539…7522`. On disk it is
-  `stem-model-873d9539.onnx` (`Model::file_name`), in the models folder. The model's origin and
+- `STEM_MODEL: Model`: 157,214,601 bytes, SHA-256 `bb44d308…8de4`. On disk it is
+  `stem-model-bb44d308.onnx` (`Model::file_name`), in the models folder. The model's origin and
   licence are named in the terms the page shows, not in a file name or the address.
 - `models_dir() -> Option<PathBuf>`: the models folder for this user, shared by every format, instance
   and host:
@@ -16,7 +16,7 @@ caller's thread: `accept_terms` (see its row) and dropping the `Installer` (at m
   - Windows: `%LOCALAPPDATA%\OpenGrid\OpenLimiter\models`
   - Linux: `$XDG_DATA_HOME` (or `~/.local/share`) `/OpenGrid/OpenLimiter/models`
 - `MODEL_ADDRESS`: the download address, in one place: a neutral file name on OpenGrid's server
-  (`…/stem-model-873d9539.onnx`). It is a placeholder until the owner names the server.
+  (`…/stem-model-bb44d308.onnx`). It is a placeholder until the owner names the server.
 - `address_host(address)`: the host, for "Could not reach <host>".
 - **Test and developer settings, never for users:** `OPENLIMITER_MODEL_DIR` (an absolute path)
   replaces the models folder, and `OPENLIMITER_MODEL_URL` replaces the address. The address must be
@@ -51,7 +51,7 @@ caller's thread: `accept_terms` (see its row) and dropping the `Installer` (at m
 |---|---|---|
 | `state() -> State` | every frame or timer tick while the page shows | atomics only, never waits |
 | `terms_accepted() -> bool` | building the page | no file access: the opening check read the terms |
-| `accept_terms() -> Result<(), Failure>` | the user ticks "I accept these terms", **off the UI thread** | writes `stem-model-873d9539.terms` (a few bytes) beside the model on the caller's thread: creates, writes and syncs a temporary, renames it over (Windows: tried again up to 20 times 5 ms apart while another tick renames, then flushed) and syncs the folder. Usually a few ms on a local disk; a slow or stalled disk (a network folder, a disk waking) holds the caller as long. Call it from a thread of the page's own, not the UI thread |
+| `accept_terms() -> Result<(), Failure>` | the user ticks "I accept these terms", **off the UI thread** | writes `stem-model-bb44d308.terms` (a few bytes) beside the model on the caller's thread: creates, writes and syncs a temporary, renames it over (Windows: tried again up to 20 times 5 ms apart while another tick renames, then flushed) and syncs the folder. Usually a few ms on a local disk; a slow or stalled disk (a network folder, a disk waking) holds the caller as long. Call it from a thread of the page's own, not the UI thread |
 | `download() -> Result<(), Refused>` | click on Download, Resume, Try again or Install again | starts the install thread; the only call that sends a request |
 | `install_from_file(&path) -> Result<(), Refused>` | the path from `take_file_dialog` | checks and copies on the install thread |
 | `cancel()` | click on Cancel | returns at once; the state follows at once while bytes come or a file is checked, else when the system call in progress returns (see "Closing the editor"); a download keeps its partial file for Resume |

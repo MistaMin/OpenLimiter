@@ -42,19 +42,19 @@ pub struct Model {
 }
 
 /// The stem model: the 4-stem separation model, full precision (`crates/stems/build/4stems.onnx`,
-/// hashed 2026-12-07; hash it again at the release). Its origin and attribution are in the terms the
+/// made by `crates/stems/tools/make-model.sh` and hashed 2026-12-08; hash it again at the release). Its origin and attribution are in the terms the
 /// page shows, nowhere else.
 pub const STEM_MODEL: Model = Model {
     name: "stem-model",
-    size: 157_214_490,
-    sha256: "873d953929f1704fe9129719b3cfa21877142918ef41b89516eddd61942a7522",
+    size: 157_214_601,
+    sha256: "bb44d308d7626d927a6ce05c02ad843303cbfd9e779b7ea9c79d3f0d449f8de4",
 };
 
 /// Where the model is downloaded from: a neutral file name on OpenGrid's server. The one place of
 /// the address.
 /// shortcut: a placeholder in the reserved `.invalid` domain (never resolves) until the owner names
 /// the server; the release cannot be cut before this is the real address.
-pub const MODEL_ADDRESS: &str = "https://models.invalid/openlimiter/stem-model-873d9539.onnx";
+pub const MODEL_ADDRESS: &str = "https://models.invalid/openlimiter/stem-model-bb44d308.onnx";
 
 /// Replaces [`MODEL_ADDRESS`] when set: a test and developer setting, never for users. Must be
 /// `https` in a build.
@@ -71,7 +71,7 @@ pub const DROP_WAIT: Duration = Duration::from_millis(100);
 const PAYLOAD: u64 = (1 << 56) - 1;
 
 impl Model {
-    /// The installed file's name, `stem-model-873d9539.onnx`; `None` for a malformed model.
+    /// The installed file's name, `stem-model-bb44d308.onnx`; `None` for a malformed model.
     pub fn file_name(&self) -> Option<String> {
         self.stem().map(|stem| format!("{stem}.onnx"))
     }
