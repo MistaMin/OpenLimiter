@@ -863,30 +863,37 @@ fn the_view_and_the_page_actions_touch_no_file_on_the_callers_thread() {
 
 
 /// Review of stems-forget, 2a: a look at the folders that hangs (a network share) holds up
-/// neither the view nor the page, and the page learns of a folder gone once the look comes back.
+/// neither the view nor the page, and the page learns of an approved folder gone once the look
+/// comes back. (The folder that goes is approved and not in use: Windows does not rename a folder
+/// in use.)
 #[test]
 fn a_stalled_look_at_the_folders_holds_up_neither_the_view_nor_the_page() {
     let home = scratch("stalled-look");
-    let folder = scratch("stalled-look-folder");
+    let (other, folder) = (scratch("stalled-look-other"), scratch("stalled-look-folder"));
+    std::fs::create_dir_all(&other).unwrap();
     std::fs::create_dir_all(&folder).unwrap();
     let mut m = start(home_only(&home), RATE);
     let storage = m.storage();
-    storage.choose_folder(folder.clone());
-    until(&mut m, "the folder is in use", |m| m.storage().view().answer == Answer::Folder && m.storage().view().folder_state == FolderState::Available);
+    // Picked once, so approved; then the stems are kept in another folder.
+    for picked in [&other, &folder] {
+        storage.choose_folder(picked.clone());
+        until(&mut m, "the folder is in use", |m| m.storage().view().folder.as_ref() == Some(picked) && m.storage().view().folder_state == FolderState::Available);
+    }
+    let gone = std::fs::canonicalize(&other).unwrap();
     m.hold_storage_look(Duration::from_millis(1500));
     let away = scratch("stalled-look-away");
-    std::fs::rename(&folder, &away).unwrap();
+    std::fs::rename(&other, &away).unwrap();
     // The page goes on asking, as the editor does each frame, until it learns the folder is gone.
     let begun = Instant::now();
     let mut slowest = Duration::ZERO;
     loop {
         let asked = Instant::now();
-        let state = storage.view().folder_state;
+        let unreachable = storage.view().unreachable;
         slowest = slowest.max(asked.elapsed());
-        if state == FolderState::Missing {
+        if unreachable == std::slice::from_ref(&gone) {
             break;
         }
-        assert!(begun.elapsed() < WAIT, "the page did not learn the folder is gone: {:?}, folder there again: {}", storage.view(), folder.exists());
+        assert!(begun.elapsed() < WAIT, "the page did not learn the folder is gone: {:?}", storage.view());
         m.set_transport(false, 0);
         m.process(&mut [0.0; 16], &mut [0.0; 16]);
         std::thread::sleep(Duration::from_millis(5));
@@ -894,7 +901,7 @@ fn a_stalled_look_at_the_folders_holds_up_neither_the_view_nor_the_page() {
     assert!(begun.elapsed() >= Duration::from_millis(1400), "the look was held meanwhile");
     assert!(slowest < Duration::from_millis(50), "the view waited {slowest:?} for the look");
     drop(m);
-    for dir in [home, folder, away] {
+    for dir in [home, other, folder, away] {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
