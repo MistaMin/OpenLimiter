@@ -168,6 +168,8 @@ pub(crate) struct Shared {
     /// stored `state` accounts for: see `reported_state`.
     pub(crate) supplies: AtomicU64,
     pub(crate) supplies_seen: AtomicU64,
+    /// A feed is handing an edit over (`Door::handing`).
+    pub(crate) handing: AtomicBool,
     /// Analyses started, and pages whose stems the worker took from disk: for the read-out.
     pub(crate) analyses: AtomicU32,
     pub(crate) found: AtomicU32,
@@ -255,6 +257,7 @@ impl Worker {
             supplied: Mutex::new(Vec::new()),
             supplies: AtomicU64::new(0),
             supplies_seen: AtomicU64::new(0),
+            handing: AtomicBool::new(false),
             analyses: AtomicU32::new(0),
             found: AtomicU32::new(0),
             missed: AtomicU32::new(0),
@@ -979,12 +982,12 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
 }
 
 /// The state as the page and the door report it: while a stretch handed over waits for the worker
-/// (more were handed over than the stored state accounts for), "ready" is "captured": the stems
-/// are not yet those of what was handed over.
+/// (more were handed over than the stored state accounts for), or a feed is still handing an edit
+/// over, "ready" is "captured": the stems are not yet those of what was handed over.
 pub(crate) fn reported_state(shared: &Shared) -> u32 {
     let seen = shared.supplies_seen.load(Acquire);
     let state = shared.state.load(Acquire);
-    if state == STATE_READY && shared.supplies.load(Acquire) != seen {
+    if state == STATE_READY && (shared.handing.load(Acquire) || shared.supplies.load(Acquire) != seen) {
         STATE_CAPTURED
     } else {
         state

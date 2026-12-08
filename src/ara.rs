@@ -420,15 +420,27 @@ fn feed(state: &State, plays: &[Play], format: Option<(f64, usize)>, fed: &mut H
     (*first, *generation) = (true, door.generation());
     let gains = LAYOUT.input_gain.map(|index| 10f32.powf(plugin.value(index).unwrap_or(0.0) / 20.0));
     let (parts, islands) = islands(plays, rate);
-    for island in &islands {
+    let marked = islands.iter().map(|island| {
         let mark = Mark {
             parts: island.parts.iter().map(|&p| (parts[p].from, parts[p].to, parts[p].offset, &plays[parts[p].play])).map(|(from, to, offset, play)| (play.audio.key.0, play.audio.content, from, to, offset)).collect(),
             gains: gains.map(f32::to_bits),
             channels,
         };
-        if fed.get(&(island.start, island.end)) == Some(&mark) {
-            continue;
+        (island, mark)
+    });
+    let todo: Vec<(&Island, Mark)> = marked.filter(|(island, mark)| fed.get(&(island.start, island.end)) != Some(mark)).collect();
+    // The module does not report ready until the whole edit is handed over, however it is cut.
+    struct Handing<'a>(&'a Door);
+    impl Drop for Handing<'_> {
+        fn drop(&mut self) {
+            self.0.handing(false);
         }
+    }
+    let _handing = (!todo.is_empty()).then(|| {
+        door.handing(true);
+        Handing(door)
+    });
+    for (island, mark) in todo {
         if lock(state).stop {
             return;
         }

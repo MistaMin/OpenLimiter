@@ -59,3 +59,21 @@ fn a_stretch_handed_over_is_not_ready_before_the_worker_took_it_in() {
     wait_ready(&mut m, RATE, 4);
     assert_eq!(door.state(), Some(STATE_READY));
 }
+
+/// While the feed says it is handing an edit over (in more than one stretch, the next not given
+/// yet), the module does not report ready: the stems are not yet those of the whole edit.
+#[test]
+fn ready_waits_while_an_edit_is_being_handed_over() {
+    let mut m = StemMaster::default();
+    m.set_model(&model());
+    m.prepare(RATE, BLOCK);
+    let door = m.door();
+    let (left, right) = music(4 * PAGE, 5);
+    assert!(door.supply(0, &left, &right));
+    wait_ready(&mut m, RATE, 4);
+    door.handing(true);
+    assert_eq!(door.state(), Some(STATE_CAPTURED), "an edit is being handed over");
+    assert_eq!(view(&m)[VIEW_STATE], STATE_CAPTURED as f32);
+    door.handing(false);
+    assert_eq!(door.state(), Some(STATE_READY));
+}
