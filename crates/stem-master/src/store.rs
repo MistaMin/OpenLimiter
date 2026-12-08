@@ -649,8 +649,12 @@ const ANY_PAGES: usize = 1 << 21;
 /// any file, so nothing may be removed on the strength of this answer.
 fn names_in<'a>(dirs: impl Iterator<Item = &'a Path>) -> Option<BTreeSet<Key>> {
     let mut names = BTreeSet::new();
-    for file in dirs.flat_map(|dir| newest(dir, ".list")).filter(|file| named(&file.2, 24, ".list")) {
-        names.extend(read_list(&file.2, ANY_PAGES)?.entries.into_values().map(|entry| entry.file));
+    for dir in dirs {
+        // A place that cannot be listed may hold lists: what they name is not known.
+        fs::read_dir(dir).ok()?;
+        for file in newest(dir, ".list").into_iter().filter(|file| named(&file.2, 24, ".list")) {
+            names.extend(read_list(&file.2, ANY_PAGES)?.entries.into_values().map(|entry| entry.file));
+        }
     }
     Some(names)
 }
@@ -979,6 +983,10 @@ pub(crate) struct Disk {
     whole_at: Option<(PathBuf, BTreeSet<Key>)>,
     /// A move's old place and new one: the old one is cleared once the session names the new.
     leaving: Option<(PathBuf, PathBuf)>,
+    /// This instance's list in a move's destination as it was before the move wrote its own
+    /// there: its path, and its bytes (`None`: there was none). Put back if the move is called
+    /// off (`take_back`).
+    list_before: Option<(PathBuf, Option<Vec<u8>>)>,
     /// Pages of other lists in these folders, by key, and what the folders looked like then.
     others: Option<Others>,
     /// Locks for final names this instance is using in the holding place.
@@ -1014,6 +1022,7 @@ impl Disk {
             fell_back: false,
             whole_at: None,
             leaving: None,
+            list_before: None,
         };
         disk.identify(false);
         Some(disk)
@@ -1389,6 +1398,12 @@ impl Disk {
         self.whole_at = Some((to.to_path_buf(), there));
         let Some(file) = missing else {
             let home = self.home.clone();
+            let path = list_path(to, &self.identifier);
+            if self.list_before.as_ref().is_none_or(|(before, _)| *before != path) {
+                // A list there that cannot be read whole is not replaced: `write_list` refuses it.
+                let bytes = fs::symlink_metadata(&path).is_ok().then(|| read_own(&path, list_most(ANY_PAGES))).flatten();
+                self.list_before = Some((path, bytes));
+            }
             write_list(&home, to, &self.identifier, &self.list, &self.gone, self.pages).map_err(|error| error.to_string())?;
             return match read_list(&list_path(to, &self.identifier), self.pages) {
                 Some(_) => Ok(false),
@@ -1414,15 +1429,30 @@ impl Disk {
         Ok(true)
     }
 
-    /// A move that did not complete: the files it put into `to` go, unless a list there names them.
-    pub(crate) fn take_back(&self, to: &Path, placed: &[PathBuf]) {
+    /// A move that did not complete, or was called off: `to` is left as it was before the move.
+    /// The files the move put there go, unless another list there names them (one that cannot be
+    /// read may: then they all stay), and this instance's list there is put back as it was (none,
+    /// or the older one).
+    pub(crate) fn take_back(&mut self, to: &Path, placed: &[PathBuf]) {
         let Ok(_one) = publication(&self.home) else { return };
-        // A list there that cannot be read may name what was put there: it all stays.
-        let Some(named_there) = names_in(std::iter::once(to)) else { return };
-        for path in placed {
-            if key_of(path).is_some_and(|key| !named_there.contains(&key)) {
-                let _ = unlink_checked(path, false);
+        let own = list_path(to, &self.identifier);
+        let others = newest(to, ".list").into_iter().map(|file| file.2).filter(|path| named(path, 24, ".list") && *path != own);
+        let named_there: Option<BTreeSet<Key>> = others.map(|path| read_list(&path, ANY_PAGES).map(|list| list.entries.into_values().map(|entry| entry.file))).try_fold(BTreeSet::new(), |mut all, files| {
+            all.extend(files?);
+            Some(all)
+        });
+        if let Some(named_there) = named_there {
+            for path in placed {
+                if key_of(path).is_some_and(|key| !named_there.contains(&key)) {
+                    let _ = unlink_checked(path, false);
+                }
             }
+        }
+        if let Some((path, before)) = self.list_before.take().filter(|(path, _)| *path == own) {
+            let _ = match before {
+                Some(bytes) => put(to, &format!("{}.list", hex(&self.identifier)), &bytes).is_ok(),
+                None => unlink_checked(&path, true),
+            };
         }
     }
 
@@ -1437,6 +1467,7 @@ impl Disk {
             self.leaving = Some((old, new));
         }
         self.whole_at = None;
+        self.list_before = None;
         self.dirty = true;
     }
 
@@ -1540,7 +1571,11 @@ impl Disk {
     /// As `named_anywhere`, without the lists in `except`.
     fn named_except(&self, except: Option<&Path>) -> Option<BTreeSet<Key>> {
         let except = except.and_then(|dir| fs::canonicalize(dir).ok());
-        let mut places: Vec<PathBuf> = [self.home.clone()].into_iter().chain(approved_folders(&self.home)).chain(self.folder.clone()).filter_map(|dir| fs::canonicalize(dir).ok()).filter(|dir| Some(dir) != except.as_ref()).collect();
+        // A place that cannot be reached (a drive unplugged, a folder renamed away) may hold a list
+        // naming stems that fell back to the holding place: like a list that cannot be read, it
+        // stops every removal that relies on lists.
+        let mut places: Vec<PathBuf> = [self.home.clone()].into_iter().chain(approved_folders(&self.home)).chain(self.folder.clone()).map(|dir| fs::canonicalize(dir).ok()).collect::<Option<_>>()?;
+        places.retain(|dir| Some(dir) != except.as_ref());
         places.sort();
         places.dedup();
         names_in(places.iter().map(PathBuf::as_path))

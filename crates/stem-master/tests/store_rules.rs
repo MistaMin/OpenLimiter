@@ -936,3 +936,82 @@ fn approval_is_of_the_folder_itself_not_of_its_name() {
     assert!(stems_files(&folder).is_empty(), "nor when opened after");
     assert_eq!(stems_files(&dir.home()).len(), 2, "both are kept on this computer");
 }
+
+/// Confirm of the last round, 1c: a move called off when it is complete (its list written there,
+/// the session not yet naming the folder) leaves the destination exactly as it was: no file the
+/// move placed, and this instance's list there as it was before, absent or older.
+#[test]
+fn a_move_called_off_at_its_end_leaves_the_destination_as_it_was() {
+    let dir = Scratch::new("move-called-off");
+    let to = dir.0.join("chosen");
+    fs::create_dir(&to).unwrap();
+    fs::write(to.join("notes.txt"), b"the user's").unwrap();
+    let id = [21; 12];
+    let place = Place { home: Some(dir.home()), folder: None, identifier: Some(id) };
+    let mut open = Disk::open(&place, 48_000, Some(&dir.model()), PAGES).unwrap();
+    keep(&mut open, 0, [4; 32], [0.25; 4]);
+    open.flush();
+    let snapshot = |d: &std::path::Path| -> std::collections::BTreeMap<std::ffi::OsString, Vec<u8>> { fs::read_dir(d).unwrap().flatten().map(|entry| (entry.file_name(), fs::read(entry.path()).unwrap())).collect() };
+    for older_list in [false, true] {
+        if older_list {
+            // An older list of this instance there, naming the first page only; the instance has
+            // a second page since.
+            fs::copy(list_path(&dir.home(), &id), list_path(&to, &id)).unwrap();
+            keep(&mut open, 1, [5; 32], [0.5; 4]);
+            open.flush();
+        }
+        let before = snapshot(&to);
+        let mut placed = Vec::new();
+        while open.move_step(&to, &mut placed).unwrap() {}
+        assert!(!placed.is_empty() && list_path(&to, &id).is_file(), "the move is complete: its files and its list are there");
+        open.take_back(&to, &placed);
+        let after = snapshot(&to);
+        assert!(after == before, "older list {older_list}: before {:?}, after {:?}", before.keys().collect::<Vec<_>>(), after.keys().collect::<Vec<_>>());
+    }
+}
+
+/// Confirm of the last round: an approved folder that cannot be read (a drive unplugged, a folder
+/// renamed away) may hold a list naming stems in the holding place (they fell back there when the
+/// folder refused them). Every removal that relies on lists stops: another instance's Remove
+/// and the clearing after another instance's move keep those stems.
+#[test]
+fn an_approved_folder_that_cannot_be_read_stops_removal() {
+    let dir = Scratch::new("offline-folder");
+    let home = dir.home();
+    let folder = dir.0.join("session-a");
+    fs::create_dir(&folder).unwrap();
+    approve(&home, &folder).unwrap();
+    let mut a = Disk::open(&Place { home: Some(home.clone()), folder: Some(folder.clone()), identifier: Some([31; 12]) }, 48_000, Some(&dir.model()), PAGES).unwrap();
+    keep(&mut a, 0, [6; 32], [0.25; 4]);
+    a.flush();
+    drop(a);
+    // Its stems fell back to the holding place: only its list is in the folder.
+    for file in stems_files(&folder) {
+        fs::rename(&file, home.join(file.file_name().unwrap())).unwrap();
+    }
+    assert_eq!(stems_files(&home).len(), 1);
+    fs::rename(&folder, dir.0.join("session-a-unplugged")).unwrap();
+
+    // Another instance with the same audio: the same stem file. Its Remove keeps it.
+    let mut b = Disk::open(&Place { home: Some(home.clone()), folder: None, identifier: Some([32; 12]) }, 48_000, Some(&dir.model()), PAGES).unwrap();
+    keep(&mut b, 0, [6; 32], [0.25; 4]);
+    b.flush();
+    assert_eq!(stems_files(&home).len(), 1, "one file for both");
+    b.remove();
+    assert_eq!(stems_files(&home).len(), 1, "Remove: the list in the folder that cannot be read may name it");
+    drop(b);
+
+    // A third moves to a folder of its own; clearing the holding place after keeps the file.
+    let other = dir.0.join("session-c");
+    fs::create_dir(&other).unwrap();
+    approve(&home, &other).unwrap();
+    let mut c = Disk::open(&Place { home: Some(home.clone()), folder: None, identifier: Some([33; 12]) }, 48_000, Some(&dir.model()), PAGES).unwrap();
+    keep(&mut c, 0, [6; 32], [0.25; 4]);
+    c.flush();
+    let mut placed = Vec::new();
+    while c.move_step(&other, &mut placed).unwrap() {}
+    c.arrive(Some(other.clone()));
+    assert!(c.leaving());
+    c.leave();
+    assert_eq!(stems_files(&home).len(), 1, "a move's clearing: the list in the folder that cannot be read may name it");
+}

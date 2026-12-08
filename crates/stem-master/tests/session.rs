@@ -307,6 +307,13 @@ fn a_chosen_folder_gets_the_stems_and_remove_takes_only_the_instances() {
     let before = stems_in(&folder);
     // The approval went with the holding place: the page asks again, and nothing is removed before.
     assert_eq!(next.storage().view().folder_state, FolderState::NotApproved);
+    // A click on Approve that the page painted for another place (it changed between the paint
+    // and the click) approves nothing, and says why.
+    let mut stale = next.storage().view();
+    stale.folder = Some(other.clone());
+    next.storage().approve_folder(&stale);
+    assert_eq!(next.storage().view().folder_state, FolderState::NotApproved, "Approve acted on a place it did not show");
+    assert!(next.storage().view().note.is_some_and(|note| note.contains("changed since")), "{:?}", next.storage().view().note);
     next.storage().approve_folder(&next.storage().view());
     assert_eq!(next.storage().view().folder_state, FolderState::Available);
     next.storage().remove(&next.storage().view());
