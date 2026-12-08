@@ -4,6 +4,9 @@
 //! Everything is an atomic, so the audio thread never blocks or allocates.
 
 use std::sync::atomic::{AtomicU32, AtomicU8, AtomicUsize, Ordering};
+use std::sync::Mutex;
+
+use openplugin::core::Gesture;
 
 /// History entries kept. One entry covers `1 / HIST_RATE` seconds.
 pub const HIST: usize = 4096;
@@ -61,7 +64,6 @@ pub struct Shared {
     soft_clip: AtomicU32,
     /// Sidechain key: whether the host feeds one, and its peak since the editor last looked.
     key_present: AtomicU32,
-    key_peak: AtomicU32,
     loud_in: Box<[AtomicU32]>,
     loud_out: Box<[AtomicU32]>,
     loud_head: AtomicUsize,
@@ -70,23 +72,13 @@ pub struct Shared {
     loud_reset: AtomicU32,
     /// The editor's theme and loudness target, for pop-out windows that outlive it.
     look: AtomicU32,
-    /// Per chain slot: deepest reduction since the editor last looked (dB), and latency.
-    slot_gr: Box<[AtomicU32]>,
-    /// Per chain slot: largest added gain since the editor last looked (dB).
-    slot_lift: Box<[AtomicU32]>,
     slot_latency: Box<[AtomicU32]>,
-    /// The slot the editor shows (`u32::MAX` for none): its read-out and its taps.
-    watch: AtomicU32,
-    view: Box<[AtomicU32]>,
-    view_len: AtomicU32,
-    view_slot: AtomicU32,
-    /// Per read-out value: 0 newest wins, 1 largest, 2 smallest, until the editor reads.
-    view_rule: Box<[AtomicU8]>,
-    /// The editor has read the read-out: the next block starts afresh.
-    view_fresh: AtomicU32,
-    /// Audio around the watched slot: pre L, pre R, post L, post R, key L, key R.
-    taps: Box<[AtomicU32]>,
-    tap_head: AtomicUsize,
+    /// Who looks at a module: channel 0 is the plug-in editor, the others are module pages in
+    /// windows of their own. Each has its own watched slot, read-out, taps and meters.
+    watches: Box<[Watch]>,
+    /// Plug-in editors open on this instance and the page windows' gestures for them. Editor
+    /// threads only (a Linux page window runs on a thread of its own), never the audio thread.
+    page_edits: Mutex<PageEdits>,
     /// The chain's output, L and R averaged, for the history's spectrum: every reader reads it.
     out: Box<[AtomicU32]>,
     out_head: AtomicUsize,
@@ -96,6 +88,20 @@ pub struct Shared {
     pub stems_door: std::sync::OnceLock<stem_master::Door>,
     /// Where Stem Mastering keeps its stems, for the editor's page.
     pub stems_storage: std::sync::OnceLock<stem_master::Storage>,
+}
+
+/// One lock, so the last plug-in editor closing and a page window's gesture never cross.
+#[derive(Default)]
+struct PageEdits {
+    /// Plug-in editors open on this instance; a page window's controls need one.
+    editors: usize,
+    /// Gestures for a plug-in editor to hand to the host, oldest first.
+    gestures: Vec<Gesture>,
+    /// Parameters whose Begin is queued or handed on and whose End is not yet queued.
+    held: Vec<u32>,
+    /// How often the last plug-in editor closed, so a page window notices a close and a reopen
+    /// between two of its ticks.
+    closes: u32,
 }
 
 fn zeros(len: usize) -> Box<[AtomicU32]> {
@@ -123,24 +129,15 @@ impl Default for Shared {
             sample_rate: AtomicU32::new(48_000f32.to_bits()),
             soft_clip: AtomicU32::new(0),
             key_present: AtomicU32::new(0),
-            key_peak: AtomicU32::new(0),
             loud_in: zeros(LOUD_HIST),
             loud_out: zeros(LOUD_HIST),
             loud_head: AtomicUsize::new(0),
             loud_now: [Loud::SILENT.short_in, Loud::SILENT.short_out, Loud::SILENT.integrated, 0.0, Loud::SILENT.true_peak, Loud::SILENT.integrated_in, Loud::SILENT.momentary_in, Loud::SILENT.momentary_out].map(|v| AtomicU32::new(v.to_bits())),
             loud_reset: AtomicU32::new(0),
             look: AtomicU32::new(u32::MAX),
-            slot_gr: zeros(MAX_SLOTS),
-            slot_lift: zeros(MAX_SLOTS),
             slot_latency: zeros(MAX_SLOTS),
-            watch: AtomicU32::new(u32::MAX),
-            view: zeros(VIEW_LEN),
-            view_len: AtomicU32::new(0),
-            view_slot: AtomicU32::new(u32::MAX),
-            view_rule: (0..VIEW_LEN).map(|_| AtomicU8::new(0)).collect(),
-            view_fresh: AtomicU32::new(1),
-            taps: zeros(6 * TAP_LEN),
-            tap_head: AtomicUsize::new(0),
+            watches: (0..WATCHES).map(Watch::new).collect(),
+            page_edits: Mutex::default(),
             out: zeros(OUT_LEN),
             out_head: AtomicUsize::new(0),
             values: crate::INFO.params.iter().map(|p| AtomicU32::new(p.default.to_bits())).collect(),
@@ -158,25 +155,78 @@ pub const VIEW_LEN: usize = 1024;
 pub const TAP_LEN: usize = 8192;
 /// Samples of the output ring, a power of two.
 pub const OUT_LEN: usize = 8192;
+/// Watch channels: the plug-in editor and up to eight module pages in windows of their own.
+pub const WATCHES: usize = 9;
+
+/// One looker's view of one slot: what it watches, its read-out and taps, and the meters it
+/// takes since it last looked. Channel 0 is the plug-in editor's.
+pub struct Watch {
+    slot: AtomicU32,
+    view: Box<[AtomicU32]>,
+    view_len: AtomicU32,
+    view_slot: AtomicU32,
+    /// Per read-out value: 0 newest wins, 1 largest, 2 smallest, until the editor reads.
+    view_rule: Box<[AtomicU8]>,
+    /// The editor has read the read-out: the next block starts afresh.
+    view_fresh: AtomicU32,
+    /// Audio around the watched slot: pre L, pre R, post L, post R, key L, key R. Made when a
+    /// page window first takes the channel (channel 0 has it from the start).
+    taps: std::sync::OnceLock<Box<[AtomicU32]>>,
+    tap_head: AtomicUsize,
+    /// Per chain slot: deepest reduction since the looker last looked (dB).
+    slot_gr: Box<[AtomicU32]>,
+    /// Per chain slot: largest added gain since the looker last looked (dB).
+    slot_lift: Box<[AtomicU32]>,
+    key_peak: AtomicU32,
+    /// A page window holds this channel.
+    taken: std::sync::atomic::AtomicBool,
+}
+
+impl Watch {
+    fn new(channel: usize) -> Self {
+        let taps = std::sync::OnceLock::new();
+        if channel == 0 {
+            let _ = taps.set(zeros(6 * TAP_LEN));
+        }
+        Self {
+            slot: AtomicU32::new(u32::MAX),
+            view: zeros(VIEW_LEN),
+            view_len: AtomicU32::new(0),
+            view_slot: AtomicU32::new(u32::MAX),
+            view_rule: (0..VIEW_LEN).map(|_| AtomicU8::new(0)).collect(),
+            view_fresh: AtomicU32::new(1),
+            taps,
+            tap_head: AtomicUsize::new(0),
+            slot_gr: zeros(MAX_SLOTS),
+            slot_lift: zeros(MAX_SLOTS),
+            key_peak: AtomicU32::new(0),
+            taken: std::sync::atomic::AtomicBool::new(channel == 0),
+        }
+    }
+}
 
 impl Shared {
     // ---- audio thread ----
 
     pub fn raise_slot_gr(&self, slot: usize, db: f32) {
-        if let Some(a) = self.slot_gr.get(slot) {
-            raise(a, db);
+        for w in self.watches.iter() {
+            if let Some(a) = w.slot_gr.get(slot) {
+                raise(a, db);
+            }
         }
     }
 
     pub fn raise_slot_lift(&self, slot: usize, db: f32) {
-        if let Some(a) = self.slot_lift.get(slot) {
-            raise(a, db);
+        for w in self.watches.iter() {
+            if let Some(a) = w.slot_lift.get(slot) {
+                raise(a, db);
+            }
         }
     }
 
-    /// The largest added gain of a slot since the last call, dB.
-    pub fn take_slot_lift(&self, slot: usize) -> f32 {
-        self.slot_lift.get(slot).map_or(0.0, |a| f32::from_bits(a.swap(0, Ordering::Relaxed)))
+    /// The largest added gain of a slot since watch channel `ch` last looked, dB.
+    pub fn take_slot_lift_on(&self, ch: usize, slot: usize) -> f32 {
+        self.watches.get(ch).and_then(|w| w.slot_lift.get(slot)).map_or(0.0, |a| f32::from_bits(a.swap(0, Ordering::Relaxed)))
     }
 
     pub fn set_slot_latency(&self, slot: usize, samples: usize) {
@@ -186,18 +236,33 @@ impl Shared {
     }
 
     /// The slot whose read-out and audio the editor wants, if any.
+    // The plug-in editor's channel, as the tests (and the pages' tests) drive it.
+    #[cfg(test)]
     pub fn watched(&self) -> Option<usize> {
-        let w = self.watch.load(Ordering::Relaxed);
+        self.watched_on(0)
+    }
+
+    /// The slot watch channel `ch` wants, if any.
+    pub fn watched_on(&self, ch: usize) -> Option<usize> {
+        let w = self.watches.get(ch)?.slot.load(Ordering::Relaxed);
         (w != u32::MAX).then_some(w as usize)
     }
 
     /// Publishes a module's read-out. `values` longer than `VIEW_LEN` are cut. Between two
     /// reads by the editor, values merge by the rule the editor set for them.
+    // The plug-in editor's channel, as the tests (and the pages' tests) drive it.
+    #[cfg(test)]
     pub fn set_view(&self, slot: usize, values: &[f32]) {
+        self.set_view_on(0, slot, values);
+    }
+
+    /// [`Self::set_view`] for watch channel `ch`.
+    pub fn set_view_on(&self, ch: usize, slot: usize, values: &[f32]) {
+        let Some(w) = self.watches.get(ch) else { return };
         let n = values.len().min(VIEW_LEN);
-        let same = self.view_slot.load(Ordering::Relaxed) == slot as u32 && self.view_len.load(Ordering::Relaxed) as usize == n;
-        let fresh = !same || self.view_fresh.swap(0, Ordering::Relaxed) != 0;
-        for ((a, v), rule) in self.view.iter().zip(&values[..n]).zip(self.view_rule.iter()) {
+        let same = w.view_slot.load(Ordering::Relaxed) == slot as u32 && w.view_len.load(Ordering::Relaxed) as usize == n;
+        let fresh = !same || w.view_fresh.swap(0, Ordering::Relaxed) != 0;
+        for ((a, v), rule) in w.view.iter().zip(&values[..n]).zip(w.view_rule.iter()) {
             let merged = match (fresh, rule.load(Ordering::Relaxed)) {
                 (true, _) | (false, 0) => *v,
                 (false, 1) => v.max(f32::from_bits(a.load(Ordering::Relaxed))),
@@ -205,23 +270,32 @@ impl Shared {
             };
             a.store(merged.to_bits(), Ordering::Relaxed);
         }
-        self.view_len.store(n as u32, Ordering::Relaxed);
-        self.view_slot.store(slot as u32, Ordering::Relaxed);
+        w.view_len.store(n as u32, Ordering::Relaxed);
+        w.view_slot.store(slot as u32, Ordering::Relaxed);
     }
 
     /// Appends one block of audio around the watched slot. Missing key: zeros.
+    // The plug-in editor's channel, as the tests (and the pages' tests) drive it.
+    #[cfg(test)]
     pub fn push_taps(&self, pre: [&[f32]; 2], post: [&[f32]; 2], key: Option<[&[f32]; 2]>) {
-        let head = self.tap_head.load(Ordering::Relaxed);
+        self.push_taps_on(0, pre, post, key);
+    }
+
+    /// [`Self::push_taps`] for watch channel `ch`; nothing until a page window took the channel.
+    pub fn push_taps_on(&self, ch: usize, pre: [&[f32]; 2], post: [&[f32]; 2], key: Option<[&[f32]; 2]>) {
+        let Some(w) = self.watches.get(ch) else { return };
+        let Some(taps) = w.taps.get() else { return };
+        let head = w.tap_head.load(Ordering::Relaxed);
         let n = pre[0].len();
         let chans: [Option<&[f32]>; 6] = [Some(pre[0]), Some(pre[1]), Some(post[0]), Some(post[1]), key.map(|k| k[0]), key.map(|k| k[1])];
         for (c, src) in chans.iter().enumerate() {
             let base = c * TAP_LEN;
             for j in 0..n {
                 let v = src.and_then(|s| s.get(j)).copied().unwrap_or(0.0);
-                self.taps[base + ((head + j) & (TAP_LEN - 1))].store(v.to_bits(), Ordering::Relaxed);
+                taps[base + ((head + j) & (TAP_LEN - 1))].store(v.to_bits(), Ordering::Relaxed);
             }
         }
-        self.tap_head.store(head.wrapping_add(n), Ordering::Release);
+        w.tap_head.store(head.wrapping_add(n), Ordering::Release);
     }
 
     /// Appends one block of the chain's output.
@@ -280,13 +354,22 @@ impl Shared {
     }
 
     pub fn raise_key(&self, peak: f32) {
-        raise(&self.key_peak, peak);
+        for w in self.watches.iter() {
+            raise(&w.key_peak, peak);
+        }
     }
 
     /// `(key bus present, key peak since the last call)`.
-    #[allow(dead_code)] // read by the editor's key indicator, still to come
+    // The plug-in editor's channel, as the tests (and the pages' tests) drive it.
+    #[cfg(test)]
     pub fn take_key(&self) -> (bool, f32) {
-        (self.key_present.load(Ordering::Relaxed) != 0, f32::from_bits(self.key_peak.swap(0, Ordering::Relaxed)))
+        self.take_key_on(0)
+    }
+
+    /// [`Self::take_key`] for watch channel `ch`.
+    pub fn take_key_on(&self, ch: usize) -> (bool, f32) {
+        let peak = self.watches.get(ch).map_or(0.0, |w| f32::from_bits(w.key_peak.swap(0, Ordering::Relaxed)));
+        (self.key_present.load(Ordering::Relaxed) != 0, peak)
     }
 
     pub fn mark_soft_clip(&self) {
@@ -371,47 +454,171 @@ impl Shared {
     // ---- editor: chain slots ----
 
     /// Asks the audio thread for one slot's read-out and taps (`None` stops them).
+    // The plug-in editor's channel, as the tests (and the pages' tests) drive it.
+    #[cfg(test)]
     pub fn watch(&self, slot: Option<usize>) {
-        self.watch.store(slot.map_or(u32::MAX, |s| s as u32), Ordering::Relaxed);
+        self.watch_on(0, slot);
+    }
+
+    /// [`Self::watch`] for watch channel `ch`.
+    pub fn watch_on(&self, ch: usize, slot: Option<usize>) {
+        if let Some(w) = self.watches.get(ch) {
+            w.slot.store(slot.map_or(u32::MAX, |s| s as u32), Ordering::Relaxed);
+        }
     }
 
     /// `(deepest reduction since the last call, latency in samples)` of a slot.
+    // The plug-in editor's channel, as the tests (and the pages' tests) drive it.
+    #[cfg(test)]
     pub fn take_slot(&self, slot: usize) -> (f32, u32) {
-        let gr = self.slot_gr.get(slot).map_or(0.0, |a| f32::from_bits(a.swap(0, Ordering::Relaxed)));
+        self.take_slot_on(0, slot)
+    }
+
+    /// [`Self::take_slot`] for watch channel `ch`.
+    pub fn take_slot_on(&self, ch: usize, slot: usize) -> (f32, u32) {
+        let gr = self.watches.get(ch).and_then(|w| w.slot_gr.get(slot)).map_or(0.0, |a| f32::from_bits(a.swap(0, Ordering::Relaxed)));
         (gr, self.slot_latency.get(slot).map_or(0, |a| a.load(Ordering::Relaxed)))
     }
 
-    /// How each read-out value merges between reads: 0 newest, 1 largest, 2 smallest.
-    pub fn set_view_rules(&self, rules: &[u8]) {
-        for (i, a) in self.view_rule.iter().enumerate() {
+    /// How each read-out value of watch channel `ch` merges between reads: 0 newest, 1 largest,
+    /// 2 smallest.
+    pub fn set_view_rules_on(&self, ch: usize, rules: &[u8]) {
+        let Some(w) = self.watches.get(ch) else { return };
+        for (i, a) in w.view_rule.iter().enumerate() {
             a.store(rules.get(i).copied().unwrap_or(0), Ordering::Relaxed);
         }
     }
 
-    /// Copies the latest read-out into `out` if it belongs to `slot`; returns how many values.
-    /// The audio thread then starts merging afresh.
-    pub fn view(&self, slot: usize, out: &mut [f32]) -> usize {
-        if self.view_slot.load(Ordering::Relaxed) != slot as u32 {
+    /// Copies watch channel `ch`'s latest read-out into `out` if it belongs to `slot`; returns how
+    /// many values. The audio thread then starts merging afresh.
+    pub fn view_on(&self, ch: usize, slot: usize, out: &mut [f32]) -> usize {
+        let Some(w) = self.watches.get(ch) else { return 0 };
+        if w.view_slot.load(Ordering::Relaxed) != slot as u32 {
             return 0;
         }
-        let n = (self.view_len.load(Ordering::Relaxed) as usize).min(out.len());
-        for (o, a) in out[..n].iter_mut().zip(self.view.iter()) {
+        let n = (w.view_len.load(Ordering::Relaxed) as usize).min(out.len());
+        for (o, a) in out[..n].iter_mut().zip(w.view.iter()) {
             *o = f32::from_bits(a.load(Ordering::Relaxed));
         }
-        self.view_fresh.store(1, Ordering::Relaxed);
+        w.view_fresh.store(1, Ordering::Relaxed);
         n
     }
 
     /// The newest `out.len()` samples (at most `TAP_LEN`) of tap channel `channel`
     /// (0 pre L, 1 pre R, 2 post L, 3 post R, 4 key L, 5 key R), oldest first.
+    // The plug-in editor's channel, as the tests (and the pages' tests) drive it.
+    #[cfg(test)]
     pub fn read_tap(&self, channel: usize, out: &mut [f32]) {
-        let head = self.tap_head.load(Ordering::Acquire);
+        self.read_tap_on(0, channel, out);
+    }
+
+    /// [`Self::read_tap`] for watch channel `ch`: zeros while it has no taps.
+    pub fn read_tap_on(&self, ch: usize, channel: usize, out: &mut [f32]) {
+        let Some((w, taps)) = self.watches.get(ch).and_then(|w| Some((w, w.taps.get()?))) else {
+            out.fill(0.0);
+            return;
+        };
+        let head = w.tap_head.load(Ordering::Acquire);
         let n = out.len().min(TAP_LEN);
         let base = (channel % 6) * TAP_LEN;
         for (j, o) in out[..n].iter_mut().enumerate() {
             let i = head.wrapping_sub(n).wrapping_add(j) & (TAP_LEN - 1);
-            *o = f32::from_bits(self.taps[base + i].load(Ordering::Relaxed));
+            *o = f32::from_bits(taps[base + i].load(Ordering::Relaxed));
         }
+    }
+
+    /// Takes a free watch channel for a page window, with its taps; `None` when all are taken.
+    /// Editor threads only (it may allocate the taps).
+    pub fn take_watch(&self) -> Option<usize> {
+        let ch = (1..WATCHES).find(|&ch| self.watches[ch].taken.compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed).is_ok())?;
+        let w = &self.watches[ch];
+        // Nothing of the window that held it before: its slot is none, so the audio thread
+        // writes no taps here, and its peaks start again from nothing.
+        for a in w.taps.get_or_init(|| zeros(6 * TAP_LEN)).iter().chain(w.slot_gr.iter()).chain(w.slot_lift.iter()) {
+            a.store(0, Ordering::Relaxed);
+        }
+        w.key_peak.store(0, Ordering::Relaxed);
+        w.view_slot.store(u32::MAX, Ordering::Relaxed);
+        Some(ch)
+    }
+
+    /// The page window that held channel `ch` is gone.
+    pub fn give_back_watch(&self, ch: usize) {
+        if ch > 0 && ch < WATCHES {
+            self.watch_on(ch, None);
+            self.watches[ch].taken.store(false, Ordering::Release);
+        }
+    }
+
+    fn page_edits(&self) -> std::sync::MutexGuard<'_, PageEdits> {
+        self.page_edits.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A plug-in editor of this instance opened.
+    pub fn editor_opened(&self) {
+        self.page_edits().editors += 1;
+    }
+
+    /// A plug-in editor of this instance closes. When it is the last, what it must still hand to
+    /// the host while its host context lives: the queue, then an End for every page gesture the
+    /// host would otherwise be left holding.
+    pub fn editor_closed(&self) -> Vec<Gesture> {
+        let mut e = self.page_edits();
+        e.editors = e.editors.saturating_sub(1);
+        if e.editors > 0 {
+            return Vec::new();
+        }
+        e.closes = e.closes.wrapping_add(1);
+        let mut last = std::mem::take(&mut e.gestures);
+        last.extend(e.held.drain(..).map(Gesture::End));
+        last
+    }
+
+    /// A page window's gesture, for the plug-in editor to hand to the host. Dropped while no
+    /// editor is open, when it continues a gesture begun before the last one closed, and (a
+    /// value) when too many wait: Begin and End stay paired. A value kept is the plugin's copy at
+    /// once, as a plug-in editor's change is (the ARA feed reads it while a stopped host passes
+    /// nothing on); a dropped one never is, as the host never gets it.
+    pub fn push_page_gesture(&self, g: Gesture) {
+        let mut guard = self.page_edits();
+        let e = &mut *guard;
+        if e.editors == 0 {
+            return;
+        }
+        let keep = match g {
+            Gesture::Begin(i) if !e.held.contains(&i) => {
+                e.held.push(i);
+                true
+            }
+            Gesture::Perform(i, _) => e.held.contains(&i) && e.gestures.len() < 4096,
+            Gesture::End(i) => e.held.iter().position(|&h| h == i).map(|at| e.held.swap_remove(at)).is_some(),
+            _ => false,
+        };
+        if keep {
+            e.gestures.push(g);
+            if let Gesture::Perform(i, v) = g {
+                if let Some(info) = crate::INFO.params.get(i as usize) {
+                    self.set_value(i as usize, info.clamp(v));
+                }
+            }
+        }
+    }
+
+    /// The page windows' gestures since the last call, oldest first.
+    pub fn take_page_gestures(&self) -> Vec<Gesture> {
+        std::mem::take(&mut self.page_edits().gestures)
+    }
+
+    /// Whether a plug-in editor of this instance is open, to take the page windows' changes,
+    /// and how often the last one closed.
+    pub fn editors(&self) -> (bool, u32) {
+        let e = self.page_edits();
+        (e.editors > 0, e.closes)
+    }
+
+    #[cfg(test)]
+    pub fn has_editor(&self) -> bool {
+        self.editors().0
     }
 
     /// Whether a soft clipper worked since the last call.

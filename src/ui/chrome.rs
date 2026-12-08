@@ -196,13 +196,26 @@ fn rack_frame(s: &mut Scene, t: &Theme, ui: &Ui) {
 
 /// The page's one-line description as the header shows it: whole, cut where a phrase
 /// ends, or not at all, in the room the page leaves between the name and its controls.
+/// Where a module page's latency text ends: left of the page's pop-out button.
+const LATENCY_RIGHT: f32 = 950.0;
+
+/// Where the header's text must end on the dither page: before the pop-out button (its room is
+/// kept in a page window too, so the page reads the same there), or the menu.
+fn page_pop_left(ui: &Ui) -> f32 {
+    if super::CAN_POP {
+        super::page_pop(&ui.zones()).0 - 6.0
+    } else {
+        988.0
+    }
+}
+
 pub(crate) fn header_line(ui: &Ui) -> Option<String> {
     let key = ui.slot().map_or("dither", |s| LAYOUT.slots[s].key);
     let (name, line) = if ui.slot().is_none() { ("REQUANTISE", "Word-length reduction and dither, always last") } else { (slot_label(ui.slot()), module_names(key).1) };
     let x = if ui.slot().is_some() { 172.0 } else { 120.0 };
     let after = x + text::width(&name.to_uppercase(), 13.0) + 12.0;
     // The latency text (up to "88888 smp") on module pages, else the menu button.
-    let end = if ui.slot().is_some() { 980.0 - text::width("88888 smp", 10.0) } else { 988.0 };
+    let end = if ui.slot().is_some() { LATENCY_RIGHT - text::width("88888 smp", 10.0) } else { page_pop_left(ui) };
     let free_until = header_taken(ui).iter().filter(|(l, _)| *l >= after).fold(end, |a, (l, _)| a.min(*l));
     fit_words(line, 10.5, free_until - 12.0 - after)
 }
@@ -230,6 +243,10 @@ fn page_frame(s: &mut Scene, t: &Theme, ui: &Ui) {
         if !taken.iter().any(|(l, r)| *r > left - 2.0 && *l < right) {
             text_right(s, right, y, "KEY", t.dim, 9.0);
         }
+    }
+    // The page in a window of its own, left of the "..." menu button.
+    if super::CAN_POP && !ui.in_window {
+        pop_icon(s, t, super::page_pop(&z), ui.page_popped);
     }
     // The "..." menu button.
     let m = (988.0, z.header.1 + 9.0, 24.0, 22.0);
@@ -476,7 +493,7 @@ pub fn paint_dynamic(ui: &Ui, dl: &mut DrawList, touched: &dyn Fn(&DamageRect) -
     if touched(&dmg(z.header)) {
         if let Some(slot) = ui.slot() {
             let samples = ui.slot_latency.get(slot).copied().unwrap_or(0);
-            text_right(&mut s, 980.0, z.header.1 + 20.0, &format!("{samples} smp"), t.dim, 10.0);
+            text_right(&mut s, LATENCY_RIGHT, z.header.1 + 20.0, &format!("{samples} smp"), t.dim, 10.0);
         }
         if ui.page.has_more() && !ui.setup_open {
             let r = (1016.0, z.header.1 + 9.0, 64.0, 22.0);

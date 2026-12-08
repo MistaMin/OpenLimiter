@@ -8,6 +8,8 @@
 use olm_api::{Kind, Module, ParamDesc};
 use openplugin::prelude::*;
 
+use crate::shared::WATCHES;
+
 pub struct Slot {
     /// Prefix of the slot's parameter ids. Empty for the first slot, whose ids stay bare.
     pub key: &'static str,
@@ -47,12 +49,13 @@ pub struct Chain {
     key_valid: usize,
     /// The delayed key handed to one module.
     key_buf: [Vec<f32>; 2],
-    /// The slot the editor watches: its input and output of the last block, and its read-out.
-    watch: Option<usize>,
-    tap: [Vec<f32>; 4],
-    tap_len: usize,
-    view: Vec<f32>,
-    view_len: usize,
+    /// Per watch channel (the editor, page windows): the slot it watches, that slot's input and
+    /// output of the last block, and its read-out.
+    watch: [Option<usize>; WATCHES],
+    tap: [[Vec<f32>; 4]; WATCHES],
+    tap_len: [usize; WATCHES],
+    view: [Vec<f32>; WATCHES],
+    view_len: [usize; WATCHES],
     /// The host transport for the next block: playing, and the timeline position of its first sample.
     playing: bool,
     position: i64,
@@ -134,7 +137,7 @@ impl Chain {
             .collect();
         let order = (0..slots.len()).collect();
         let position_max = slots.len().max(2);
-        Self { position_max, slots, order, scratch: Vec::new(), max_block: 0, key_ring: [Vec::new(), Vec::new()], key_pos: 0, key_valid: 0, key_buf: [Vec::new(), Vec::new()], watch: None, tap: Default::default(), tap_len: 0, view: Vec::new(), view_len: 0, playing: false, position: 0 }
+        Self { position_max, slots, order, scratch: Vec::new(), max_block: 0, key_ring: [Vec::new(), Vec::new()], key_pos: 0, key_valid: 0, key_buf: [Vec::new(), Vec::new()], watch: [None; WATCHES], tap: Default::default(), tap_len: [0; WATCHES], view: Default::default(), view_len: [0; WATCHES], playing: false, position: 0 }
     }
 
     pub fn slots(&self) -> &[Slot] {
@@ -201,8 +204,8 @@ impl Chain {
         self.key_buf = [vec![0.0; self.max_block], vec![0.0; self.max_block]];
         self.key_pos = 0;
         self.key_valid = 0;
-        self.tap = std::array::from_fn(|_| vec![0.0; self.max_block]);
-        self.view = vec![0.0; crate::shared::VIEW_LEN];
+        self.tap = std::array::from_fn(|_| std::array::from_fn(|_| vec![0.0; self.max_block]));
+        self.view = std::array::from_fn(|_| vec![0.0; crate::shared::VIEW_LEN]);
         for slot in &mut self.slots {
             slot.module.prepare(sample_rate, self.max_block);
         }
@@ -225,21 +228,23 @@ impl Chain {
         }
     }
 
-    /// Which slot's audio and read-out to capture (`None`: none). Out of range: none.
-    pub fn set_watch(&mut self, slot: Option<usize>) {
-        self.watch = slot.filter(|&s| s < self.slots.len());
+    /// Which slot's audio and read-out watch channel `ch` captures (`None`: none). Out of range: none.
+    pub fn set_watch(&mut self, ch: usize, slot: Option<usize>) {
+        if let Some(w) = self.watch.get_mut(ch) {
+            *w = slot.filter(|&s| s < self.slots.len());
+        }
     }
 
-    /// The watched slot's input and output of the last processed sub-block
+    /// Channel `ch`'s watched slot's input and output of the last processed sub-block
     /// (pre L, pre R, post L, post R), empty when it did not run.
-    pub fn taps(&self) -> [&[f32]; 4] {
-        let n = self.tap_len;
-        [&self.tap[0][..n], &self.tap[1][..n], &self.tap[2][..n], &self.tap[3][..n]]
+    pub fn taps(&self, ch: usize) -> [&[f32]; 4] {
+        let (t, n) = (&self.tap[ch], self.tap_len[ch]);
+        [&t[0][..n], &t[1][..n], &t[2][..n], &t[3][..n]]
     }
 
-    /// The watched slot's read-out after the last block.
-    pub fn view(&self) -> &[f32] {
-        &self.view[..self.view_len]
+    /// Channel `ch`'s watched slot's read-out after the last block.
+    pub fn view(&self, ch: usize) -> &[f32] {
+        &self.view[ch][..self.view_len[ch]]
     }
 
     /// One slot's meters and latency.
@@ -325,16 +330,18 @@ impl Chain {
             }
             self.key_valid = (self.key_valid + n).min(capacity);
             let mut delay = 0usize;
-            self.tap_len = 0;
+            self.tap_len = [0; WATCHES];
+            self.view_len = [0; WATCHES];
             for &i in &self.order {
                 let slot = &mut self.slots[i];
                 if !slot.on {
                     continue;
                 }
-                let watched = self.watch == Some(i) && self.tap[0].len() >= n;
-                if watched {
-                    self.tap[0][..n].copy_from_slice(l);
-                    self.tap[1][..n].copy_from_slice(r);
+                for (ch, tap) in self.tap.iter_mut().enumerate() {
+                    if self.watch[ch] == Some(i) && tap[0].len() >= n {
+                        tap[0][..n].copy_from_slice(l);
+                        tap[1][..n].copy_from_slice(r);
+                    }
                 }
                 slot.module.set_transport(self.playing, self.position.saturating_sub(delay as i64));
                 // A delay that cannot fit would read overwritten input. Treat it as no key.
@@ -355,11 +362,13 @@ impl Chain {
                     slot.module.process(l, r);
                 }
                 delay = delay.saturating_add(slot.module.latency());
-                if watched {
-                    self.tap[2][..n].copy_from_slice(l);
-                    self.tap[3][..n].copy_from_slice(r);
-                    self.tap_len = n;
-                    self.view_len = slot.module.view(&mut self.view);
+                for (ch, tap) in self.tap.iter_mut().enumerate() {
+                    if self.watch[ch] == Some(i) && tap[0].len() >= n {
+                        tap[2][..n].copy_from_slice(l);
+                        tap[3][..n].copy_from_slice(r);
+                        self.tap_len[ch] = n;
+                        self.view_len[ch] = slot.module.view(&mut self.view[ch]);
+                    }
                 }
             }
             self.key_pos = (self.key_pos + n) & mask;

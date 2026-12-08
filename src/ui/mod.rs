@@ -17,6 +17,7 @@
 pub mod analyser;
 mod chrome;
 mod detached;
+mod pagepop;
 #[cfg(target_os = "macos")]
 mod popout;
 pub(crate) mod pops;
@@ -146,6 +147,11 @@ pub(crate) const RMS_WINDOWS: [f32; 6] = [0.3, 1.0, 2.0, 3.0, 5.0, 10.0];
 
 /// Where popovers may open: the centre column above the loudness bar.
 const POP_BOUNDS: R = (104.0, 56.0, 992.0, 724.0);
+
+/// The button in a module page's header that opens the page in a window of its own.
+pub(crate) fn page_pop(z: &Zones) -> R {
+    (956.0, z.header.1 + 11.0, 22.0, 18.0)
+}
 
 /// Loudness targets the bar and the radar measure against.
 pub(crate) const TARGETS: [f32; 6] = [-23.0, -18.0, -16.0, -14.0, -11.0, -9.0];
@@ -435,6 +441,10 @@ pub(crate) struct Ui {
     spec: spectro::SpecHist,
     /// The history and the radar are open in windows of their own.
     popped: [bool; 2],
+    /// The page shown is open in a window of its own too.
+    page_popped: bool,
+    /// This editor is a module page in a window of its own (`pagepop`), not the plug-in window.
+    in_window: bool,
 }
 
 impl Ui {
@@ -568,6 +578,7 @@ impl Ui {
             | (self.hist_mode as u64) << 48
             | (self.popped[0] as u64) << 50
             | (self.popped[1] as u64) << 51
+            | (self.page_popped as u64) << 52
     }
 
     fn page_cells(&self) -> &[Cell] {
@@ -621,6 +632,9 @@ fn shell_cells(ui: &Ui) -> Vec<Cell> {
 }
 
 pub struct OpenLimiterEditor {
+    /// This plug-in editor is counted as open in the shared state while this lives. The first
+    /// field, so it goes first: a host may answer its last gestures at once, into this editor.
+    counted: Option<OpenEditor>,
     host: EditorHost,
     pub(crate) ui: Ui,
     shared: Option<Arc<Shared>>,
@@ -642,6 +656,41 @@ pub struct OpenLimiterEditor {
     size: (u32, u32),
     /// A page's cells depend on a value that changed.
     needs_rebuild: bool,
+    /// The watch channel of the shared state this editor reads: 0 for the plug-in window.
+    watcher: usize,
+}
+
+/// One open plug-in editor, counted in the shared state until it is dropped.
+struct OpenEditor(Arc<Shared>, EditorHost);
+
+impl OpenEditor {
+    fn new(shared: Arc<Shared>, host: EditorHost) -> Self {
+        shared.editor_opened();
+        Self(shared, host)
+    }
+}
+
+impl Drop for OpenEditor {
+    // When it was the last, the host gets what the page windows still owe it. The format drops
+    // the editor before its host context goes, so these still reach the host.
+    fn drop(&mut self) {
+        for g in self.0.editor_closed() {
+            forward_page_gesture(&self.1, g);
+        }
+    }
+}
+
+/// A page window's gesture, handed to the host as the plug-in editor's own; a value's index is
+/// returned. The value is the shared state's already (`Shared::push_page_gesture`): written again
+/// here, it would undo a host that refused it from inside the call, or a newer value queued since.
+fn forward_page_gesture(host: &EditorHost, g: openplugin::core::Gesture) -> Option<usize> {
+    let openplugin::core::Gesture::Perform(i, v) = g else {
+        host.send(g);
+        return None;
+    };
+    let v = INFO.params.get(i as usize)?.clamp(v);
+    host.send(openplugin::core::Gesture::Perform(i, v));
+    Some(i as usize)
 }
 
 impl OpenLimiterEditor {
@@ -655,6 +704,7 @@ impl OpenLimiterEditor {
         canvas.set_background(theme(theme_id).bg.0 & 0x00ff_ffff);
         let slots = LAYOUT.slots.len();
         let mut e = Self {
+            counted: None,
             ui: Ui {
                 controls: ControlSet::new(host.clone()),
                 synced: Vec::new(),
@@ -711,6 +761,8 @@ impl OpenLimiterEditor {
                 hist_mode: detached::load_hist_mode("histmode"),
                 spec: spectro::SpecHist::default(),
                 popped: [false; 2],
+                page_popped: false,
+                in_window: false,
             },
             host,
             shared: None,
@@ -728,6 +780,7 @@ impl OpenLimiterEditor {
             glyphs: GlyphCache::default(),
             size: (WIDTH, HEIGHT),
             needs_rebuild: false,
+            watcher: 0,
         };
         e.open_page(0);
         e
@@ -786,8 +839,8 @@ impl OpenLimiterEditor {
             })
             .collect();
         if let Some(shared) = &self.shared {
-            shared.set_view_rules(&rules);
-            shared.watch(ui.slot());
+            shared.set_view_rules_on(self.watcher, &rules);
+            shared.watch_on(self.watcher, ui.slot());
         }
         self.damage.add_all();
         self.live_dirty = true;
@@ -819,7 +872,8 @@ impl OpenLimiterEditor {
         let value = INFO.params[index].clamp(value);
         self.host.set(index, value);
         // The plugin's copy too: the ARA feed reads it while a stopped host passes nothing on (ara.rs).
-        if let Some(shared) = &self.shared {
+        // A page window's change becomes it only if the host is to get it (`Shared::push_page_gesture`).
+        if let Some(shared) = self.shared.as_ref().filter(|_| !self.ui.in_window) {
             shared.set_value(index, value);
         }
         self.ui.values[index] = value;
@@ -958,7 +1012,8 @@ impl OpenLimiterEditor {
     fn remove_module(&mut self, slot: usize) {
         self.set_value(LAYOUT.slots[slot].on, 0.0);
         self.set_shown(slot, false);
-        if self.ui.selected == slot {
+        // A page window stays on its page; the plug-in window closes it on its next tick.
+        if self.ui.selected == slot && !self.ui.in_window {
             let next = self.ui.rack().chips.first().map_or(dither_page(), |(s, _)| *s);
             self.open_page(next);
         } else {
@@ -1048,7 +1103,7 @@ impl OpenLimiterEditor {
     }
 
     fn open_list(&mut self, items: Vec<String>, anchor: R, what: PopFor, chosen: usize, min_w: f32) {
-        let list = Popover::list(items, anchor, chosen, min_w, POP_BOUNDS);
+        let list = Popover::list(items, anchor, chosen, min_w, self.pop_bounds());
         self.ui.pop = Some(Pop { list, what });
         self.damage.add_all();
     }
@@ -1063,6 +1118,25 @@ impl OpenLimiterEditor {
         let cx = self.ui.ctx(&values);
         items.extend(self.ui.page.menu(&cx));
         items
+    }
+
+    /// Where a list may open: the page alone in a page window.
+    fn pop_bounds(&self) -> R {
+        if self.ui.in_window {
+            self.ui.zones().page
+        } else {
+            POP_BOUNDS
+        }
+    }
+
+    /// The page windows' changes, handed to the host as this editor's own.
+    fn take_page_gestures(&mut self, shared: &Shared) {
+        for g in shared.take_page_gestures() {
+            // What the shared state has once the host had it: the page's value, or the host's own.
+            if let Some(v) = forward_page_gesture(&self.host, g).and_then(|i| shared.value(i).map(|v| (i, v))) {
+                self.param_changed(v.0, v.1);
+            }
+        }
     }
 
     fn menu_button(&self) -> R {
@@ -1331,13 +1405,14 @@ impl OpenLimiterEditor {
         }
         let window_silent = ui.quiet >= ui.history.len();
         let before = (ui.input, ui.output, ui.reduction, ui.key.1);
-        let (peak_in, peak_out) = shared.take_peaks();
+        // The rails' peaks are the plug-in window's alone; a page window shows no rails.
+        let (peak_in, peak_out) = if ui.in_window { ([0.0; 2], [0.0; 2]) } else { shared.take_peaks() };
         for ch in 0..2 {
             ui.input[ch].feed(db(peak_in[ch]).max(FLOOR_DB), FLOOR_DB, 30.0, dt);
             ui.output[ch].feed(db(peak_out[ch]).max(FLOOR_DB), FLOOR_DB, 30.0, dt);
         }
         ui.reduction.feed(reduction, 0.0, 14.0, dt);
-        let (present, key_peak) = shared.take_key();
+        let (present, key_peak) = shared.take_key_on(self.watcher);
         let key_was = ui.key.0;
         ui.key.0 = present;
         ui.key.1.feed(db(key_peak).max(FLOOR_DB), FLOOR_DB, 30.0, dt);
@@ -1374,7 +1449,7 @@ impl OpenLimiterEditor {
         }
         ui.loud = loud;
         let was_clipping = ui.clipping();
-        ui.clip_age = if shared.take_soft_clip() { 0.0 } else { (ui.clip_age + 0.0f32).min(1e6) };
+        ui.clip_age = if !ui.in_window && shared.take_soft_clip() { 0.0 } else { (ui.clip_age + 0.0f32).min(1e6) };
         if ui.clipping() != was_clipping {
             self.live_dirty = true;
         }
@@ -1412,11 +1487,11 @@ impl OpenLimiterEditor {
     fn tick_slots(&mut self, shared: &Shared, dt: f32) {
         let mut rack_moved = false;
         for s in 0..LAYOUT.slots.len() {
-            let (gr, latency) = shared.take_slot(s);
+            let (gr, latency) = shared.take_slot_on(self.watcher, s);
             let before = self.ui.slot_gr[s];
             self.ui.slot_gr[s].feed(gr, 0.0, 14.0, dt);
             let lift_before = self.ui.slot_lift[s];
-            self.ui.slot_lift[s].feed(shared.take_slot_lift(s), 0.0, 14.0, dt);
+            self.ui.slot_lift[s].feed(shared.take_slot_lift_on(self.watcher, s), 0.0, 14.0, dt);
             rack_moved |= lift_before.moved(&self.ui.slot_lift[s]);
             rack_moved |= before.moved(&self.ui.slot_gr[s]);
             if self.ui.slot_latency[s] != latency {
@@ -1442,13 +1517,13 @@ impl OpenLimiterEditor {
         }
         if let Some(s) = self.ui.slot() {
             let ui = &mut self.ui;
-            ui.view_len = shared.view(s, &mut ui.view);
+            ui.view_len = shared.view_on(self.watcher, s, &mut ui.view);
             if ui.page.wants_audio() {
                 let a = &mut ui.audio;
                 let ([p0, p1], [q0, q1], [k0, k1]) = (&mut a.pre, &mut a.post, &mut a.key);
                 for (c, buf) in [p0, p1, q0, q1, k0, k1].into_iter().enumerate() {
                     buf.resize(AUDIO_LEN, 0.0);
-                    shared.read_tap(c, buf);
+                    shared.read_tap_on(self.watcher, c, buf);
                 }
             }
         }
@@ -1513,6 +1588,9 @@ impl Editor for OpenLimiterEditor {
 
     fn bind(&mut self, state: Option<EditorState>) {
         self.shared = state.and_then(|s| s.downcast::<Shared>().ok());
+        // A plug-in window takes the page windows' changes to the host while it is open.
+        // The new count is made before the old one goes, so binding again closes nothing.
+        self.counted = self.shared.clone().filter(|_| !self.ui.in_window).map(|s| OpenEditor::new(s, self.host.clone()));
         self.read = self.shared.as_ref().map_or(0, |s| s.head());
         self.loud_read = self.shared.as_ref().map_or(0, |s| s.loud_head());
         if let Some(shared) = self.shared.clone() {
@@ -1553,6 +1631,9 @@ impl Editor for OpenLimiterEditor {
     fn tick(&mut self, dt: f32) {
         let Some(shared) = self.shared.clone() else { return };
         let dt = dt.clamp(0.0, 0.25);
+        if !self.ui.in_window {
+            self.take_page_gestures(&shared);
+        }
         self.tick_meters(&shared, dt);
         self.tick_loudness(&shared);
         self.tick_readout(dt, &shared);
@@ -1560,11 +1641,17 @@ impl Editor for OpenLimiterEditor {
         self.ui.storage = shared.stems_storage.get().map(stem_master::Storage::view);
         self.tick_slots(&shared, dt);
         self.rebuild_if_asked();
+        if self.ui.in_window {
+            return;
+        }
         let theme_i = ThemeId::ALL.iter().position(|t| *t == self.ui.theme).unwrap_or(0);
         shared.set_look(theme_i, self.ui.target);
         let popped = [pops::is_open(&shared, detached::Kind::History), pops::is_open(&shared, detached::Kind::Radar)];
-        if popped != self.ui.popped {
+        let page_popped = pops::is_open(&shared, pops::What::Page(self.ui.selected));
+        pops::close_pages(&shared, |s| !self.ui.shown(s));
+        if popped != self.ui.popped || page_popped != self.ui.page_popped {
             self.ui.popped = popped;
+            self.ui.page_popped = page_popped;
             self.damage.add_all();
         }
         if self.ui.hist_mode != 0 && !self.ui.tall && self.ui.spec.tick(&shared, dt) {
@@ -1630,7 +1717,8 @@ impl Editor for OpenLimiterEditor {
             self.radar_scale = k;
         }
         let repaint_live = fresh || self.live_dirty || damage.as_ref().is_some_and(|d| live::live_rects(ui).iter().any(|r| d.iter().any(|x| x.touches(&dmg(*r)))));
-        if repaint_live {
+        // A page window shows no rails and no band.
+        if repaint_live && !ui.in_window {
             let mut target = Target { px: &mut self.out, w, h };
             live::paint(ui, &mut target, &mut self.glyphs, k, &self.radar);
         }
@@ -1733,6 +1821,13 @@ impl Editor for OpenLimiterEditor {
             self.ui.readout_age = READOUT_PERIOD;
         } else if !self.ui.setup_open && inside(self.ui.rack().rect, x, y) {
             self.rack_down(x, y);
+        } else if CAN_POP && !self.ui.setup_open && !self.ui.in_window && inside(page_pop(&self.ui.zones()), x, y) {
+            if let Some(shared) = self.shared.clone() {
+                let what = pops::What::Page(self.ui.selected);
+                pops::toggle(&shared, what);
+                self.ui.page_popped = pops::is_open(&shared, what);
+                self.damage.add_all();
+            }
         } else if !self.ui.setup_open && inside(self.menu_button(), x, y) {
             let items = self.page_menu_items();
             let anchor = self.menu_button();
@@ -1744,7 +1839,7 @@ impl Editor for OpenLimiterEditor {
             // A dropdown opens its list.
             if let Some(cell) = self.ui.cells.iter().find(|c| c.kind == Kind::Dropdown && !c.dim && inside(c.rect, x, y)).cloned() {
                 let v = self.ui.values[cell.param];
-                let list = Popover::open(&cell, v, POP_BOUNDS);
+                let list = Popover::open(&cell, v, self.pop_bounds());
                 self.ui.pop = Some(Pop { list, what: PopFor::Param });
                 self.damage.add_all();
                 return;
@@ -1927,6 +2022,9 @@ impl Editor for OpenLimiterEditor {
             tips.push(Tooltip { rect: dmg(RADAR_POP), text: "Open or close the loudness radar in its own window".into() });
             tips.push(Tooltip { rect: dmg(HIST_MODE), text: "Levels, or the output spectrum as a 2D spectrogram or a 3D waterfall".into() });
         }
+        if CAN_POP && !self.ui.setup_open && !self.ui.in_window {
+            tips.push(Tooltip { rect: dmg(page_pop(&self.ui.zones())), text: "Open or close this module's page in its own window".into() });
+        }
         tips.push(Tooltip { rect: dmg(CHEVRON), text: "Make the top band a strip, or full height".into() });
         tips.push(Tooltip { rect: dmg(RMS_BOX), text: "Output RMS after Requantise, louder channel. Scale and window are in SETUP".into() });
         tips.push(Tooltip { rect: dmg(KEY_LAMP), text: "Sidechain key: lit while the host feeds one".into() });
@@ -1943,7 +2041,13 @@ impl Editor for OpenLimiterEditor {
     }
 
     fn accessibility_nodes(&self) -> Vec<AccessNode> {
-        self.ui.controls.accessibility_nodes()
+        let mut nodes = self.ui.controls.accessibility_nodes();
+        // In the window's points, as the tooltips are.
+        let k = self.zoom();
+        for n in &mut nodes {
+            n.rect = DamageRect::new(n.rect.x * k, n.rect.y * k, n.rect.w * k, n.rect.h * k);
+        }
+        nodes
     }
 
     fn accessibility_action(&mut self, node: usize, action: AccessAction) -> bool {

@@ -532,7 +532,10 @@ impl OpenLimiter {
                 let p = kl.iter().chain(kr.iter()).fold(0.0f32, |m, x| m.max(x.abs()));
                 self.shared.raise_key(p);
             }
-            self.chain.set_watch(self.shared.watched());
+            let watched: [_; shared::WATCHES] = std::array::from_fn(|ch| self.shared.watched_on(ch));
+            for (ch, slot) in watched.into_iter().enumerate() {
+                self.chain.set_watch(ch, slot);
+            }
             self.chain.process_keyed(l, Some(&mut *r), key);
             for i in 0..self.chain.slots().len() {
                 if let Some((m, latency, on)) = self.chain.slot_meters(i) {
@@ -541,12 +544,15 @@ impl OpenLimiter {
                     self.shared.raise_slot_lift(i, self.chain.slot_lift(i));
                 }
             }
-            if let Some(w) = self.shared.watched() {
-                let [pl, pr, ql, qr] = self.chain.taps();
-                if !pl.is_empty() {
-                    self.shared.push_taps([pl, pr], [ql, qr], key);
+            // The editor's channel and every page window's, each with the slot it watches.
+            for (ch, slot) in watched.into_iter().enumerate() {
+                if let Some(w) = slot {
+                    let [pl, pr, ql, qr] = self.chain.taps(ch);
+                    if !pl.is_empty() {
+                        self.shared.push_taps_on(ch, [pl, pr], [ql, qr], key);
+                    }
+                    self.shared.set_view_on(ch, w, self.chain.view(ch));
                 }
-                self.shared.set_view(w, self.chain.view());
             }
             let reduction = self.chain.reduction_db();
             self.dither.process(l, r);
@@ -1172,6 +1178,53 @@ mod tests {
         plugin.shared.read_tap(0, &mut pre);
         assert!(pre.iter().any(|&x| x.abs() > 1.0), "old taps kept, nothing new written");
         assert!(!plugin.shared.take_key().0);
+    }
+
+    #[test]
+    fn page_windows_watch_their_own_slot_beside_the_editor() {
+        let mut plugin = OpenLimiter::default();
+        plugin.prepare(SR, 512, 2);
+        plugin.set_param("inputGainL", 12.0);
+        plugin.set_param("inputGainR", 12.0);
+        let shared = plugin.shared.clone();
+        // Every page window channel can be taken once, and is free again when given back.
+        let taken: Vec<usize> = std::iter::from_fn(|| shared.take_watch()).collect();
+        assert_eq!(taken, (1..shared::WATCHES).collect::<Vec<_>>());
+        shared.give_back_watch(3);
+        assert_eq!(shared.take_watch(), Some(3));
+        for &ch in &taken[2..] {
+            shared.give_back_watch(ch);
+        }
+        let (a, b) = (taken[0], taken[1]);
+        // The editor watches nothing; window a watches the limiter in slot 0; window b a slot
+        // that is off, so it gets nothing.
+        let off = (0..LAYOUT.slots.len()).find(|&s| plugin.chain.slot_meters(s).is_some_and(|(_, _, on)| !on)).expect("a slot that is off by default");
+        shared.watch(None);
+        shared.watch_on(a, Some(0));
+        shared.watch_on(b, Some(off));
+        let tone: Vec<f32> = (0..4800).map(|i| 0.9 * (i as f32 * 0.05).sin()).collect();
+        for _ in 0..3 {
+            let mut io = vec![tone.clone(), tone.clone()];
+            process(&mut plugin, &mut io, 4800);
+        }
+        let mut pre = vec![0.0; 1024];
+        shared.read_tap_on(a, 0, &mut pre);
+        assert!(pre.iter().any(|&x| x.abs() > 1.0), "window a's pre tap carries the +12 dB input");
+        shared.read_tap_on(b, 0, &mut pre);
+        assert!(pre.iter().all(|&x| x == 0.0), "a slot that is off writes no taps");
+        shared.read_tap(0, &mut pre);
+        assert!(pre.iter().all(|&x| x == 0.0), "the editor watched nothing");
+        let mut view = vec![0.0; shared::VIEW_LEN];
+        assert_eq!(shared.view_on(b, off, &mut view), 0, "no read-out from a slot that is off");
+        // Each looker takes its own reduction: the editor taking it leaves the window's.
+        let (gr, _) = shared.take_slot(0);
+        assert!(gr > 3.0, "limiter reduces: {gr}");
+        assert_eq!(shared.take_slot(0).0, 0.0, "taken");
+        assert_eq!(shared.take_slot_on(a, 0).0, gr, "window a still has its own");
+        // Given back, the channel is watched no more.
+        shared.give_back_watch(a);
+        shared.give_back_watch(b);
+        assert_eq!(shared.watched_on(a), None);
     }
 
 /// Audio-thread cost of each module alone in the whole plug-in (taps, loudness, requantiser
