@@ -160,15 +160,15 @@ impl ModelScreen {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::ui::pages::first_run::buttons;
     use std::time::{Duration, Instant};
 
     /// The models folder is the process's `OPENLIMITER_MODEL_DIR`: one test at a time sets it.
-    static ENV: Mutex<()> = Mutex::new(());
+    pub(crate) static ENV: Mutex<()> = Mutex::new(());
 
-    fn folder(name: &str) -> std::path::PathBuf {
+    pub(crate) fn folder(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("openlimiter-model-screen-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -176,7 +176,7 @@ mod tests {
         dir
     }
 
-    fn until(screen: &ModelScreen, what: &str, done: impl Fn(&Shown) -> bool) -> Shown {
+    pub(crate) fn until(screen: &ModelScreen, what: &str, done: impl Fn(&Shown) -> bool) -> Shown {
         let begun = Instant::now();
         loop {
             if let Some(shown) = screen.shown().filter(|shown| done(shown)) {
@@ -187,7 +187,7 @@ mod tests {
         }
     }
 
-    fn settled(screen: &ModelScreen) -> Shown {
+    pub(crate) fn settled(screen: &ModelScreen) -> Shown {
         until(screen, "the check ends", |shown| shown.state != State::Checking)
     }
 

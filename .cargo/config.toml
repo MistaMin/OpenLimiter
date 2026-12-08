@@ -7,5 +7,10 @@ rustflags = ["-C", "target-feature=+crt-static"]
 # the user's own stems folder: the plug-in reads this at run time (`stem_module` in src/lib.rs),
 # and only processes cargo starts get it, so the plug-in in a host is not touched. Not forced: an
 # explicit setting (CI's, a script's) wins.
+# The same for the stem model's installer: no run cargo starts reads or writes the user's models
+# folder, nor finds a model the user installed. The folder stays between runs: no test relies on
+# it being empty (one that needs no model sets an empty folder of its own), and none leaves a
+# model in it.
 [env]
 OPENLIMITER_STEMS_DIR = { value = "target/test-stems", relative = true }
+OPENLIMITER_MODEL_DIR = { value = "target/test-models", relative = true }

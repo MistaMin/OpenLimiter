@@ -190,6 +190,15 @@ impl Editor for PageWindow {
         self.ed.folder_dialog_done(tag, folder);
     }
 
+    // Its file chooser too (Install from file).
+    fn take_file_dialog(&mut self) -> Option<openplugin::core::editor::FileDialog> {
+        self.ed.take_file_dialog()
+    }
+
+    fn file_dialog_done(&mut self, tag: u32, paths: Option<Vec<std::path::PathBuf>>) {
+        self.ed.file_dialog_done(tag, paths);
+    }
+
     fn tick(&mut self, dt: f32) {
         // The plug-in window's theme and target.
         if let Some((theme_i, target)) = self.shared.look() {
@@ -690,6 +699,33 @@ mod tests {
         let view = storage.view();
         let _ = std::fs::remove_dir(&folder);
         assert_eq!((view.answer, view.folder), (stem_master::Answer::Folder, Some(folder)), "the chosen folder reaches the storage");
+    }
+
+    #[test]
+    fn the_stem_pages_file_chooser_works_in_its_own_window() {
+        use crate::model_screen::tests::{folder, settled, until, ENV};
+        use crate::model_screen::ModelScreen;
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = folder("page-window");
+        let shared = Arc::new(Shared::default());
+        let screen = shared.model_screen.get_or_init(ModelScreen::default);
+        settled(screen);
+        screen.accept_terms();
+        until(screen, "the tick is written", |shown| shown.facts.accepted);
+        let (_main, _) = logged(&shared);
+        let stems = LAYOUT.slots.iter().position(|s| s.key == "stems").expect("the stem module");
+        let mut win = PageWindow::new(stems, shared.clone());
+        win.tick(0.016);
+        // "Install from file" on the page asks for the chooser, which the window hands on.
+        win.ed.want_file = true;
+        let ask = win.take_file_dialog().expect("the chooser is asked for");
+        // A small file that is not the model: refused, which shows it reached the installer.
+        let picked = dir.join("picked.onnx");
+        std::fs::write(&picked, b"not the model").expect("a file");
+        win.file_dialog_done(ask.tag, Some(vec![picked]));
+        let shown = until(screen, "the picked file is checked", |shown| matches!(shown.state, model_install::State::Failed(_)));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!((shown.state, shown.facts.started), (model_install::State::Failed(model_install::Failure::NotTheModel), Some(crate::ui::pages::first_run::Start::File)));
     }
 
     #[test]

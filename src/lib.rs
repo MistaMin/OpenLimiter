@@ -802,8 +802,10 @@ fn zero_abnormal(left: &mut [f32], rest: &mut [&mut [f32]], frames: usize) {
 
 #[cfg(test)]
 mod tests {
-    /// `.cargo/config.toml` hands every test process cargo starts a stems folder under `target/`
-    /// (an explicit setting wins), so no test run writes into the user's own stems folder.
+    /// `.cargo/config.toml` hands every test process cargo starts a stems folder and a models
+    /// folder under `target/` (an explicit setting wins), so no test run writes into the user's own
+    /// stems folder, nor reads or writes the user's models folder (where a model the user installed
+    /// would be found).
     #[test]
     fn a_test_run_keeps_its_stems_out_of_the_users_folder() {
         const CHILD: &str = "OPENLIMITER_STEMS_HOME_TEST_CHILD";
@@ -811,6 +813,11 @@ mod tests {
             let home = super::stem_module(None).place().home.expect("a stems folder");
             let user = stem_master::holding_place();
             assert!(user.as_ref().is_none_or(|user| !home.starts_with(user)), "{home:?} is the user's own stems folder");
+            // This process runs this test only: without the setting, the user's models folder.
+            let models = model_install::models_dir().expect("a models folder");
+            std::env::remove_var(model_install::DIR_ENV);
+            let user = model_install::models_dir();
+            assert!(user.as_ref().is_none_or(|user| !models.starts_with(user) && !user.starts_with(&models)), "{models:?} is the user's own models folder");
             return;
         }
         // With a model, as tests/ara.rs sets one: only then does the plug-in keep stems on disk.
