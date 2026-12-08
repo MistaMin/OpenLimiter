@@ -81,6 +81,9 @@ pub struct Meters {
 /// [`Module::set_session`]: the same handle for every module of an instance and for every plugin
 /// object the host builds for it. The bytes travel with the session and with the presets the
 /// host saves, so they are a reference to check (a folder may be gone), never the truth.
+/// What `SessionData::on_load` calls with the new bytes.
+pub type LoadListener = Box<dyn Fn(&[u8]) + Send + Sync>;
+
 pub trait SessionData: Send + Sync {
     /// The newest bytes; empty when there are none. Any thread but the audio thread.
     fn get(&self) -> std::sync::Arc<[u8]>;
@@ -90,7 +93,7 @@ pub trait SessionData: Send + Sync {
     /// Calls `listener` with the new bytes when the host loads other ones (a session, a preset),
     /// on the thread it loads on. The listener stays while what this returns lives: keep it in
     /// the module.
-    fn on_load(&self, listener: Box<dyn Fn(&[u8]) + Send + Sync>) -> Box<dyn std::any::Any + Send>;
+    fn on_load(&self, listener: LoadListener) -> Box<dyn std::any::Any + Send>;
     /// Rises with every change, set or loaded: one atomic load, for the audio thread.
     fn generation(&self) -> u64;
 }
