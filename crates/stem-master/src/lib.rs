@@ -36,7 +36,7 @@ use olm_api::{Kind, Module, ParamDesc};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::{Acquire, Release};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use worker::{Arrival, Ask, Chunk, Make, Plan, ToolPlan, Update, Worker, ASK, CHUNK, FLOOR, MATCH, WARM_S};
 use store::Mix;
@@ -660,6 +660,9 @@ pub struct StemMaster {
     rate: f32,
     max_block: usize,
     model: Option<PathBuf>,
+    /// The model is installed (`set_checked_model`): found where it is installed, and loaded
+    /// from its checked bytes only.
+    checked: Option<model_install::Model>,
     worker: Option<Worker>,
     /// Where `supply` reaches the worker from other threads (`door`).
     door: Door,
@@ -762,6 +765,7 @@ impl StemMaster {
             rate: 0.0,
             max_block: 0,
             model: None,
+            checked: None,
             worker: None,
             door: Door::default(),
             pages: Vec::new(),
@@ -836,6 +840,13 @@ impl StemMaster {
 
     pub fn param(&self, index: usize) -> f32 {
         self.values.get(index).copied().unwrap_or(0.0)
+    }
+
+    /// The installed model: used once it is installed (by any instance, or picked for this
+    /// session with [`use_model_in_place`]), and each load reads it whole and checks its size and
+    /// SHA-256 first. Before `prepare`; main thread only.
+    pub fn set_checked_model(&mut self, model: model_install::Model) {
+        self.checked = Some(model);
     }
 
     /// The model file the stem engine loads (a graph of `crates/stems`). Main thread only.
@@ -1559,6 +1570,9 @@ impl Module for StemMaster {
             // page comes with the audio it was made from and is lent, not trusted (`lent`).
             let seen = self.shelf.version.load(Acquire);
             let place = self.place();
+            if let (None, Some(checked)) = (&self.model, &self.checked) {
+                self.model = checked_path(checked);
+            }
             let mut disk = store::Disk::open(&place, rate.round() as u32, self.model.as_deref(), self.pages.len());
             let lent = disk.as_mut().map(|disk| disk.restore(0, store::PREPARE_BYTES, store::PREPARE_TIME)).unwrap_or_default();
             let mut restored = Vec::with_capacity(lent.len());
@@ -1578,7 +1592,7 @@ impl Module for StemMaster {
                 }
                 hold.write();
             }
-            self.worker = Worker::start(f64::from(rate), self.pages.len(), self.model.clone(), Arc::clone(&self.plan), disk, restored, (Arc::clone(&self.shelf), seen));
+            self.worker = Worker::start(f64::from(rate), self.pages.len(), (self.model.clone(), self.checked), Arc::clone(&self.plan), disk, restored, (Arc::clone(&self.shelf), seen));
             self.door.open(self.worker.as_ref());
         }
         self.rate = rate;
@@ -1776,4 +1790,33 @@ impl Module for StemMaster {
         out[..len].copy_from_slice(&values[..len]);
         len
     }
+}
+
+/// The file picked for this session where the models folder cannot be written (the installer's
+/// `InPlace`): every instance of this process uses it.
+static IN_PLACE: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Use `path` as the installed model for this session (the installer's `InPlace`); it is checked
+/// like the installed one before every load.
+pub fn use_model_in_place(path: PathBuf) {
+    if let Ok(mut in_place) = IN_PLACE.lock() {
+        *in_place = Some(path);
+    }
+}
+
+fn installed_path(model: &model_install::Model) -> Option<PathBuf> {
+    model_install::models_dir().zip(model.file_name()).map(|(dir, name)| dir.join(name))
+}
+
+/// Where the checked model is: installed, else picked for this session. Not checked here: the
+/// load checks it.
+pub(crate) fn checked_path(model: &model_install::Model) -> Option<PathBuf> {
+    installed_path(model).filter(|path| path.is_file()).or_else(|| IN_PLACE.lock().ok().and_then(|p| p.clone()))
+}
+
+/// The checked model at `path`: read once, checked by size and SHA-256, and those very bytes
+/// loaded. Off the audio thread (the job's thread).
+pub(crate) fn load_checked(model: &model_install::Model, path: &Path) -> Result<stems::Model, stems::Error> {
+    let bytes = if installed_path(model).as_deref() == Some(path) { model_install::load_installed(model) } else { model_install::load_file(model, path) };
+    stems::Model::load_bytes(&bytes.map_err(|e| stems::Error::Model(format!("{}: {e:?}", path.display())))?)
 }

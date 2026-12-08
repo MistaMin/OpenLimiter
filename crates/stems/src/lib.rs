@@ -86,20 +86,44 @@ impl Model {
     pub fn load(path: &Path) -> Result<Self, Error> {
         let path = path.to_owned();
         // A malformed protobuf should come back as an error; the guard covers a parser that panics instead.
-        std::panic::catch_unwind(move || Self::load_inner(&path))
+        std::panic::catch_unwind(move || Self::load_inner(&path, None))
             .unwrap_or_else(|_| Err(Error::Model("the model file could not be parsed".into())))
     }
 
-    fn load_inner(path: &Path) -> Result<Self, Error> {
+    /// A model from bytes that were checked (by size and SHA-256) as they were read: what was
+    /// checked is what is loaded. One file: a graph with its weights in another file is refused,
+    /// since those would not be what was checked.
+    pub fn load_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Self::load_inner(Path::new("the stem model"), Some(bytes))))
+            .unwrap_or_else(|_| Err(Error::Model("the model file could not be parsed".into())))
+    }
+
+    fn load_inner(path: &Path, bytes: Option<&[u8]>) -> Result<Self, Error> {
         let bad = |e: TractError| Error::Model(format!("{}: {e}", path.display()));
-        if !path.is_file() {
+        if bytes.is_none() && !path.is_file() {
             return Err(Error::Model(format!("{}: no such file", path.display())));
         }
         let onnx = tract_onnx::onnx();
-        let proto = onnx.proto_model_for_path(path).map_err(bad)?;
+        let proto = match bytes {
+            Some(bytes) => onnx.proto_model_for_read(&mut &bytes[..]),
+            None => onnx.proto_model_for_path(path),
+        }
+        .map_err(bad)?;
         let meta: HashMap<&str, &str> = proto.metadata_props.iter().map(|p| (p.key.as_str(), p.value.as_str())).collect();
-        verify_external_weights(path, &proto, &meta)?;
-        let model = onnx.model_for_path(path).map_err(bad)?.into_optimized().map_err(bad)?;
+        match bytes {
+            None => verify_external_weights(path, &proto, &meta)?,
+            Some(_) if has_external_weights(&proto, &meta) => {
+                return Err(Error::Model(format!("{}: its weights are in another file", path.display())));
+            }
+            Some(_) => {}
+        }
+        let model = match bytes {
+            Some(bytes) => onnx.model_for_read(&mut &bytes[..]),
+            None => onnx.model_for_path(path),
+        }
+        .map_err(bad)?
+        .into_optimized()
+        .map_err(bad)?;
         let shape = |fact: &TypedFact| fact.shape.as_concrete().map(|s| s.to_vec());
         let n_inputs = model.input_outlets().map_err(bad)?.len();
         let (kind, names) = match n_inputs {
@@ -369,11 +393,17 @@ pub struct Job {
 impl Job {
     /// Loads the model and separates on a new thread; takes the audio by value so the caller keeps nothing shared.
     pub fn start(model_path: &Path, left: Vec<f32>, right: Vec<f32>, sample_rate: f64) -> Job {
+        let path = model_path.to_owned();
+        Self::start_with(move || Model::load(&path), left, right, sample_rate)
+    }
+
+    /// The same, with the model from `load`, called on the job's thread.
+    pub fn start_with(load: impl FnOnce() -> Result<Model, Error> + Send + 'static, left: Vec<f32>, right: Vec<f32>, sample_rate: f64) -> Job {
         let progress = Arc::new(AtomicU32::new(0));
         let cancel = Arc::new(AtomicBool::new(false));
-        let (p, c, path) = (progress.clone(), cancel.clone(), model_path.to_owned());
+        let (p, c) = (progress.clone(), cancel.clone());
         let handle = std::thread::spawn(move || {
-            let model = Model::load(&path)?;
+            let model = load()?;
             separate(&model, &left, &right, sample_rate, &|x| p.store(x.to_bits(), Ordering::Relaxed), &c)
         });
         Job { progress, cancel, handle }
@@ -408,6 +438,12 @@ fn is_hex(s: &str, min_len: usize, max_len: usize) -> bool {
     (min_len..=max_len).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// The graph keeps weights in another file.
+fn has_external_weights(proto: &tract_onnx::pb::ModelProto, meta: &HashMap<&str, &str>) -> bool {
+    let ext_loc = Some(tract_onnx::pb::tensor_proto::DataLocation::External as i32);
+    meta.contains_key("weights_file") || proto.graph.as_ref().is_some_and(|g| g.initializer.iter().any(|t| t.data_location == ext_loc || !t.external_data.is_empty()))
+}
+
 /// Checks external weight files declared in `metadata_props` before tract resolves external data.
 fn verify_external_weights(
     model_path: &Path,
@@ -415,11 +451,7 @@ fn verify_external_weights(
     meta: &HashMap<&str, &str>,
 ) -> Result<(), Error> {
     let ext_loc = Some(tract_onnx::pb::tensor_proto::DataLocation::External as i32);
-    let has_external = proto
-        .graph
-        .as_ref()
-        .is_some_and(|g| g.initializer.iter().any(|t| t.data_location == ext_loc || !t.external_data.is_empty()));
-    if !has_external && !meta.contains_key("weights_file") {
+    if !has_external_weights(proto, meta) {
         return Ok(());
     }
     let wf = meta

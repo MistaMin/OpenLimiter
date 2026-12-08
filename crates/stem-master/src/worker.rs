@@ -159,6 +159,8 @@ pub(crate) struct Shared {
     /// Main thread and worker only; the audio thread never touches it.
     pub(crate) model: Mutex<Option<PathBuf>>,
     pub(crate) model_version: AtomicU32,
+    /// The model is the installed one: looked for while there is none, loaded checked.
+    pub(crate) checked: Option<model_install::Model>,
     /// Stretches of the song handed over whole (`StemMaster::supply`), with their timeline
     /// position. Main thread and worker only.
     pub(crate) supplied: Mutex<Vec<(u64, Vec<[f32; 2]>)>>,
@@ -225,7 +227,7 @@ impl Worker {
     /// `disk`: where the instance's stems are kept, and `restored` the pages that were read from
     /// there already, each with its place on the timeline and the audio it was made from.
     /// `shelf`: where the place may change from, with the change it was opened at.
-    pub(crate) fn start(rate: f64, max_pages: usize, model: Option<PathBuf>, plan: Arc<Plan>, disk: Option<Disk>, restored: Restored, shelf: (Arc<Shelf>, u32)) -> Option<Self> {
+    pub(crate) fn start(rate: f64, max_pages: usize, (model, checked): (Option<PathBuf>, Option<model_install::Model>), plan: Arc<Plan>, disk: Option<Disk>, restored: Restored, shelf: (Arc<Shelf>, u32)) -> Option<Self> {
         // Two seconds of input may wait for the worker; a page update is two words.
         let (capture, capture_rx) = ring::channel((2.0 * rate) as usize / CHUNK + 8);
         let (updates_tx, updates) = ring::channel(1024);
@@ -245,6 +247,7 @@ impl Worker {
             captured: AtomicU64::new(0),
             model: Mutex::new(model),
             model_version: AtomicU32::new(0),
+            checked,
             supplied: Mutex::new(Vec::new()),
             analyses: AtomicU32::new(0),
             found: AtomicU32::new(0),
@@ -658,6 +661,9 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
     // When the worker last looked whether a missing session folder came back, and what it last
     // told the page of a folder that refused a write.
     let (mut looked_back, mut fell_back) = (Instant::now(), false);
+    // When the worker last looked whether the installed model has come (installed by any
+    // instance, or picked for this session).
+    let mut looked_model = Instant::now();
     'work: while !shared.stop.load(Acquire) {
         let stall = shared.stall_ms.swap(0, AcqRel);
         if stall > 0 {
@@ -665,6 +671,16 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
             thread::sleep(Duration::from_millis(stall));
         }
         let mut busy = false;
+        if active_model.is_none() && looked_model.elapsed() >= Duration::from_secs(1) {
+            looked_model = Instant::now();
+            if let Some(path) = shared.checked.as_ref().and_then(crate::checked_path) {
+                if let Ok(mut model) = shared.model.lock() {
+                    *model = Some(path);
+                    // Nothing was analysed or lent without a model: the change clears nothing that counts.
+                    shared.model_version.fetch_add(1, Release);
+                }
+            }
+        }
         if shared.model_version.load(Acquire) != model_version {
             if let Ok(model) = shared.model.lock() {
                 active_model = model.clone();
@@ -681,8 +697,21 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
             unscoped = 0;
             store.pages.values_mut().for_each(|page| page.looked = false);
             store.stale |= job.is_some();
-            if let (Some(disk), Some(model)) = (&mut disk, &active_model) {
-                disk.remodel(model);
+            match (&mut disk, &active_model) {
+                (Some(disk), Some(model)) => disk.remodel(model),
+                // The model came after the start: its stems are kept where the place says, as if
+                // it had been there (`prepare`).
+                (None, Some(model)) => {
+                    // Opened without the lock: the page reads the place meanwhile.
+                    let place = shelf.lock().place.clone();
+                    disk = Disk::open(&place, rate.round() as u32, Some(model), max_pages);
+                    let mut hold = shelf.lock();
+                    if let (Some(open), None) = (&disk, hold.place.identifier) {
+                        hold.place.identifier = Some(open.identifier);
+                        hold.write();
+                    }
+                }
+                _ => {}
             }
             shared.found.store(0, Release);
             shared.missed.store(0, Release);
@@ -896,7 +925,14 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
                         shared.progress.store(0, Release);
                         shared.analyses.fetch_add(1, Release);
                         shelf.lock().owns = true;
-                        job = Some(stems::Job::start(path, store.channel(&range, 0), store.channel(&range, 1), rate));
+                        let (left, right) = (store.channel(&range, 0), store.channel(&range, 1));
+                        job = Some(match shared.checked {
+                            Some(checked) => {
+                                let path = path.clone();
+                                stems::Job::start_with(move || crate::load_checked(&checked, &path), left, right, rate)
+                            }
+                            None => stems::Job::start(path, left, right, rate),
+                        });
                         (store.job, store.stale) = (range, false);
                     }
                     None => error = ERROR_NO_MODEL,

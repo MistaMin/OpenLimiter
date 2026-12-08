@@ -1,6 +1,6 @@
 //! The stem model's first-run screen: what it says and offers in each state of the installer,
-//! the terms with their tick, and where each part goes. The page's own parts: the install crate's
-//! calls are wired in later, and its states keep the names used here (its API.md).
+//! the terms with their tick, and where each part goes. Shown over the Stem Mastering page while
+//! there is no model (`model_screen` holds the installer).
 
 use openplugin::dri::goodlookindri::scene::{Point, Rect, Scene};
 
@@ -39,34 +39,8 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.";
 
-/// Why an install failed (the crate's `Failure`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Failure {
-    NoNetwork,
-    Server { status: u16 },
-    Insecure,
-    Redirects,
-    NotTheModel,
-    DiskFull,
-    NoPermission,
-    Sandbox,
-    Interrupted { done: u64, total: u64 },
-    Damaged,
-    Other { code: i32 },
-    NotPinned,
-}
-
-/// The installer's state (the crate's `State`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum State {
-    Checking,
-    NoModel,
-    Downloading { done: u64, total: u64 },
-    OtherInstalling { done: u64, total: u64 },
-    Installed,
-    InPlace,
-    Failed(Failure),
-}
+/// The installer's state and why an install failed: the install crate's own.
+pub use model_install::{Failure, State};
 
 /// What a button asks of the installer. Try again, Resume and Install again are a download.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

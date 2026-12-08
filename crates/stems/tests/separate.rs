@@ -364,3 +364,15 @@ fn htdemucs_publisher_file_has_a_pinned_digest() {
     assert!(matches!(Model::load(&graph), Err(Error::Model(message)) if message.contains("SHA-256 mismatch")));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// A model loaded from bytes is the same model as from its file; one whose weights are in another
+/// file is refused, since what was checked would not be all that is loaded.
+#[test]
+fn a_model_loads_from_its_checked_bytes_and_only_whole() {
+    let path = fixture("toy_demucs.onnx");
+    let from_bytes = Model::load_bytes(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(from_bytes.stem_names(), Model::load(&path).unwrap().stem_names());
+    let split = std::fs::read(fixture("toy_demucs_sha.onnx")).unwrap();
+    assert!(matches!(Model::load_bytes(&split), Err(Error::Model(_))));
+    assert!(matches!(Model::load_bytes(b"not a model"), Err(Error::Model(_))));
+}

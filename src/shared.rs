@@ -96,6 +96,9 @@ pub struct Shared {
     pub stems_door: std::sync::OnceLock<stem_master::Door>,
     /// Where Stem Mastering keeps its stems, for the editor's page.
     pub stems_storage: std::sync::OnceLock<stem_master::Storage>,
+    /// The stem model's installer, for the first-run screen; set when Stem Mastering uses the
+    /// installed model.
+    pub model_screen: std::sync::OnceLock<crate::model_screen::ModelScreen>,
 }
 
 fn zeros(len: usize) -> Box<[AtomicU32]> {
@@ -146,6 +149,7 @@ impl Default for Shared {
             values: crate::INFO.params.iter().map(|p| AtomicU32::new(p.default.to_bits())).collect(),
             stems_door: std::sync::OnceLock::new(),
             stems_storage: std::sync::OnceLock::new(),
+            model_screen: std::sync::OnceLock::new(),
         }
     }
 }

@@ -21,6 +21,8 @@ use stem_master::{
 use crate::ui::kit::{self, Cell, Kind as CellKind, Size};
 use crate::ui::page::{Ctx, Io, Live, Page, Pointer, Response};
 use crate::ui::raster::R;
+use crate::model_screen::Shown;
+use super::first_run::{self, Hit, State as ModelState};
 use crate::INFO;
 
 const PREFIX: &str = "stems.";
@@ -483,6 +485,11 @@ impl Geo {
         (self.picture.0, self.picture.1 + 2.0, self.picture.2, 22.0)
     }
 
+    /// The first-run screen: the picture under the status bar.
+    fn screen(&self) -> R {
+        (self.picture.0, self.picture.1 + 28.0, self.picture.2, self.picture.3 - 28.0)
+    }
+
     /// The storage's line: the right part of the status bar.
     fn storage(&self) -> R {
         (self.picture.0 + 400.0, self.picture.1 + 2.0, self.picture.2 - 400.0, 22.0)
@@ -542,11 +549,15 @@ struct Stems {
     status: Status,
     sig: u64,
     storage: Option<StorageView>,
+    /// The stem model's first-run screen as last looked at, and whether the controls are to be
+    /// built again because the screen came or went.
+    model: Option<Shown>,
+    rebuild: bool,
 }
 
 impl Default for Stems {
     fn default() -> Self {
-        Self { layout: &LAYOUT, tool: 0, view: 0, status: Status::default(), sig: 0, storage: None }
+        Self { layout: &LAYOUT, tool: 0, view: 0, status: Status::default(), sig: 0, storage: None, model: None, rebuild: false }
     }
 }
 
@@ -820,6 +831,16 @@ impl Stems {
         Geo::new(cx)
     }
 
+    /// The first-run screen, while there is no model to use; not for the opening check of an
+    /// installed one, which takes a moment.
+    fn screen(&self) -> Option<&Shown> {
+        self.model.as_ref().filter(|m| match m.state {
+            ModelState::Installed | ModelState::InPlace => false,
+            ModelState::Checking => m.facts.started.is_some(),
+            _ => true,
+        })
+    }
+
     fn control_cells(&self, cx: &Ctx) -> Vec<Cell> {
         let tool = self.tool();
         let view = self.view();
@@ -893,7 +914,7 @@ impl Page for Stems {
         let mut cells = Vec::new();
         let geo = self.geo(cx);
         let strips = geo.strips();
-        for (s, strip) in strips.iter().enumerate() {
+        for (s, strip) in strips.iter().enumerate().filter(|_| self.screen().is_none()) {
             let stem = &self.layout.stems[s];
             let (size, x, y) = geo.level(*strip);
             cells.push(Cell::knob(size, cx.p(stem.level), "LEVEL", x, y).tip("Stem level after its tools"));
@@ -908,6 +929,9 @@ impl Page for Stems {
         let t = cx.t;
         let geo = self.geo(cx);
         kit::inset(s, t, geo.status(), 4.0);
+        if self.screen().is_some() {
+            return;
+        }
         for (i, strip) in geo.strips().iter().enumerate() {
             kit::inset(s, t, *strip, 5.0);
             s.text(Point::new(strip.0 + 10.0, strip.1 + 14.0), STEM_LABELS[i], t.text, 9.0, false);
@@ -936,8 +960,12 @@ impl Page for Stems {
             s.fill_round(Rect::new(r.0, r.1, w, r.3), 3.0, t.accent, t.accent, true);
         }
 
+        if let Some(m) = self.screen() {
+            first_run::paint(s, t, geo.screen(), m.state, &m.facts);
+        }
+
         // Tools under the stems they are on.
-        for (stem, strip) in geo.strips().iter().enumerate() {
+        for (stem, strip) in geo.strips().iter().enumerate().filter(|_| self.screen().is_none()) {
             let count = self.layout.tools.iter().filter(|t| stem_of_tool(t, cx) == stem).count();
             s.text(Point::new(strip.0 + 72.0, strip.1 + 14.0), format!("{count} TOOL{}", if count == 1 { "" } else { "S" }), t.dim, 8.5, false);
             let rects = geo.chips(*strip);
@@ -978,7 +1006,7 @@ impl Page for Stems {
 
         // Selected tool's band / section / page tabs.
         let tool = self.tool();
-        let tabs: Vec<Tab> = self.view_tabs(tool, cx).into_iter().chain(self.section_tabs(tool, cx)).collect();
+        let tabs: Vec<Tab> = if self.screen().is_some() { Vec::new() } else { self.view_tabs(tool, cx).into_iter().chain(self.section_tabs(tool, cx)).collect() };
         for tab in &tabs {
             let selected = tab.selected;
             let fill = if selected { t.accent } else { t.inset };
@@ -986,7 +1014,7 @@ impl Page for Stems {
             s.stroke_round(kit::rect(tab.rect), 3.0, if selected { t.accent } else { t.border }, 1.0);
             s.text(kit::rect(tab.rect).center(), &tab.label, if selected { t.on_accent } else { t.text }, 8.5, true);
         }
-        if tabs.is_empty() {
+        if tabs.is_empty() && self.screen().is_none() {
             let sel = geo.selector();
             s.text(Point::new(sel.0 + 8.0, sel.1 + 20.0), "NO BAND OR PAGE CHOICE FOR THIS TOOL", t.dim, 8.5, false);
         }
@@ -1021,14 +1049,22 @@ impl Page for Stems {
         let status = Status::read(live);
         let sig = tool_signature(self.layout, cx);
         let storage = live.storage.cloned();
-        if status != self.status || sig != self.sig || storage != self.storage {
+        let model = live.model.cloned();
+        if status != self.status || sig != self.sig || storage != self.storage || model != self.model {
+            let was = self.screen().is_some();
             self.status = status;
             self.sig = sig;
             self.storage = storage;
+            self.model = model;
+            self.rebuild |= was != self.screen().is_some();
             true
         } else {
             false
         }
+    }
+
+    fn wants_rebuild(&mut self) -> bool {
+        std::mem::take(&mut self.rebuild)
     }
 
     fn states(&self) -> usize {
@@ -1065,6 +1101,25 @@ impl Page for Stems {
                 return Response::NONE;
             }
         }
+        if let Some(m) = self.screen() {
+            let r = geo.screen();
+            match first_run::hit(r, m.state, &m.facts, x, y) {
+                Some(Hit::Button(first_run::Action::InstallFromFile)) => *io.want_file = true,
+                Some(hit) => {
+                    if let Some(screen) = io.model {
+                        match hit {
+                            Hit::Tick => screen.accept_terms(),
+                            Hit::Button(first_run::Action::Download) => screen.download(),
+                            Hit::Button(_) => screen.cancel(),
+                        }
+                    }
+                }
+                None => {}
+            }
+            if kit::inside(r, x, y) {
+                return Response::NONE;
+            }
+        }
         for (stem, strip) in geo.strips().iter().enumerate() {
             for (n, r) in geo.chips(*strip).into_iter().enumerate() {
                 if !kit::inside(r, x, y) {
@@ -1095,7 +1150,7 @@ impl Page for Stems {
             tip(geo.status(), "What the module is doing. Until the stems are ready the audio passes unchanged"),
             tip(geo.selector(), "Pick a band, a section or a page of the selected tool"),
         ];
-        for (stem, strip) in geo.strips().iter().enumerate() {
+        for (stem, strip) in geo.strips().iter().enumerate().filter(|_| self.screen().is_none()) {
             tips.push(tip(*strip, ["Vocals", "Drums", "Bass", "Other"][stem]));
         }
         tips
@@ -1143,8 +1198,8 @@ mod tests {
             let at = line.iter().position(|(l, _)| *l == label).unwrap_or_else(|| panic!("no {label} in {line:?}"));
             let r = storage_buttons(page.geo(&cx).storage(), line.len())[at];
             page.storage = Some(view.clone());
-            let (mut vals, mut touched, mut want_folder) = (values.clone(), Vec::new(), false);
-            let mut io = Io { host: &host, mods: openplugin::core::editor::Modifiers::NONE, values: &mut vals, touched: &mut touched, storage: Some(&storage), want_folder: &mut want_folder };
+            let (mut vals, mut touched, mut want_folder, mut want_file) = (values.clone(), Vec::new(), false, false);
+            let mut io = Io { host: &host, mods: openplugin::core::editor::Modifiers::NONE, values: &mut vals, touched: &mut touched, storage: Some(&storage), want_folder: &mut want_folder, model: None, want_file: &mut want_file };
             page.pointer(Pointer::Down { x: r.0 + 5.0, y: r.1 + 5.0, clicks: 1 }, &cx, &mut io);
             want_folder
         };
@@ -1184,6 +1239,43 @@ mod tests {
         assert!(status(12, stem_master::KEPT_ON_DISK).0.contains("12 s played without the stems that are on disk") && status(12, stem_master::KEPT_ON_DISK).1);
         assert!(status(0, KEPT_FAILED).0.contains("not kept on disk") && status(0, KEPT_FAILED).1);
         assert!(!status(0, stem_master::KEPT_ON_DISK).1);
+    }
+
+    /// The first-run screen: while there is no model it covers the stems and their controls go
+    /// (the shell builds them again); its buttons are the user's, Install from file asks for the
+    /// file chooser. The opening check of an installed model and an installed model show nothing.
+    #[test]
+    fn without_a_model_the_first_run_screen_covers_the_stems() {
+        use crate::model_screen::Shown;
+        use super::super::first_run::{self, Facts, State};
+        let values: Vec<f32> = INFO.params.iter().map(|p| p.default).collect();
+        let cx = test_ctx(&values);
+        let hist = std::collections::VecDeque::new();
+        let mut page = Stems::default();
+        let plain = page.cells(&cx).len();
+        let facts = Facts { address: "https://models.invalid/m.onnx".into(), host: "models.invalid".into(), folder: "/models".into(), can_download: true, started: None, accepted: false };
+        let tick = |page: &mut Stems, state: State| {
+            let shown = Shown { state, facts: facts.clone() };
+            let live = Live { view: &[], gr: 0.0, gr_hist: &hist, hist_rate: 30.0, audio: None, key: (false, -120.0), latency: 0, sample_rate: 48_000.0, dt: 1.0 / 30.0, storage: None, model: Some(&shown) };
+            page.tick(&cx, &live);
+            page.wants_rebuild()
+        };
+        assert!(!tick(&mut page, State::Checking), "the opening check shows nothing");
+        assert_eq!(page.cells(&cx).len(), plain);
+        assert!(tick(&mut page, State::NoModel), "the screen comes: the controls are built again");
+        assert_eq!(page.cells(&cx).len(), plain - 12, "the stems' level, solo and mute go under the screen");
+        let r = page.geo(&cx).screen();
+        let buttons = first_run::buttons(State::NoModel, &facts);
+        let at = buttons.iter().position(|b| b.1 == first_run::Action::InstallFromFile).unwrap();
+        let b = first_run::layout(r, buttons.len()).buttons[at];
+        let host = openplugin::core::EditorHost::detached();
+        let (mut vals, mut touched, mut want_folder, mut want_file) = (values.clone(), Vec::new(), false, false);
+        let mut io = Io { host: &host, mods: openplugin::core::editor::Modifiers::NONE, values: &mut vals, touched: &mut touched, storage: None, want_folder: &mut want_folder, model: None, want_file: &mut want_file };
+        page.pointer(Pointer::Down { x: b.0 + 5.0, y: b.1 + 5.0, clicks: 1 }, &cx, &mut io);
+        assert!(want_file, "Install from file asks for the file chooser");
+        assert!(tick(&mut page, State::Installed), "installed: the screen goes");
+        assert_eq!(page.cells(&cx).len(), plain);
+        assert!(!tick(&mut page, State::InPlace));
     }
 
     fn test_ctx(values: &[f32]) -> Ctx<'_> {
