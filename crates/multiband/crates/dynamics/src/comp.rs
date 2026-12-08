@@ -112,6 +112,16 @@ impl Default for Compressor {
 }
 
 impl Compressor {
+    /// Takes over `other`'s detector and gain state, so that a module started again for a
+    /// zero-latency stand-in goes on with the gain `other` has now instead of from rest.
+    /// The look-ahead lines stay as they are (the detector's level hold is taken over). Never allocates.
+    pub fn adopt_state(&mut self, other: &Self) {
+        self.det.adopt(&other.det);
+        self.gain = other.gain;
+        self.auto = other.auto;
+        self.timing();
+    }
+
     /// Attack and release coefficients from the knobs, scaled by Auto Attack / Auto Release.
     fn timing(&mut self) {
         let v = &self.v;

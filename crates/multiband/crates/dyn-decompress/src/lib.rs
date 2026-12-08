@@ -417,6 +417,19 @@ impl Decompressor {
     /// Takes over `other`'s Auto Attack / Auto Release average and the timing it gives. `reset`
     /// keeps the timing, so an instance that stands in for `other` needs this to carry on exactly
     /// as `other` would after a reset. Never allocates.
+    /// Takes over `other`'s detector and gain state, so that a module started again for a
+    /// zero-latency stand-in goes on with the gain `other` has now instead of from rest.
+    /// Look-ahead lines and level holds stay as they are. Never allocates.
+    pub fn adopt_state(&mut self, other: &Self) {
+        self.hp = other.hp;
+        self.lp = other.lp;
+        self.key_boost = other.key_boost;
+        self.ms = other.ms;
+        self.fol = other.fol;
+        self.zl_g = other.zl_g;
+        self.adopt_timing(other);
+    }
+
     pub fn adopt_timing(&mut self, other: &Self) {
         self.auto = other.auto;
         self.timing();

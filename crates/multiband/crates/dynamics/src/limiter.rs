@@ -143,6 +143,21 @@ impl Default for Limiter {
 }
 
 impl Limiter {
+    /// Takes over `other`'s detector and gain state, so that a module started again for a
+    /// zero-latency stand-in goes on with the gain `other` has now instead of from rest.
+    /// Look-ahead lines and level holds stay as they are. Never allocates.
+    pub fn adopt_state(&mut self, other: &Self) {
+        self.gain = other.gain;
+        self.drive = other.drive;
+        self.lp = other.lp;
+        self.share = other.share;
+        self.crest_db = other.crest_db;
+        self.tick = other.tick;
+        self.auto = other.auto;
+        self.auto_rel = other.auto_rel;
+        self.att = other.att;
+    }
+
     fn update(&mut self) {
         // Attack 0 is a coefficient of 1: the gain takes the target on the same sample.
         self.att = self.attack_coef();

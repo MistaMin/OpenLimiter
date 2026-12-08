@@ -76,6 +76,24 @@ impl SlideMax {
         self.n = 0;
     }
 
+    /// Takes over `other`'s window when both hold the same length: only the entries the queue
+    /// holds (a few), not the whole ring. Never allocates.
+    pub fn copy_from(&mut self, other: &Self) {
+        if self.val.len() == other.val.len() {
+            let mut at = other.head;
+            let mut left = self.val.len();
+            while at != other.tail && left > 0 {
+                self.val[at] = other.val[at];
+                self.idx[at] = other.idx[at];
+                at = (at + 1) & self.mask;
+                left -= 1;
+            }
+            self.head = other.head;
+            self.tail = other.tail;
+            self.n = other.n;
+        }
+    }
+
     #[inline]
     pub fn push(&mut self, v: f64, window: usize) -> f64 {
         if self.val.is_empty() || window <= 1 {

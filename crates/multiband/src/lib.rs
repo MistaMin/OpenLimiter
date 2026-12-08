@@ -1,6 +1,10 @@
 pub mod crossover;
 pub mod linear;
 mod params;
+mod told;
+#[cfg(test)]
+#[path = "tests/told_sequences.rs"]
+mod told_sequences;
 
 use crossover::{Crossover, Slope};
 use dyn_decompress::Decompressor;
@@ -71,6 +75,26 @@ fn adopt_timing(to: &mut dyn SectionModule, from: &dyn SectionModule) {
     }
 }
 
+/// For the early path only: `to` goes on with `from`'s detector and gain state (see the sections'
+/// `adopt_state`). The source engine's own switch never does this; its paths start from rest.
+fn adopt_state(to: &mut dyn SectionModule, from: &dyn SectionModule) {
+    if let (Some(to), Some(from)) = (to.as_any_mut().downcast_mut::<dynamics::Gate>(), from.as_any().downcast_ref::<dynamics::Gate>()) {
+        to.adopt_state(from);
+    }
+    if let (Some(to), Some(from)) = (to.as_any_mut().downcast_mut::<dynamics::Compressor>(), from.as_any().downcast_ref::<dynamics::Compressor>()) {
+        to.adopt_state(from);
+    }
+    if let (Some(to), Some(from)) = (to.as_any_mut().downcast_mut::<DeExpander>(), from.as_any().downcast_ref::<DeExpander>()) {
+        to.adopt_state(from);
+    }
+    if let (Some(to), Some(from)) = (to.as_any_mut().downcast_mut::<Decompressor>(), from.as_any().downcast_ref::<Decompressor>()) {
+        to.adopt_state(from);
+    }
+    if let (Some(to), Some(from)) = (to.as_any_mut().downcast_mut::<dynamics::Limiter>(), from.as_any().downcast_ref::<dynamics::Limiter>()) {
+        to.adopt_state(from);
+    }
+}
+
 fn band_modules() -> [Box<dyn SectionModule>; BAND_SECTIONS] {
     [
         Box::new(dynamics::Gate::default()),
@@ -84,7 +108,22 @@ fn max_latency_samples(sample_rate: f32) -> usize {
     (42.0 * 1e-3 * sample_rate).ceil() as usize + dyn_decompress::TP_DELAY
 }
 
-const FADE_MS: f32 = 10.0;
+/// The length of each channel of the told figure's histories (three paths, the early path and the
+/// input): the longest figure a path can have and a block more.
+pub fn history_len(sample_rate: f32, max_block: usize) -> usize {
+    linear::latency_at(sample_rate) + max_latency_samples(sample_rate) + max_block + 2
+}
+
+/// The paths' cross-fade from one topology into the next, and so the join of a told figure.
+pub const FADE_MS: f32 = 10.0;
+/// The fade from the old output into the stand-in at the told latency when a Zero Latency write
+/// moves the figure, and the longest a write taken back needs to return.
+pub const LAT_FADE_MS: f32 = 5.0;
+
+/// `LAT_FADE_MS` in samples at a rate.
+pub fn lat_fade_samples(sample_rate: f32) -> usize {
+    ((LAT_FADE_MS * 1e-3 * sample_rate).round() as usize).max(1)
+}
 /// The source engine dips its output this long before it switches. Here nothing dips; the same
 /// count only keeps a switch on the sample where the source makes it.
 const DIP_MS: f32 = 5.0;
@@ -120,6 +159,14 @@ impl Delay {
         let out = self.buf[(self.pos + n - delay.min(n - 1)) % n];
         self.pos = (self.pos + 1) % n;
         out
+    }
+
+    /// Takes over `other`'s contents when both have the same length. Never allocates.
+    fn copy_from(&mut self, other: &Delay) {
+        if self.buf.len() == other.buf.len() {
+            self.buf.copy_from_slice(&other.buf);
+            self.pos = other.pos;
+        }
     }
 
     /// Keeps `x` without reading: for a line that is read with `past`.
@@ -210,6 +257,16 @@ struct Path {
     /// A path waiting to fade in may start this many samples into the current block.
     wait: usize,
     out: [Vec<f32>; 2],
+    /// The output kept for the told figure's stand-ins, indexed by sample time.
+    hist: [Vec<f32>; 2],
+    /// The generation the path runs (0: none), from when its output is programme, and the sample
+    /// time its history is written up to; the same for the generation before.
+    uid: u64,
+    ready: u64,
+    written: u64,
+    prev_uid: u64,
+    prev_ready: u64,
+    prev_end: u64,
 }
 
 /// Work buffers the paths share, as they run one after another.
@@ -254,6 +311,22 @@ pub struct Multiband {
     dip_step: f32,
     settle: usize,
     key_hold: usize,
+    /// Sample time: samples run since `prepare`.
+    now: u64,
+    next_uid: u64,
+    /// The gained input, indexed by sample time, from `dry_from` on.
+    dry: [Vec<f32>; 2],
+    dry_from: u64,
+    /// The zero-latency stand-in that takes over the heard path's state on a Zero Latency write.
+    early: Box<Path>,
+    early_on: bool,
+    /// The early box holds the path the paths' last cross-fade took out, kept running until
+    /// `keep_until` (`told::keep_leaving`).
+    early_kept: bool,
+    keep_until: u64,
+    /// The paths have run this block: the early path can no longer start in it.
+    rendered: bool,
+    told: told::Told,
 }
 
 fn db_to_gain(db: f32) -> f32 {
@@ -290,12 +363,22 @@ impl Default for Multiband {
             dip_step: 1.0,
             settle: 0,
             key_hold: 0,
+            now: 0,
+            next_uid: 0,
+            dry: Default::default(),
+            dry_from: 0,
+            early: Box::new(Path::new()),
+            early_on: false,
+            early_kept: false,
+            keep_until: 0,
+            rendered: false,
+            told: told::Told::default(),
         };
         for (index, &value) in values.iter().enumerate() {
             module.set_param(index, value);
         }
         module.apply_wanted();
-        for path in &mut module.paths {
+        for path in module.paths.iter_mut().chain(std::iter::once(&mut module.early)) {
             path.snap_fades();
         }
         module
@@ -317,6 +400,13 @@ impl Path {
             age: 0,
             wait: 0,
             out: Default::default(),
+            hist: Default::default(),
+            uid: 0,
+            ready: 0,
+            written: 0,
+            prev_uid: 0,
+            prev_ready: 0,
+            prev_end: 0,
         }
     }
 
@@ -461,6 +551,21 @@ impl Path {
         self.limiter.fade = from.limiter.fade;
     }
 
+    /// After `apply_topology`: every section of the active bands goes on with `from`'s gains, and
+    /// the key from outside goes on as `from` kept it (the early path only).
+    fn warm_from(&mut self, from: &Path) {
+        for (mine, theirs) in self.key.iter_mut().zip(&from.key) {
+            mine.copy_from(theirs);
+        }
+        self.keyed = from.keyed;
+        for (band, from) in self.bands.iter_mut().zip(&from.bands).take(self.bands_active) {
+            for (section, from) in band.sections.iter_mut().zip(&from.sections) {
+                adopt_state(&mut *section.module, &*from.module);
+            }
+        }
+        adopt_state(&mut *self.limiter.module, &*from.limiter.module);
+    }
+
     fn apply_topology(&mut self, zero: bool, bands: usize, slope: Slope) {
         self.zero = zero;
         self.bands_active = bands;
@@ -487,6 +592,48 @@ impl Path {
         self.limiter.module.reset();
         self.limiter.dry[0].clear();
         self.limiter.dry[1].clear();
+    }
+
+    /// A new generation starts at sample time `now`; the one before stays readable where it was kept.
+    fn generation(&mut self, uid: u64, now: u64, ready_after: u64) {
+        (self.prev_uid, self.prev_ready, self.prev_end) = (self.uid, self.ready, self.written);
+        self.uid = uid;
+        self.ready = now.saturating_add(ready_after);
+    }
+
+    /// Keeps the block just run, which starts at sample time `now`.
+    fn keep(&mut self, now: u64, n: usize) {
+        let len = self.hist[0].len();
+        if len == 0 {
+            return;
+        }
+        let mut at = (now % len as u64) as usize;
+        for i in 0..n {
+            self.hist[0][at] = self.out[0][i];
+            self.hist[1][at] = self.out[1][i];
+            at += 1;
+            if at == len {
+                at = 0;
+            }
+        }
+        self.written = now + n as u64;
+    }
+
+    /// The output of generation `uid` at sample time `at`, or silence where it has none.
+    fn read(&self, uid: u64, at: u64) -> [f32; 2] {
+        let len = self.hist[0].len() as u64;
+        let (ready, end) = if uid == self.uid {
+            (self.ready, self.written)
+        } else if uid == self.prev_uid {
+            (self.prev_ready, self.prev_end)
+        } else {
+            return [0.0; 2];
+        };
+        if len == 0 || at < ready || at >= end || at + len < self.written {
+            return [0.0; 2];
+        }
+        let at = (at % len) as usize;
+        [self.hist[0][at], self.hist[1][at]]
     }
 
     fn max_band_latency(&self) -> usize {
@@ -732,7 +879,7 @@ impl Multiband {
     /// crossover's delay, and no parameter changes. Not a parameter itself: a host of this module
     /// chooses it once. Main thread only (it allocates); off by default.
     pub fn set_linear_phase(&mut self, on: bool) {
-        for path in &mut self.paths {
+        for path in self.paths.iter_mut().chain(std::iter::once(&mut self.early)) {
             if on == path.linear.is_some() {
                 continue;
             }
@@ -801,7 +948,11 @@ impl Multiband {
     /// Applies the wanted topology to the newest path, which starts again from silence.
     fn apply_wanted(&mut self) {
         let (zero, bands, slope) = (self.zero_want, self.bands_want, self.slope_want);
-        self.paths[self.used - 1].apply_topology(zero, bands, slope);
+        let (uid, now, settle) = (self.new_uid(), self.now, self.settle);
+        let path = &mut self.paths[self.used - 1];
+        path.apply_topology(zero, bands, slope);
+        let ready = path.unfilled(settle) as u64;
+        path.generation(uid, now, ready);
     }
 
     /// A switch while audio runs: the wanted topology starts on a path nobody hears yet, and the
@@ -864,14 +1015,43 @@ impl Multiband {
             peak_in[1] = peak_in[1].max(right[i].abs());
         }
 
+        let len = self.dry[0].len();
+        if len > 0 {
+            let mut at = (self.now % len as u64) as usize;
+            for i in 0..n {
+                self.dry[0][at] = left[i];
+                self.dry[1][at] = right[i];
+                at += 1;
+                if at == len {
+                    at = 0;
+                }
+            }
+        }
+
+        if self.early_kept && self.now >= self.keep_until && !self.early_heard() {
+            self.stop_early();
+        }
+        if self.told.active {
+            self.prestart_early(n);
+        }
         let leading = self.leading();
         for (index, path) in self.paths[..self.used].iter_mut().enumerate() {
             path.wait = path.unfilled(self.settle);
             let view = if index == leading { &mut self.view_data } else { &mut self.view_unread };
             path.run(left, right, key, &mut self.scratch, view, self.smooth, self.fade_step);
         }
+        if self.early_on {
+            self.early.run(left, right, key, &mut self.scratch, &mut self.view_unread, self.smooth, self.fade_step);
+            self.early.keep(self.now, n);
+        }
+        for path in &mut self.paths[..self.used] {
+            path.keep(self.now, n);
+        }
 
-        if self.used == 1 {
+        self.rendered = true;
+        if self.told.active {
+            self.output_told(left, right, n);
+        } else if self.used == 1 {
             left.copy_from_slice(&self.paths[0].out[0][..n]);
             right.copy_from_slice(&self.paths[0].out[1][..n]);
         } else {
@@ -883,6 +1063,7 @@ impl Multiband {
                         self.paths.rotate_left(1);
                         self.used -= 1;
                         self.mix = 0.0;
+                        self.keep_leaving();
                     }
                 }
                 let [first, second, _] = &self.paths;
@@ -917,6 +1098,8 @@ impl Multiband {
                 *value = 0.0;
             }
         }
+        self.rendered = false;
+        self.now += n as u64;
     }
 
     fn note_key(&mut self, key: Option<[&[f32]; 2]>, frames: usize) {
@@ -955,7 +1138,7 @@ impl Module for Multiband {
         self.sample_rate = sample_rate;
         self.max_block = max_block.max(1);
         self.keep_newest();
-        for path in &mut self.paths {
+        for path in self.paths.iter_mut().chain(std::iter::once(&mut self.early)) {
             path.prepare(self.sample_rate, self.max_block);
         }
 
@@ -979,12 +1162,42 @@ impl Module for Multiband {
         }
         self.snap_glides();
         self.view_data[view::SAMPLE_RATE] = self.sample_rate;
+        // The histories reach back the longest figure a path can have, and a block more; with the
+        // linear-phase crossover's figure, also when it is turned on only after `prepare`.
+        let len = history_len(self.sample_rate, self.max_block);
+        let now = self.now;
+        for path in self.paths.iter_mut().chain(std::iter::once(&mut self.early)) {
+            path.hist = [vec![0.0; len], vec![0.0; len]];
+            path.written = now;
+            (path.uid, path.prev_uid) = (0, 0);
+        }
+        for index in 0..PATHS {
+            let uid = self.new_uid();
+            let ready = self.paths[index].unfilled(self.settle) as u64;
+            self.paths[index].generation(uid, now, ready);
+        }
+        self.dry = [vec![0.0; len], vec![0.0; len]];
+        self.dry_from = now;
+        self.go_idle();
+        self.stop_early();
     }
+
 
     /// Also ends a switch in progress: the newest topology is the one that stays.
     fn reset(&mut self) {
         self.keep_newest();
+        // A Zero Latency write the paths have not taken yet is taken now, so that the figure after
+        // `reset` is the settings'. A pending band count or slope write waits as before.
+        if self.paths[0].zero != self.zero_want {
+            self.apply_wanted();
+        }
         self.paths[0].reset();
+        let (uid, now) = (self.new_uid(), self.now);
+        let ready = (self.paths[0].latency() + self.settle) as u64;
+        self.paths[0].generation(uid, now, ready);
+        self.go_idle();
+        self.stop_early();
+        self.dry_from = now;
         self.snap_glides();
     }
 
@@ -998,6 +1211,7 @@ impl Module for Multiband {
             value = value.round();
         }
         self.values[index] = value;
+        let mut zero_changed = false;
         match index {
             P_INPUT => {
                 self.in_gain_target = db_to_gain(value);
@@ -1007,24 +1221,37 @@ impl Module for Multiband {
                 self.out_gain_target = db_to_gain(value);
                 return;
             }
-            P_ZERO_LATENCY => self.zero_want = value >= 0.5,
+            P_ZERO_LATENCY => {
+                let wanted = value >= 0.5;
+                zero_changed = wanted != self.zero_want;
+                self.zero_want = wanted;
+            }
             P_BAND_COUNT => self.bands_want = (value.round() as usize + 1).clamp(1, MAX_BANDS),
             P_XOVER_SLOPE => self.slope_want = Slope::from_param(value),
             _ => {
-                for path in &mut self.paths {
+                for path in self.paths.iter_mut().chain(std::iter::once(&mut self.early)) {
                     path.set_param(index, value);
                 }
                 return;
             }
         }
-        // A topology parameter. Before `prepare` there is no audio to keep going.
+        // A topology parameter. Before `prepare` there is no audio to keep going. A Zero Latency
+        // write is told now; the paths switch as they always did.
         if self.max_block == 0 {
             self.apply_wanted();
+        } else if zero_changed {
+            self.zero_written();
+        } else if self.told.active {
+            self.topology_written();
         }
     }
 
     fn latency(&self) -> usize {
-        self.paths[self.leading()].latency()
+        if self.told.active {
+            self.told.figure
+        } else {
+            self.exact_latency()
+        }
     }
 
     fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
@@ -1074,7 +1301,7 @@ impl Module for Multiband {
     }
 
     fn set_offline(&mut self, offline: bool) {
-        for path in &mut self.paths {
+        for path in self.paths.iter_mut().chain(std::iter::once(&mut self.early)) {
             for band in &mut path.bands {
                 for section in &mut band.sections {
                     section.module.set_offline(offline);
