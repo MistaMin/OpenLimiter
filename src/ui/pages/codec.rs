@@ -506,7 +506,7 @@ mod tests {
         let info = &LAYOUT.slots[slot()];
         let cx = Ctx { t: theme(ThemeId::Dark), values: &values, slot: Some(slot()), base: info.base, count: info.count, zones: Zones::new(false), more: false, sample_rate: 48_000.0, key_present: false };
         let hist = VecDeque::new();
-        let live = Live { view, gr: 0.0, gr_hist: &hist, hist_rate: 30.0, audio: None, key: (false, -120.0), latency: 5760, sample_rate: 48_000.0, dt: 1.0 / 30.0, storage: None };
+        let live = Live { view, gr: 0.0, gr_hist: &hist, hist_rate: 30.0, audio: None, key: (false, -120.0), latency: 5760, sample_rate: 48_000.0, dt: 1.0 / 30.0, storage: None, model: None };
         (0..ticks).map(|_| page.tick(&cx, &live)).last().unwrap_or(false)
     }
 

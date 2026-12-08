@@ -15,6 +15,7 @@ mod chain;
 mod ui;
 mod limiter;
 mod loudness;
+mod model_screen;
 mod monitor;
 mod shared;
 
@@ -146,26 +147,31 @@ pub static LAYOUT: LazyLock<&'static Layout> = LazyLock::new(|| &TABLE.1);
 pub static INFO: LazyLock<PluginInfo> = LazyLock::new(|| PluginInfo::new("com.opengrid.openlimiter", "OpenLimiter", "OpenGrid", env!("CARGO_PKG_VERSION"), Category::Dynamics, &TABLE.0).with_editor(true));
 
 /// The movable modules, one slot each. Append only: the order fixes the host parameter indices.
-/// The Stem Mastering module with its model file, if one is named.
-// shortcut: the model path comes from the environment variable OPENLIMITER_STEM_MODEL until the
-// first-run screen installs a model and sets it; without it the module captures and reports "no model".
+/// The Stem Mastering module with its model: the installed one (the first-run screen installs it),
+/// or, for developers and tests, the file `OPENLIMITER_STEM_MODEL` names.
 fn stem_module(shared: Option<&Arc<Shared>>) -> stem_master::StemMaster {
     let mut module = stem_master::StemMaster::default();
     if let Some(shared) = shared {
         let _ = shared.stems_door.set(module.door());
         let _ = shared.stems_storage.set(module.storage());
     }
-    if let Some(path) = std::env::var_os("OPENLIMITER_STEM_MODEL") {
-        module.set_model(std::path::Path::new(&path));
-        // Its stems are kept in the holding place, so that the next plugin object a host builds
-        // for this instance (for a render) starts with them. Only with a model: without one
-        // nothing is analysed, and nothing on disk is touched.
-        let home = std::env::var_os("OPENLIMITER_STEMS_DIR")
-            .filter(|dir| !dir.is_empty())
-            .map(std::path::PathBuf::from)
-            .or_else(stem_master::holding_place);
-        module.set_place(stem_master::Place { home, ..Default::default() });
+    match std::env::var_os("OPENLIMITER_STEM_MODEL") {
+        Some(path) => module.set_model(std::path::Path::new(&path)),
+        None => {
+            module.set_checked_model(model_install::STEM_MODEL);
+            if let Some(shared) = shared {
+                let _ = shared.model_screen.set(model_screen::ModelScreen::default());
+            }
+        }
     }
+    // Its stems are kept in the holding place, so that the next plugin object a host builds for
+    // this instance (for a render) starts with them. Without a model nothing is analysed, and
+    // nothing on disk is touched until it comes.
+    let home = std::env::var_os("OPENLIMITER_STEMS_DIR")
+        .filter(|dir| !dir.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(stem_master::holding_place);
+    module.set_place(stem_master::Place { home, ..Default::default() });
     module
 }
 

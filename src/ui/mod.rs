@@ -398,6 +398,8 @@ pub(crate) struct Ui {
     clip_age: f32,
     /// Stem Mastering's storage as last looked at (`Shared::stems_storage`).
     storage: Option<stem_master::StorageView>,
+    /// The stem model's first-run screen as last looked at (`Shared::model_screen`).
+    model: Option<crate::model_screen::Shown>,
     target: usize,
     loud_hist: VecDeque<(f32, f32)>,
     loud_count: usize,
@@ -524,6 +526,7 @@ impl Ui {
             sample_rate: self.latency.1,
             dt: 1.0 / self.hist_rate.max(1.0),
             storage: self.storage.as_ref(),
+            model: self.model.as_ref(),
         }
     }
 
@@ -643,6 +646,7 @@ pub struct OpenLimiterEditor {
     modifiers: Modifiers,
     /// The stems page asked for a folder chooser that is not shown yet.
     want_folder: bool,
+    want_file: bool,
     canvas: SceneCanvas,
     damage: DamageTracker,
     radar: Vec<(f32, f32)>,
@@ -735,6 +739,7 @@ impl OpenLimiterEditor {
                 autogain_db: 0.0,
                 clip_age: f32::MAX,
                 storage: None,
+                model: None,
                 target: load_target(),
                 loud_hist: VecDeque::with_capacity(RADAR_SLOTS + 1),
                 loud_count: 0,
@@ -770,6 +775,7 @@ impl OpenLimiterEditor {
             loud_read: 0,
             modifiers: Modifiers::NONE,
             want_folder: false,
+            want_file: false,
             canvas,
             damage: DamageTracker::new(),
             radar: Vec::new(),
@@ -1201,7 +1207,7 @@ impl OpenLimiterEditor {
                             let cx = ui.ctx(&values);
                             let mut touched = Vec::new();
                             let mut vals = ui.values.clone();
-                            let mut io = Io { host: &self.host, mods: self.modifiers, values: &mut vals, touched: &mut touched, storage: self.shared.as_ref().and_then(|shared| shared.stems_storage.get()), want_folder: &mut self.want_folder };
+                            let mut io = Io { host: &self.host, mods: self.modifiers, values: &mut vals, touched: &mut touched, storage: self.shared.as_ref().and_then(|shared| shared.stems_storage.get()), want_folder: &mut self.want_folder, model: self.shared.as_ref().and_then(|shared| shared.model_screen.get()), want_file: &mut self.want_file };
                             let r = ui.page.menu_action(item - own, &cx, &mut io);
                             for &i in &touched {
                                 ui.values[i] = vals[i];
@@ -1232,7 +1238,7 @@ impl OpenLimiterEditor {
             let mut touched = Vec::new();
             let mut vals = ui.values.clone();
             let r = {
-                let mut io = Io { host: &self.host, mods: self.modifiers, values: &mut vals, touched: &mut touched, storage: self.shared.as_ref().and_then(|shared| shared.stems_storage.get()), want_folder: &mut self.want_folder };
+                let mut io = Io { host: &self.host, mods: self.modifiers, values: &mut vals, touched: &mut touched, storage: self.shared.as_ref().and_then(|shared| shared.stems_storage.get()), want_folder: &mut self.want_folder, model: self.shared.as_ref().and_then(|shared| shared.model_screen.get()), want_file: &mut self.want_file };
                 ui.page.pointer(ev, &cx, &mut io)
             };
             for &i in &touched {
@@ -1544,9 +1550,18 @@ impl OpenLimiterEditor {
                 sample_rate: ui.latency.1,
                 dt,
                 storage: ui.storage.as_ref(),
+                model: ui.model.as_ref(),
             };
             ui.page.tick(&cx, &live)
         };
+        if self.ui.page.wants_rebuild() {
+            self.needs_rebuild = true;
+        }
+        if self.ui.page.wants_model_check() {
+            if let Some(screen) = shared.model_screen.get() {
+                screen.check_again();
+            }
+        }
         if dirty && !self.ui.setup_open {
             let cx = self.ui.ctx(&values);
             for r in self.ui.page.paint_rects(&cx) {
@@ -1564,6 +1579,16 @@ impl Editor for OpenLimiterEditor {
     fn folder_dialog_done(&mut self, _tag: u32, folder: Option<std::path::PathBuf>) {
         if let (Some(folder), Some(storage)) = (folder, self.shared.as_ref().and_then(|shared| shared.stems_storage.get())) {
             storage.choose_folder(folder);
+        }
+    }
+
+    fn take_file_dialog(&mut self) -> Option<openplugin::core::editor::FileDialog> {
+        std::mem::take(&mut self.want_file).then(|| openplugin::core::editor::FileDialog { tag: 2, title: "Pick the stem model file".into(), extensions: vec!["onnx".into()], multiple: false })
+    }
+
+    fn file_dialog_done(&mut self, _tag: u32, paths: Option<Vec<std::path::PathBuf>>) {
+        if let (Some(path), Some(screen)) = (paths.and_then(|paths| paths.into_iter().next()), self.shared.as_ref().and_then(|shared| shared.model_screen.get())) {
+            screen.install_from_file(&path);
         }
     }
 
@@ -1636,9 +1661,16 @@ impl Editor for OpenLimiterEditor {
         }
         self.tick_meters(&shared, dt);
         self.tick_loudness(&shared);
+        // Taken before the page's tick, so that the damage it gives covers what it paints from
+        // them; a change repaints the whole window. A busy installer keeps what was shown.
+        let storage = shared.stems_storage.get().map(stem_master::Storage::view);
+        let model = shared.model_screen.get().and_then(crate::model_screen::ModelScreen::shown).or_else(|| self.ui.model.clone());
+        if storage != self.ui.storage || model != self.ui.model {
+            (self.ui.storage, self.ui.model) = (storage, model);
+            self.damage.add_all();
+        }
         self.tick_readout(dt, &shared);
         self.ui.clip_age = (self.ui.clip_age + dt).min(1e6);
-        self.ui.storage = shared.stems_storage.get().map(stem_master::Storage::view);
         self.tick_slots(&shared, dt);
         self.rebuild_if_asked();
         if self.ui.in_window {

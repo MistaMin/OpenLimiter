@@ -60,6 +60,8 @@ jobs:
             '/d1trimfile:"{0}\\"' -f $prefix
           }
           $env:CL = (@($env:CL) + $trim) -join ' '
+          # The stem model's installer downloads with WinHTTP, a part of Windows.
+          $env:OP_ALLOW_LIBS = 'winhttp.dll'
           $version = (Select-String -Path w\openlimiter\Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
           powershell -NoProfile -ExecutionPolicy Bypass -File w\openlimiter\deps\OpenPluginSDK\scripts\windows\build_plugin.ps1 `
             -ManifestPath w\openlimiter\Cargo.toml -Name OpenLimiter -Version $version -Manufacturer OpenGrid `

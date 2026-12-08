@@ -3,7 +3,7 @@
 
 use crate::worker::{Shared, Worker};
 use crate::StemMaster;
-use std::sync::atomic::Ordering::Acquire;
+use std::sync::atomic::Ordering::Release;
 use std::sync::{Arc, Mutex, Weak};
 
 /// Where [`StemMaster::supply`] puts the song, reachable without the module. Clones share it, and
@@ -47,14 +47,26 @@ impl Door {
     pub fn supply(&self, position: u64, left: &[f32], right: &[f32]) -> bool {
         let Some(shared) = self.0.lock().ok().and_then(|inbox| inbox.shared.upgrade()) else { return false };
         let frames = left.iter().zip(right).map(|(l, r)| [*l, *r]).collect();
-        let pushed = shared.supplied.lock().map(|mut inbox| inbox.push((position, frames))).is_ok();
+        let pushed = shared.supplied.lock().map(|mut inbox| {
+            inbox.push((position, frames));
+            shared.supplies.fetch_add(1, Release);
+        }).is_ok();
         pushed
+    }
+
+    /// A feed hands an edit over in more than one stretch: `true` before the first, `false` after
+    /// the last (or when it stops). Meanwhile the module does not report ready. Any thread but the
+    /// audio thread.
+    pub fn handing(&self, on: bool) {
+        if let Some(shared) = self.0.lock().ok().and_then(|inbox| inbox.shared.upgrade()) {
+            shared.handing.store(on, Release);
+        }
     }
 
     /// The module's `VIEW_STATE` value as its worker last set it (one of the `STATE_*` values),
     /// without the module; `None` before `prepare` and once the module is gone.
     pub fn state(&self) -> Option<u32> {
-        self.0.lock().ok().and_then(|inbox| inbox.shared.upgrade()).map(|shared| shared.state.load(Acquire))
+        self.0.lock().ok().and_then(|inbox| inbox.shared.upgrade()).map(|shared| crate::worker::reported_state(&shared))
     }
 }
 

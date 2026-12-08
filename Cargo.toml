@@ -31,6 +31,7 @@ multiband = { path = "crates/multiband" }
 clip-bands = { path = "crates/clip-bands" }
 codec-preview = { path = "crates/codec-preview" }
 stem-master = { path = "crates/stem-master" }
+model-install = { path = "crates/model-install" }
 openplugin = { path = "deps/OpenPluginSDK/crates/openplugin" }
 # The shell's text and raster, which the SDK no longer re-exports (OpenPluginSDK 6c688d4).
 # GoodLookin DRI lives inside the SDK since OpenPluginSDK #55.

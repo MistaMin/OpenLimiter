@@ -682,6 +682,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "model-install"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "sha2",
+]
+
+[[package]]
 name = "multiband"
 version = "0.1.0"
 dependencies = [
@@ -836,6 +844,7 @@ dependencies = [
  "limiter-modes",
  "limiter-smart",
  "limiter-wall",
+ "model-install",
  "multiband",
  "olm-api",
  "openplugin",
@@ -1281,6 +1290,7 @@ dependencies = [
  "eq-parametric",
  "harmonics",
  "libc",
+ "model-install",
  "multiband",
  "olm-api",
  "reso-suppress",

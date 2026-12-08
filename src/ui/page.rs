@@ -144,6 +144,8 @@ pub struct Live<'a> {
     pub dt: f32,
     /// Where Stem Mastering keeps its stems, as the editor last looked.
     pub storage: Option<&'a stem_master::StorageView>,
+    /// The stem model's first-run screen, as the editor last looked.
+    pub model: Option<&'a crate::model_screen::Shown>,
 }
 
 /// What a page may do to the host: gestures on parameters, by host index.
@@ -156,6 +158,10 @@ pub struct Io<'a> {
     pub(super) storage: Option<&'a stem_master::Storage>,
     /// The page asks for the system's folder chooser.
     pub(super) want_folder: &'a mut bool,
+    /// The stem model's installer, for the first-run screen's buttons.
+    pub(super) model: Option<&'a crate::model_screen::ModelScreen>,
+    /// The page asks for the system's file chooser (Install from file).
+    pub(super) want_file: &'a mut bool,
 }
 
 impl Io<'_> {
@@ -299,6 +305,19 @@ pub trait Page: Send {
     /// meaning with a type, a control that appears with a mode): the shell builds the
     /// controls again when it changes.
     fn rebuild_on(&self, _local: usize, _cx: &Ctx) -> bool {
+        false
+    }
+
+    /// The page's controls changed on their own (a screen over them came or went): the shell
+    /// builds them again. Asked after each tick.
+    fn wants_rebuild(&mut self) -> bool {
+        false
+    }
+
+    /// The module cannot use the model the installer holds as installed (damaged or removed
+    /// since): the shell has the installer check it again, so the page can say so and offer to
+    /// install it again. Asked after each tick.
+    fn wants_model_check(&mut self) -> bool {
         false
     }
 

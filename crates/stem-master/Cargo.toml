@@ -11,6 +11,8 @@ exclude = ["crates/sp9ce-engine"]
 [dependencies]
 olm-api = { path = "../api" }
 stems = { path = "../stems" }
+# The installed stem model: where it is, and its bytes read once and checked before every load.
+model-install = { path = "../model-install" }
 # The hash the stems crate already checks its model with: stem files and their pages are named by it.
 sha2 = "0.10"
 comp-dual = { path = "../comp-dual" }

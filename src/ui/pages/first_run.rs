@@ -1,6 +1,6 @@
 //! The stem model's first-run screen: what it says and offers in each state of the installer,
-//! the terms with their tick, and where each part goes. The page's own parts: the install crate's
-//! calls are wired in later, and its states keep the names used here (its API.md).
+//! the terms with their tick, and where each part goes. Shown over the Stem Mastering page while
+//! there is no model (`model_screen` holds the installer).
 
 use openplugin::dri::goodlookindri::scene::{Point, Rect, Scene};
 
@@ -8,7 +8,7 @@ use crate::ui::kit;
 use crate::ui::raster::R;
 use crate::ui::theme::Theme;
 
-/// The model's size as every text says it (157,214,490 bytes).
+/// The model's size as every text says it (157,198,893 bytes).
 pub const MODEL_MB: u64 = 157;
 
 /// What the user accepts before a download: the model's licence, word for word with its
@@ -39,34 +39,8 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.";
 
-/// Why an install failed (the crate's `Failure`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Failure {
-    NoNetwork,
-    Server { status: u16 },
-    Insecure,
-    Redirects,
-    NotTheModel,
-    DiskFull,
-    NoPermission,
-    Sandbox,
-    Interrupted { done: u64, total: u64 },
-    Damaged,
-    Other { code: i32 },
-    NotPinned,
-}
-
-/// The installer's state (the crate's `State`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum State {
-    Checking,
-    NoModel,
-    Downloading { done: u64, total: u64 },
-    OtherInstalling { done: u64, total: u64 },
-    Installed,
-    InPlace,
-    Failed(Failure),
-}
+/// The installer's state and why an install failed: the install crate's own.
+pub use model_install::{Failure, State};
 
 /// What a button asks of the installer. Try again, Resume and Install again are a download.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -276,6 +250,29 @@ pub fn paint(s: &mut Scene, t: &Theme, r: R, state: State, f: &Facts) {
     }
 }
 
+const NOTE_WRAP: usize = 72;
+
+/// A state the page stays usable in (InPlace: the model works, for this session) is told in a
+/// note in `r`, the header slot, instead of the screen: its words beside its buttons.
+pub fn note_buttons(r: R, n: usize) -> Vec<R> {
+    (0..n).map(|i| (r.0 + r.2 - (n - i) as f32 * (BUTTON.0 + 8.0) + 8.0, r.1 + (r.3 - BUTTON.1) / 2.0, BUTTON.0, BUTTON.1)).collect()
+}
+
+pub fn paint_note(s: &mut Scene, t: &Theme, r: R, state: State, f: &Facts) {
+    let list = buttons(state, f);
+    for (i, line) in wrap(&words(state, f), NOTE_WRAP).iter().take(2).enumerate() {
+        s.text(Point::new(r.0, r.1 + 10.0 + i as f32 * 10.0), line.as_str(), t.over, 8.0, false);
+    }
+    for ((label, _, _), b) in list.iter().zip(note_buttons(r, list.len())) {
+        kit::button(s, t, b, label, false);
+    }
+}
+
+pub fn hit_note(r: R, state: State, f: &Facts, x: f32, y: f32) -> Option<Hit> {
+    let list = buttons(state, f);
+    list.iter().zip(note_buttons(r, list.len())).find(|(b, r)| b.2 && kit::inside(*r, x, y)).map(|(b, _)| Hit::Button(b.1))
+}
+
 /// What a click at (x, y) asks for; a dimmed button asks nothing.
 pub fn hit(r: R, state: State, f: &Facts, x: f32, y: f32) -> Option<Hit> {
     let list = buttons(state, f);
@@ -295,7 +292,7 @@ mod tests {
 
     fn facts(can_download: bool, started: Option<Start>, accepted: bool) -> Facts {
         Facts {
-            address: "https://models.example.org/stem-model-873d9539.onnx".into(),
+            address: "https://models.example.org/stem-model-2c163067.onnx".into(),
             host: "models.example.org".into(),
             folder: "/Users/u/Library/Application Support/OpenGrid/OpenLimiter/models".into(),
             can_download,
@@ -307,8 +304,8 @@ mod tests {
     const ALL: [State; 18] = [
         State::Checking,
         State::NoModel,
-        State::Downloading { done: 34_000_000, total: 157_214_490 },
-        State::OtherInstalling { done: 1, total: 157_214_490 },
+        State::Downloading { done: 34_000_000, total: 157_198_893 },
+        State::OtherInstalling { done: 1, total: 157_198_893 },
         State::Installed,
         State::InPlace,
         State::Failed(Failure::NoNetwork),
@@ -319,7 +316,7 @@ mod tests {
         State::Failed(Failure::DiskFull),
         State::Failed(Failure::NoPermission),
         State::Failed(Failure::Sandbox),
-        State::Failed(Failure::Interrupted { done: 34_000_000, total: 157_214_490 }),
+        State::Failed(Failure::Interrupted { done: 34_000_000, total: 157_198_893 }),
         State::Failed(Failure::Damaged),
         State::Failed(Failure::Other { code: 7 }),
         State::Failed(Failure::NotPinned),
@@ -338,7 +335,7 @@ mod tests {
             assert_eq!(labels(state, f), want, "{state:?}");
         };
         check(State::NoModel, &f, "157 MB", &["Download", "Install from file…"]);
-        check(State::Downloading { done: 34_000_000, total: 157_214_490 }, &f, "34 of 157 MB", &["Cancel"]);
+        check(State::Downloading { done: 34_000_000, total: 157_198_893 }, &f, "34 of 157 MB", &["Cancel"]);
         check(State::OtherInstalling { done: 1, total: 2 }, &f, "Another OpenLimiter", &[]);
         check(State::Checking, &facts(true, None, true), "Checking the file", &[]);
         check(State::Checking, &file, "Checking the file", &["Cancel"]);
@@ -353,7 +350,7 @@ mod tests {
         check(State::Failed(Failure::DiskFull), &f, "needs 157 MB in /Users/u/", &["Try again"]);
         check(State::Failed(Failure::NoPermission), &f, "may not write to /Users/u/", &["Install from file…"]);
         check(State::Failed(Failure::Sandbox), &f, "all hosts share it", &["Install from file…"]);
-        check(State::Failed(Failure::Interrupted { done: 34_000_000, total: 157_214_490 }), &f, "stopped at 34 of 157 MB", &["Resume"]);
+        check(State::Failed(Failure::Interrupted { done: 34_000_000, total: 157_198_893 }), &f, "stopped at 34 of 157 MB", &["Resume"]);
         check(State::Failed(Failure::Damaged), &f, "damaged", &["Install again"]);
         check(State::Failed(Failure::Other { code: 7 }), &f, "error 7", &["Try again"]);
         check(State::Failed(Failure::NotPinned), &f, "another host", &["Install from file…"]);

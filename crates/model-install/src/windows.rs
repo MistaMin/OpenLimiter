@@ -19,7 +19,9 @@ use crate::fetch::{check_address, content_range, resolve, validator, Address, Fe
 
 type Handle = *mut c_void;
 
-#[link(name = "winhttp")]
+// raw-dylib: the import entries travel in the Rust library, so a C++ shell that links it (the
+// VST3) needs no winhttp.lib of its own.
+#[link(name = "winhttp", kind = "raw-dylib")]
 extern "system" {
     fn WinHttpOpen(agent: *const u16, access: u32, proxy: *const u16, bypass: *const u16, flags: u32) -> Handle;
     fn WinHttpConnect(session: Handle, server: *const u16, port: u16, reserved: u32) -> Handle;
