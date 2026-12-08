@@ -711,3 +711,30 @@ fn use_the_loaded_takes_only_the_record_that_was_shown() {
     drop(m);
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// The session names the folder as the user picked it, not as the system resolves it (on Windows
+/// a verbatim path; here a folder picked through a link): what is approved is the folder it leads
+/// to, checked each time it is written to.
+#[cfg(unix)]
+#[test]
+fn the_session_names_the_folder_as_it_was_picked() {
+    let home = scratch("picked");
+    let own = analysed(&home, 131);
+    let real = scratch("picked-real");
+    std::fs::create_dir_all(&real).unwrap();
+    let picked = scratch("picked-link");
+    std::os::unix::fs::symlink(&real, &picked).unwrap();
+    let session = Memory::with(&record_of(own));
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    let mut m = start(m, RATE);
+    m.storage().choose_folder(picked.clone());
+    let chosen = Record { answer: Answer::Folder, identifier: Some(own), folder: Some(picked.clone()) };
+    until(&mut m, "the record names the folder as picked", |_| session.record() == Some(chosen.clone()));
+    assert!(lists(&real) == 1, "the stems are in the folder it leads to");
+    drop(m);
+    for dir in [&home, &picked, &real] {
+        let _ = std::fs::remove_file(dir);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

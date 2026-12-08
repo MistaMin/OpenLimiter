@@ -260,7 +260,9 @@ impl Storage {
             None => Ok(folder.clone()),
         };
         let refused = match approved {
-            Ok(folder) if Record { answer: Answer::Folder, identifier: None, folder: Some(folder.clone()) }.encode().is_some() => return self.answer(Answer::Folder, Some(folder)),
+            // The session names it as picked (resolved, it would be a verbatim path on Windows);
+            // what it leads to is approved, and checked at each write (`store::is_approved`).
+            Ok(_) if Record { answer: Answer::Folder, identifier: None, folder: Some(folder.clone()) }.encode().is_some() => return self.answer(Answer::Folder, Some(folder)),
             Ok(_) => "its name cannot be kept in the session".to_string(),
             Err(error) => error.to_string(),
         };
