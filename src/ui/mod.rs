@@ -33,7 +33,9 @@ pub mod pages;
 pub mod raster;
 pub mod theme;
 
+use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use openplugin::core::editor::{AccessAction, AccessNode, AccessRange, DamageRect, DamageTracker, Key, Modifiers, ParamMenu, ParamMenuAction, SizeRange, TextEdit, Tooltip};
@@ -638,7 +640,12 @@ pub struct OpenLimiterEditor {
     /// This plug-in editor is counted as open in the shared state while this lives. The first
     /// field, so it goes first: a host may answer its last gestures at once, into this editor.
     counted: Option<OpenEditor>,
+    /// The host, through `to_host`: what this window hands on is the plugin's copy too.
     host: EditorHost,
+    /// The host as given: the page windows' queued changes, which are the copy already.
+    pages_host: EditorHost,
+    /// The shared state `to_host` writes: the plug-in window's, none for a page window's editor.
+    copy: Rc<RefCell<Option<Arc<Shared>>>>,
     pub(crate) ui: Ui,
     shared: Option<Arc<Shared>>,
     read: usize,
@@ -687,6 +694,24 @@ impl Drop for OpenEditor {
 /// A page window's gesture, handed to the host as the plug-in editor's own; a value's index is
 /// returned. The value is the shared state's already (`Shared::push_page_gesture`): written again
 /// here, it would undo a host that refused it from inside the call, or a newer value queued since.
+/// The plug-in window's way to the host. A value it hands on (a click, a fader, a page's knob or
+/// graph) is the plugin's copy just before the host has it: the ARA feed reads that copy, and a
+/// host that runs no blocks while stopped (REAPER's take FX) passes the change on only when it
+/// plays next. A host that refuses the value from inside the call, by setting its own, has the
+/// last word. The editor asks the host for no size, so only the parameter menu is carried over.
+fn to_host(host: EditorHost, copy: Rc<RefCell<Option<Arc<Shared>>>>) -> EditorHost {
+    let menu = host.clone();
+    EditorHost::new(move |g| {
+        if let openplugin::core::Gesture::Perform(i, v) = g {
+            if let (Some(shared), Some(info), true) = (copy.borrow().as_ref(), INFO.params.get(i as usize), v.is_finite()) {
+                shared.set_value(i as usize, info.clamp(v));
+            }
+        }
+        host.send(g);
+    })
+    .with_context_menu(move |param, x, y| menu.context_menu(param as usize, x as f32, y as f32))
+}
+
 fn forward_page_gesture(host: &EditorHost, g: openplugin::core::Gesture) -> Option<usize> {
     let openplugin::core::Gesture::Perform(i, v) = g else {
         host.send(g);
@@ -703,6 +728,9 @@ impl OpenLimiterEditor {
     }
 
     pub fn with_theme(host: EditorHost, theme_id: ThemeId) -> Self {
+        let copy: Rc<RefCell<Option<Arc<Shared>>>> = Rc::default();
+        let pages_host = host.clone();
+        let host = to_host(host, copy.clone());
         let values: Vec<f32> = INFO.params.iter().map(|p| p.clamp(p.default)).collect();
         let mut canvas = SceneCanvas::new(WIDTH as f32, HEIGHT as f32);
         canvas.set_background(theme(theme_id).bg.0 & 0x00ff_ffff);
@@ -770,6 +798,8 @@ impl OpenLimiterEditor {
                 in_window: false,
             },
             host,
+            pages_host,
+            copy,
             shared: None,
             read: 0,
             loud_read: 0,
@@ -876,12 +906,9 @@ impl OpenLimiterEditor {
     /// Sets a parameter from the editor itself: the host, the controls and the values.
     fn set_value(&mut self, index: usize, value: f32) {
         let value = INFO.params[index].clamp(value);
+        // The plugin's copy too (`to_host`), unless the host refuses it inside the call. A page
+        // window's change becomes it only if the host is to get it (`Shared::push_page_gesture`).
         self.host.set(index, value);
-        // The plugin's copy too: the ARA feed reads it while a stopped host passes nothing on (ara.rs).
-        // A page window's change becomes it only if the host is to get it (`Shared::push_page_gesture`).
-        if let Some(shared) = self.shared.as_ref().filter(|_| !self.ui.in_window) {
-            shared.set_value(index, value);
-        }
         self.ui.values[index] = value;
         self.sync_param(index, value);
         self.value_damage(index);
@@ -1139,7 +1166,7 @@ impl OpenLimiterEditor {
     fn take_page_gestures(&mut self, shared: &Shared) {
         for g in shared.take_page_gestures() {
             // What the shared state has once the host had it: the page's value, or the host's own.
-            if let Some(v) = forward_page_gesture(&self.host, g).and_then(|i| shared.value(i).map(|v| (i, v))) {
+            if let Some(v) = forward_page_gesture(&self.pages_host, g).and_then(|i| shared.value(i).map(|v| (i, v))) {
                 self.param_changed(v.0, v.1);
             }
         }
@@ -1615,7 +1642,8 @@ impl Editor for OpenLimiterEditor {
         self.shared = state.and_then(|s| s.downcast::<Shared>().ok());
         // A plug-in window takes the page windows' changes to the host while it is open.
         // The new count is made before the old one goes, so binding again closes nothing.
-        self.counted = self.shared.clone().filter(|_| !self.ui.in_window).map(|s| OpenEditor::new(s, self.host.clone()));
+        self.counted = self.shared.clone().filter(|_| !self.ui.in_window).map(|s| OpenEditor::new(s, self.pages_host.clone()));
+        *self.copy.borrow_mut() = self.shared.clone().filter(|_| !self.ui.in_window);
         self.read = self.shared.as_ref().map_or(0, |s| s.head());
         self.loud_read = self.shared.as_ref().map_or(0, |s| s.loud_head());
         if let Some(shared) = self.shared.clone() {

@@ -369,6 +369,84 @@ fn a_damaged_frame_equals_a_full_repaint() {
     }
 }
 
+/// A plug-in window whose host records the gestures and runs no blocks, as a stopped host: nothing
+/// comes back. With `refuse` it sets its own value (the default) from inside the call instead.
+type Seen = std::rc::Rc<std::cell::RefCell<Vec<openplugin::core::Gesture>>>;
+fn hosted(refuse: bool) -> (OpenLimiterEditor, Arc<Shared>, Seen) {
+    let shared = Arc::new(Shared::default());
+    let seen = Seen::default();
+    let (log, held) = (seen.clone(), shared.clone());
+    let host = EditorHost::new(move |g| {
+        if let (true, openplugin::core::Gesture::Perform(i, _)) = (refuse, g) {
+            held.set_value(i as usize, INFO.params[i as usize].default);
+        }
+        log.borrow_mut().push(g);
+    });
+    let mut e = OpenLimiterEditor::with_theme(host, ThemeId::Dark);
+    let state: EditorState = shared.clone();
+    e.bind(Some(state));
+    (e, shared, seen)
+}
+
+/// The last value handed to the host: of `param`, or of any parameter.
+fn performed(seen: &Seen, param: Option<usize>) -> Option<(usize, f32)> {
+    seen.borrow().iter().rev().find_map(|g| match *g {
+        openplugin::core::Gesture::Perform(i, v) if param.is_none_or(|p| p == i as usize) => Some((i as usize, v)),
+        _ => None,
+    })
+}
+
+fn drag(e: &mut OpenLimiterEditor, (x, y): (f32, f32)) {
+    e.mouse_down(x, y, 1);
+    e.mouse_move(x, y - 40.0);
+    e.mouse_up(x, y - 40.0);
+}
+
+/// The centre of the left input gain's fader on the rail.
+fn input_fader(e: &OpenLimiterEditor) -> (f32, f32) {
+    let (x, y, w, h) = e.ui.controls.iter().find(|c| c.param == LAYOUT.input_gain[0]).expect("the input gain fader").area.bounds();
+    (x + w * 0.5, y + h * 0.5)
+}
+
+/// The ARA feed reads the plugin's copy of the values (the input gain, the chain) while a host
+/// that runs no blocks when stopped passes nothing on: the plug-in window's fader and page drags
+/// are that copy as they go to the host, as its clicks are.
+#[test]
+fn the_plugin_windows_drags_are_the_plugins_copy_as_they_go_to_the_host() {
+    let (mut e, shared, seen) = hosted(false);
+    let at = input_fader(&e);
+    drag(&mut e, at);
+    let (p, v) = performed(&seen, Some(LAYOUT.input_gain[0])).expect("the fader's drag reached the host");
+    assert_ne!(v, INFO.params[p].clamp(INFO.params[p].default));
+    assert_eq!(shared.value(p), Some(v), "the fader's value");
+    // A knob the limiter page draws itself: a page's drags go through the same hands.
+    seen.borrow_mut().clear();
+    let values = e.ui.values.clone();
+    let control = e.ui.zones().control;
+    let r = e.ui.page.paint_rects(&e.ui.ctx(&values)).into_iter().rev().find(|r| r.1 >= control.1).expect("a page knob");
+    drag(&mut e, (r.0 + r.2 * 0.5, r.1 + r.3 * 0.5));
+    let (p, v) = performed(&seen, None).expect("the page knob's drag reached the host");
+    assert_eq!(shared.value(p), Some(v), "the page knob's value");
+}
+
+/// A host that refuses a value from inside the call (it sets its own) keeps its own in the copy:
+/// a drag's, and a click's.
+#[test]
+fn a_host_that_refuses_the_plugin_windows_value_inside_the_call_keeps_its_own() {
+    let (mut e, shared, seen) = hosted(true);
+    let p = LAYOUT.input_gain[0];
+    let own = INFO.params[p].default;
+    let at = input_fader(&e);
+    drag(&mut e, at);
+    assert!(performed(&seen, Some(p)).is_some_and(|(_, v)| v != own), "{:?}", seen.borrow());
+    assert_eq!(shared.value(p), Some(own), "the host's value, after a drag");
+    let q = LAYOUT.input_gain[1];
+    let v = INFO.params[q].clamp(3.0);
+    assert_ne!(v, INFO.params[q].default);
+    e.set_value(q, v);
+    assert_eq!(shared.value(q), Some(INFO.params[q].default), "the host's value, after a click");
+}
+
 #[test]
 fn the_threshold_grip_follows_the_pointer_while_the_first_limiter_is_on() {
     let (mut e, _) = editor(ThemeId::Light);
