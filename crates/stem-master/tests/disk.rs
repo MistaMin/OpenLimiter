@@ -582,3 +582,23 @@ fn a_render_waits_within_one_bound_and_its_end_does_not_wait_without_one() {
     assert!(took < Duration::from_secs(3), "the end waited {took:?} for a worker that does not answer");
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// The offline flake (another_instance_offline_has_the_stems_before_they_play failed once under
+/// load): a busy machine is not a disk that hangs. A worker whose passes are slow but end (here
+/// 0.9 s each, as on a starved machine) is waited for, and the render has every stem; only
+/// a worker that ends no pass counts against the render's bound.
+#[test]
+fn an_offline_render_waits_for_a_slow_worker_that_is_not_hung() {
+    let home = scratch("content-offline-slow");
+    let (reference, l, r, _) = analysed(&home, 161);
+    let mut other = StemMaster::default();
+    other.set_place(Place { home: Some(home.clone()), identifier: Some([9; 12]), ..Place::default() });
+    let mut other = start(other, RATE);
+    level(&mut other, VOCALS, -12.0);
+    other.reset();
+    other.slow_worker(Duration::from_millis(900));
+    let out = play(&mut other, &l, &r, 0).0;
+    assert!(out[BLOCK..] == reference[BLOCK..], "its stems, from the first render, from a slow worker");
+    assert_eq!(view(&other)[VIEW_MISSED_S], 0.0);
+    let _ = std::fs::remove_dir_all(&home);
+}

@@ -37,7 +37,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::{Acquire, Release};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize};
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use worker::{Arrival, Ask, Chunk, Make, Plan, ToolPlan, Update, Worker, ASK, CHUNK, FLOOR, MATCH, WARM_S};
 use store::Mix;
 pub use store::{holding_place, Place, HOLDING_PLACE_LIMIT, KEPT_FAILED, KEPT_NOTHING, KEPT_ON_DISK};
@@ -161,10 +161,15 @@ pub const LATENCY_SETTLE_WALL_MS: f64 = 10_000.0;
 const RUN_IN_S: f32 = 0.05;
 
 /// In an offline render the audio thread waits for the worker (a tool just switched on, pages on
-/// their way from disk, the answers to its look-ups, room for what it captured) at most this long
-/// in all: one bound for the whole render, from the start of its playback. A worker that does not
-/// answer (a disk that hangs) costs a render this once; the rest plays without what did not come.
+/// their way from disk, the answers to its look-ups, room for what it captured) for as long as the
+/// worker keeps ending its passes: a busy machine makes a render slower, never one without its
+/// stems. Waits for a worker that ends none (`worker::wait_offline`: a disk that hangs) count
+/// against this bound, one for the whole render from the start of its playback: such a worker
+/// costs a render this once, and the rest plays without what did not come.
 const OFFLINE_BUDGET: Duration = Duration::from_secs(5);
+
+/// The render's waits in all, for a worker that works but never delivers what is waited for.
+const OFFLINE_MOST: Duration = Duration::from_secs(60);
 
 /// One tool of a stem's chain.
 struct Tool {
@@ -680,6 +685,8 @@ pub struct StemMaster {
     starts: Vec<u64>,
     /// What is left of this render's time to wait for the worker (`OFFLINE_BUDGET`).
     wait_left: Duration,
+    /// What is left of this render's waits in all (`OFFLINE_MOST`).
+    most_left: Duration,
     mix_scrap: Option<Mix>,
     proof: Vec<f32>,
     /// How many samples in a row were, to the bit, the audio a lent page was made from.
@@ -774,6 +781,7 @@ impl StemMaster {
             lent: Vec::new(),
             starts: Vec::new(),
             wait_left: OFFLINE_BUDGET,
+            most_left: OFFLINE_MOST,
             mix_scrap: None,
             proof: Vec::new(),
             same: 0,
@@ -902,6 +910,15 @@ impl StemMaster {
         }
     }
 
+    /// Tests only: every pass of the worker takes `time` longer, as on a machine too busy to give it
+    /// time (`Duration::ZERO`: as fast as it can).
+    #[doc(hidden)]
+    pub fn slow_worker(&self, time: Duration) {
+        if let Some(worker) = &self.worker {
+            worker.shared.slow_ms.store(time.as_millis() as u64, Release);
+        }
+    }
+
     /// Tests only: the worker stops for `time` once, deaf to everything, as on a disk that does
     /// not answer.
     #[doc(hidden)]
@@ -985,14 +1002,12 @@ impl StemMaster {
     }
 
     /// Offline only: waits while `pending` says so (it is asked first, then every 0.2 ms), within
-    /// what is left of the render's one bound (`OFFLINE_BUDGET`).
+    /// what is left of the render's bounds (`OFFLINE_BUDGET`, `OFFLINE_MOST`).
     fn wait_while(&mut self, mut pending: impl FnMut(&mut Self) -> bool) {
-        let begun = Instant::now();
-        while begun.elapsed() < self.wait_left && pending(self) {
-            // rt-lint: allow(RT-4) offline render only: waiting is what makes the render repeatable
-            std::thread::sleep(Duration::from_micros(200));
-        }
-        self.wait_left = self.wait_left.saturating_sub(begun.elapsed());
+        let (hung_most, most) = (self.wait_left, self.most_left);
+        let (hung, all) = worker::wait_offline(hung_most, most, || pending(self).then(|| self.worker.as_ref().map_or(0, |worker| worker.shared.passes.load(Acquire))));
+        self.wait_left = self.wait_left.saturating_sub(hung);
+        self.most_left = self.most_left.saturating_sub(all);
     }
 
     /// In an offline render a block waits for the page at its place while the worker still reads
@@ -1285,8 +1300,9 @@ impl StemMaster {
     fn send_chunk(&mut self) {
         if let (Some(chunk), Some(worker)) = (&mut self.chunk, &mut self.worker) {
             if chunk.len > 0 {
-                let wait = if self.offline { self.wait_left } else { Duration::ZERO };
-                self.wait_left = self.wait_left.saturating_sub(worker.send(*chunk, wait));
+                let bounds = if self.offline { (self.wait_left, self.most_left) } else { (Duration::ZERO, Duration::ZERO) };
+                let (hung, all) = worker.send(*chunk, bounds);
+                (self.wait_left, self.most_left) = (self.wait_left.saturating_sub(hung), self.most_left.saturating_sub(all));
                 chunk.len = 0;
             }
         }
@@ -1768,7 +1784,7 @@ impl Module for StemMaster {
         }
         // A render begins: its one bound for waiting.
         if playing && !self.playing {
-            self.wait_left = OFFLINE_BUDGET;
+            (self.wait_left, self.most_left) = (OFFLINE_BUDGET, OFFLINE_MOST);
         }
         self.playing = playing;
         self.position = sample_pos;
@@ -1776,7 +1792,7 @@ impl Module for StemMaster {
 
     fn set_offline(&mut self, offline: bool) {
         if offline && !self.offline {
-            self.wait_left = OFFLINE_BUDGET;
+            (self.wait_left, self.most_left) = (OFFLINE_BUDGET, OFFLINE_MOST);
         }
         self.offline = offline;
         self.plan.offline.store(offline, Release);

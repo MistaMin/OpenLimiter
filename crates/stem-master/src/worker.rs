@@ -189,6 +189,11 @@ pub(crate) struct Shared {
     /// Tests only: the worker's next look at the folders takes this many milliseconds longer,
     /// as on a share that hangs.
     pub(crate) look_hold_ms: AtomicU64,
+    /// Tests only: every pass of the worker takes this many milliseconds longer, as on a machine
+    /// too busy to give it time.
+    pub(crate) slow_ms: AtomicU64,
+    /// Passes the worker has ended: an offline render tells a slow worker from one that hangs.
+    pub(crate) passes: AtomicU64,
 }
 
 pub(crate) struct Worker {
@@ -273,6 +278,8 @@ impl Worker {
             stall_ms: AtomicU64::new(0),
             pause_ms: AtomicU64::new(0),
             look_hold_ms: AtomicU64::new(0),
+            slow_ms: AtomicU64::new(0),
+            passes: AtomicU64::new(0),
         });
         let state = Arc::clone(&shared);
         let thread = thread::Builder::new()
@@ -303,23 +310,25 @@ impl Worker {
     }
 
     /// Hands captured input to the worker. A full ring loses the chunk (that stretch is not
-    /// captured this time); only an offline render waits for room, at most `wait` (what is left of
-    /// its one bound). In real time `wait` is zero: one try and no look at the clock. Returns how
-    /// long it waited.
-    pub(crate) fn send(&mut self, chunk: Chunk, wait: Duration) -> Duration {
-        let Err(mut chunk) = self.capture.push(chunk) else { return Duration::ZERO };
-        if wait.is_zero() {
-            return Duration::ZERO;
+    /// captured this time); only an offline render waits for room, within what is left of its
+    /// bounds (`wait_offline`). In real time they are zero: one try and no look at the clock.
+    /// Returns what of the wait counts against each.
+    pub(crate) fn send(&mut self, chunk: Chunk, (hung_most, most): (Duration, Duration)) -> (Duration, Duration) {
+        let Err(chunk) = self.capture.push(chunk) else { return (Duration::ZERO, Duration::ZERO) };
+        if hung_most.is_zero() || most.is_zero() {
+            return (Duration::ZERO, Duration::ZERO);
         }
-        let begun = Instant::now();
-        while begun.elapsed() < wait {
-            thread::sleep(Duration::from_micros(200));
-            match self.capture.push(chunk) {
-                Ok(()) => break,
-                Err(back) => chunk = back,
+        let (capture, shared, mut chunk) = (&mut self.capture, &self.shared, Some(chunk));
+        wait_offline(hung_most, most, || {
+            let waiting = chunk.take()?;
+            match capture.push(waiting) {
+                Ok(()) => None,
+                Err(back) => {
+                    chunk = Some(back);
+                    Some(shared.passes.load(Acquire))
+                }
             }
-        }
-        begun.elapsed()
+        })
     }
 }
 
@@ -689,6 +698,10 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
             // Like a read from a disk that does not answer: deaf to the stop.
             thread::sleep(Duration::from_millis(stall));
         }
+        let slow = shared.slow_ms.load(Acquire);
+        if slow > 0 {
+            thread::sleep(Duration::from_millis(slow));
+        }
         let mut busy = false;
         if active_model.is_none() && looked_model.elapsed() >= Duration::from_secs(1) {
             looked_model = Instant::now();
@@ -1005,6 +1018,7 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
         };
         shared.state.store(state, Release);
         shared.supplies_seen.store(seen, Release);
+        shared.passes.fetch_add(1, Release);
         // Nothing arriving and nothing to do (the module is switched off, or the song is analysed):
         // look ten times a second. The capture ring holds two seconds.
         let resting = job.is_none() && store.outbox.is_empty() && made.is_empty() && last_capture.elapsed() >= RESTING;
@@ -1032,6 +1046,35 @@ pub(crate) fn reported_state(shared: &Shared) -> u32 {
         state
     }
 }
+
+/// An offline render's wait for the worker, a look every 0.2 ms: `look` says whether it still
+/// waits, and if so how many passes the worker has ended (`Shared::passes`). Returns what of the
+/// wait counts against the render's bound for a worker that hangs (time in which the worker had
+/// ended no pass for longer than `HUNG`), and how long it took in all. It ends when the counted
+/// time reaches `hung_most`, or the whole time `most` (a worker that works but does not deliver).
+pub(crate) fn wait_offline(hung_most: Duration, most: Duration, mut look: impl FnMut() -> Option<u64>) -> (Duration, Duration) {
+    let begun = Instant::now();
+    let Some(mut seen) = look() else { return (Duration::ZERO, Duration::ZERO) };
+    let (mut since, mut tick, mut hung) = (begun, begun, Duration::ZERO);
+    while hung < hung_most && begun.elapsed() < most {
+        // rt-lint: allow(RT-4) offline render only: waiting is what makes the render repeatable
+        thread::sleep(Duration::from_micros(200));
+        let Some(ended) = look() else { break };
+        let now = Instant::now();
+        if ended != seen {
+            (seen, since) = (ended, now);
+        } else if now - since > HUNG {
+            hung += now - tick;
+        }
+        tick = now;
+    }
+    (hung, begun.elapsed())
+}
+
+/// A worker that has ended no pass for longer than this is taken as hung (a disk that does not
+/// answer): an offline render's wait for it counts against the render's bound from then on. One
+/// that ends passes, however slowly (a busy machine), is waited for.
+const HUNG: Duration = Duration::from_secs(1);
 
 /// The reviewer's two tests of the store, from the review of 5be55ff, where each failed.
 #[cfg(test)]
