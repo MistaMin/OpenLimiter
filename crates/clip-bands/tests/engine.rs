@@ -254,9 +254,9 @@ fn zero_latency_reports_and_is_zero() {
     m.set_param(P_ZERO_LATENCY, 0.0);
     assert_eq!(m.latency(), 0);
     m.process(&mut [0.0; 256], &mut [0.0; 256]);
-    assert_eq!(m.latency(), 0, "the fade-out call still uses the zero-latency path");
+    assert_eq!(m.latency(), normal, "the call in which the fade ends commits the buffered path");
     m.process(&mut [0.0; 256], &mut [0.0; 256]);
-    assert_eq!(m.latency(), normal, "the next call commits the buffered path");
+    assert_eq!(m.latency(), normal, "the figure stays");
 }
 
 #[test]
@@ -390,3 +390,135 @@ fn view_publishes_band_levels_peaks_and_history_lanes() {
     assert_eq!(v[view::PEAK_IN], 0.0);
 }
 
+
+/// A latency written while streaming moves `latency()` by the end of the first 4096-sample block
+/// after the write (the dip ends inside that block and the switch lands at its bottom), and the
+/// audio is at the new figure from the switch on: an impulse past the switch comes out there.
+#[test]
+fn a_latency_write_moves_the_figure_and_the_audio_in_the_first_large_block() {
+    const RATE: f32 = 48_000.0;
+    const BLOCK: usize = 4096;
+    const AT: usize = 2000;
+    for (id, value) in [("aa", 2.0f32), ("oversampling", 1.0), ("zeroLatency", 1.0)] {
+        let mut m = ClipBands::default();
+        m.set_param(P_MIX, 0.0);
+        m.set_param(P_BAND_COUNT, 0.0);
+        m.prepare(RATE, BLOCK);
+        m.process(&mut [0.0; BLOCK], &mut [0.0; BLOCK]);
+        let old = m.latency();
+        set_by_id(&mut m, id, value);
+        assert_eq!(m.latency(), old, "{id}: the figure moved at the write");
+        let mut l = vec![0.0f32; BLOCK];
+        let mut r = vec![0.0f32; BLOCK];
+        l[AT] = 0.5;
+        r[AT] = 0.5;
+        m.process(&mut l, &mut r);
+        let new = m.latency();
+        assert_ne!(new, old, "{id}: the figure has not moved by the end of the first block after the write");
+        if new == 0 {
+            assert!(l[AT] > 0.0, "{id}: the audio is not at the zero figure from the switch on");
+        } else {
+            let at = l.iter().enumerate().max_by(|a, b| a.1.abs().total_cmp(&b.1.abs())).unwrap().0;
+            assert_eq!(at, AT + new, "{id}: the audio is not at the new figure from the switch on");
+        }
+    }
+    // Small blocks: the dip lasts several blocks (241 samples at 48 kHz is eight 32-frame
+    // blocks), so the demand is the kit's, not "the first block": the figure moves at the bottom
+    // of the dip, about 5 ms after the write, in a block that starts within 50 ms of it.
+    for (id, value) in [("aa", 2.0f32), ("oversampling", 1.0), ("zeroLatency", 1.0)] {
+        const BLOCK: usize = 32;
+        let mut m = ClipBands::default();
+        m.set_param(P_MIX, 0.0);
+        m.set_param(P_BAND_COUNT, 0.0);
+        m.prepare(RATE, BLOCK);
+        m.process(&mut [0.0; BLOCK], &mut [0.0; BLOCK]);
+        let old = m.latency();
+        set_by_id(&mut m, id, value);
+        let mut moved_at = None;
+        let mut at = 0;
+        let window = (0.050 * RATE) as usize;
+        while at < window + BLOCK {
+            m.process(&mut [0.0; BLOCK], &mut [0.0; BLOCK]);
+            at += BLOCK;
+            if m.latency() != old {
+                moved_at = Some(at);
+                break;
+            }
+        }
+        let moved_at = moved_at.unwrap_or_else(|| panic!("{id}: the figure has not moved within 50 ms of the write"));
+        assert!(moved_at <= window, "{id}: the figure moved {moved_at} samples after the write");
+    }
+}
+
+#[test]
+fn latency_writes_render_identically_at_block_sizes_1_and_4096() {
+    const LARGE_BLOCK: usize = 4096;
+    let mut differences = Vec::new();
+    for rate in [32_000.0, 88_200.0, 96_000.0, 176_400.0, 352_800.0] {
+        let render = |block| {
+            let mut m = ClipBands::default();
+            m.prepare(rate, block);
+            let writes = [
+                None,
+                Some(("zeroLatency", 1.0)),
+                Some(("zeroLatency", 0.0)),
+                Some(("aa", 2.0)),
+                Some(("oversampling", 1.0)),
+            ];
+            let (mut l, mut r) = stimulus(writes.len() * LARGE_BLOCK);
+            for ((l, r), write) in l.chunks_mut(LARGE_BLOCK).zip(r.chunks_mut(LARGE_BLOCK)).zip(writes) {
+                if let Some((id, value)) = write {
+                    set_by_id(&mut m, id, value);
+                }
+                for (l, r) in l.chunks_mut(block).zip(r.chunks_mut(block)) {
+                    m.process(l, r);
+                }
+            }
+            l.into_iter().zip(r)
+        };
+        let first = render(1).zip(render(LARGE_BLOCK)).position(|((l1, r1), (l2, r2))| {
+            l1.to_bits() != l2.to_bits() || r1.to_bits() != r2.to_bits()
+        });
+        if let Some(sample) = first {
+            differences.push((rate, sample));
+        }
+    }
+    assert!(differences.is_empty(), "first differing sample at each rate: {differences:?}");
+}
+
+/// Turning Zero Latency on leaves one silent sample between the fades at 48 kHz.
+/// Turning it off or changing anti-aliasing or oversampling clears the delay lines,
+/// leaving about 2.7 ms of silence and then a tick, as before.
+#[test]
+fn enabling_zero_latency_leaves_one_silent_sample_between_the_fades() {
+    const RATE: f32 = 48_000.0;
+    for block in [1usize, 32, 64, 512, 4096] {
+        let mut m = ClipBands::default();
+        m.prepare(RATE, block);
+        let n = 8 * block.max(512) + 4096;
+        let tone = |i: usize| 0.4 * (i as f32 * 0.037).sin();
+        let mut l: Vec<f32> = (0..n).map(tone).collect();
+        let mut r = l.clone();
+        let write_at = 2 * block.max(512);
+        let mut at = 0;
+        let mut gap = 0usize;
+        let mut worst = 0usize;
+        while at < n {
+            if at == write_at {
+                set_by_id(&mut m, "zeroLatency", 1.0);
+            }
+            let len = block.min(n - at);
+            m.process(&mut l[at..at + len], &mut r[at..at + len]);
+            at += len;
+        }
+        for v in l.iter().take(write_at + 4096).skip(write_at) {
+            if v.abs() < 1e-9 {
+                gap += 1;
+                worst = worst.max(gap);
+            } else {
+                gap = 0;
+            }
+        }
+        assert_eq!(worst, 1, "block {block}: silent samples between the fades");
+    }
+}

@@ -1,0 +1,3 @@
+== offline render with Stems On, variable missing: /Volumes/Developer/tmp/no-such-model.onnx 20:44:16 load 151.09 92.96 83.97, heavy slot held
+   render of 0.10 s (4800 frames): 225.9 s taken, load 109.05 105.71 92.11, heavy slot held
+   real-time play: 6.2 s of clock, position 6.01 s

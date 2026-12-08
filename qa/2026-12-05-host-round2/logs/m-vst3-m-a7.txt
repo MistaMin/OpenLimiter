@@ -1,0 +1,28 @@
+== A.7 two instances on two songs, vst3 run -m 19:53:16 19:53  up  5:03, 21 users, load averages: 41.96 46.74 38.66
+holding place at the start: 0 stem files 0.0 MB, lists []
+parameters by name: Stems On 3883, Stems Other Level 2669, Classic Limiter On 20
+host loaded: ['2026-12-05-host-round2'] ; tracks: [{'index': 0, 'vol': 1, 'fx': 1, 'mute': 0, 'items': 1, 'nchan': 2, 'name': 'songA'}, {'index': 1, 'vol': 1, 'fx': 1, 'mute': 0, 'items': 1, 'nchan': 2, 'name': 'songD'}]
+   module-off baseline of song A: against the song file (-999.0, -999.0)
+   module-off baseline of song D: against the song file (-999.0, -999.0)
+   track 0 Stems On: On, Other Level: -6.0
+   track 1 Stems On: On, Other Level: -6.0
+played both in real time: 30.6 s wall clock, position 23.98 s; load 51.03 49.55 40.18
+lists ready after 27 s more; holding place: 2 stem files 46.4 MB, lists [('1c7ec6', 283), ('b074a5', 283)]
+   song A, render 0 after the pass: stems in from frame 320 (rest under -80 dBFS from there to the 2 s mark); unprocessed pages after the first page: [] of 246
+   song A, render 1 after the pass: stems in from frame 320 (rest under -80 dBFS from there to the 2 s mark); unprocessed pages after the first page: [] of 246
+   song D, render 0 after the pass: stems in from frame None (rest under -80 dBFS from there to the 2 s mark); unprocessed pages after the first page: [(1, 0.09), (2, 0.17), (3, 0.26), (4, 0.34), (5, 0.43), (6, 0.51), (7, 0.6), (8, 0.68), (9, 0.77), (10, 0.85)] of 246
+   song D, render 1 after the pass: stems in from frame None (rest under -80 dBFS from there to the 2 s mark); unprocessed pages after the first page: [(1, 0.09), (2, 0.17), (3, 0.26), (4, 0.34), (5, 0.43), (6, 0.51), (7, 0.6), (8, 0.68), (9, 0.77), (10, 0.85)] of 246
+   song A, the two renders against each other: (-28.804618811874544, -71.70216150253596, 1008000, False)
+   song D, the two renders against each other: (-999.0, -999.0, 1008000, True)
+holding place after the renders: 2 stem files 46.4 MB, lists [('1c7ec6', 283), ('525ebc', 282), ('b074a5', 283)]
+== REAPER quit and started again
+session opened in 3.51 s; tracks [{'vol': 1, 'index': 0, 'mute': 0, 'fx': 1, 'items': 1, 'nchan': 2, 'name': 'songA'}, {'vol': 1, 'index': 1, 'mute': 0, 'fx': 1, 'items': 1, 'nchan': 2, 'name': 'songD'}]; holding place 2 stem files 46.4 MB, lists [('1c7ec6', 283), ('525ebc', 282), ('b074a5', 283)]
+   song A after the restart, render 0, no pass first: stems in from frame 320 (rest under -80 dBFS from there to the 2 s mark); unprocessed pages after the first page: [] of 246
+   song A after the restart, render 1, no pass first: stems in from frame 256 (rest under -80 dBFS from there to the 2 s mark); unprocessed pages after the first page: [] of 246
+   holding place after: 2 stem files 46.4 MB, lists [('1c7ec6', 283), ('525ebc', 282), ('b074a5', 283), ('e4b8a6', 281)]
+   song D after the restart, render 0, no pass first: stems in from frame None (rest under -80 dBFS from there to the 2 s mark); unprocessed pages after the first page: [(1, 0.09), (2, 0.17), (3, 0.26), (4, 0.34), (5, 0.43), (6, 0.51), (7, 0.6), (8, 0.68), (9, 0.77), (10, 0.85)] of 246
+   song D after the restart, render 1, no pass first: stems in from frame 0 (rest under -80 dBFS from there to the 2 s mark); unprocessed pages after the first page: [(243, 20.74), (244, 20.82), (245, 20.91)] of 246
+   holding place after: 3 stem files 46.6 MB, lists [('1a9154', 204), ('1c7ec6', 283), ('525ebc', 282), ('b074a5', 283), ('e4b8a6', 283)]
+played both again: ready after 16 s; holding place 3 stem files 46.6 MB, lists [('1a9154', 246), ('1c7ec6', 283), ('45861e', 283), ('525ebc', 282), ('b074a5', 283), ('c2610d', 283), ('e4b8a6', 283)]
+   song A after the second pass: stems in from frame 320 (rest under -80 dBFS from there to the 2 s mark); unprocessed pages after the first page: [] of 246
+   song D after the second pass: stems in from frame None (rest under -80 dBFS from there to the 2 s mark); unprocessed pages after the first page: [(1, 0.09), (2, 0.17), (3, 0.26), (4, 0.34), (5, 0.43), (6, 0.51), (7, 0.6), (8, 0.68), (9, 0.77), (10, 0.85)] of 246

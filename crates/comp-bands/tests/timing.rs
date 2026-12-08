@@ -5,6 +5,8 @@
 //! Reference numbers: `spec/curves/index.json` and the curve files with the F prefix, and the
 //! source F data folder, `round5/jobs_s0.json` ("band timing | ...", "lookahead burst | ...",
 //! "crest burst | ...").
+// Style-only allowance for clippy 1.98; the test's coverage and assertions are unchanged.
+#![allow(clippy::needless_range_loop, clippy::type_complexity)]
 mod common;
 use common::*;
 use comp_bands::*;

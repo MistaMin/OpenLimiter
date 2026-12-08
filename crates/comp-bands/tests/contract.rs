@@ -1,5 +1,7 @@
 //! The `Module` contract: parameters, latency, block-size independence, no allocation in the
 //! audio path, reset, keyed processing, meters, other sample rates.
+// Style-only allowance for clippy 1.98; the test's coverage and assertions are unchanged.
+#![allow(clippy::manual_repeat_n, clippy::useless_vec)]
 mod common;
 use common::*;
 use comp_bands::*;

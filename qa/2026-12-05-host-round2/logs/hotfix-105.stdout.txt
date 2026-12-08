@@ -1,0 +1,505 @@
+== corrected release, acceptance under load 2026-12-07 21:10:09 load before 147.4
+   released: 1983 parameters; Classic Limiter On On, Threshold 0.0, Output 0.0; host holds release104/VST3/OpenLimiter.vst3/Contents/MacOS/OpenLimiter sha1 b821b4d9dea33fbee361dddbd0f5f85dbb2c0e6e
+   corrected: 1983 parameters; Classic Limiter On On, Threshold 0.0, Output 0.0; host holds hotfix105/OpenLimiter.vst3/Contents/MacOS/OpenLimiter sha1 986c53c5793811926e82f25293747123dd639666
+   clap: 1983 parameters; Classic Limiter On On, Threshold 0.0 dB, Output 0.0 dB; host holds hotfix105/OpenLimiter.clap/Contents/MacOS/OpenLimiter sha1 d2e8c0f6b7795e482c15744054d731ed0682da26
+   load made by this script: 40 processes `perl -e 'alarm shift; 1 while 1' 5400` on 10 cores
+   load after 90 s: 145.1
+-- turn 1, released 21:11:55
+   released reference candidate 1 (load 148.7): 1152000 frames, peak +0.000000 dBFS, samples over 1.0: 0; against the quiet-machine render: largest difference 1.2e-07 (one 24-bit step is 1.2e-07): clean, taken as the reference
+   released   1 load 148.7: DIFFERS in [(63449, 206721), (209176, 211062), (211785, 223414), (225789, 226705)]; samples over the ceiling 2768, peak +6.53 dBFS, longest stretch 143272 frames, longest over the ceiling 7985
+   released   2 load 149.7: DIFFERS in [(374745, 532609), (533452, 550320), (550891, 552381), (553222, 558078)]; samples over the ceiling 1157, peak +6.21 dBFS, longest stretch 157864 frames, longest over the ceiling 2555
+   released   3 load 149.7: equal
+   released   4 load 149.7: equal
+   released   5 load 151.7: equal
+   released   6 load 151.7: DIFFERS in [(265689, 282097), (282727, 321850), (323130, 338240), (338781, 358482)]; samples over the ceiling 138, peak +5.41 dBFS, longest stretch 39123 frames, longest over the ceiling 496
+   released   7 load 151.7: equal
+   released   8 load 154.4: equal
+   released   9 load 154.4: equal
+   released  10 load 158.9: DIFFERS in [(112601, 183348), (183891, 192435), (193557, 194467), (195065, 195444)]; samples over the ceiling 1431, peak +10.07 dBFS, longest stretch 70747 frames, longest over the ceiling 2551
+   released  11 load 158.9: equal
+   released  12 load 158.9: DIFFERS in [(276953, 362460), (363779, 370676), (372433, 510524), (511036, 513137)]; samples over the ceiling 30326, peak +12.00 dBFS, longest stretch 138091 frames, longest over the ceiling 60390
+   released  13 load 160.7: DIFFERS in [(525273, 565059), (566180, 597907), (598858, 623226), (623741, 624551)]; samples over the ceiling 0, peak +0.00 dBFS, longest stretch 39786 frames, longest over the ceiling 0
+   released  14 load 160.7: DIFFERS in [(438233, 564988), (566190, 577646), (578167, 578177), (578725, 579971)]; samples over the ceiling 22, peak +1.83 dBFS, longest stretch 126755 frames, longest over the ceiling 240
+   released  15 load 160.7: equal
+   released  16 load 161.3: equal
+   released  17 load 161.3: DIFFERS in [(13273, 109971), (110879, 141565), (143206, 143954), (144923, 148991)]; samples over the ceiling 1544, peak +7.59 dBFS, longest stretch 96698 frames, longest over the ceiling 3056
+   released  18 load 165.7: DIFFERS in [(44505, 141565), (142114, 158299), (158929, 168257), (169733, 173493)]; samples over the ceiling 2779, peak +10.00 dBFS, longest stretch 97060 frames, longest over the ceiling 4096
+   released  19 load 165.7: DIFFERS in [(351705, 564988), (566181, 581919), (582529, 591202), (591922, 591923)]; samples over the ceiling 18814, peak +11.58 dBFS, longest stretch 213283 frames, longest over the ceiling 38964
+   released  20 load 165.7: equal
+-- turn 1, corrected 21:12:42
+   corrected reference candidate 1 (load 173.3): 1152000 frames, peak +0.000000 dBFS, samples over 1.0: 0; against the quiet-machine render: largest difference 1.2e-07 (one 24-bit step is 1.2e-07): clean, taken as the reference
+   corrected   1 load 173.3: equal
+   corrected   2 load 174.7: equal
+   corrected   3 load 175.4: equal
+   corrected   4 load 175.4: equal
+   corrected   5 load 185.4: equal
+   corrected   6 load 185.4: equal
+   corrected   7 load 185.4: equal
+   corrected   8 load 190.0: equal
+   corrected   9 load 190.0: equal
+   corrected  10 load 190.0: equal
+   corrected  11 load 193.4: equal
+   corrected  12 load 193.4: equal
+   corrected  13 load 193.4: equal
+   corrected  14 load 195.4: equal
+   corrected  15 load 195.4: equal
+   corrected  16 load 195.4: equal
+   corrected  17 load 197.2: equal
+   corrected  18 load 197.2: equal
+   corrected  19 load 197.2: equal
+   corrected  20 load 199.8: equal
+SUMMARY released: 10 of 20 renders differ from the reference; samples over the ceiling in 9 renders, most 30326; highest peak +12.00 dBFS (ceiling 0.00); longest differing stretch 213283 frames, longest stretch over the ceiling 60390 frames; load 148.7 to 165.7, median 158.9; renders rejected as reference 0
+SUMMARY corrected: 0 of 20 renders differ from the reference; samples over the ceiling in 0 renders, most 0; highest peak +0.00 dBFS (ceiling 0.00); longest differing stretch 0 frames, longest stretch over the ceiling 0 frames; load 173.3 to 199.8, median 191.7; renders rejected as reference 0
+-- turn 2, released 21:13:30
+   released  21 load 205.3: equal
+   released  22 load 205.3: equal
+   released  23 load 205.3: equal
+   released  24 load 210.1: equal
+   released  25 load 210.1: equal
+   released  26 load 210.1: equal
+   released  27 load 212.0: equal
+   released  28 load 212.0: equal
+   released  29 load 211.0: DIFFERS in [(46553, 158281), (159128, 166509), (167044, 173067), (174480, 174721)]; samples over the ceiling 11733, peak +10.46 dBFS, longest stretch 111728 frames, longest over the ceiling 20087
+   released  30 load 211.0: DIFFERS in [(241625, 282097), (282727, 321756), (323114, 338240), (338768, 338776)]; samples over the ceiling 2987, peak +8.76 dBFS, longest stretch 40472 frames, longest over the ceiling 4607
+   released  31 load 211.0: equal
+   released  32 load 212.3: equal
+   released  33 load 212.3: equal
+   released  34 load 212.3: equal
+   released  35 load 213.2: equal
+   released  36 load 213.2: equal
+   released  37 load 209.3: equal
+   released  38 load 209.3: equal
+   released  39 load 204.7: equal
+   released  40 load 204.7: equal
+-- turn 2, corrected 21:14:16
+   corrected  21 load 200.3: equal
+   corrected  22 load 200.3: equal
+   corrected  23 load 199.5: equal
+   corrected  24 load 199.5: equal
+   corrected  25 load 199.5: equal
+   corrected  26 load 200.0: equal
+   corrected  27 load 200.0: equal
+   corrected  28 load 200.0: equal
+   corrected  29 load 201.5: equal
+   corrected  30 load 201.5: equal
+   corrected  31 load 202.5: equal
+   corrected  32 load 202.5: equal
+   corrected  33 load 202.5: equal
+   corrected  34 load 204.2: equal
+   corrected  35 load 204.2: equal
+   corrected  36 load 204.2: equal
+   corrected  37 load 204.4: equal
+   corrected  38 load 204.4: equal
+   corrected  39 load 204.4: equal
+   corrected  40 load 210.2: equal
+SUMMARY released: 12 of 40 renders differ from the reference; samples over the ceiling in 11 renders, most 30326; highest peak +12.00 dBFS (ceiling 0.00); longest differing stretch 213283 frames, longest stretch over the ceiling 60390 frames; load 148.7 to 213.2, median 185.2; renders rejected as reference 0
+SUMMARY corrected: 0 of 40 renders differ from the reference; samples over the ceiling in 0 renders, most 0; highest peak +0.00 dBFS (ceiling 0.00); longest differing stretch 0 frames, longest stretch over the ceiling 0 frames; load 173.3 to 210.2, median 199.5; renders rejected as reference 0
+-- turn 3, released 21:15:00
+   released  41 load 213.2: equal
+   released  42 load 213.2: DIFFERS in [(35289, 109971), (110880, 140734), (141377, 141565), (143206, 143917)]; samples over the ceiling 482, peak +8.99 dBFS, longest stretch 74682 frames, longest over the ceiling 1480
+   released  43 load 216.0: equal
+   released  44 load 216.0: equal
+   released  45 load 216.0: equal
+   released  46 load 216.9: equal
+   released  47 load 216.9: equal
+   released  48 load 216.9: equal
+   released  49 load 216.4: DIFFERS in [(232921, 282097), (282727, 322129), (322966, 362460), (363782, 370485)]; samples over the ceiling 16716, peak +11.89 dBFS, longest stretch 49176 frames, longest over the ceiling 33890
+   released  50 load 216.4: equal
+   released  51 load 217.2: equal
+   released  52 load 217.2: equal
+   released  53 load 217.2: equal
+   released  54 load 216.4: DIFFERS in [(21977, 109588), (111232, 111385), (112431, 118177)]; samples over the ceiling 82, peak +2.94 dBFS, longest stretch 87611 frames, longest over the ceiling 986
+   released  55 load 216.4: DIFFERS in [(24025, 109588), (111179, 111486), (112431, 118177), (118754, 119927)]; samples over the ceiling 52, peak +2.90 dBFS, longest stretch 85563 frames, longest over the ceiling 534
+   released  56 load 213.6: equal
+   released  57 load 213.6: equal
+   released  58 load 213.6: DIFFERS in [(378329, 565059), (566180, 581919), (582512, 597907), (599607, 609181)]; samples over the ceiling 7157, peak +7.77 dBFS, longest stretch 186730 frames, longest over the ceiling 12377
+   released  59 load 210.7: equal
+   released  60 load 210.7: equal
+-- turn 3, corrected 21:15:47
+   corrected  41 load 202.9: equal
+   corrected  42 load 202.9: equal
+   corrected  43 load 203.4: equal
+   corrected  44 load 203.4: equal
+   corrected  45 load 203.4: equal
+   corrected  46 load 202.7: equal
+   corrected  47 load 202.7: equal
+   corrected  48 load 202.7: equal
+   corrected  49 load 200.9: equal
+   corrected  50 load 200.9: equal
+   corrected  51 load 200.9: equal
+   corrected  52 load 201.9: equal
+   corrected  53 load 201.9: equal
+   corrected  54 load 201.9: equal
+   corrected  55 load 203.8: equal
+   corrected  56 load 203.8: equal
+   corrected  57 load 203.8: equal
+   corrected  58 load 206.2: equal
+   corrected  59 load 206.2: equal
+   corrected  60 load 206.2: equal
+SUMMARY released: 17 of 60 renders differ from the reference; samples over the ceiling in 16 renders, most 30326; highest peak +12.00 dBFS (ceiling 0.00); longest differing stretch 213283 frames, longest stretch over the ceiling 60390 frames; load 148.7 to 217.2, median 210.4; renders rejected as reference 0
+SUMMARY corrected: 0 of 60 renders differ from the reference; samples over the ceiling in 0 renders, most 0; highest peak +0.00 dBFS (ceiling 0.00); longest differing stretch 0 frames, longest stretch over the ceiling 0 frames; load 173.3 to 210.2, median 200.9; renders rejected as reference 0
+-- turn 4, released 21:16:28
+   released  61 load 204.5: equal
+   released  62 load 205.5: equal
+   released  63 load 205.5: DIFFERS in [(24537, 109971), (111179, 118177), (118754, 119927), (120631, 120676)]; samples over the ceiling 70, peak +2.40 dBFS, longest stretch 85434 frames, longest over the ceiling 1202
+   released  64 load 205.5: equal
+   released  65 load 204.5: equal
+   released  66 load 204.5: equal
+   released  67 load 204.5: equal
+   released  68 load 205.1: equal
+   released  69 load 205.1: equal
+   released  70 load 205.1: equal
+   released  71 load 203.1: equal
+   released  72 load 203.1: DIFFERS in [(174041, 223822), (225009, 232702), (234018, 240256), (241473, 282097)]; samples over the ceiling 17120, peak +12.12 dBFS, longest stretch 49781 frames, longest over the ceiling 32256
+   released  73 load 203.1: DIFFERS in [(349145, 362460), (363779, 370676), (372433, 526960), (527673, 532609)]; samples over the ceiling 77, peak +3.01 dBFS, longest stretch 154527 frames, longest over the ceiling 1236
+   released  74 load 203.0: equal
+   released  75 load 203.0: equal
+   released  76 load 203.0: DIFFERS in [(277465, 282121), (282727, 321850), (322967, 362460), (364028, 364368)]; samples over the ceiling 488, peak +6.66 dBFS, longest stretch 39493 frames, longest over the ceiling 1519
+   released  77 load 202.6: equal
+   released  78 load 202.6: equal
+   released  79 load 203.9: equal
+   released  80 load 203.9: DIFFERS in [(316377, 362460), (363779, 370676), (372433, 509594), (510343, 510617)]; samples over the ceiling 12338, peak +11.46 dBFS, longest stretch 137161 frames, longest over the ceiling 20979
+-- turn 4, corrected 21:17:11
+   corrected  61 load 202.5: equal
+   corrected  62 load 202.1: equal
+   corrected  63 load 202.1: equal
+   corrected  64 load 201.9: equal
+   corrected  65 load 201.9: equal
+   corrected  66 load 201.9: equal
+   corrected  67 load 201.0: equal
+   corrected  68 load 201.0: equal
+   corrected  69 load 201.0: equal
+   corrected  70 load 202.2: equal
+   corrected  71 load 202.2: equal
+   corrected  72 load 204.9: equal
+   corrected  73 load 204.9: equal
+   corrected  74 load 204.9: equal
+   corrected  75 load 208.1: equal
+   corrected  76 load 208.1: equal
+   corrected  77 load 209.3: equal
+   corrected  78 load 209.3: equal
+   corrected  79 load 209.3: equal
+   corrected  80 load 210.1: equal
+SUMMARY released: 22 of 80 renders differ from the reference; samples over the ceiling in 21 renders, most 30326; highest peak +12.12 dBFS (ceiling 0.00); longest differing stretch 213283 frames, longest stretch over the ceiling 60390 frames; load 148.7 to 217.2, median 205.3; renders rejected as reference 0
+SUMMARY corrected: 0 of 80 renders differ from the reference; samples over the ceiling in 0 renders, most 0; highest peak +0.00 dBFS (ceiling 0.00); longest differing stretch 0 frames, longest stretch over the ceiling 0 frames; load 173.3 to 210.2, median 201.9; renders rejected as reference 0
+-- turn 5, released 21:17:55
+   released  81 load 217.9: equal
+   released  82 load 217.9: equal
+   released  83 load 216.7: DIFFERS in [(47577, 223821), (225228, 232634), (234215, 240096), (241624, 244947)]; samples over the ceiling 39625, peak +14.35 dBFS, longest stretch 176244 frames, longest over the ceiling 73582
+   released  84 load 216.7: equal
+   released  85 load 215.2: equal
+   released  86 load 215.2: equal
+   released  87 load 215.2: equal
+   released  88 load 216.3: equal
+   released  89 load 216.3: DIFFERS in [(63449, 182322), (182903, 183348), (184085, 184212), (184743, 192435)]; samples over the ceiling 723, peak +6.08 dBFS, longest stretch 118873 frames, longest over the ceiling 2951
+   released  90 load 215.8: equal
+   released  91 load 215.8: equal
+   released  92 load 214.6: equal
+   released  93 load 214.6: equal
+   released  94 load 214.6: DIFFERS in [(265177, 282097), (282727, 321850), (323130, 338240), (338781, 358482)]; samples over the ceiling 97, peak +5.58 dBFS, longest stretch 39123 frames, longest over the ceiling 490
+   released  95 load 215.0: equal
+   released  96 load 215.0: equal
+   released  97 load 212.8: DIFFERS in [(184281, 223822), (225052, 232702), (234018, 240256), (241615, 282097)]; samples over the ceiling 1288, peak +7.08 dBFS, longest stretch 40482 frames, longest over the ceiling 4079
+   released  98 load 212.8: equal
+   released  99 load 210.5: equal
+   released 100 load 210.5: equal
+-- turn 5, corrected 21:18:47
+   corrected  81 load 209.9: equal
+   corrected  82 load 209.9: equal
+   corrected  83 load 210.3: equal
+   corrected  84 load 210.3: equal
+   corrected  85 load 210.7: equal
+   corrected  86 load 210.7: equal
+   corrected  87 load 210.7: equal
+   corrected  88 load 211.4: equal
+   corrected  89 load 211.4: equal
+   corrected  90 load 209.6: equal
+   corrected  91 load 209.6: equal
+   corrected  92 load 209.6: equal
+   corrected  93 load 209.2: equal
+   corrected  94 load 209.2: equal
+   corrected  95 load 210.4: equal
+   corrected  96 load 210.4: equal
+   corrected  97 load 210.4: equal
+   corrected  98 load 211.5: equal
+   corrected  99 load 211.5: equal
+   corrected 100 load 211.5: equal
+SUMMARY released: 26 of 100 renders differ from the reference; samples over the ceiling in 25 renders, most 39625; highest peak +14.35 dBFS (ceiling 0.00); longest differing stretch 213283 frames, longest stretch over the ceiling 73582 frames; load 148.7 to 217.9, median 210.3; renders rejected as reference 0
+SUMMARY corrected: 0 of 100 renders differ from the reference; samples over the ceiling in 0 renders, most 0; highest peak +0.00 dBFS (ceiling 0.00); longest differing stretch 0 frames, longest stretch over the ceiling 0 frames; load 173.3 to 211.5, median 202.6; renders rejected as reference 0
+-- turn 6, released 21:19:33
+   released 101 load 211.3: DIFFERS in [(422361, 564988), (566190, 581919), (583412, 591202), (591922, 591923)]; samples over the ceiling 64, peak +3.79 dBFS, longest stretch 142627 frames, longest over the ceiling 1982
+   released 102 load 211.3: equal
+   released 103 load 210.0: DIFFERS in [(219097, 223822), (225051, 232702), (234018, 240256), (241473, 282097)]; samples over the ceiling 52, peak +2.17 dBFS, longest stretch 40624 frames, longest over the ceiling 921
+   released 104 load 210.0: equal
+   released 105 load 207.8: equal
+   released 106 load 207.8: equal
+   released 107 load 207.0: equal
+   released 108 load 207.0: DIFFERS in [(46041, 109971), (110880, 126144), (126788, 140734), (141377, 141565)]; samples over the ceiling 231, peak +8.85 dBFS, longest stretch 63930 frames, longest over the ceiling 509
+   released 109 load 207.0: DIFFERS in [(226265, 282097), (282727, 322129), (322966, 362460), (363782, 370485)]; samples over the ceiling 18163, peak +11.89 dBFS, longest stretch 55832 frames, longest over the ceiling 33890
+   released 110 load 204.9: equal
+   released 111 load 204.9: DIFFERS in [(71129, 158281), (158926, 166509), (167044, 173067), (174480, 175139)]; samples over the ceiling 1373, peak +6.22 dBFS, longest stretch 87152 frames, longest over the ceiling 4013
+   released 112 load 205.6: DIFFERS in [(25561, 108955), (113198, 116436)]; samples over the ceiling 19, peak +1.68 dBFS, longest stretch 83394 frames, longest over the ceiling 220
+   released 113 load 205.6: equal
+   released 114 load 205.6: equal
+   released 115 load 207.6: equal
+   released 116 load 207.6: DIFFERS in [(290777, 362460), (363779, 370676), (372433, 468054), (469106, 495811)]; samples over the ceiling 24654, peak +11.46 dBFS, longest stretch 95621 frames, longest over the ceiling 46536
+   released 117 load 204.6: equal
+   released 118 load 204.6: equal
+   released 119 load 204.6: equal
+   released 120 load 202.4: equal
+-- turn 6, corrected 21:20:20
+   corrected 101 load 200.9: equal
+   corrected 102 load 203.1: equal
+   corrected 103 load 203.1: equal
+   corrected 104 load 201.0: equal
+   corrected 105 load 201.0: equal
+   corrected 106 load 201.0: equal
+   corrected 107 load 201.3: equal
+   corrected 108 load 201.3: equal
+   corrected 109 load 202.4: equal
+   corrected 110 load 202.4: equal
+   corrected 111 load 202.4: equal
+   corrected 112 load 203.0: equal
+   corrected 113 load 206.8: equal
+   corrected 114 load 206.8: equal
+   corrected 115 load 206.8: equal
+   corrected 116 load 206.3: equal
+   corrected 117 load 206.3: equal
+   corrected 118 load 205.7: equal
+   corrected 119 load 205.7: equal
+   corrected 120 load 205.3: equal
+SUMMARY released: 33 of 120 renders differ from the reference; samples over the ceiling in 32 renders, most 39625; highest peak +14.35 dBFS (ceiling 0.00); longest differing stretch 213283 frames, longest stretch over the ceiling 73582 frames; load 148.7 to 217.9, median 207.8; renders rejected as reference 0
+SUMMARY corrected: 0 of 120 renders differ from the reference; samples over the ceiling in 0 renders, most 0; highest peak +0.00 dBFS (ceiling 0.00); longest differing stretch 0 frames, longest stretch over the ceiling 0 frames; load 173.3 to 211.5, median 202.7; renders rejected as reference 0
+-- turn 7, released 21:21:09
+   released 121 load 206.0: equal
+   released 122 load 207.5: equal
+   released 123 load 207.5: equal
+   released 124 load 207.5: equal
+   released 125 load 207.5: DIFFERS in [(161241, 223821), (225094, 232634), (234023, 240096), (241624, 256280)]; samples over the ceiling 3675, peak +10.54 dBFS, longest stretch 62580 frames, longest over the ceiling 5632
+   released 126 load 207.8: equal
+   released 127 load 207.8: DIFFERS in [(403929, 565059), (566180, 630392), (631037, 631067), (631873, 646310)]; samples over the ceiling 4263, peak +10.60 dBFS, longest stretch 161130 frames, longest over the ceiling 11985
+   released 128 load 208.9: equal
+   released 129 load 208.9: equal
+   released 130 load 211.0: equal
+   released 131 load 211.0: DIFFERS in [(247257, 282097), (282727, 321756), (323114, 336980), (337557, 338050)]; samples over the ceiling 2043, peak +8.98 dBFS, longest stretch 39029 frames, longest over the ceiling 4078
+   released 132 load 213.2: equal
+   released 133 load 215.4: equal
+   released 134 load 215.4: equal
+   released 135 load 218.6: DIFFERS in [(10713, 223821), (225093, 232691), (234094, 240256), (241615, 256280)]; samples over the ceiling 52412, peak +14.35 dBFS, longest stretch 213108 frames, longest over the ceiling 73582
+   released 136 load 218.6: equal
+   released 137 load 220.0: equal
+   released 138 load 221.3: DIFFERS in [(235993, 240256), (241473, 282097), (282727, 321850), (323188, 327787)]; samples over the ceiling 834, peak +8.28 dBFS, longest stretch 40624 frames, longest over the ceiling 2156
+   released 139 load 221.3: equal
+   released 140 load 223.4: equal
+-- turn 7, corrected 21:22:17
+   corrected 121 load 228.2: equal
+   corrected 122 load 228.2: equal
+   corrected 123 load 226.7: equal
+   corrected 124 load 226.7: equal
+   corrected 125 load 223.7: equal
+   corrected 126 load 223.7: equal
+   corrected 127 load 222.7: equal
+   corrected 128 load 222.7: equal
+   corrected 129 load 222.0: equal
+   corrected 130 load 222.0: equal
+   corrected 131 load 223.0: equal
+   corrected 132 load 223.0: equal
+   corrected 133 load 223.7: equal
+   corrected 134 load 223.7: equal
+   corrected 135 load 224.4: equal
+   corrected 136 load 224.4: equal
+   corrected 137 load 225.1: equal
+   corrected 138 load 225.1: equal
+   corrected 139 load 222.3: equal
+   corrected 140 load 222.3: equal
+SUMMARY released: 38 of 140 renders differ from the reference; samples over the ceiling in 37 renders, most 52412; highest peak +14.35 dBFS (ceiling 0.00); longest differing stretch 213283 frames, longest stretch over the ceiling 73582 frames; load 148.7 to 223.4, median 209.1; renders rejected as reference 0
+SUMMARY corrected: 0 of 140 renders differ from the reference; samples over the ceiling in 0 renders, most 0; highest peak +0.00 dBFS (ceiling 0.00); longest differing stretch 0 frames, longest stretch over the ceiling 0 frames; load 173.3 to 228.2, median 203.6; renders rejected as reference 0
+-- turn 8, released 21:23:16
+   released 141 load 219.6: DIFFERS in [(148953, 223822), (225051, 232702), (234018, 240256), (241473, 282097)]; samples over the ceiling 33518, peak +13.60 dBFS, longest stretch 74869 frames, longest over the ceiling 57344
+   released 142 load 219.6: equal
+   released 143 load 219.1: equal
+   released 144 load 219.1: equal
+   released 145 load 220.1: equal
+   released 146 load 220.1: equal
+   released 147 load 219.6: equal
+   released 148 load 219.6: equal
+   released 149 load 219.6: equal
+   released 150 load 218.7: equal
+   released 151 load 218.7: equal
+   released 152 load 220.2: equal
+   released 153 load 220.2: equal
+   released 154 load 220.2: DIFFERS in [(253913, 322129), (322966, 362460), (363783, 370388), (372527, 402624)]; samples over the ceiling 5529, peak +9.12 dBFS, longest stretch 68216 frames, longest over the ceiling 17888
+   released 155 load 221.1: equal
+   released 156 load 221.1: equal
+   released 157 load 220.8: equal
+   released 158 load 220.8: equal
+   released 159 load 220.8: equal
+   released 160 load 217.4: DIFFERS in [(190937, 223821), (225093, 232702), (234018, 240256), (241615, 282097)]; samples over the ceiling 4089, peak +7.87 dBFS, longest stretch 40482 frames, longest over the ceiling 5573
+-- turn 8, corrected 21:24:05
+   corrected 141 load 217.6: equal
+   corrected 142 load 215.1: equal
+   corrected 143 load 215.1: equal
+   corrected 144 load 213.1: equal
+   corrected 145 load 213.1: equal
+   corrected 146 load 212.3: equal
+   corrected 147 load 212.3: equal
+   corrected 148 load 212.3: equal
+   corrected 149 load 210.4: equal
+   corrected 150 load 210.4: equal
+   corrected 151 load 209.4: equal
+   corrected 152 load 209.4: equal
+   corrected 153 load 209.4: equal
+   corrected 154 load 207.9: equal
+   corrected 155 load 207.9: equal
+   corrected 156 load 207.6: equal
+   corrected 157 load 207.6: equal
+   corrected 158 load 207.6: equal
+   corrected 159 load 206.2: equal
+   corrected 160 load 206.2: equal
+SUMMARY released: 41 of 160 renders differ from the reference; samples over the ceiling in 40 renders, most 52412; highest peak +14.35 dBFS (ceiling 0.00); longest differing stretch 213283 frames, longest stretch over the ceiling 73582 frames; load 148.7 to 223.4, median 210.7; renders rejected as reference 0
+SUMMARY corrected: 0 of 160 renders differ from the reference; samples over the ceiling in 0 renders, most 0; highest peak +0.00 dBFS (ceiling 0.00); longest differing stretch 0 frames, longest stretch over the ceiling 0 frames; load 173.3 to 228.2, median 204.9; renders rejected as reference 0
+-- turn 9, released 21:24:52
+   released 161 load 204.8: equal
+   released 162 load 204.8: equal
+   released 163 load 202.2: equal
+   released 164 load 202.2: equal
+   released 165 load 202.2: DIFFERS in [(412121, 564988), (566220, 573387), (574133, 576478), (579261, 579971)]; samples over the ceiling 0, peak +0.00 dBFS, longest stretch 152867 frames, longest over the ceiling 0
+   released 166 load 202.4: equal
+   released 167 load 202.4: equal
+   released 168 load 202.4: equal
+   released 169 load 202.4: DIFFERS in [(326617, 362460), (363779, 370676), (372433, 468054), (469106, 495811)]; samples over the ceiling 1642, peak +8.03 dBFS, longest stretch 95621 frames, longest over the ceiling 1528
+   released 170 load 202.4: equal
+   released 171 load 202.3: equal
+   released 172 load 202.3: equal
+   released 173 load 201.6: equal
+   released 174 load 201.6: DIFFERS in [(329689, 362460), (363779, 370676), (372433, 467638), (468616, 468885)]; samples over the ceiling 502, peak +5.47 dBFS, longest stretch 95205 frames, longest over the ceiling 990
+   released 175 load 199.7: DIFFERS in [(242649, 282121), (282726, 322129), (322966, 362460), (363783, 370388)]; samples over the ceiling 10722, peak +9.12 dBFS, longest stretch 39494 frames, longest over the ceiling 29172
+   released 176 load 199.7: equal
+   released 177 load 200.0: DIFFERS in [(96729, 207061), (209176, 211062), (211595, 223414), (225789, 226705)]; samples over the ceiling 1366, peak +7.29 dBFS, longest stretch 110332 frames, longest over the ceiling 6578
+   released 178 load 200.0: DIFFERS in [(97753, 206721), (209176, 211062), (211785, 223414), (225789, 226705)]; samples over the ceiling 193, peak +4.65 dBFS, longest stretch 108968 frames, longest over the ceiling 998
+   released 179 load 200.0: equal
+   released 180 load 200.0: equal
+-- turn 9, corrected 21:25:44
+   corrected 161 load 200.1: equal
+   corrected 162 load 200.1: equal
+   corrected 163 load 202.9: equal
+   corrected 164 load 202.9: equal
+   corrected 165 load 204.7: equal
+   corrected 166 load 204.7: equal
+   corrected 167 load 204.7: equal
+   corrected 168 load 205.7: equal
+   corrected 169 load 205.7: equal
+   corrected 170 load 206.7: equal
+   corrected 171 load 206.7: equal
+   corrected 172 load 206.0: equal
+   corrected 173 load 206.0: equal
+   corrected 174 load 205.8: equal
+   corrected 175 load 205.8: equal
+   corrected 176 load 205.8: equal
+   corrected 177 load 205.8: equal
+   corrected 178 load 205.8: equal
+   corrected 179 load 206.3: equal
+   corrected 180 load 206.3: equal
+SUMMARY released: 47 of 180 renders differ from the reference; samples over the ceiling in 45 renders, most 52412; highest peak +14.35 dBFS (ceiling 0.00); longest differing stretch 213283 frames, longest stretch over the ceiling 73582 frames; load 148.7 to 223.4, median 209.1; renders rejected as reference 0
+SUMMARY corrected: 0 of 180 renders differ from the reference; samples over the ceiling in 0 renders, most 0; highest peak +0.00 dBFS (ceiling 0.00); longest differing stretch 0 frames, longest stretch over the ceiling 0 frames; load 173.3 to 228.2, median 205.5; renders rejected as reference 0
+-- turn 10, released 21:26:39
+   released 181 load 209.6: equal
+   released 182 load 212.3: equal
+   released 183 load 212.3: DIFFERS in [(46041, 158281), (159128, 163018), (163589, 166509), (167044, 168757)]; samples over the ceiling 11964, peak +10.46 dBFS, longest stretch 112240 frames, longest over the ceiling 20608
+   released 184 load 211.9: DIFFERS in [(318937, 362460), (363779, 370676), (372433, 467882), (468616, 468885)]; samples over the ceiling 11371, peak +11.46 dBFS, longest stretch 95449 frames, longest over the ceiling 18385
+   released 185 load 211.9: equal
+   released 186 load 210.9: DIFFERS in [(157145, 223821), (225093, 232702), (234019, 240256), (241615, 256387)]; samples over the ceiling 3164, peak +13.60 dBFS, longest stretch 66676 frames, longest over the ceiling 3573
+   released 187 load 210.9: equal
+   released 188 load 210.9: DIFFERS in [(306649, 322129), (322966, 362460), (363779, 370676), (372505, 446945)]; samples over the ceiling 1145, peak +8.81 dBFS, longest stretch 74440 frames, longest over the ceiling 1536
+   released 189 load 211.2: equal
+   released 190 load 211.2: DIFFERS in [(69081, 158281), (159128, 163018), (163763, 166509), (167044, 168019)]; samples over the ceiling 2254, peak +6.53 dBFS, longest stretch 89200 frames, longest over the ceiling 6031
+   released 191 load 211.1: equal
+   released 192 load 211.1: equal
+   released 193 load 210.6: DIFFERS in [(406489, 565059), (566180, 630392), (631037, 631067), (631873, 646827)]; samples over the ceiling 3420, peak +8.74 dBFS, longest stretch 158570 frames, longest over the ceiling 11985
+   released 194 load 210.6: equal
+   released 195 load 209.8: equal
+   released 196 load 209.8: equal
+   released 197 load 209.8: equal
+   released 198 load 209.2: DIFFERS in [(0, 512)]; samples over the ceiling 0, peak +0.00 dBFS, longest stretch 512 frames, longest over the ceiling 0
+   released 199 load 209.2: equal
+   released 200 load 208.5: equal
+-- turn 10, corrected 21:27:31
+   corrected 181 load 205.2: equal
+   corrected 182 load 205.2: equal
+   corrected 183 load 203.5: equal
+   corrected 184 load 203.5: equal
+   corrected 185 load 202.2: equal
+   corrected 186 load 202.2: equal
+   corrected 187 load 200.5: equal
+   corrected 188 load 200.5: equal
+   corrected 189 load 200.1: equal
+   corrected 190 load 200.1: equal
+   corrected 191 load 199.9: equal
+   corrected 192 load 199.9: equal
+   corrected 193 load 199.8: equal
+   corrected 194 load 199.8: equal
+   corrected 195 load 199.8: equal
+   corrected 196 load 200.2: equal
+   corrected 197 load 200.2: equal
+   corrected 198 load 202.8: equal
+   corrected 199 load 202.8: equal
+   corrected 200 load 202.8: equal
+SUMMARY released: 54 of 200 renders differ from the reference; samples over the ceiling in 51 renders, most 52412; highest peak +14.35 dBFS (ceiling 0.00); longest differing stretch 213283 frames, longest stretch over the ceiling 73582 frames; load 148.7 to 223.4, median 210.0; renders rejected as reference 0
+SUMMARY corrected: 0 of 200 renders differ from the reference; samples over the ceiling in 0 renders, most 0; highest peak +0.00 dBFS (ceiling 0.00); longest differing stretch 0 frames, longest stretch over the ceiling 0 frames; load 173.3 to 228.2, median 204.4; renders rejected as reference 0
+-- corrected CLAP 21:28:28
+   clap reference candidate 1 (load 205.4): 1152000 frames, peak +0.000000 dBFS, samples over 1.0: 0; against the quiet-machine render: largest difference 1.2e-07 (one 24-bit step is 1.2e-07): clean, taken as the reference
+   clap   1 load 205.4: equal
+   clap   2 load 208.1: equal
+   clap   3 load 208.1: equal
+   clap   4 load 211.4: equal
+   clap   5 load 211.4: equal
+   clap   6 load 214.1: equal
+   clap   7 load 214.1: equal
+   clap   8 load 213.9: equal
+   clap   9 load 213.9: equal
+   clap  10 load 213.9: equal
+   clap  11 load 215.6: equal
+   clap  12 load 215.6: equal
+   clap  13 load 215.6: equal
+   clap  14 load 217.0: equal
+   clap  15 load 217.0: equal
+   clap  16 load 219.0: equal
+   clap  17 load 219.0: equal
+   clap  18 load 219.0: equal
+   clap  19 load 218.3: equal
+   clap  20 load 218.3: equal
+   clap  21 load 218.6: equal
+   clap  22 load 218.6: equal
+   clap  23 load 218.1: equal
+   clap  24 load 218.1: equal
+   clap  25 load 218.1: equal
+   clap  26 load 217.6: equal
+   clap  27 load 217.6: equal
+   clap  28 load 217.5: equal
+   clap  29 load 217.5: equal
+   clap  30 load 217.5: equal
+   clap  31 load 217.7: equal
+   clap  32 load 217.7: equal
+   clap  33 load 219.0: equal
+   clap  34 load 219.0: equal
+   clap  35 load 222.1: equal
+   clap  36 load 222.1: equal
+   clap  37 load 222.5: equal
+   clap  38 load 222.5: equal
+   clap  39 load 222.5: equal
+   clap  40 load 224.4: equal
+   clap  41 load 224.4: equal
+   clap  42 load 224.9: equal
+   clap  43 load 224.9: equal
+   clap  44 load 225.8: equal
+   clap  45 load 225.8: equal
+   clap  46 load 226.8: equal
+   clap  47 load 226.8: equal
+   clap  48 load 226.8: equal
+   clap  49 load 226.9: equal
+   clap  50 load 226.9: equal
+SUMMARY released: 54 of 200 renders differ from the reference; samples over the ceiling in 51 renders, most 52412; highest peak +14.35 dBFS (ceiling 0.00); longest differing stretch 213283 frames, longest stretch over the ceiling 73582 frames; load 148.7 to 223.4, median 210.0; renders rejected as reference 0
+SUMMARY corrected: 0 of 200 renders differ from the reference; samples over the ceiling in 0 renders, most 0; highest peak +0.00 dBFS (ceiling 0.00); longest differing stretch 0 frames, longest stretch over the ceiling 0 frames; load 173.3 to 228.2, median 204.4; renders rejected as reference 0
+SUMMARY clap: 0 of 50 renders differ from the reference; samples over the ceiling in 0 renders, most 0; highest peak +0.00 dBFS (ceiling 0.00); longest differing stretch 0 frames, longest stretch over the ceiling 0 frames; load 205.4 to 226.9, median 218.2; renders rejected as reference 0
+   references: released against corrected VST3 bit equal True; corrected VST3 against CLAP bit equal True
+   load processes stopped 21:30:28

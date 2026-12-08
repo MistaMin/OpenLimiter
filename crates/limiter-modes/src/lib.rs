@@ -47,6 +47,16 @@ const PARAM_COUNT: usize = 17;
 /// The "nothing learned yet" value of the learn-loudness parameter.
 pub const LEARN_IDLE: f32 = -70.0;
 
+/// The settle time is this many times the longest follower time constant in use. The slow and
+/// fast followers recover exponentially in dB, so the reset waits for that decay; 15 time
+/// constants leave a 40 dB residual below the bound.
+pub const SETTLE_FACTOR: f32 = 15.0;
+/// Extra time for the look-ahead ramp, the follower hold and the smoothing averages, seconds.
+pub const SETTLE_MARGIN_S: f32 = 0.005;
+/// The largest change the settle may make to the output of the signal after it: 1e-6 of full
+/// scale (-120 dBFS).
+pub const SETTLE_BOUND: f32 = 1.0e-6;
+
 static PARAMS: [ParamDesc; PARAM_COUNT] = [
     ParamDesc::choice("style", "Style", &STYLE_LABELS, 0),
     ParamDesc::new("character", "Character", 0.0, 10.0, 2.0, Kind::Plain),
@@ -74,11 +84,11 @@ static PARAMS: [ParamDesc; PARAM_COUNT] = [
 /// of 0.38 dB gave 0.00 and 0.53 dB was applied in full, so the switch point here is 0.45.
 pub fn learned_drive(target_lufs: f32, loudness_lufs: f32) -> f32 {
     let need = target_lufs - loudness_lufs;
-    // `!(need >= ..)` also sends a NaN to 0.
-    if !(need >= 0.45) {
-        0.0
-    } else {
+    // A NaN fails the comparison and so also lands in the 0 branch.
+    if need >= 0.45 {
         need.min(20.0)
+    } else {
+        0.0
     }
 }
 
@@ -303,6 +313,12 @@ pub struct LimiterModes {
     wet_power: f32,
     interp: [[f32; TP_TAPS]; 3],
     reduction_db: f32,
+    /// Length of the current run of exact digital silence, in samples.
+    silent: u64,
+    /// The silence run has reached the settle time and the state is fresh already.
+    settled: bool,
+    /// Tests only: the silence detection is off and the audio path is the old one.
+    settle_enabled: bool,
 }
 
 impl Default for LimiterModes {
@@ -360,6 +376,9 @@ impl Default for LimiterModes {
             wet_power: 0.0,
             interp,
             reduction_db: 0.0,
+            silent: 0,
+            settled: false,
+            settle_enabled: true,
         };
         s.configure();
         s
@@ -388,6 +407,38 @@ impl LimiterModes {
         } else {
             0.0
         }
+    }
+
+    /// Tests only: turn the silence detection off, so `process` is exactly the old audio path.
+    /// Not a parameter and not for hosts.
+    #[doc(hidden)]
+    pub fn set_silence_settle(&mut self, enabled: bool) {
+        self.settle_enabled = enabled;
+    }
+
+    /// Unity Gain keeps its level matching through a pause: it must not reset after silence and
+    /// must sound as it did before this change. The store simply does not use its stems then.
+    fn resets_after_silence(&self) -> bool {
+        !self.unity
+    }
+
+    /// Seconds of exact digital silence after which `process` resets the module to its fresh
+    /// state. Follows the style and Character settings: the longer of the fast and slow follower
+    /// time constants, the follower hold, the look-ahead latency and [`SETTLE_MARGIN_S`].
+    pub fn settle_seconds(&self) -> f32 {
+        let t = timing(self.style(), self.values[P_CHARACTER]);
+        let tau = (t.slow_tau_ms.max(t.fast_tau_ms) * 0.001).max(0.0);
+        let latency = self.latency as f32 / self.sample_rate;
+        SETTLE_FACTOR * tau
+            + t.slow_hold_ms * 0.001
+            + t.hold_ms * 0.001
+            + latency
+            + SETTLE_MARGIN_S
+    }
+
+    /// [`Self::settle_seconds`] at the sample rate of the last `prepare`.
+    pub fn settle_samples(&self) -> u64 {
+        (self.settle_seconds() as f64 * self.sample_rate as f64).ceil() as u64
     }
 
     fn style(&self) -> usize {
@@ -430,7 +481,7 @@ impl LimiterModes {
         let hold = self.ms_to_samples(t.hold_ms);
         // The window must reach from the output sample to the end of the ramp.
         let window = look + early + hold;
-        let len_first = (look + 1) / 2;
+        let len_first = look.div_ceil(2);
         let len_second = look + 1 - len_first;
         self.latency = latency;
         self.detector_delay = latency.saturating_sub(look - 1 + early);
@@ -539,6 +590,12 @@ impl Module for LimiterModes {
     }
 
     fn reset(&mut self) {
+        // A fresh object and a settled one skip leading digital zeros (see process); the first
+        // sound then resets once more, which lands on the fresh state after a setting changed
+        // during the pause, a gain written then, or a prepare at a new rate. Unity Gain starts
+        // unsettled, so leading zeros are processed exactly as the old code processed them.
+        self.settled = self.resets_after_silence();
+        self.silent = if self.settled { u64::MAX } else { 0 };
         self.left.clear(self.len_first, self.len_second);
         self.right.clear(self.len_first, self.len_second);
         self.write = 0;
@@ -580,8 +637,31 @@ impl Module for LimiterModes {
         }
         let mask = self.audio_mask;
         let shape = self.shape;
+        let settle = if self.settle_enabled { self.settle_samples() } else { u64::MAX };
         let mut deepest = 0.0f32;
         for i in 0..n {
+            // A run of exact digital silence. Once it has lasted the settle time, the complete
+            // reset below makes every field the value a fresh object has; the run is then skipped
+            // whole, so the delay lines and counters stay at zero.
+            if self.settle_enabled && left[i] == 0.0 && right[i] == 0.0 {
+                self.silent = self.silent.saturating_add(1);
+                if self.silent >= settle && self.resets_after_silence() {
+                    if !self.settled {
+                        self.reset();
+                        self.settled = true;
+                    }
+                    left[i] = 0.0;
+                    right[i] = 0.0;
+                    continue;
+                }
+                // Unity Gain keeps its memory: this zero is processed as the old code did.
+            } else {
+                if self.settled && self.settle_enabled && self.resets_after_silence() {
+                    self.reset();
+                }
+                self.silent = 0;
+                self.settled = false;
+            }
             // Input gain, drive and style offset, then into the delay lines.
             self.in_gain[0] += self.smooth * (self.in_target[0] - self.in_gain[0]);
             self.in_gain[1] += self.smooth * (self.in_target[1] - self.in_gain[1]);

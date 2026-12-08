@@ -39,6 +39,25 @@ use olm_api::{Kind, Meters, Module, ParamDesc};
 
 pub const BANDS: usize = 5;
 
+/// The settle time is at least this many longest band release times. The band gain moves at a
+/// constant 9.75 dB per release time; at least four release times are always allowed for the
+/// hold, the gain smoother and the detector, and a larger reduction lengthens the settle (see
+/// [`BandCompressor::settle_seconds`]).
+pub const SETTLE_FACTOR: f32 = 4.0;
+/// The loudest level the settle sizing assumes, dBFS. The largest reduction a band can reach is
+/// its threshold below this level; above full scale a floating-point signal can leave more.
+pub const SETTLE_WORST_LEVEL_DB: f32 = 0.0;
+/// Extra release times on top of the reduction the settings can reach.
+pub const SETTLE_RELEASE_MARGIN: f32 = 0.1;
+/// The band limiter's envelope recovers exponentially, so it needs more time constants than the
+/// linear band release: 14 put the remaining gain error below [`SETTLE_BOUND`].
+pub const SETTLE_LIMITER_FACTOR: f32 = 14.0;
+/// Extra time for the hold and the gain smoother, seconds.
+pub const SETTLE_MARGIN_S: f32 = 0.2;
+/// The largest change the settle may make to the output of the signal after it: 1e-6 of full
+/// scale (-120 dBFS).
+pub const SETTLE_BOUND: f32 = 1.0e-6;
+
 // ---------------------------------------------------------------------------------------------
 // Parameters
 // ---------------------------------------------------------------------------------------------
@@ -487,6 +506,12 @@ pub struct BandCompressor {
     meters: Meters,
     /// The editor read-out of the last block (see [`view`]).
     view: [f32; view::LEN],
+    /// Length of the current run of exact digital silence, in samples.
+    silent: u64,
+    /// The silence run has reached the settle time and the state is fresh already.
+    settled: bool,
+    /// Tests only: the silence detection is off and the audio path is the old one.
+    settle_enabled: bool,
 }
 
 impl Default for BandCompressor {
@@ -521,6 +546,9 @@ impl Default for BandCompressor {
             limiter_release: 0.0,
             meters: Meters::default(),
             view: [0.0; view::LEN],
+            silent: 0,
+            settled: false,
+            settle_enabled: true,
         };
         s.prepare(48000.0, 512);
         s
@@ -535,6 +563,50 @@ impl BandCompressor {
     /// The value a parameter currently has (after clamping).
     pub fn param(&self, index: usize) -> f32 {
         self.values.get(index).copied().unwrap_or(0.0)
+    }
+
+    /// Tests only: turn the silence detection off, so `process` is exactly the old audio path.
+    /// Not a parameter and not for hosts.
+    #[doc(hidden)]
+    pub fn set_silence_settle(&mut self, enabled: bool) {
+        self.settle_enabled = enabled;
+    }
+
+    /// Low-Level Lift with Floor Guard on keeps its memory through a pause: silence is not rest
+    /// for it, so it must not reset there and must sound as it did before this change. In that
+    /// mode the store simply does not use the stems prepared ahead.
+    fn resets_after_silence(&self) -> bool {
+        !(self.mode == MODE_LIFT as u8 && self.values[P_FLOOR_GUARD_RATIO] > 1.0)
+    }
+
+    /// Seconds of exact digital silence after which `process` resets the module to its fresh
+    /// state. Follows the settings: the band gain moves at 9.75 dB per release time, so the time
+    /// covers the largest reduction the thresholds can reach (a threshold 49 dB under full scale
+    /// needs five release times); the band limiter's exponential envelope, when it is on, needs
+    /// its own count; the hold and the smoother are covered by [`SETTLE_MARGIN_S`].
+    pub fn settle_seconds(&self) -> f32 {
+        let mut longest_release = 0.0f32;
+        let mut releases = SETTLE_FACTOR;
+        for b in 0..BANDS {
+            let release = self.values[band_param(b, B_RELEASE)] * 0.001;
+            longest_release = longest_release.max(release);
+            let ratio = self.values[band_param(b, B_RATIO)];
+            let slope = if ratio >= RATIO_INFINITE { 1.0 } else { 1.0 - 1.0 / ratio.max(1.0) };
+            let threshold_abs = self.values[P_REFERENCE] + self.values[band_param(b, B_THRESHOLD)];
+            let gap = (SETTLE_WORST_LEVEL_DB - threshold_abs).max(0.0) * slope;
+            releases = releases.max(gap / RELEASE_DB_PER_TIME + SETTLE_RELEASE_MARGIN);
+        }
+        let mut settle = releases * longest_release;
+        if self.values[P_BAND_LIMITER] >= 0.5 {
+            let limiter_release = self.values[P_BAND_LIMITER_RELEASE] * 0.001;
+            settle = settle.max(SETTLE_LIMITER_FACTOR * limiter_release);
+        }
+        settle + SETTLE_MARGIN_S
+    }
+
+    /// [`Self::settle_seconds`] at the sample rate of the last `prepare`.
+    pub fn settle_samples(&self) -> u64 {
+        (self.settle_seconds() as f64 * self.sample_rate as f64).ceil() as u64
     }
 
     fn update(&mut self) {
@@ -560,15 +632,15 @@ impl BandCompressor {
 
         // Crossover.
         let freqs = [v[P_SPLIT_1], v[P_SPLIT_2], v[P_SPLIT_3], v[P_SPLIT_4]];
-        for k in 0..4 {
-            let kind = if k < 2 && freqs[k] <= SPLIT_LOW_OFF_HZ {
+        for (k, &freq) in freqs.iter().enumerate() {
+            let kind = if k < 2 && freq <= SPLIT_LOW_OFF_HZ {
                 Split::LowerEmpty
-            } else if k >= 2 && freqs[k] >= SPLIT_HIGH_OFF_HZ {
+            } else if k >= 2 && freq >= SPLIT_HIGH_OFF_HZ {
                 Split::UpperEmpty
             } else {
                 Split::Active
             };
-            let f = (freqs[k] as f64).min(0.49 * sr as f64);
+            let f = (freq as f64).min(0.49 * sr as f64);
             let g = (core::f64::consts::PI * f / sr as f64).tan();
             let coef = g / (1.0 + g);
             for x in [&mut self.xover, &mut self.key_xover] {
@@ -633,6 +705,7 @@ impl BandCompressor {
         if self.ring_mask == 0 {
             return;
         }
+        let settle = if self.settle_enabled { self.settle_samples() } else { u64::MAX };
         let mode = self.mode;
         let unlinked = mode == 2;
         let parallel = mode == 1 || mode == 2;
@@ -650,6 +723,32 @@ impl BandCompressor {
         for i in 0..n {
             let xl = left[i];
             let xr = right[i];
+            // A run of exact digital silence: the key pair counts too when the host feeds one.
+            // Once it has lasted the settle time, the complete reset below makes every field the
+            // value a fresh object has; the run is then skipped whole, so the counters stay zero.
+            let key_silent = match key {
+                Some((kl, kr)) => kl[i] == 0.0 && kr[i] == 0.0,
+                None => true,
+            };
+            if self.settle_enabled && xl == 0.0 && xr == 0.0 && key_silent {
+                self.silent = self.silent.saturating_add(1);
+                if self.silent >= settle && self.resets_after_silence() {
+                    if !self.settled {
+                        self.reset();
+                        self.settled = true;
+                    }
+                    left[i] = 0.0;
+                    right[i] = 0.0;
+                    continue;
+                }
+                // Keep-memory mode: this zero is processed as the old code processed it.
+            } else {
+                if self.settled && self.settle_enabled && self.resets_after_silence() {
+                    self.reset();
+                }
+                self.silent = 0;
+                self.settled = false;
+            }
             let al = self.xover.split(0, xl);
             let ar = self.xover.split(1, xr);
             // The detectors listen to the weighted input (or key), split by a second crossover.
@@ -806,17 +905,17 @@ impl BandCompressor {
         }
 
         let mut meters = Meters::default();
-        for b in 0..BANDS {
+        for (b, &worst) in worst_limiter.iter().enumerate() {
             let mut r = self.bands[b].deepest;
-            if self.limiter_on && worst_limiter[b] < 1.0 {
-                r += -20.0 * worst_limiter[b].max(1.0e-6).log10();
+            if self.limiter_on && worst < 1.0 {
+                r += -20.0 * worst.max(1.0e-6).log10();
             }
             meters.band_reduction_db[b] = r;
             if r > meters.reduction_db {
                 meters.reduction_db = r;
             }
             let band = &self.bands[b];
-            let limit = if self.limiter_on && worst_limiter[b] < 1.0 { -20.0 * worst_limiter[b].max(1.0e-6).log10() } else { 0.0 };
+            let limit = if self.limiter_on && worst < 1.0 { -20.0 * worst.max(1.0e-6).log10() } else { 0.0 };
             let channel = if unlinked { band.view_channel } else { [band.view_channel[0]; 2] };
             self.view[view::GR + b] = band.deepest;
             self.view[view::LIMIT + b] = limit;
@@ -868,6 +967,12 @@ impl Module for BandCompressor {
     }
 
     fn reset(&mut self) {
+        // A fresh object and a settled one skip leading digital zeros (see run); the first sound
+        // then resets once more, which lands on the fresh state after a setting changed during
+        // the pause or a prepare at a new rate. A keep-memory mode starts unsettled, so leading
+        // zeros are processed exactly as the old code processed them.
+        self.settled = self.resets_after_silence();
+        self.silent = if self.settled { u64::MAX } else { 0 };
         self.xover.reset();
         self.key_xover.reset();
         self.weighting.state = [[0.0; 2]; 2];

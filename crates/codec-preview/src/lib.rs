@@ -206,15 +206,19 @@ impl CodecPreview {
     fn process_block(&mut self, left: &mut [f32], right: &mut [f32], deadline: Option<Instant>) {
         self.readout.peak = 0.0;
         self.readout.late = false;
+        let monitor = self.settings[P_MONITOR].min(2);
+        let original = monitor == 2;
         let latency = self.latency();
         if latency == 0 {
             if self.offline && !self.zero_latency {
                 let frames = left.len().min(right.len());
                 self.offline_missed_frames =
                     self.offline_missed_frames.saturating_add(frames as u64);
-                left[..frames].fill(0.0);
-                right[..frames].fill(0.0);
-                return;
+                if !original {
+                    left[..frames].fill(0.0);
+                    right[..frames].fill(0.0);
+                    return;
+                }
             }
             for sample in left.iter_mut().chain(right.iter_mut()) {
                 *sample = finite(*sample);
@@ -223,7 +227,6 @@ impl CodecPreview {
         }
 
         let (codec, bitrate) = self.effective_codec_rate();
-        let monitor = self.settings[P_MONITOR].min(2);
         let difference = monitor == 1;
         let generation = self.generation;
         let entry = self.platform_entry();
@@ -389,6 +392,8 @@ impl CodecPreview {
                         m.original.process(dg[0], dg[1], true);
                     }
                 }
+            } else if original {
+                output = dry;
             }
             *l = output[0];
             *r = output[1];
@@ -626,6 +631,104 @@ fn finite(sample: f32) -> f32 {
 mod tests {
     use super::*;
 
+
+    fn assert_original_is_delayed_input(offline: bool, levels_on: bool) {
+        const RATE: f32 = 48_000.0;
+        const BITRATE: u32 = 256;
+        let mut module = CodecPreview::default();
+        module.set_param(P_BITRATE, bitrate_index(BITRATE) as f32);
+        module.set_param(P_MONITOR, 2.0);
+        if levels_on {
+            module.set_param(P_PLATFORM, 7.0); // Opus at 256 kb/s with a level target.
+            module.set_param(P_PLATFORM_LEVEL, 1.0);
+            module.set_param(P_LEVEL_MATCH, 1.0);
+        }
+        module.prepare(RATE, CHUNK);
+        module.set_offline(offline);
+        assert_eq!(module.effective_codec_rate(), (0, BITRATE));
+        assert!(codec::wait_cell(0, BITRATE, Some(Instant::now() + OFFLINE_BUDGET)));
+        assert!(codec::available_cell(0, BITRATE));
+
+        let latency = module.latency();
+        assert_eq!(latency, 5760);
+        let input = [0.23, -0.37].map(|amplitude| {
+            (0..latency + 32 * CHUNK)
+                .map(|i| amplitude * (std::f32::consts::TAU * 523.0 * i as f32 / RATE).sin())
+                .collect::<Vec<_>>()
+        });
+        let [mut left, mut right] = input.clone();
+        let mut view = [0.0; VIEW_LEN];
+        let mut saw_decoded_audio = false;
+        for (block, (l, r)) in left.chunks_mut(CHUNK).zip(right.chunks_mut(CHUNK)).enumerate() {
+            if !offline {
+                if let Some(target) = (block * CHUNK).checked_sub(latency) {
+                    // Wait outside process, as a host would between callbacks. Reading the
+                    // first frame leaves the packet pending for the module to consume.
+                    let worker = module.worker.as_mut().expect("codec worker was not started");
+                    let mut budget = worker.capacity;
+                    assert!(
+                        worker.read(
+                            module.generation,
+                            target as u64,
+                            0,
+                            BITRATE,
+                            Some(Instant::now() + OFFLINE_BUDGET),
+                            &mut budget,
+                        ).is_some(),
+                        "codec worker did not decode frame {target}"
+                    );
+                }
+            }
+            module.process(l, r);
+            module.view(&mut view);
+            saw_decoded_audio |= view[VIEW_TRUE_PEAK_DB] > -40.0;
+            assert_eq!(view[VIEW_WORKER_LATE], 0.0);
+            assert_eq!(view[VIEW_OFFLINE_INEXACT], 0.0);
+        }
+        assert!(saw_decoded_audio, "Original was never monitored with decoded audio ready");
+        for (channel, (actual, input)) in [left, right].into_iter().zip(input).enumerate() {
+            let expected = std::iter::repeat_n(0.0_f32, latency).chain(input);
+            for (i, (actual, expected)) in actual.into_iter().zip(expected).enumerate() {
+                assert_eq!(
+                    actual.to_bits(),
+                    expected.to_bits(),
+                    "Original differs from delayed input at channel {channel}, frame {i}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn original_realtime_with_level_switches_off_is_delayed_input() {
+        assert_original_is_delayed_input(false, false);
+    }
+
+    #[test]
+    fn original_offline_with_level_switches_off_is_delayed_input() {
+        assert_original_is_delayed_input(true, false);
+    }
+
+    #[test]
+    fn original_offline_with_level_switches_on_is_delayed_input() {
+        assert_original_is_delayed_input(true, true);
+    }
+
+    #[test]
+    fn original_offline_before_prepare_passes_input_and_reports_the_codec_miss() {
+        let mut module = CodecPreview::default();
+        module.set_param(P_MONITOR, 2.0);
+        module.set_offline(true);
+        assert_eq!(module.latency(), 0);
+        let mut left = [0.2];
+        let mut right = [-0.3];
+        module.process(&mut left, &mut right);
+        let mut view = [0.0; VIEW_LEN];
+        module.view(&mut view);
+        assert_eq!(view[VIEW_OFFLINE_INEXACT], 1.0);
+        assert_eq!(view[VIEW_OFFLINE_MISSED_FRAMES], 1.0);
+        assert_eq!((left, right), ([0.2], [-0.3]), "Original was silenced before prepare");
+    }
+
     /// The band read-out through the module, with a real codec: the dry signal's levels are the
     /// input's, the difference is under the signal, and a higher bitrate changes less.
     #[test]
@@ -829,5 +932,33 @@ mod tests {
         assert_eq!((VIEW_WORKER_LATE, VIEW_OFFLINE_INEXACT, VIEW_OFFLINE_MISSED_FRAMES, VIEW_DIFFERENCE_DB, VIEW_LEN), (7, 8, 9, 10, 74));
         let mut short = [1.0; 10];
         assert_eq!(CodecPreview::default().view(&mut short), 10);
+    }
+
+    /// A codec's row is known exactly when every rate in it has answered: a row with no answer
+    /// is not known, a full row is, and one missing rate keeps the row unknown. The old mask was
+    /// `(1 << BITRATES_KBPS.len()) - 1` in a u8, which is `1u8 << 8`; once the shift wraps it is
+    /// 0, so an empty row read as known and a full row as unknown.
+    #[test]
+    fn a_codec_row_is_known_exactly_when_every_rate_in_it_has_answered() {
+        const ROW: usize = 2;
+        const OTHER: usize = 1;
+        // The crate's own test hooks feed a single probe answer at a time.
+        for &rate in BITRATES_KBPS.iter() {
+            codec::test_unknown(ROW, rate);
+            codec::test_unknown(OTHER, rate);
+        }
+        assert!(!codec::all_rates_known(ROW), "a row with no answer must not be known");
+        assert!(!codec::all_rates_known(OTHER), "a row with no answer must not be known");
+        for &rate in BITRATES_KBPS.iter() {
+            codec::test_mark(ROW, rate, true);
+        }
+        assert!(codec::all_rates_known(ROW), "a row with every rate answered must be known");
+        assert!(!codec::all_rates_known(OTHER), "the other row must not be known");
+        let missing = BITRATES_KBPS[BITRATES_KBPS.len() / 2];
+        codec::test_unknown(ROW, missing);
+        assert!(!codec::all_rates_known(ROW), "one missing rate must leave the row unknown");
+        for &rate in BITRATES_KBPS.iter() {
+            codec::test_unknown(ROW, rate);
+        }
     }
 }

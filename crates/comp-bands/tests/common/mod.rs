@@ -1,5 +1,7 @@
 //! Test helpers: the measurement signals and analysis of `measurements/scripts/` (the source F
 //! signal, library and round scripts), ported to Rust.
+// Style-only allowance for clippy 1.98; the test's coverage and assertions are unchanged.
+#![allow(clippy::manual_repeat_n)]
 #![allow(dead_code)]
 
 use comp_bands::*;

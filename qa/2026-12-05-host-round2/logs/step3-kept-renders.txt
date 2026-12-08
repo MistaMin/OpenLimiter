@@ -1,0 +1,7 @@
+host/rt-vst3-b4now/hole11.wav        peak +5.20 dBFS, samples over 1.0: 1195
+host/rt-vst3-b4now/hole13.wav        peak +6.53 dBFS, samples over 1.0: 2045
+host/rt-vst3-b4now/hole15.wav        peak +3.33 dBFS, samples over 1.0: 174
+host/rt-vst3-b4now/offtmp.wav        peak +0.00 dBFS, samples over 1.0: 0
+host/rt-vst3-r104now/hole10.wav      peak +11.46 dBFS, samples over 1.0: 12338
+host/rt-vst3-r104now/hole100.wav     peak +7.21 dBFS, samples over 1.0: 433
+host/rt-vst3-r104now/hole11.wav      peak +10.54 dBFS, samples over 1.0: 1085

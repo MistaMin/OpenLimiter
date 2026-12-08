@@ -1,0 +1,44 @@
+Acceptance of the corrected release (1.0.5-beta, hotfix-105) under load: PASSED. 0 of 200 corrected VST3 renders and 0 of 50
+corrected CLAP renders differ; the released 1.0.4 shows the fault again in the same turns (the control): 54 of 200.
+2026-12-07, 21:10 to 21:30. REAPER 7.80, private config, 48 kHz, block 512, full-speed bounce, 32-bit float, song peaking
++20 dBFS, limiter on, threshold 0.0, ceiling 0.00 dBFS. Every render and its load: logs/hotfix-105-series.txt.
+
+FILES (sha1 of the binary the host held open)
+  released 1.0.4 VST3    b821b4d9dea33fbee361dddbd0f5f85dbb2c0e6e   release104/VST3 (the released package, universal)
+  corrected VST3         986c53c5793811926e82f25293747123dd639666   hotfix105/ (copy of build/agents/hotfix-105/dist-hotfix)
+  corrected CLAP         d2e8c0f6b7795e482c15744054d731ed0682da26   hotfix105/
+  What the corrected bundles are built from (released source on SDK b90dfbd, arm64, ad hoc signed) is the coordinator's
+  statement; I checked version 1.0.5 and arm64, not the sources.
+
+SIDE BY SIDE                    released 1.0.4 VST3       corrected VST3         corrected CLAP
+  renders compared              200                       200                    50
+  differ from the reference     54                        0                      0
+  renders over the ceiling      51                        0                      0
+  highest peak                  +14.35 dBFS               0.00 dBFS              0.00 dBFS
+  most samples over, one render 52412                     0                      0
+  longest differing stretch     213283 frames (4.4 s)     0                      0
+  longest stretch over 0 dBFS   73582 frames (1.5 s)      0                      0
+  load (1 min), range; median   149 to 223; 210           173 to 228; 204        205 to 227; 218
+  released, differing per turn of 20: 10 2 5 5 4 7 5 3 6 7        corrected: 0 in each of 10 turns
+
+REFERENCE of each build: its first render, made under load, shown clean: no sample over 1.0, and equal within one 24-bit step
+to a render of the released build made on the quiet machine (host/rt-vst3-104h/offtmp.wav, 12-05, load 5 to 8, 24-bit).
+All three passed at the first try, and the three references are bit equal to each other.
+
+LOAD, to repeat it: tools/hotfix_series.py starts 40 processes of  perl -e 'alarm shift; 1 while 1' 5400  (10 cores), waits
+90 s, then renders; it stops them at the end (they also end by themselves after 90 minutes). Other agents' work ran beside it,
+so the load was 149 to 228, above the 30 to 110 asked. No place in the heavy slot was taken.
+  OPENLIMITER_STEMS_DIR=<folder> python3.14 -I tools/hotfix_series.py        (BUSY, TOTAL, TURN, CLAP_N change the numbers)
+Turns: 20 renders of the released build, then 20 of the corrected one, 10 times, REAPER restarted for each turn.
+
+FIRST START, stopped by the script (logs/hotfix-105-series-first-start.txt): with 60 loops (load 175) the released build's very
+first render was already a hole (+8.98 dBFS, 1548 samples over), so it could not be the reference. The rule was changed to take
+the first render that passes the clean check (a rejected render of a corrected build counts as a failure; none was rejected),
+and the loops to 40.
+
+KEPT (host/hf-keep): the three references; of the released build's 54 differing renders three (released-083, 135, 186.wav),
+the others were not kept. No render of the corrected builds differs, so none to keep.
+
+NOT SHOWN: AU, AAX, LV2, other hosts, real time, an unfixed CLAP showing the fault (head with the old SDK: 0 of 200, so the
+CLAP figure shows only that the corrected CLAP bounces clean, not that this series would catch the fault), the signed and
+universal bundle that would be published.

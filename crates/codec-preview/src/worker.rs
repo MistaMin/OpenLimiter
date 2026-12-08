@@ -482,6 +482,41 @@ mod tests {
         assert_eq!(view[crate::VIEW_OFFLINE_MISSED_FRAMES], 0.0);
     }
 
+
+    #[test]
+    fn original_offline_timeout_passes_delayed_input_and_reports_the_codec_miss() {
+        crate::codec::test_mark(0, 160, true);
+        let (mut module, _unread, _producer) = stalled_module(24);
+        module.set_param(crate::P_BITRATE, 4.0);
+        module.set_param(crate::P_MONITOR, 2.0);
+        module.set_offline(true);
+        let mut left = [0.2; 1300];
+        let mut right = [-0.3; 1300];
+        module.process_block(&mut left, &mut right, Some(Instant::now()));
+        let mut view = [0.0; VIEW_LEN];
+        module.view(&mut view);
+        assert_eq!(view[VIEW_WORKER_LATE], 1.0);
+        assert_eq!(view[crate::VIEW_OFFLINE_INEXACT], 1.0);
+        assert_eq!(view[crate::VIEW_OFFLINE_MISSED_FRAMES], 276.0);
+
+        let latency = module.latency();
+        for (output, dry) in [(left, 0.2_f32), (right, -0.3)] {
+            assert!(output[..latency].iter().all(|&sample| sample == 0.0));
+            assert!(
+                output[latency..].iter().all(|sample| sample.to_bits() == dry.to_bits()),
+                "Original was silenced at the codec deadline"
+            );
+        }
+
+        let mut left = [0.0; 16];
+        let mut right = [0.0; 16];
+        module.process(&mut left, &mut right);
+        assert_eq!((left, right), ([0.2; 16], [-0.3; 16]));
+        module.view(&mut view);
+        assert_eq!(view[crate::VIEW_OFFLINE_INEXACT], 1.0);
+        assert_eq!(view[crate::VIEW_OFFLINE_MISSED_FRAMES], 276.0);
+    }
+
     #[test]
     fn one_block_reclaims_a_full_stale_output_ring() {
         let capacity = 24;

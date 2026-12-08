@@ -297,6 +297,14 @@ function commands.set_source(a)
 	return { length = len }
 end
 
+function commands.item_pos(a) -- the first item of a track moves to `pos` seconds
+	local item = reaper.GetTrackMediaItem(trackAt(a.track), 0)
+	if not item then error("no item") end
+	reaper.SetMediaItemInfo_Value(item, "D_POSITION", tonumber(a.pos))
+	reaper.UpdateItemInProject(item)
+	return { pos = reaper.GetMediaItemInfo_Value(item, "D_POSITION") }
+end
+
 function commands.set_track(a) -- key as SetMediaTrackInfo_Value: B_MUTE, D_VOL, I_NCHAN, B_MAINSEND ...
 	local t = trackAt(a.track)
 	reaper.SetMediaTrackInfo_Value(t, a.key, tonumber(a.value))
@@ -450,7 +458,6 @@ function commands.hammer_stop()
 	hammer = nil
 	return { stopped = 1 }
 end
-
 
 -- ===== real-time output recording (2026-12-07) =====
 -- a track that records the OUTPUT of track 0 (through a receive at `gain`, so overs of 0 dBFS cannot clip in the file)

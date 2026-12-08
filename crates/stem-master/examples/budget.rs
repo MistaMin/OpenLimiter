@@ -3,8 +3,9 @@
 //! a tool name (clipper, shaper, overtones, deq, peq, suppressor, wall) or `all` lists that tool's
 //! parameters; `ids` lists the module's parameter ids in order (`tests/fixtures/parameters.txt`);
 //! `memory [minutes]` measures what one instance of the module holds at 48 kHz, with its tools
-//! off, each tool on alone and all of them on; `switch` measures how long a tool takes from its
-//! switch to its chain while the host plays in real time.
+//! off, each tool on alone and all of them on; `switch [rate]` measures how long a tool takes from
+//! its switch to its chain while the host plays in real time (the figures `LATENCY_SETTLE_WALL_MS`
+//! is derived from).
 use olm_api::Module;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -181,13 +182,15 @@ fn tool_memory() {
 /// made (at once, unless tools are made on demand), when it is in its chain, and when it is
 /// heard: after its chain has run in (the latency, 50 ms and a block; 0.75 s in place of the
 /// 50 ms for the PrecisionEQ) and the 5 ms fade.
-fn switch_times() {
+fn switch_times(rate: f32) {
     const BLOCK: usize = 512;
-    let period = std::time::Duration::from_secs_f64(BLOCK as f64 / 48_000.0);
+    let period = std::time::Duration::from_secs_f64(BLOCK as f64 / f64::from(rate));
     let (_, names) = with_tools_on(&[]);
+    println!("at {rate} Hz, blocks of {BLOCK}:");
     println!("{:12} {:>10} {:>10} {:>10} {:>9}", "tool", "made ms", "in ms", "heard ms", "latency");
     for (tool, name) in names.iter().enumerate() {
         let (mut m, _) = with_tools_on(&[]);
+        m.prepare(rate, BLOCK);
         let (mut made, mut live) = (None, None);
         let mut switched = Instant::now();
         for k in 0..400 {
@@ -210,7 +213,7 @@ fn switch_times() {
         let ms = |t: Option<std::time::Duration>| t.map_or(f64::NAN, |t| t.as_secs_f64() * 1000.0);
         let run_in = if name.starts_with("peq") { 750.0 } else { 50.0 };
         // The send is in no chain: its return only fades in.
-        let heard = ms(live) + 5.0 + if name.starts_with("voxVerb") { 0.0 } else { run_in + (BLOCK + m.latency()) as f64 / 48.0 };
+        let heard = ms(live) + 5.0 + if name.starts_with("voxVerb") { 0.0 } else { run_in + (BLOCK + m.latency()) as f64 * 1000.0 / f64::from(rate) };
         println!("{name:12} {:10.1} {:10.1} {heard:10.1} {:9}", ms(made), ms(live), m.latency());
     }
 }
@@ -218,7 +221,7 @@ fn switch_times() {
 fn main() {
     let list = std::env::args().nth(1);
     match list.as_deref() {
-        Some("switch") => return switch_times(),
+        Some("switch") => return switch_times(std::env::args().nth(2).and_then(|rate| rate.parse().ok()).unwrap_or(48_000.0)),
         Some("ids") => return stem_master::StemMaster::default().params().iter().for_each(|d| println!("{}", d.id)),
         Some("memory") => {
             tool_memory();

@@ -102,3 +102,46 @@ Plug-in loaded by REAPER: the user-folder VST3 (lsof). No system copy exists.
 - F3: GR column dark in 8 shots (music -6 dBFS, bursts -30 dBFS), lit with the +6 dBFS song (host/c-vst3-m/f3-columns.png).
 - G1: no audio yet, listening, analysing 0 to 100 %, ready (24 s), restored without playing, no model (red, after the stop only: D5 as before) (host/g1-m/g1-states.png). Project with stems to restore opened in 3.75 s (load 39).
 - G2: the five keyed tools follow a host sidechain, same figures as on the first fix (-22.9, -20.0, -23.9, -46.1, -32.6 dBFS in the burst seconds); Internal bit equal; D6 as before.
+
+### Part A on the merged build, VST3, one instance (logs/a-vst3-m.txt; load 28 to 72, other agents in both heavy places)
+- A.1 play 26.9 s of clock to 23.99 s, ready 16 s later: one list of 283 pages, one stem file, 23.2 MB (A.5).
+- A.2, A.3: stems in from frame 304; 0 unprocessed pages of 281, 0 stretches. A.4 online render and the 1x offline render: bit equal to A.2.
+- A.6: REAPER quit and started, session opened, rendered without playing, twice: bit equal to the first render after the play.
+- A.8 a, b: 20 times reopen plus 2 renders: 0 of 40 with an unprocessed page or stretch (build 4: 2 to 25 %).
+- A.10 (does a lost page stay lost): not applicable on this SDK, no block is skipped; on build 4 no page was lost in the series seen.
+
+### A7-F. FAULT: two Stem Mastering instances on two songs: an offline render gives only ONE of them its stems (FUNCTION; unreleased branch; confirmed two ways)
+- logs/a7-confirm-m.txt (merged build): both tracks played once, both analysed (two lists of 283 pages). Mix of both tracks, 3 renders: share of song A change 1.000, of song D 0.005; track D alone is bit equal to module-off. Song D played again by itself: now D has 0.999 and A has 0.002; track A alone bit equal to module-off.
+- logs/m-vst3-m-a7.txt: the same after quit and reopen, and after playing both again. Never the other song's stems: the loser passes unchanged, and nothing on the screen of a bounce says so.
+- One instance, song put back (A.8, logs/m-vst3-m-a8.txt, and the same on build 3): song A analysed, then song D analysed on the same track, then A put back: A renders with no stems although its list is on disk.
+- Why (READ, 703dab6): the session carries no list identifier (src/lib.rs:162 sets only the folder; the state is parameters only), so each new object (REAPER builds one per render) takes "the list used last here in this process, else the newest" (crates/stem-master/src/store.rs:720), whatever instance or song it is for.
+- A mastering session with several songs on several tracks meets this.
+
+### A.8 c and a small observation
+- No wrong song's stems for even one block: song D right after the switch, 3 renders, bit equal to module-off.
+- Seen once (A.7): two renders of the same 21 s differ in the last 384 frames only: one has the stems on the page the render ends inside, the other not (peak of the difference -28.8 dBFS).
+
+### Step 3: why did the released 1.0.4-Beta show no hole in 437 renders? IT HAS THE FAULT. verified.
+All: REAPER full-speed bounce, 32-bit float, song peaking +20 dBFS, limiter on, ceiling 0.00 dBFS, 200 renders compared per build, builds taking turns of 100.
+- The released binary (VST3 sha1 b821b4d9dea3), load 31 to 110: output differs in 65 of 200 (34, 31), every one over the ceiling, up to 15605 samples, highest peak +13.6 dBFS (logs/rt-gate-r104now.txt). Build 4 clean (61504ea582f5), same turns: 40 of 200 (28, 12), highest +14.35 (rt-gate-b4now.txt).
+- Probe build of the v1.0.4-Beta source (SDK 247999b plus logging, now with the blocks done at each gate call), load 63 to 142: output differs 55 of 200; build 4 probe build 48 of 200 (rt-gate-p104.txt, rt-gate-pb4.txt; tools/probe_calls.py on host/probe-rt-p104 and -pb4/sdk-gate.log).
+  Both the same: 811 gate calls, all set_track_info (the host telling the track); 299 (release source) and 269 (build 4) land while the object is rendering, after 11 and 54 blocks (median); the wait for the block in flight is 0 us in 110 and 98 of them, 1 ms or more in 22 and 20, longest 4.9 and 4.5 ms; the call itself holds 1 us; 136 and 130 runs of dry blocks, median 6 and 10 blocks, longest 107 and 162 (not every dry run changes the file).
+- So the release is not different in kind. The 0 of 437 of 12-05 was taken at load 5 to 8; the rate rises steeply with load (build 4: 9 of 398 at load 4 to 10, 40 of 200 at 31 to 110). READ: the state thread, once it has announced, spins and then yields while blocks pass dry, so a loaded machine drops more blocks per call.
+- Not explained: why at load 5 to 8 the release showed none while build 4 showed 2 % (437 and 398 renders are too many for chance). Not measured again at low load.
+
+### A.6 open time (logs/a-vst3-m.txt, opens.stdout.txt): fresh REAPER each time, load 116 to 145
+- With stems to restore 3.53, 2.29, 1.77 s; with an empty holding place 1.34, 1.52, 1.59 s (in turn).
+
+### Part B, CLAP on the merged build (logs/a-clap-m.txt; load 42 to 78)
+- A.1 to A.3 pass: ready 18 s after the play, 283 pages, 23.2 MB; offline renders after the play: stems in from frame 240, 0 unprocessed pages, A.2 and A.3 bit equal. Reopened (full speed, online, full speed): from frame 304, no stretches. Online and 1x renders bit equal to each other; against A.2 they differ in frames 0 to 302 only (the stems come in 64 frames later in a reopened session). Round 1's CLAP timeline fault did not show.
+- AU: NOT RUN. Testing the Audio Unit of this build means installing it into the user's plug-in folder: needs the owner.
+
+### Part D on the merged build
+- D4 (offline render hangs with a model file that cannot be opened) is still there: 0.10 s of audio took 225.9 s (load 105 to 150); real-time play unaffected (logs/d-offline-wait.txt).
+- After the analysis (logs/d-session-m.txt): a render of 10 s to 16 s only has the stems from its first block (share 1.000). A bounce at 44.1 or 96 kHz from the 48 kHz session has them, first render included (share 1.000; REAPER keeps the plug-in at the project rate, all lists are 48000, so this is not the plug-in running at another rate).
+- D9 (seen): the item moved 0.5 s later on the timeline after the analysis: two renders are bit equal to module-off (no stems, no stale stems), and nothing says so in a bounce. Moved back: stems again (0.998). Playing again is needed after any such edit.
+
+### Corrected release 1.0.5-beta under load (21:30): PASSED. logs/report-hotfix-105-acceptance.txt
+- 40 busy loops of tools/hotfix_series.py plus other agents: load 149 to 228. Released 1.0.4 and corrected VST3 in turns of 20: released 54 of 200 differ (51 over the ceiling, up to +14.35 dBFS, longest stretch over 0 dBFS 73582 frames), corrected 0 of 200; corrected CLAP 0 of 50. References bit equal to each other and to the quiet-machine render within one 24-bit step.
+- E14. A reference made under load can itself be a hole (it was, once): check it for samples over the ceiling and against a quiet render before comparing.
+

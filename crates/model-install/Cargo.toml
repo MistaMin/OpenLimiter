@@ -1,0 +1,15 @@
+[package]
+name = "model-install"
+version = "0.1.0"
+edition = "2021"
+description = "Installs the stem model for OpenLimiter: download (system HTTP) or a picked file, checked by size and SHA-256, put in place atomically"
+license = "MIT"
+
+[workspace]
+
+# No new crate: sha2 is in the plugin's lock already (the stems crates), libc too.
+[dependencies]
+sha2 = "0.10"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

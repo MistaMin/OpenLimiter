@@ -14,7 +14,13 @@ fn seeds() -> u64 {
 #[ignore]
 fn soak_many_seeds() {
     for seed in 1..=seeds() {
-        let report = conformance(OpenLimiter::default, Options { fuzz_sessions: 12, latency_depends_on_params: true, ..Options::default() }.with_seed(seed));
+        let report = conformance(OpenLimiter::default, Options {
+            fuzz_sessions: 12,
+            latency_depends_on_params: true,
+            // As in the conformance run: a stem tool made on demand tells its latency when it is made.
+            latency_settle_wall_ms: stem_master::LATENCY_SETTLE_WALL_MS,
+            ..Options::default()
+        }.with_seed(seed));
         assert!(report.passed(), "seed {seed}:\n{report}");
     }
 }
@@ -28,7 +34,7 @@ fn fuzz_strict() {
         strict_hostile_output: true,
         strict_denormals: true,
         latency_depends_on_params: true,
-       
+        latency_settle_wall_ms: stem_master::LATENCY_SETTLE_WALL_MS,
         ..Options::default()
     };
     conformance(OpenLimiter::default, options).assert_pass();
