@@ -919,6 +919,21 @@ impl StemMaster {
         }
     }
 
+    /// Tests only: each tool the worker makes from now on takes `time` longer.
+    #[doc(hidden)]
+    pub fn slow_make(&self, time: Duration) {
+        if let Some(worker) = &self.worker {
+            worker.shared.make_ms.store(time.as_millis() as u64, Release);
+        }
+    }
+
+    /// Tests only: the next worker started on this thread (at `prepare`) stops for `time` before
+    /// its first pass, as on a machine too busy to start it.
+    #[doc(hidden)]
+    pub fn stall_next_worker(time: Duration) {
+        worker::STALL_FIRST.set(time.as_millis() as u64);
+    }
+
     /// Tests only: the worker stops for `time` once, deaf to everything, as on a disk that does
     /// not answer.
     #[doc(hidden)]

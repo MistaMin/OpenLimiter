@@ -62,6 +62,8 @@ const ENTRY: usize = 4 + 32 + 32 + 4 + 8;
 pub const HOLDING_PLACE_LIMIT: u64 = 4 << 30;
 /// A file that was used this recently stays, whatever the limit says: another instance or
 /// another host may be about to open it.
+/// How many times the clearing of a move's old place is tried while its list's lock is held.
+const LEAVE_TRIES: u32 = 30;
 const FRESH: Duration = Duration::from_secs(60);
 const ABANDONED: Duration = Duration::from_secs(3600);
 /// What `prepare` may spend on reading stems: so many bytes of stem files, and so long. What is
@@ -359,6 +361,10 @@ fn publish(temporary: &Path, destination: &Path, bytes: &[u8], replace: bool) ->
         file.lock()?;
         file.write_all(bytes)?;
         file.sync_all()?;
+        // Under its final name it is read at once, and on Windows a lock bars every read: the
+        // lock ends here. The sweep takes only a temporary that is old (`ABANDONED`), and this
+        // one was written just now.
+        file.unlock()?;
         if replace {
             return fs::rename(temporary, destination);
         }
@@ -374,7 +380,20 @@ fn publish(temporary: &Path, destination: &Path, bytes: &[u8], replace: bool) ->
     } else if let Some(dir) = destination.parent() {
         sync_dir(dir);
     }
+    #[cfg(test)]
+    if written.is_ok() {
+        if let Some(named) = NAMED.get() {
+            named(destination);
+        }
+    }
     written
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests only: called with a file's final name as soon as it has it, while its writer still
+    /// has it open.
+    static NAMED: std::cell::Cell<Option<fn(&Path)>> = const { std::cell::Cell::new(None) };
 }
 
 fn sync_dir(dir: &Path) {
@@ -505,7 +524,8 @@ pub(crate) struct Starts {
 impl Starts {
     /// Takes in the stem files of `dir` it does not hold yet, newest first, up to `most` pages;
     /// when there are new ones and it is full, it starts again from the newest.
-    pub(crate) fn take_in(&mut self, dir: &Path, most: usize) {
+    /// Each file taken in counts a step on `beat`.
+    pub(crate) fn take_in(&mut self, dir: &Path, most: usize, beat: &AtomicU64) {
         let files = newest(dir, ".stems");
         let new = files.iter().any(|file| key_of(&file.2).is_some_and(|key| !self.files.contains(&key)));
         if !new {
@@ -519,7 +539,9 @@ impl Starts {
                 break;
             }
             let Some(file) = key_of(&path).filter(|file| !self.files.contains(file)) else { continue };
-            let Some(starts) = page_starts(&path) else { continue };
+            let starts = page_starts(&path);
+            beat.fetch_add(1, Relaxed);
+            let Some(starts) = starts else { continue };
             self.files.insert(file);
             for (start, entry) in starts.into_iter().take(most - self.count) {
                 self.pages.entry(start).or_default().push(entry);
@@ -537,7 +559,7 @@ impl Starts {
 static STARTS: Mutex<Vec<(PathBuf, Starts)>> = Mutex::new(Vec::new());
 
 /// The stored pages in `dir` whose audio begins as `start` says.
-fn by_start_in(dir: &Path, start: u64) -> Vec<Entry> {
+fn by_start_in(dir: &Path, start: u64, beat: &AtomicU64) -> Vec<Entry> {
     let Ok(mut all) = STARTS.lock() else { return Vec::new() };
     let at = match all.iter().position(|(of, _)| of == dir) {
         Some(at) => at,
@@ -551,7 +573,7 @@ fn by_start_in(dir: &Path, start: u64) -> Vec<Entry> {
     let due = starts.looked.is_none_or(|looked| looked.elapsed() >= Duration::from_secs(1));
     if due || (!starts.pages.contains_key(&start) && changed() != starts.changed) {
         (starts.looked, starts.changed) = (Some(Instant::now()), changed());
-        starts.take_in(dir, INDEX_MOST);
+        starts.take_in(dir, INDEX_MOST, beat);
     }
     starts.pages.get(&start).cloned().unwrap_or_default()
 }
@@ -1029,6 +1051,9 @@ pub(crate) struct Disk {
     whole_at: Option<(PathBuf, BTreeSet<Key>)>,
     /// A move's old place and new one: the old one is cleared once the session names the new.
     leaving: Option<(PathBuf, PathBuf)>,
+    /// When the clearing of the old place is tried again (its list's lock was held), and how many
+    /// times it was tried.
+    leave_again: Option<(Instant, u32)>,
     /// This instance's list in a move's destination as it was before the move wrote its own
     /// there: its path, and its bytes (`None`: there was none). Put back if the move is called
     /// off (`take_back`).
@@ -1041,6 +1066,8 @@ pub(crate) struct Disk {
     held_lists: BTreeSet<PathBuf>,
     pins: BTreeMap<u8, fs::File>,
     pub(crate) kept: u32,
+    /// The worker's steps (`Shared::passes`), counted while the lookup index is filled.
+    pub(crate) beats: Arc<AtomicU64>,
 }
 
 impl Disk {
@@ -1070,8 +1097,10 @@ impl Disk {
             fell_back: false,
             whole_at: None,
             leaving: None,
+            leave_again: None,
             list_before: None,
             list_wrote: None,
+            beats: Arc::default(),
         };
         disk.identify(false);
         Some(disk)
@@ -1390,7 +1419,7 @@ impl Disk {
         let (rate, model) = (self.list.rate, self.list.model);
         let dirs: Vec<PathBuf> = self.dirs().map(Path::to_path_buf).collect();
         for dir in dirs {
-            for entry in by_start_in(&dir, start) {
+            for entry in by_start_in(&dir, start, &self.beats) {
                 let Some((page, mix)) = read_stems(&dir, &entry.file, &[entry]).pop().flatten() else { continue };
                 if mix[..frames.len()] != *frames || page_key(&mix[..], rate, &model) != entry.key {
                     continue;
@@ -1432,6 +1461,10 @@ impl Disk {
         // What is still to be read comes first: the list there must name every page.
         if !self.identify(false) || self.waiting() > 0 {
             return Ok(true);
+        }
+        // The holding place is the store's own: made here, as for the first stems kept in it.
+        if to == self.home {
+            let _ = fs::create_dir_all(&self.home);
         }
         if !to.is_dir() {
             return Err("the folder is not there".into());
@@ -1519,7 +1552,7 @@ impl Disk {
         self.set_folder(to);
         let new = self.write_dir();
         if fs::canonicalize(&old).ok() != fs::canonicalize(&new).ok() {
-            self.leaving = Some((old, new));
+            (self.leaving, self.leave_again) = (Some((old, new)), None);
         }
         self.whole_at = None;
         (self.list_before, self.list_wrote) = (None, None);
@@ -1528,7 +1561,7 @@ impl Disk {
 
     /// The old place of the last move waits to be cleared (`leave`).
     pub(crate) fn leaving(&self) -> bool {
-        self.leaving.is_some()
+        self.leaving.is_some() && self.leave_again.is_none_or(|(at, _)| Instant::now() >= at)
     }
 
     /// Clears the old place of the last move: once the session holds the record that names the
@@ -1547,15 +1580,27 @@ impl Disk {
         self.pins.clear();
         if let Ok(_one) = publication(&self.home) {
             let own = list_path(&old, &self.identifier);
-            if fs::symlink_metadata(&own).is_ok() {
+            let held = fs::symlink_metadata(&own).is_ok() && {
                 let free = lock_bucket(&own).and_then(|bucket| open_bucket(&self.home, bucket).ok()).filter(|lock| lock.try_lock().is_ok());
                 if free.is_some() {
                     unlink_checked(&own, true);
                 }
+                free.is_none()
+            };
+            let tries = self.leave_again.map_or(0, |(_, tries)| tries) + 1;
+            if held && tries < LEAVE_TRIES {
+                // Held a moment (by another instance, or by a child process the host started,
+                // which holds every lock of its parent until its program runs): again in a
+                // second. The list would name the old copies, and keep them, for good. Held all
+                // that time, it is another open copy of this instance's, and it stays.
+                self.leaving = Some((old.clone(), new.to_path_buf()));
+                self.leave_again = Some((Instant::now() + Duration::from_secs(1), tries));
+            } else {
+                self.leave_again = None;
+                // A list that cannot be read may name them: the old copies stay.
+                let Some(named) = self.named_except(Some(new)) else { return };
+                self.remove_files(&old, files.iter().filter(|file| !named.contains(*file)).map(|file| stems_path(&old, file)).collect());
             }
-            // A list that cannot be read may name them: the old copies stay.
-            let Some(named) = self.named_except(Some(new)) else { return };
-            self.remove_files(&old, files.iter().filter(|file| !named.contains(*file)).map(|file| stems_path(&old, file)).collect());
         }
         let buckets: BTreeSet<u8> = self.list.entries.values().map(|entry| entry.file[0]).chain(self.held_lists.iter().filter_map(|path| lock_bucket(path))).collect();
         for bucket in buckets {
@@ -1698,6 +1743,20 @@ mod tests {
         assert!(put(&gone, "x.list", b"list").is_err(), "a list into a folder that is gone");
         assert!(put_new(&gone, "x.stems", b"stems").is_err(), "a stem file into a folder that is gone");
         assert!(!gone.exists(), "a write made the folder again");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Another instance reads a list or a stem file as soon as it has its name: nothing of its
+    /// writing may bar the read. (On Windows a lock bars every read of the file, under any of its
+    /// names: one still held then made a list read as none, and a stem file's pages unreadable.)
+    #[test]
+    fn a_published_file_can_be_read_as_soon_as_it_has_its_name() {
+        let dir = std::env::temp_dir().join(hex(&new_identifier()));
+        fs::create_dir(&dir).unwrap();
+        NAMED.set(Some(|path| assert_eq!(fs::read(path).ok().as_deref(), Some(&b"written"[..]), "{} could not be read under its name", path.display())));
+        let written = (put(&dir, "x.list", b"written"), put(&dir, "x.list", b"written"), put_new(&dir, "x.stems", b"written"));
+        NAMED.set(None);
+        assert!(written.0.is_ok() && written.1.is_ok() && written.2.is_ok(), "{written:?}");
         fs::remove_dir_all(dir).unwrap();
     }
 }

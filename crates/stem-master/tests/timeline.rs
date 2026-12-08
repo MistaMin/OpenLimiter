@@ -1019,6 +1019,31 @@ fn an_offline_render_waits_for_a_tool() {
     assert!(m.latency() > 2000);
 }
 
+/// A pass that makes several tools at once takes longer than a worker that hangs is given, more
+/// than once in a render: the render still waits for each of them, made one after the other.
+#[test]
+fn an_offline_render_waits_for_tools_that_are_slow_to_make() {
+    if !TOOLS_ON_DEMAND {
+        println!("not run: it describes tools made on demand, and `stem_master::TOOLS_ON_DEMAND` is off");
+        return;
+    }
+    let (mut m, l, r) = ready(40, 19);
+    m.slow_make(std::time::Duration::from_millis(800));
+    m.set_transport(true, 0);
+    for (round, tools) in [[0, 1, 2, 3, 4], [5, 6, 7, 8, 9]].iter().enumerate() {
+        assert!(tools.iter().all(|tool| !m.tool_state(*tool).0));
+        for tool in tools {
+            m.set_param(m.tool_on(*tool).unwrap(), 1.0);
+        }
+        let at = round * BLOCK;
+        let (mut x, mut y) = (l[at..at + BLOCK].to_vec(), r[at..at + BLOCK].to_vec());
+        m.process(&mut x, &mut y);
+        for tool in tools {
+            assert!(m.tool_state(*tool).0, "round {round}: tool {tool} was not made within its block");
+        }
+    }
+}
+
 /// A tool's external key is the plugin's sidechain or any of the four stems, and it reaches the
 /// tool in step with the stem the tool works on: as late as the tools before it make that stem.
 /// A probe that puts its key in the place of its left channel sits on the bass behind a delay.

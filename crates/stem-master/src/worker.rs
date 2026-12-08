@@ -192,8 +192,19 @@ pub(crate) struct Shared {
     /// Tests only: every pass of the worker takes this many milliseconds longer, as on a machine
     /// too busy to give it time.
     pub(crate) slow_ms: AtomicU64,
-    /// Passes the worker has ended: an offline render tells a slow worker from one that hangs.
-    pub(crate) passes: AtomicU64,
+    /// Tests only: each tool takes this many milliseconds longer to make, as a large tool on a
+    /// busy machine.
+    pub(crate) make_ms: AtomicU64,
+    /// Passes the worker has ended, and the steps of a long pass (each tool made, each lookup
+    /// answered, each stem file indexed): an offline render tells a slow worker from one that
+    /// hangs. A single call that does not return (a disk that does not answer) shows no step.
+    pub(crate) passes: Arc<AtomicU64>,
+}
+
+thread_local! {
+    /// Tests only: the next worker started on this thread stops this many milliseconds before
+    /// its first pass (`StemMaster::stall_next_worker`).
+    pub(crate) static STALL_FIRST: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 pub(crate) struct Worker {
@@ -244,7 +255,7 @@ impl Worker {
     /// `disk`: where the instance's stems are kept, and `restored` the pages that were read from
     /// there already, each with its place on the timeline and the audio it was made from.
     /// `shelf`: where the place may change from, with the change it was opened at.
-    pub(crate) fn start(rate: f64, max_pages: usize, (model, checked): (Option<PathBuf>, Option<model_install::Model>), plan: Arc<Plan>, disk: Option<Disk>, restored: Restored, shelf: (Arc<Shelf>, u32)) -> Option<Self> {
+    pub(crate) fn start(rate: f64, max_pages: usize, (model, checked): (Option<PathBuf>, Option<model_install::Model>), plan: Arc<Plan>, mut disk: Option<Disk>, restored: Restored, shelf: (Arc<Shelf>, u32)) -> Option<Self> {
         // Two seconds of input may wait for the worker; a page update is two words.
         let (capture, capture_rx) = ring::channel((2.0 * rate) as usize / CHUNK + 8);
         let (updates_tx, updates) = ring::channel(1024);
@@ -275,17 +286,25 @@ impl Worker {
             loading: AtomicU32::new(disk.as_ref().map_or(0, Disk::pending)),
             kept: AtomicU32::new(store::KEPT_NOTHING),
             answers: AtomicU64::new(0),
-            stall_ms: AtomicU64::new(0),
+            stall_ms: AtomicU64::new(STALL_FIRST.take()),
             pause_ms: AtomicU64::new(0),
             look_hold_ms: AtomicU64::new(0),
             slow_ms: AtomicU64::new(0),
-            passes: AtomicU64::new(0),
+            make_ms: AtomicU64::new(0),
+            passes: Arc::default(),
         });
+        if let Some(disk) = &mut disk {
+            disk.beats = Arc::clone(&shared.passes);
+        }
         let state = Arc::clone(&shared);
+        // An answer given before the worker's first pass is a move too, when there are stems
+        // on disk: known from the start, not from that pass.
+        let (mover, shelf_here) = (disk.is_some(), Arc::clone(&shelf.0));
         let thread = thread::Builder::new()
             .name("stem-master".into())
             .spawn(move || run(rate, max_pages, &state, &plan, ends, disk, restored, shelf))
             .ok()?;
+        shelf_here.lock().mover = mover;
         Some(Self { shared, capture, updates, trash, mixes, orders, arrivals, scrap, asks, asked: 0, thread: Some(thread) })
     }
 
@@ -863,6 +882,7 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
                 }
             }
             answered += 1;
+            shared.passes.fetch_add(1, Release);
             busy = true;
         }
         // In batches: a render that is faster than the worker must not keep it from the tools,
@@ -891,9 +911,14 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
         while mixes.pop().is_some() {}
         // Tools that were switched on: made here, where allocating is allowed.
         while let Some((tool, generation)) = orders.pop() {
+            let slow = shared.make_ms.load(Acquire);
+            if slow > 0 {
+                thread::sleep(Duration::from_millis(slow));
+            }
             if let Some(module) = plan.make(tool, rate as f32) {
                 made.push_back(Arrival { tool, generation, module });
             }
+            shared.passes.fetch_add(1, Release);
             busy = true;
         }
         while let Some(arrival) = made.pop_front() {

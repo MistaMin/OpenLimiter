@@ -510,12 +510,11 @@ fn a_move_that_fails_keeps_the_old_place_and_says_so() {
     m.set_session(session.clone());
     let mut m = start(m, RATE);
     let storage = m.storage();
+    // A worker that is late (a busy machine) takes the answer late: the test waits for the end
+    // of the move, whichever way it ends, and not for a time.
+    m.stall_worker(Duration::from_millis(1600));
     storage.choose_folder(b.clone());
-    let deadline = Instant::now() + Duration::from_millis(1500);
-    while Instant::now() < deadline {
-        m.process(&mut [0.0; 16], &mut [0.0; 16]);
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    until(&mut m, "the move ends", |_| storage.view().note.is_some_and(|note| note.contains("failed") || note.starts_with("Stems moved")));
     assert_eq!(session.record().map(|record| record.answer), Some(Answer::NotAsked), "the record still names the holding place");
     assert_eq!(storage.view().answer, Answer::NotAsked);
     assert!(storage.view().note.is_some_and(|note| note.contains("failed")), "{:?}", storage.view().note);
@@ -523,6 +522,97 @@ fn a_move_that_fails_keeps_the_old_place_and_says_so() {
     assert_eq!(std::fs::read(b.join(names.last().unwrap())).unwrap(), b"the user's file");
     drop(m);
     for dir in [home, b] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// The old place of a move is cleared even when the lock of the instance's list there was held
+/// at that moment: by another instance a moment, or by a child process the host started, which
+/// holds every lock of its parent until its program runs. (Caught under load: the clearing gave
+/// up for good, the old list and copies stayed, and that list then kept the next move's old
+/// copies too: a_new_folder_gets_the_stems_that_were_only_in_the_old_one.)
+#[test]
+fn a_move_clears_the_old_place_after_its_lock_was_held_a_moment() {
+    let home = scratch("held-home");
+    let own = analysed(&home, 53);
+    let a = scratch("held-a");
+    std::fs::create_dir_all(&a).unwrap();
+    let session = Memory::with(&record_of(own));
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    let mut m = start(m, RATE);
+    // The list's lock, held from outside as such a process holds it: shared, as the instance's
+    // own holds are, so only the clearing, which takes it whole, is kept out.
+    std::fs::create_dir_all(home.join(".holds")).unwrap();
+    let lock = std::fs::File::options().read(true).write(true).create(true).truncate(false).open(home.join(".holds").join(format!("{:02x}", own[0]))).unwrap();
+    lock.lock_shared().unwrap();
+    m.storage().choose_folder(a.clone());
+    until(&mut m, "the record names the folder", |_| session.record().and_then(|record| record.folder).is_some());
+    let held = Instant::now() + Duration::from_millis(1500);
+    while Instant::now() < held {
+        m.process(&mut [0.0; 16], &mut [0.0; 16]);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(lists(&home), 1, "the list there was taken while its lock was held");
+    drop(lock);
+    until(&mut m, "the holding place is cleared once the lock is let go", |_| lists(&home) == 0 && stems_in(&home) == 0);
+    assert_eq!((lists(&a), stems_in(&a)), (1, 1));
+    drop(m);
+    for dir in [home, a] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// "Keep on this computer" before anything was ever kept on it: the holding place is made, as it
+/// is for the first stems kept there, and the answer holds. (The move there refused it as "not
+/// there"; the plug-in's ARA test of a refused write failed so when it ran before any test had
+/// kept stems.)
+#[test]
+fn keeping_here_makes_the_holding_place_when_it_is_not_there_yet() {
+    let home = scratch("keep-here-new");
+    let session = Memory::with(&[]);
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    let mut m = start(m, RATE);
+    let storage = m.storage();
+    assert!(!home.exists(), "nothing was kept yet");
+    storage.keep_here();
+    until(&mut m, "the move ends", |_| storage.view().answer == Answer::KeepHere || storage.view().note.is_some_and(|note| note.contains("failed")));
+    assert_eq!(storage.view().answer, Answer::KeepHere, "{:?}", storage.view().note);
+    assert_eq!(session.record().map(|record| record.answer), Some(Answer::KeepHere));
+    assert!(home.is_dir());
+    drop(m);
+    let _ = std::fs::remove_dir_all(home);
+}
+
+/// An answer given before the worker's first pass is a move like any other: an instance whose
+/// stems are in a folder, opened again, is told at once to keep them on this computer. The stems
+/// come here before the record names it. (Caught under load: the answer was taken as if nothing
+/// were on disk, the record named this computer at once, and nothing was moved.)
+#[test]
+fn an_answer_before_the_workers_first_pass_moves_the_stems() {
+    let home = scratch("first-pass-home");
+    let own = analysed(&home, 54);
+    let wanted = stems_in(&home);
+    let a = scratch("first-pass-a");
+    std::fs::create_dir_all(&a).unwrap();
+    let session = Memory::with(&record_of(own));
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    let mut m = start(m, RATE);
+    m.storage().choose_folder(a.clone());
+    until(&mut m, "the stems go to the folder and leave this computer", |_| session.record().and_then(|record| record.folder).is_some() && stems_in(&a) == wanted && stems_in(&home) == 0 && lists(&home) == 0);
+    drop(m);
+    // The project opened again, and the answer given at once.
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    StemMaster::stall_next_worker(Duration::from_millis(500));
+    let mut m = start(m, RATE);
+    m.storage().keep_here();
+    until(&mut m, "the record names this computer", |_| session.record().is_some_and(|record| record.answer == Answer::KeepHere));
+    assert_eq!((stems_in(&home), lists(&home)), (wanted, 1), "the record named this computer before the stems were here");
+    drop(m);
+    for dir in [home, a] {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
