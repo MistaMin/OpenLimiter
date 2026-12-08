@@ -183,6 +183,12 @@ pub(crate) struct Shared {
     pub(crate) answers: AtomicU64,
     /// Tests only: the worker stops this many milliseconds once, as on a disk that does not answer.
     pub(crate) stall_ms: AtomicU64,
+    /// Tests only: the worker waits this many milliseconds once, after it looked whether the
+    /// place changed and before it takes the page's orders.
+    pub(crate) pause_ms: AtomicU64,
+    /// Tests only: the worker's next look at the folders takes this many milliseconds longer,
+    /// as on a share that hangs.
+    pub(crate) look_hold_ms: AtomicU64,
 }
 
 pub(crate) struct Worker {
@@ -265,6 +271,8 @@ impl Worker {
             kept: AtomicU32::new(store::KEPT_NOTHING),
             answers: AtomicU64::new(0),
             stall_ms: AtomicU64::new(0),
+            pause_ms: AtomicU64::new(0),
+            look_hold_ms: AtomicU64::new(0),
         });
         let state = Arc::clone(&shared);
         let thread = thread::Builder::new()
@@ -673,6 +681,8 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
     // When the worker last looked whether the installed model has come (installed by any
     // instance, or picked for this session).
     let mut looked_model = Instant::now();
+    // When the worker last looked at the folders for the page (`session::look`); `None`: now.
+    let mut looked: Option<Instant> = None;
     'work: while !shared.stop.load(Acquire) {
         let stall = shared.stall_ms.swap(0, AcqRel);
         if stall > 0 {
@@ -729,6 +739,7 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
         // The user chose a folder, or a load named another instance: the same identifier keeps
         // its pages and brings its files; another one gives back what was lent and opens its own.
         if let Some(place) = session::changed(&shelf, &mut seen) {
+            looked = None;
             match &mut disk {
                 // The same instance in another folder that holds its own list (a load of a copy
                 // of the project): that list is the instance's now, opened as below; what this
@@ -750,19 +761,47 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
             }
             busy = true;
         }
+        let pause = shared.pause_ms.swap(0, AcqRel);
+        if pause > 0 {
+            thread::sleep(Duration::from_millis(pause));
+        }
         let (asked, wanted) = {
             let mut hold = shelf.lock();
             hold.mover = disk.is_some();
-            (std::mem::take(&mut hold.orders), hold.moving.clone())
+            // Orders given after a change of place not taken in yet wait for the next pass: each
+            // is checked against the place it was given for.
+            let asked = if shelf.version.load(Acquire) == seen { std::mem::take(&mut hold.orders) } else { Vec::new() };
+            (asked, hold.moving.clone())
         };
         for order in asked {
             let shown = |folder: &Option<PathBuf>, open: &Disk| folder.as_deref() == open.named_folder();
             let note = match (order, &mut disk) {
-                (Order::Remove { folder, identifier }, Some(open)) if identifier == Some(open.identifier) && shown(&folder, open) => session::removal_note(open.remove()),
-                (Order::RemoveUnused { folder }, Some(open)) if folder.is_some() && shown(&folder, open) => session::removal_note(open.remove_unused()),
-                _ => session::PLACE_CHANGED.to_string(),
+                (Order::Choose { folder }, _) => session::choose(&shelf, folder),
+                (Order::Approve { folder, identifier }, _) => session::approve(&shelf, folder, identifier),
+                (Order::Forget { folder }, _) => session::forget(&shelf, &folder),
+                (Order::Remove { folder, identifier }, Some(open)) if identifier == Some(open.identifier) && shown(&folder, open) => Some(session::removal_note(open.remove(), &store::unreachable_approved(open.home()))),
+                (Order::RemoveUnused { folder }, Some(open)) if folder.is_some() && shown(&folder, open) => Some(session::removal_note(open.remove_unused(), &store::unreachable_approved(open.home()))),
+                _ => Some(session::PLACE_CHANGED.to_string()),
             };
-            shelf.lock().note = Some(note);
+            if let Some(note) = note {
+                shelf.lock().note = Some(note);
+            }
+            looked = None;
+        }
+        // What the page shows of the folders is looked at here, never on the host's thread: once a
+        // second, and at once after a change of place or an order. The shelf is not held meanwhile.
+        if looked.is_none_or(|at| at.elapsed() >= Duration::from_secs(1)) {
+            looked = Some(Instant::now());
+            let (home, folder) = {
+                let hold = shelf.lock();
+                (hold.place.home.clone(), hold.place.folder.clone())
+            };
+            let hold_ms = shared.look_hold_ms.swap(0, AcqRel);
+            if hold_ms > 0 {
+                thread::sleep(Duration::from_millis(hold_ms));
+            }
+            let look = session::look(home.as_deref(), folder);
+            shelf.lock().look = Some(look);
         }
         if let Some(open) = &mut disk {
             // Another answer while a move is under way: what it put there goes, and the new one starts.

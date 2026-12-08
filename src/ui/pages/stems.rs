@@ -741,6 +741,7 @@ enum Answer {
     Remove,
     CleanUp,
     Approve,
+    Forget,
 }
 
 /// The storage's line: what it says, whether it warns, and its buttons (label, answer).
@@ -761,6 +762,17 @@ fn storage_line(view: &StorageView) -> (String, bool, Vec<(&'static str, Answer)
         (_, FolderState::ReadOnly) => (format!("Folder \"{}\" cannot be written: new stems kept on this computer", name(&view.folder)), true, vec![("Choose another", Answer::ChooseFolder), ("This computer", Answer::KeepHere)]),
         (_, FolderState::NotApproved) => (format!("Stems read from \"{}\": use this folder on this computer too?", name(&view.folder)), true, vec![("Use folder", Answer::Approve), ("This computer", Answer::KeepHere)]),
         _ => (format!("Stems in \"{}\"; Remove stems takes this session's only, Clean up what no session names", name(&view.folder)), false, vec![("Change", Answer::ChooseFolder), ("Clean up", Answer::CleanUp), ("Remove stems", Answer::Remove)]),
+    };
+    // An approved folder that cannot be reached: Remove and Clean up would remove nothing, so the
+    // line says why and offers to forget it instead.
+    let (text, warn, buttons) = match view.unreachable.first() {
+        Some(gone) if buttons.iter().any(|b| matches!(b.1, Answer::Remove | Answer::CleanUp)) => {
+            let mut kept: Vec<(&'static str, Answer)> = buttons.into_iter().filter(|b| !matches!(b.1, Answer::Remove | Answer::CleanUp)).collect();
+            kept.push(("Forget folder", Answer::Forget));
+            let gone = gone.file_name().map_or_else(|| gone.display().to_string(), |n| n.to_string_lossy().into_owned());
+            (format!("Nothing can be removed while the approved folder \"{gone}\" cannot be reached; forget it if it is gone for good"), true, kept)
+        }
+        _ => (text, warn, buttons),
     };
     // What the last operation did, or why an answer was refused, until the next answer.
     match &view.note {
@@ -1125,6 +1137,7 @@ impl Page for Stems {
                     Answer::Remove => storage.remove(shown),
                     Answer::CleanUp => storage.remove_unused(shown),
                     Answer::Approve => storage.approve_folder(shown),
+                    Answer::Forget => storage.forget_folder(shown),
                 }
                 return Response::NONE;
             }
@@ -1269,6 +1282,19 @@ mod tests {
         view.loaded = Some(stem_master::Record { answer: StoreAnswer::Folder, identifier: None, folder: Some("/Volumes/Other/Old Stems".into()) });
         let (text, _, _) = storage_line(&view);
         assert!(text.contains("Old Stems") && text.contains("this computer"), "{text}");
+        // An approved folder that cannot be reached: the line names it, and Remove and Clean up
+        // give way to Forget folder.
+        view.loaded = None;
+        view.unreachable = vec!["/Volumes/Old Drive/Gone Stems".into()];
+        for (answer, state, left) in [(StoreAnswer::KeepHere, FolderState::None, vec!["Choose folder", "Forget folder"]), (StoreAnswer::Folder, FolderState::Available, vec!["Change", "Forget folder"])] {
+            (view.answer, view.folder_state) = (answer, state);
+            let (text, warn, _) = storage_line(&view);
+            assert!(warn && text.contains("\"Gone Stems\"") && text.contains("cannot be reached"), "{text}");
+            assert_eq!(labels(storage_line(&view)), left);
+        }
+        view.folder_state = FolderState::Missing;
+        assert_eq!(labels(storage_line(&view)), ["Locate", "This computer"], "no Remove offered: nothing to replace");
+        view.unreachable.clear();
         let status = |missed: i32, kept: u32| status_text(Status { state: STATE_READY as i32, error: 0, captured: 10, ready: 10, progress: 100, active: true, missed, kept: kept as i32 });
         assert!(status(12, stem_master::KEPT_ON_DISK).0.contains("12 s played without the stems that are on disk") && status(12, stem_master::KEPT_ON_DISK).1);
         assert!(status(0, KEPT_FAILED).0.contains("not kept on disk") && status(0, KEPT_FAILED).1);

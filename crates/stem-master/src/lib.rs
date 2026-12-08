@@ -882,6 +882,26 @@ impl StemMaster {
         Storage(Arc::clone(&self.shelf))
     }
 
+    /// Tests only: the worker's next look at the folders takes `time` longer, as on a share that
+    /// hangs.
+    #[doc(hidden)]
+    pub fn hold_storage_look(&self, time: Duration) {
+        if let Some(worker) = &self.worker {
+            worker.shared.look_hold_ms.store(time.as_millis() as u64, Release);
+            worker.wake();
+        }
+    }
+
+    /// Tests only: once, the worker waits `time` between its look at the place and its taking of
+    /// the page's orders.
+    #[doc(hidden)]
+    pub fn pause_before_orders(&self, time: Duration) {
+        if let Some(worker) = &self.worker {
+            worker.shared.pause_ms.store(time.as_millis() as u64, Release);
+            worker.wake();
+        }
+    }
+
     /// Tests only: the worker stops for `time` once, deaf to everything, as on a disk that does
     /// not answer.
     #[doc(hidden)]

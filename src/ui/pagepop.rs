@@ -683,7 +683,9 @@ mod tests {
     #[test]
     fn the_stem_pages_folder_chooser_works_in_its_own_window() {
         let shared = Arc::new(Shared::default());
-        let module = stem_master::StemMaster::default();
+        // Prepared, as in a host: its worker carries out the page's choice.
+        let mut module = stem_master::StemMaster::default();
+        olm_api::Module::prepare(&mut module, 48_000.0, 512);
         let storage = module.storage();
         assert!(shared.stems_storage.set(module.storage()).is_ok());
         let (_main, _) = logged(&shared);
@@ -696,7 +698,12 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("page-window-stems-{}", std::process::id()));
         std::fs::create_dir_all(&folder).expect("a folder");
         win.folder_dialog_done(ask.tag, Some(folder.clone()));
+        let begun = std::time::Instant::now();
+        while storage.view().answer != stem_master::Answer::Folder && begun.elapsed() < std::time::Duration::from_secs(10) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         let view = storage.view();
+        drop(module);
         let _ = std::fs::remove_dir(&folder);
         assert_eq!((view.answer, view.folder), (stem_master::Answer::Folder, Some(folder)), "the chosen folder reaches the storage");
     }

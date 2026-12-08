@@ -306,7 +306,7 @@ fn a_chosen_folder_gets_the_stems_and_remove_takes_only_the_instances() {
     }
     let before = stems_in(&folder);
     // The approval went with the holding place: the page asks again, and nothing is removed before.
-    assert_eq!(next.storage().view().folder_state, FolderState::NotApproved);
+    until(&mut next, "the page asks again", |m| m.storage().view().folder_state == FolderState::NotApproved);
     // A click on Approve that the page painted for another place (it changed between the paint
     // and the click) approves nothing, and says why.
     let mut stale = next.storage().view();
@@ -315,7 +315,7 @@ fn a_chosen_folder_gets_the_stems_and_remove_takes_only_the_instances() {
     assert_eq!(next.storage().view().folder_state, FolderState::NotApproved, "Approve acted on a place it did not show");
     assert!(next.storage().view().note.is_some_and(|note| note.contains("changed since")), "{:?}", next.storage().view().note);
     next.storage().approve_folder(&next.storage().view());
-    assert_eq!(next.storage().view().folder_state, FolderState::Available);
+    until(&mut next, "approved", |m| m.storage().view().folder_state == FolderState::Available);
     next.storage().remove(&next.storage().view());
     until(&mut next, "Remove takes the instance's stems", |_| lists(&folder) == 1 && stems_in(&folder) < before);
     assert!(stems_in(&folder) > 0, "only the instance's own stem files go");
@@ -368,6 +368,36 @@ fn an_answer_is_the_instances_own_and_a_new_handle_does_not_replace_it() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// Remove clicked right after a load named another instance, while the worker is between its look
+/// at the place and its taking of the orders (seen under load: the old instance's list went): the
+/// order waits for the new place and is refused there.
+#[test]
+fn remove_after_a_load_waits_for_the_new_place() {
+    let home = scratch("remove-after-load");
+    let own = analysed(&home, 43);
+    let theirs = analysed(&home, 44);
+    let session = Memory::with(&record_of(own));
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    let mut m = start(m, RATE);
+    let storage = m.storage();
+    let shown = storage.view();
+    m.pause_before_orders(Duration::from_millis(600));
+    std::thread::sleep(Duration::from_millis(200));
+    session.load(&record_of(theirs));
+    storage.use_loaded(&storage.view());
+    storage.remove(&shown);
+    let deadline = Instant::now() + Duration::from_millis(1500);
+    while Instant::now() < deadline {
+        m.process(&mut [0.0; 16], &mut [0.0; 16]);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(lists(&home), 2, "neither list is removed");
+    assert!(storage.view().note.is_some_and(|note| note.contains("place changed")), "{:?}", storage.view().note);
+    drop(m);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// Finding 2: Remove acts on the place the page showed when it was clicked, and on no other.
 #[test]
 fn remove_acts_only_on_the_place_the_page_showed() {
@@ -407,11 +437,14 @@ fn a_folder_that_cannot_be_saved_is_refused_out_loud() {
     let session = Memory::with(&record_of(*b"own instance"));
     let mut m = home_only(&home);
     m.set_session(session.clone());
+    let mut m = start(m, RATE);
     let storage = m.storage();
     storage.choose_folder(unsaveable);
+    until(&mut m, "the refusal is told", |m| m.storage().view().note.is_some());
     assert_eq!(storage.view().answer, Answer::NotAsked, "nothing the session cannot hold is taken");
     assert_eq!(session.record().map(|record| record.answer), Some(Answer::NotAsked));
     assert!(storage.view().note.is_some_and(|note| note.contains("cannot be used")), "{:?}", storage.view().note);
+    drop(m);
     let _ = std::fs::remove_dir_all(&home);
 }
 
@@ -441,7 +474,10 @@ fn a_new_folder_gets_the_stems_that_were_only_in_the_old_one() {
     // The holding place's copies are gone (caches cleared): the stems are only in the first folder.
     for entry in std::fs::read_dir(&home).unwrap().flatten() {
         if entry.path().to_string_lossy().ends_with(".stems") {
-            std::fs::remove_file(entry.path()).unwrap();
+            // The worker may have taken it away meanwhile.
+            if let Err(error) = std::fs::remove_file(entry.path()) {
+                assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
+            }
         }
     }
     storage.choose_folder(b.clone());
@@ -742,6 +778,123 @@ fn the_session_names_the_folder_as_it_was_picked() {
     drop(m);
     for dir in [&home, &picked, &real] {
         let _ = std::fs::remove_file(dir);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// While an approved folder cannot be reached, Remove and Clean up remove nothing that its lists
+/// may name: the page is told which folder, and the user can forget its approval. Forgetting takes
+/// only the approval, no file; the folder, back, is asked about again.
+#[test]
+fn an_approved_folder_that_cannot_be_reached_is_named_and_can_be_forgotten() {
+    let home = scratch("forget");
+    let own = analysed(&home, 41);
+    let gone = scratch("forget-gone");
+    std::fs::create_dir_all(&gone).unwrap();
+    std::fs::write(gone.join("notes.txt"), b"the user's").unwrap();
+    // Approved on this computer, by a pick in another session.
+    let mut pick = start(home_only(&home), RATE);
+    pick.storage().choose_folder(gone.clone());
+    until(&mut pick, "the pick is approved", |m| m.storage().view().answer == Answer::Folder && m.storage().view().folder_state == FolderState::Available);
+    drop(pick);
+    let gone = std::fs::canonicalize(&gone).unwrap();
+    let mut m = home_only(&home);
+    m.set_session(Memory::with(&record_of(own)));
+    let mut m = start(m, RATE);
+    let storage = m.storage();
+    assert!(storage.view().unreachable.is_empty());
+    let stems_in = |dir: &Path| std::fs::read_dir(dir).unwrap().flatten().filter(|entry| entry.path().to_string_lossy().ends_with(".stems")).count();
+    let held = stems_in(&home);
+    assert!(held > 0);
+
+    let away = scratch("forget-gone-unplugged");
+    std::fs::rename(&gone, &away).unwrap();
+    until(&mut m, "the page is told which folder", |m| m.storage().view().unreachable == std::slice::from_ref(&gone));
+    let view = storage.view();
+    // A Remove clicked just before the page showed it: no stem file goes, and the note says why.
+    storage.remove(&view);
+    until(&mut m, "the removal is told", |m| m.storage().view().note.is_some_and(|note| note.contains("cannot be reached")));
+    assert!(storage.view().note.unwrap().contains("forget-gone"), "the note names the folder");
+    assert_eq!(stems_in(&home), held, "nothing its lists may name is removed");
+
+    storage.forget_folder(&storage.view());
+    until(&mut m, "forgotten", |m| m.storage().view().unreachable.is_empty() && m.storage().view().note.as_deref().is_some_and(|note| note.starts_with("Forgot")));
+    assert_eq!(stems_in(&home), held, "forgetting removes no file");
+    assert!(away.join("notes.txt").exists());
+
+    // Back: a session that keeps its stems there asks again before anything is written there.
+    std::fs::rename(&away, &gone).unwrap();
+    let mut back = home_only(&home);
+    back.set_session(Memory::with(&Record { answer: Answer::Folder, identifier: Some([42; 12]), folder: Some(gone.clone()) }.encode().unwrap()));
+    let mut back = start(back, RATE);
+    until(&mut back, "the page asks again", |m| m.storage().view().folder_state == FolderState::NotApproved);
+    drop((m, back));
+    for dir in [home, gone, away] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// Review of stems-forget, 2a: the page's view, called by the editor on every frame on the host's
+/// main thread, and the page's actions make no file system call on the caller's thread (a network
+/// share that hangs would freeze the host): the worker looks, at its own pace.
+#[test]
+fn the_view_and_the_page_actions_touch_no_file_on_the_callers_thread() {
+    let home = scratch("no-look-here");
+    let folder = scratch("no-look-here-folder");
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut m = start(home_only(&home), RATE);
+    let storage = m.storage();
+    let before = stem_master::Storage::looks_on_this_thread();
+    storage.choose_folder(folder.clone());
+    for _ in 0..1000 {
+        let _ = storage.view();
+    }
+    let shown = storage.view();
+    storage.approve_folder(&shown);
+    storage.use_loaded(&shown);
+    storage.forget_folder(&shown);
+    assert_eq!(stem_master::Storage::looks_on_this_thread(), before, "the page's thread looked at the disk");
+    until(&mut m, "the worker takes the folder in", |m| m.storage().view().answer == Answer::Folder && m.storage().view().folder_state == FolderState::Available);
+    drop(m);
+    for dir in [home, folder] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+
+/// Review of stems-forget, 2a: a look at the folders that hangs (a network share) holds up
+/// neither the view nor the page, and the page learns of a folder gone once the look comes back.
+#[test]
+fn a_stalled_look_at_the_folders_holds_up_neither_the_view_nor_the_page() {
+    let home = scratch("stalled-look");
+    let folder = scratch("stalled-look-folder");
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut m = start(home_only(&home), RATE);
+    let storage = m.storage();
+    storage.choose_folder(folder.clone());
+    until(&mut m, "the folder is in use", |m| m.storage().view().answer == Answer::Folder && m.storage().view().folder_state == FolderState::Available);
+    m.hold_storage_look(Duration::from_millis(1500));
+    let away = scratch("stalled-look-away");
+    std::fs::rename(&folder, &away).unwrap();
+    // The page goes on asking, as the editor does each frame, until it learns the folder is gone.
+    let begun = Instant::now();
+    let mut slowest = Duration::ZERO;
+    loop {
+        let asked = Instant::now();
+        let state = storage.view().folder_state;
+        slowest = slowest.max(asked.elapsed());
+        if state == FolderState::Missing {
+            break;
+        }
+        assert!(begun.elapsed() < WAIT, "the page did not learn the folder is gone: {:?}, folder there again: {}", storage.view(), folder.exists());
+        m.set_transport(false, 0);
+        m.process(&mut [0.0; 16], &mut [0.0; 16]);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(begun.elapsed() >= Duration::from_millis(1400), "the look was held meanwhile");
+    assert!(slowest < Duration::from_millis(50), "the view waited {slowest:?} for the look");
+    drop(m);
+    for dir in [home, folder, away] {
         let _ = std::fs::remove_dir_all(dir);
     }
 }

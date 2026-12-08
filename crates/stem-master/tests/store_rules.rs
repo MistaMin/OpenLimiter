@@ -1015,3 +1015,66 @@ fn an_approved_folder_that_cannot_be_read_stops_removal() {
     c.leave();
     assert_eq!(stems_files(&home).len(), 1, "a move's clearing: the list in the folder that cannot be read may name it");
 }
+
+/// Confirm of the last round (`review-stems-session-4.md`): a move taken back must not write an
+/// older list over a change another object with the same identifier (a duplicated track) made to
+/// it since the move wrote it. The newer list stays, and so does every file a list there names.
+#[test]
+fn a_move_taken_back_keeps_a_list_changed_since_by_an_object_with_its_identifier() {
+    let dir = Scratch::new("move-taken-back-twin");
+    let home = dir.home();
+    let to = dir.0.join("chosen");
+    fs::create_dir(&to).unwrap();
+    approve(&home, &to).unwrap();
+    let id = [22; 12];
+    let mut open = Disk::open(&Place { home: Some(home.clone()), folder: None, identifier: Some(id) }, 48_000, Some(&dir.model()), PAGES).unwrap();
+    keep(&mut open, 0, [7; 32], [0.25; 4]);
+    open.flush();
+    let mut placed = Vec::new();
+    while open.move_step(&to, &mut placed).unwrap() {}
+    assert!(list_path(&to, &id).is_file(), "the move wrote its list there");
+
+    // The duplicated track, its stems kept in that folder, adds a page of its own to the list.
+    let mut twin = Disk::open(&Place { home: Some(home.clone()), folder: Some(to.clone()), identifier: Some(id) }, 48_000, Some(&dir.model()), PAGES).unwrap();
+    keep(&mut twin, 1, [8; 32], [0.5; 4]);
+    twin.flush();
+    let newer = fs::read(list_path(&to, &id)).unwrap();
+    let names: Vec<usize> = read_list(&list_path(&to, &id), PAGES).unwrap().entries.keys().copied().collect();
+    assert_eq!(names, [0, 1], "the twin joined the list the move wrote");
+    let files = stems_files(&to);
+
+    open.take_back(&to, &placed);
+    assert_eq!(fs::read(list_path(&to, &id)).ok(), Some(newer), "the newer list is kept, not the older one put back");
+    assert_eq!(stems_files(&to), files, "every file a list there names stays");
+}
+
+/// An approved folder that cannot be reached stops every removal that relies on lists. Gone for
+/// good, its approval can be forgotten: only the approval goes, no file anywhere; while the folder
+/// is there it cannot be forgotten; back after it was, it is not approved (the page asks again).
+#[test]
+fn an_approval_is_forgotten_only_while_its_folder_cannot_be_reached_and_takes_no_file() {
+    let dir = Scratch::new("forget-approval");
+    let home = dir.home();
+    fs::create_dir(dir.0.join("session-gone")).unwrap();
+    let folder = approve(&home, &dir.0.join("session-gone")).unwrap();
+    let mut a = Disk::open(&Place { home: Some(home.clone()), folder: Some(folder.clone()), identifier: Some([41; 12]) }, 48_000, Some(&dir.model()), PAGES).unwrap();
+    keep(&mut a, 0, [9; 32], [0.25; 4]);
+    a.flush();
+    drop(a);
+    let (in_folder, in_home) = (fs::read_dir(&folder).unwrap().count(), stems_files(&home));
+    assert!(in_folder >= 2, "its list and its stem file are there");
+    assert!(unreachable_approved(&home).is_empty());
+    assert!(forget(&home, &folder).is_err(), "refused while the folder is there");
+    assert!(is_approved(&home, &folder));
+
+    let away = dir.0.join("session-gone-away");
+    fs::rename(&folder, &away).unwrap();
+    assert_eq!(unreachable_approved(&home), std::slice::from_ref(&folder), "named while it cannot be reached");
+    forget(&home, &folder).unwrap();
+    assert!(unreachable_approved(&home).is_empty() && approved_folders(&home).is_empty());
+    assert_eq!(fs::read_dir(&away).unwrap().count(), in_folder, "no file of the folder was touched");
+    assert_eq!(stems_files(&home), in_home, "nor of the holding place");
+
+    fs::rename(&away, &folder).unwrap();
+    assert!(!is_approved(&home, &folder), "back, it is asked about again");
+}

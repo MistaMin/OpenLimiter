@@ -325,9 +325,10 @@ fn unpack(body: &[u8]) -> Option<(Page, Mix)> {
 
 /// Writes `bytes` as `name` in `dir`: under a name no other writer has, on disk before it is
 /// renamed. A writer that is stopped before the rename leaves that other name behind, which
-/// nothing reads and nothing here removes.
+/// nothing reads and nothing here removes. `dir` is not made: a folder that is gone (a drive
+/// unplugged) stays gone, and the write fails. (The holding place is made with its locks, and
+/// before stems are kept: `Disk::keep`.)
 fn put(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
-    fs::create_dir_all(dir)?;
     let temporary = dir.join(format!("{name}.{}.part", hex(&new_identifier()[..8])));
     publish(&temporary, &dir.join(name), bytes, true)
 }
@@ -341,7 +342,6 @@ fn put_new(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
     if fs::symlink_metadata(&destination).is_ok() {
         return taken();
     }
-    fs::create_dir_all(dir)?;
     let temporary = dir.join(format!("{name}.{}.part", hex(&new_identifier()[..8])));
     match publish(&temporary, &destination, bytes, false) {
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => taken(),
@@ -608,8 +608,9 @@ fn list_bytes(list: &List) -> Vec<u8> {
 /// read first, and its pages at places this list neither has nor gave up (`gone`) are kept:
 /// two objects with one identifier then add to each other's list and do not replace it.
 /// The read, the join and the replacing are one step for every process with this holding place
-/// (`publication`); a file at the list's name that is not a list is never replaced.
-pub(crate) fn write_list(home: &Path, dir: &Path, identifier: &[u8; 12], list: &List, gone: &BTreeSet<usize>, pages: usize) -> io::Result<()> {
+/// (`publication`); a file at the list's name that is not a list is never replaced. Gives the
+/// bytes it put there.
+pub(crate) fn write_list(home: &Path, dir: &Path, identifier: &[u8; 12], list: &List, gone: &BTreeSet<usize>, pages: usize) -> io::Result<Vec<u8>> {
     let _one = publication(home)?;
     let path = list_path(dir, identifier);
     let mut joined = list.clone();
@@ -623,8 +624,9 @@ pub(crate) fn write_list(home: &Path, dir: &Path, identifier: &[u8; 12], list: &
             }
         }
     }
-    put(dir, &format!("{}.list", hex(identifier)), &list_bytes(&joined))?;
-    Ok(())
+    let bytes = list_bytes(&joined);
+    put(dir, &format!("{}.list", hex(identifier)), &bytes)?;
+    Ok(bytes)
 }
 
 /// The list at `path` for a timeline of `pages` pages; `None` unless it is one of this store's
@@ -717,6 +719,7 @@ fn identity(folder: &Path) -> Option<String> {
 /// Adds `folder` to the approved folders: the folder that is at its canonical path now, which is
 /// what is approved (an earlier approval of that path is replaced).
 pub(crate) fn approve(home: &Path, folder: &Path) -> io::Result<PathBuf> {
+    counted();
     let folder = fs::canonicalize(folder)?;
     let text = folder.to_str().filter(|text| !text.contains(['\n', '\r', '\t'])).ok_or_else(|| io::Error::other("the folder's name is not text"))?;
     let what = identity(&folder).ok_or_else(|| io::Error::other("it is not a folder"))?;
@@ -732,8 +735,51 @@ pub(crate) fn approve(home: &Path, folder: &Path) -> io::Result<PathBuf> {
 
 /// Whether `folder` is one of the approved folders now: the very folder approved, at that path.
 pub(crate) fn is_approved(home: &Path, folder: &Path) -> bool {
+    counted();
     let Ok(folder) = fs::canonicalize(folder) else { return false };
     identity(&folder).is_some_and(|what| approvals(home).contains(&(folder, what)))
+}
+
+thread_local! {
+    /// File system looks made on this thread by the store's approval and reachability calls
+    /// (`Storage::looks_on_this_thread`): the page's thread must make none.
+    static LOOKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts one look on this thread (`LOOKS`).
+pub(crate) fn counted() {
+    LOOKS.with(|looks| looks.set(looks.get() + 1));
+}
+
+/// How many looks this thread made (`LOOKS`).
+pub(crate) fn looks_here() -> u64 {
+    LOOKS.with(std::cell::Cell::get)
+}
+
+/// Whether the lists in `folder` can be read: it is there and can be listed.
+fn reachable(folder: &Path) -> bool {
+    fs::canonicalize(folder).is_ok() && fs::read_dir(folder).is_ok()
+}
+
+/// The approved folders that cannot be reached now (a drive unplugged, a folder deleted or
+/// renamed away). While there is one, nothing that relies on lists is removed (`named_except`):
+/// the page names it, and the user may forget it (`forget`).
+pub(crate) fn unreachable_approved(home: &Path) -> Vec<PathBuf> {
+    counted();
+    approved_folders(home).into_iter().filter(|folder| !reachable(folder)).collect()
+}
+
+/// Forgets the approval of `folder` (as `approved_folders` gives it) while it cannot be reached:
+/// the approval goes, nothing else; no file anywhere is removed or moved. Refused while the folder
+/// can be reached. If it comes back, it is not approved: the page asks again.
+pub(crate) fn forget(home: &Path, folder: &Path) -> io::Result<()> {
+    counted();
+    let _one = publication(home)?;
+    if reachable(folder) {
+        return Err(io::Error::other("the folder is there again"));
+    }
+    let kept: String = approvals(home).iter().filter(|(path, _)| path != folder).filter_map(|(path, identity)| Some(format!("{}\t{identity}\n", path.to_str()?))).collect();
+    put(home, APPROVED, kept.as_bytes())
 }
 
 /// One at a time, in every process with this holding place: what reads a list and replaces it,
@@ -987,6 +1033,8 @@ pub(crate) struct Disk {
     /// there: its path, and its bytes (`None`: there was none). Put back if the move is called
     /// off (`take_back`).
     list_before: Option<(PathBuf, Option<Vec<u8>>)>,
+    /// What the move wrote as this instance's list there.
+    list_wrote: Option<Vec<u8>>,
     /// Pages of other lists in these folders, by key, and what the folders looked like then.
     others: Option<Others>,
     /// Locks for final names this instance is using in the holding place.
@@ -1023,6 +1071,7 @@ impl Disk {
             whole_at: None,
             leaving: None,
             list_before: None,
+            list_wrote: None,
         };
         disk.identify(false);
         Some(disk)
@@ -1171,6 +1220,9 @@ impl Disk {
             return;
         }
         let dir = self.write_dir();
+        // The holding place is the store's own: made again if it went (caches cleared). No other
+        // folder is ever made (`put`).
+        let _ = fs::create_dir_all(&self.home);
         let (mut entries, mut written) = write_stems(&dir, pages);
         // The session's folder cannot be written (read-only, a drive gone): the holding place can.
         // Whether that is still so is said by the next flush, from where the list's stems are.
@@ -1404,7 +1456,7 @@ impl Disk {
                 let bytes = fs::symlink_metadata(&path).is_ok().then(|| read_own(&path, list_most(ANY_PAGES))).flatten();
                 self.list_before = Some((path, bytes));
             }
-            write_list(&home, to, &self.identifier, &self.list, &self.gone, self.pages).map_err(|error| error.to_string())?;
+            self.list_wrote = Some(write_list(&home, to, &self.identifier, &self.list, &self.gone, self.pages).map_err(|error| error.to_string())?);
             return match read_list(&list_path(to, &self.identifier), self.pages) {
                 Some(_) => Ok(false),
                 None => Err("the list written there did not check".into()),
@@ -1430,13 +1482,16 @@ impl Disk {
     }
 
     /// A move that did not complete, or was called off: `to` is left as it was before the move.
-    /// The files the move put there go, unless another list there names them (one that cannot be
-    /// read may: then they all stay), and this instance's list there is put back as it was (none,
-    /// or the older one).
+    /// This instance's list there is put back as it was (none, or the older one) only if it is
+    /// still the one the move wrote: another object with this identifier (a duplicated track) may
+    /// have written it since, and then the newer list stays. The files the move put there go,
+    /// unless a list that stays there names them (one that cannot be read may: then they all stay).
     pub(crate) fn take_back(&mut self, to: &Path, placed: &[PathBuf]) {
         let Ok(_one) = publication(&self.home) else { return };
         let own = list_path(to, &self.identifier);
-        let others = newest(to, ".list").into_iter().map(|file| file.2).filter(|path| named(path, 24, ".list") && *path != own);
+        let wrote = self.list_wrote.take();
+        let restore = self.list_before.take().filter(|(path, _)| *path == own && wrote.is_some() && fs::symlink_metadata(path).is_ok() && read_own(path, list_most(ANY_PAGES)) == wrote);
+        let others = newest(to, ".list").into_iter().map(|file| file.2).filter(|path| named(path, 24, ".list") && (restore.is_none() || *path != own));
         let named_there: Option<BTreeSet<Key>> = others.map(|path| read_list(&path, ANY_PAGES).map(|list| list.entries.into_values().map(|entry| entry.file))).try_fold(BTreeSet::new(), |mut all, files| {
             all.extend(files?);
             Some(all)
@@ -1448,7 +1503,7 @@ impl Disk {
                 }
             }
         }
-        if let Some((path, before)) = self.list_before.take().filter(|(path, _)| *path == own) {
+        if let Some((path, before)) = restore {
             let _ = match before {
                 Some(bytes) => put(to, &format!("{}.list", hex(&self.identifier)), &bytes).is_ok(),
                 None => unlink_checked(&path, true),
@@ -1467,7 +1522,7 @@ impl Disk {
             self.leaving = Some((old, new));
         }
         self.whole_at = None;
-        self.list_before = None;
+        (self.list_before, self.list_wrote) = (None, None);
         self.dirty = true;
     }
 
@@ -1630,6 +1685,19 @@ mod tests {
         assert_eq!(publish(&part, &final_name, b"new writer", true).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(fs::read(&part).unwrap(), b"other writer");
         assert!(!final_name.exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+    /// A write never makes a folder that is gone: one renamed away, or a drive unplugged between
+    /// the check before a write and the write (on macOS a folder made then under /Volumes would
+    /// take the drive's place on the startup disk). The write fails; the folder stays gone.
+    #[test]
+    fn a_write_never_makes_a_folder_that_is_gone() {
+        let dir = std::env::temp_dir().join(hex(&new_identifier()));
+        fs::create_dir(&dir).unwrap();
+        let gone = dir.join("unplugged");
+        assert!(put(&gone, "x.list", b"list").is_err(), "a list into a folder that is gone");
+        assert!(put_new(&gone, "x.stems", b"stems").is_err(), "a stem file into a folder that is gone");
+        assert!(!gone.exists(), "a write made the folder again");
         fs::remove_dir_all(dir).unwrap();
     }
 }

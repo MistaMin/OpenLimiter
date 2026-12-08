@@ -13,7 +13,7 @@
 use crate::record::{Answer, Record};
 use crate::store::{self, Place, Removal};
 use olm_api::SessionData;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering::{Acquire, Release}};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
@@ -25,6 +25,90 @@ pub(crate) enum Order {
     Remove { folder: Option<PathBuf>, identifier: Option<[u8; 12]> },
     /// Remove the stems in the session's folder that no list names.
     RemoveUnused { folder: Option<PathBuf> },
+    /// "Choose folder": approve it (the user's pick) and take it as the answer.
+    Choose { folder: PathBuf },
+    /// Approve the place's folder, if the place is still this one.
+    Approve { folder: Option<PathBuf>, identifier: Option<[u8; 12]> },
+    /// Forget the approval of a folder that cannot be reached.
+    Forget { folder: PathBuf },
+}
+
+/// What the worker last saw of the folders on disk, for the page: `Storage::view` only copies it.
+#[derive(Clone, Debug)]
+pub(crate) struct Look {
+    folder: Option<PathBuf>,
+    state: FolderState,
+    unreachable: Vec<PathBuf>,
+}
+
+/// Looks at the place's folder and the approved folders on disk. The worker's thread only: on a
+/// share that hangs it waits as long as the share does.
+pub(crate) fn look(home: Option<&Path>, folder: Option<PathBuf>) -> Look {
+    let state = match &folder {
+        None => FolderState::None,
+        Some(path) => match std::fs::metadata(path) {
+            Ok(data) if data.is_dir() && home.is_some_and(|home| !store::is_approved(home, path)) => FolderState::NotApproved,
+            Ok(data) if data.is_dir() && data.permissions().readonly() => FolderState::ReadOnly,
+            Ok(data) if data.is_dir() => FolderState::Available,
+            _ => FolderState::Missing,
+        },
+    };
+    store::counted();
+    Look { folder, state, unreachable: home.map(store::unreachable_approved).unwrap_or_default() }
+}
+
+/// "Choose folder", on the worker: approved for writing by the user's pick, then the answer. A
+/// folder the session cannot hold (its name is not text, or not `record::plain`) or that cannot be
+/// used is refused: the note says why.
+pub(crate) fn choose(shelf: &Shelf, folder: PathBuf) -> Option<String> {
+    let home = shelf.lock().place.home.clone();
+    let approved = match &home {
+        Some(home) => store::approve(home, &folder),
+        None => Ok(folder.clone()),
+    };
+    let refused = match approved {
+        // The session names it as picked (resolved, it would be a verbatim path on Windows);
+        // what it leads to is approved, and checked at each write (`store::is_approved`).
+        Ok(_) if Record { answer: Answer::Folder, identifier: None, folder: Some(folder.clone()) }.encode().is_some() => {
+            shelf.answer(Answer::Folder, Some(folder));
+            return None;
+        }
+        Ok(_) => "its name cannot be kept in the session".to_string(),
+        Err(error) => error.to_string(),
+    };
+    Some(format!("The folder \"{}\" cannot be used: {refused}", folder.display()))
+}
+
+/// "Approve" (or the folder of a load the user took), on the worker: only if the place is still
+/// `folder` and `identifier`.
+pub(crate) fn approve(shelf: &Shelf, folder: Option<PathBuf>, identifier: Option<[u8; 12]>) -> Option<String> {
+    let home = {
+        let hold = shelf.lock();
+        if hold.place.folder != folder || hold.place.identifier != identifier {
+            return Some(SHOWN_CHANGED.to_string());
+        }
+        hold.place.home.clone()
+    };
+    let (Some(home), Some(folder)) = (home, folder) else { return None };
+    match store::approve(&home, &folder) {
+        Ok(_) => {
+            shelf.lock().note = None;
+            shelf.moved();
+            None
+        }
+        Err(error) => Some(format!("The folder \"{}\" cannot be used: {error}", folder.display())),
+    }
+}
+
+/// "Forget folder", on the worker: the approval goes if the folder still cannot be reached
+/// (`store::forget`); no file is removed or moved.
+pub(crate) fn forget(shelf: &Shelf, folder: &Path) -> Option<String> {
+    let home = shelf.lock().place.home.clone()?;
+    let name = place_name(&Some(folder.to_path_buf()));
+    Some(match store::forget(&home, folder) {
+        Ok(()) => format!("Forgot the folder {name}: nothing in it was removed; if it comes back, you are asked again"),
+        Err(error) => format!("The folder {name} was not forgotten: {error}"),
+    })
 }
 
 /// A place in the page's words.
@@ -35,11 +119,13 @@ pub(crate) fn place_name(to: &Option<PathBuf>) -> String {
     }
 }
 
-/// What the page says of a removal.
-pub(crate) fn removal_note(done: Removal) -> String {
-    match done.left {
-        0 => format!("Removed {} files", done.removed),
-        left => format!("Removed {} files; {left} left (in use, or not OpenLimiter's)", done.removed),
+/// What the page says of a removal; `unreachable` are the approved folders that cannot be reached
+/// (while there is one, what lists may name stays).
+pub(crate) fn removal_note(done: Removal, unreachable: &[PathBuf]) -> String {
+    match (done.left, unreachable.first()) {
+        (0, _) => format!("Removed {} files", done.removed),
+        (left, Some(folder)) => format!("Removed {} files; {left} left: the approved folder {} cannot be reached, and its lists may name them", done.removed, place_name(&Some(folder.clone()))),
+        (left, None) => format!("Removed {} files; {left} left (in use, or not OpenLimiter's)", done.removed),
     }
 }
 
@@ -68,6 +154,8 @@ pub(crate) struct Hold {
     pub(crate) mover: bool,
     /// The store's last write meant for the folder went to the holding place instead.
     pub(crate) fell_back: bool,
+    /// What the worker last saw of the folders (`look`).
+    pub(crate) look: Option<Look>,
 }
 
 impl Hold {
@@ -179,6 +267,22 @@ impl Shelf {
         hold.note = Some(format!("Moving the stems to {} failed: {why}. They stay where they were", place_name(&to)));
     }
 
+    /// The user's answer: the record names it at once, or, while stems are kept on disk, once they
+    /// are all there (the worker moves them).
+    pub(crate) fn answer(&self, answer: Answer, folder: Option<PathBuf>) {
+        let mut hold = self.lock();
+        if hold.mover && hold.place.identifier.is_some() {
+            // The stems go first; the record names the new place once they are all there.
+            hold.note = Some(format!("Moving the stems to {}…", place_name(&folder)));
+            (hold.moving, hold.owns) = (Some(folder), true);
+            return;
+        }
+        (hold.answer, hold.owns, hold.note) = (answer, true, None);
+        hold.place.folder = folder;
+        hold.write();
+        self.moved();
+    }
+
     /// The session from now on; what it holds is taken as a load is.
     pub(crate) fn attach(&self, session: Arc<dyn SessionData>) {
         self.lock().session = Some(Arc::clone(&session));
@@ -219,22 +323,26 @@ pub struct StorageView {
     pub identifier: Option<[u8; 12]>,
     /// What the last operation did, or why an answer was refused.
     pub note: Option<String>,
+    /// The approved folders that cannot be reached now: while there is one, Remove and Clean up
+    /// remove nothing that lists may name. The page names it and offers to forget it.
+    pub unreachable: Vec<PathBuf>,
 }
 
 impl Storage {
-    /// What the page shows. Looks at the folder on disk: call it at the page's pace, not per sample.
+    /// What the page shows, as the worker last saw the folders: no file system call, so the
+    /// editor may call it on every frame.
     pub fn view(&self) -> StorageView {
         let hold = self.0.lock();
         let folder = hold.place.folder.clone().filter(|_| hold.answer == Answer::Folder);
-        // Read-only: its permission bits say so, or a write meant for it went to the holding place.
-        let folder_state = match &folder {
-            None => FolderState::None,
-            Some(path) => match std::fs::metadata(path) {
-                Ok(data) if data.is_dir() && hold.place.home.as_deref().is_some_and(|home| !store::is_approved(home, path)) => FolderState::NotApproved,
-                Ok(data) if data.is_dir() && (hold.fell_back || data.permissions().readonly()) => FolderState::ReadOnly,
-                Ok(data) if data.is_dir() => FolderState::Available,
-                _ => FolderState::Missing,
-            },
+        // As the worker last saw it (`look`): no file system call here, on the host's main thread.
+        // Read-only also when a write meant for it went to the holding place. Not looked at yet
+        // (the worker does within a pass): taken as there.
+        let seen = hold.look.as_ref().filter(|look| look.folder == hold.place.folder).map(|look| look.state);
+        let folder_state = match (&folder, seen) {
+            (None, _) => FolderState::None,
+            (Some(_), Some(FolderState::Available)) if hold.fell_back => FolderState::ReadOnly,
+            (Some(_), Some(state)) => state,
+            (Some(_), None) => FolderState::Available,
         };
         // A write the host refused (with ARA, one from the worker's thread) is done again from here:
         // the page asks on the host's main thread.
@@ -245,7 +353,8 @@ impl Storage {
         // has asked since): the page says so.
         let unsaved = hold.record().is_some_and(|record| hold.session.as_ref().is_some_and(|session| Record::decode(&session.get()) != Some(record)));
         let note = if unsaved { Some(UNSAVED.to_string()) } else { hold.note.clone() };
-        StorageView { answer: hold.answer, folder, folder_state, loaded: hold.loaded.clone(), identifier: hold.place.identifier, note }
+        let unreachable = hold.look.as_ref().map(|look| look.unreachable.clone()).unwrap_or_default();
+        StorageView { answer: hold.answer, folder, folder_state, loaded: hold.loaded.clone(), identifier: hold.place.identifier, note, unreachable }
     }
 
     /// "Choose folder", "Locate", "Choose another": the stems are kept in `folder` from now on;
@@ -253,20 +362,8 @@ impl Storage {
     /// A folder the session cannot hold (its name is not text, or not `record::plain`) or that
     /// cannot be used is refused, and the page says so.
     pub fn choose_folder(&self, folder: PathBuf) {
-        // Picked by the user on this computer: approved for writing by that act.
-        let home = self.0.lock().place.home.clone();
-        let approved = match &home {
-            Some(home) => store::approve(home, &folder),
-            None => Ok(folder.clone()),
-        };
-        let refused = match approved {
-            // The session names it as picked (resolved, it would be a verbatim path on Windows);
-            // what it leads to is approved, and checked at each write (`store::is_approved`).
-            Ok(_) if Record { answer: Answer::Folder, identifier: None, folder: Some(folder.clone()) }.encode().is_some() => return self.answer(Answer::Folder, Some(folder)),
-            Ok(_) => "its name cannot be kept in the session".to_string(),
-            Err(error) => error.to_string(),
-        };
-        self.0.lock().note = Some(format!("The folder \"{}\" cannot be used: {refused}", folder.display()));
+        // Approved for writing by that act, on the worker (`choose`).
+        self.0.lock().orders.push(Order::Choose { folder });
     }
 
     /// "Use this folder here": the session's folder, read until now, is written to and removed
@@ -274,22 +371,13 @@ impl Storage {
     /// "Approve": the session's folder, if it is still the one `shown` (the view the page showed
     /// when it was clicked); else nothing, and the note says why.
     pub fn approve_folder(&self, shown: &StorageView) {
-        let (home, folder) = {
-            let mut hold = self.0.lock();
-            if hold.place.folder != shown.folder || hold.place.identifier != shown.identifier {
-                hold.note = Some(SHOWN_CHANGED.to_string());
-                return;
-            }
-            (hold.place.home.clone(), hold.place.folder.clone())
-        };
-        let (Some(home), Some(folder)) = (home, folder) else { return };
-        match store::approve(&home, &folder) {
-            Ok(_) => {
-                self.0.lock().note = None;
-                self.0.moved();
-            }
-            Err(error) => self.0.lock().note = Some(format!("The folder \"{}\" cannot be used: {error}", folder.display())),
+        let mut hold = self.0.lock();
+        if hold.place.folder != shown.folder || hold.place.identifier != shown.identifier {
+            hold.note = Some(SHOWN_CHANGED.to_string());
+            return;
         }
+        let order = Order::Approve { folder: hold.place.folder.clone(), identifier: hold.place.identifier };
+        hold.orders.push(order);
     }
 
     /// "Keep them on this computer": the holding place, and no more questions.
@@ -298,18 +386,7 @@ impl Storage {
     }
 
     fn answer(&self, answer: Answer, folder: Option<PathBuf>) {
-        let mut hold = self.0.lock();
-        if hold.mover && hold.place.identifier.is_some() {
-            // The stems go first; the record names the new place once they are all there.
-            hold.note = Some(format!("Moving the stems to {}…", place_name(&folder)));
-            (hold.moving, hold.owns) = (Some(folder), true);
-            return;
-        }
-        (hold.answer, hold.owns, hold.note) = (answer, true, None);
-        hold.place.folder = folder;
-        hold.write();
-        drop(hold);
-        self.0.moved();
+        self.0.answer(answer, folder);
     }
 
     /// The load's record replaces this instance's: its place, its answer, its identifier. The
@@ -324,12 +401,14 @@ impl Storage {
         }
         let Some(record) = hold.loaded.take() else { return };
         hold.moving = None;
-        if let (Some(home), Some(folder)) = (&hold.place.home, &record.folder) {
-            let _ = store::approve(home, folder);
-        }
+        let approve = record.folder.is_some();
         hold.take(record);
+        if approve {
+            // Approved on the worker, if the place is still this one then.
+            let order = Order::Approve { folder: hold.place.folder.clone(), identifier: hold.place.identifier };
+            hold.orders.push(order);
+        }
         hold.write();
-        drop(hold);
         self.0.moved();
     }
 
@@ -347,7 +426,22 @@ impl Storage {
         self.0.lock().orders.push(Order::Remove { folder: shown.folder.clone(), identifier: shown.identifier });
     }
 
+    /// "Forget folder": the approval of the first folder `shown` named as unreachable goes, if it
+    /// still cannot be reached. No file is removed or moved; if the folder comes back, the page asks
+    /// about it again. The note says what was done.
+    pub fn forget_folder(&self, shown: &StorageView) {
+        if let Some(folder) = shown.unreachable.first() {
+            self.0.lock().orders.push(Order::Forget { folder: folder.clone() });
+        }
+    }
+
     /// Removes the stems in the session's folder that no list names any more, if it is still `shown`'s.
+    /// Tests only: the file system looks this thread made through the store (none from the page).
+    #[doc(hidden)]
+    pub fn looks_on_this_thread() -> u64 {
+        store::looks_here()
+    }
+
     pub fn remove_unused(&self, shown: &StorageView) {
         self.0.lock().orders.push(Order::RemoveUnused { folder: shown.folder.clone() });
     }
