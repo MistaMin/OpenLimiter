@@ -87,12 +87,23 @@ impl Default for LinearCrossover {
     }
 }
 
+/// The kernel length `prepare` takes at a rate.
+fn kernel_len(sample_rate: f32) -> usize {
+    ((KERNEL_S * f64::from(sample_rate)) as usize).next_power_of_two().clamp(1 << 9, 1 << 16)
+}
+
+/// The latency a crossover prepared at this rate has.
+pub fn latency_at(sample_rate: f32) -> usize {
+    let sample_rate = if sample_rate.is_finite() && sample_rate >= 8_000.0 { sample_rate } else { 48_000.0 };
+    kernel_len(sample_rate) / PARTS * (1 + PARTS / 2)
+}
+
 impl LinearCrossover {
     /// Allocates for this rate. The kernel is 4096 samples at 44.1 and 48 kHz and scales with the rate.
     pub fn prepare(&mut self, sample_rate: f32) {
         let sample_rate = if sample_rate.is_finite() && sample_rate >= 8_000.0 { sample_rate } else { 48_000.0 };
         self.sr = f64::from(sample_rate);
-        let len = ((KERNEL_S * self.sr) as usize).next_power_of_two().clamp(1 << 9, 1 << 16);
+        let len = kernel_len(sample_rate);
         let block = len / PARTS;
         self.block = block;
         self.conv = Some(Fft::new((2 * block).trailing_zeros()));

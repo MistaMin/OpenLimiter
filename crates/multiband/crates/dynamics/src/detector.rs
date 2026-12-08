@@ -27,6 +27,17 @@ pub struct Detector {
 }
 
 impl Detector {
+    /// Takes over `other`'s key filter, RMS and level hold state. Never allocates.
+    pub fn adopt(&mut self, other: &Self) {
+        for (hold, from) in self.hold.iter_mut().zip(&other.hold) {
+            hold.copy_from(from);
+        }
+        self.hp = other.hp;
+        self.lp = other.lp;
+        self.boost = other.boost;
+        self.ms = other.ms;
+    }
+
     /// Allocates the level hold for this rate.
     pub fn alloc(&mut self, sr: f64) {
         self.hold_len = (LEVEL_HOLD_MS * 1e-3 * sr).round().max(1.0) as usize;

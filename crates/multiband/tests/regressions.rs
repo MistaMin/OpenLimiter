@@ -1,6 +1,6 @@
 //! A live change of band count, crossover slope or Zero Latency: the old path sounds until the
 //! new one is filled, then the two cross-fade. No silence, no hole in the level, no click.
-use multiband::{Multiband, LAYOUT, MAX_BANDS, P_BAND_COUNT, P_XOVER_SLOPE, P_ZERO_LATENCY};
+use multiband::{lat_fade_samples, Multiband, LAT_FADE_MS, LAYOUT, MAX_BANDS, P_BAND_COUNT, P_XOVER_SLOPE, P_ZERO_LATENCY};
 use olm_api::Module;
 
 const BLOCK: usize = 128;
@@ -290,9 +290,12 @@ fn live_band_count_switch_has_no_silence() {
     assert!(longest <= 1, "{longest} samples");
 }
 
-/// `latency()` is the delay of what is heard, at every sample. One band with everything off is a
-/// pure delay, so the output says which delay it carries: the old one until the middle of the
-/// cross-fade, the new one from there, and `latency()` changes on that sample.
+/// `latency()` is the delay of what is heard, and a Zero Latency write moves it in its own block.
+/// One band with everything off is a pure delay, so the output says which delay it carries: the
+/// old one until the write, a linear fade of `LAT_FADE_MS` (the code's own figure,
+/// `lat_fade_samples`) in which the new delay's share only rises, and from the fade's end the new
+/// delay alone, exactly. (Until 703dab6 the figure moved in the middle of the 10 ms cross-fade,
+/// 64 to 96 ms after the write, and the old delay held until then.)
 #[test]
 fn latency_changes_in_the_middle_of_the_cross_fade() {
     for rate in [44_100.0f32, 48_000.0, 96_000.0] {
@@ -327,6 +330,10 @@ fn latency_changes_in_the_middle_of_the_cross_fade() {
             assert!(old != new && (old == 0) != (new == 0), "{old} -> {new}");
             let changed = latencies.iter().position(|&l| l == new).unwrap();
             assert!(latencies[..changed].iter().all(|&l| l == old) && latencies[changed..].iter().all(|&l| l == new));
+            assert_eq!(changed, at, "{rate} Hz: the figure moves in the block of the write");
+            let fade = lat_fade_samples(rate);
+            assert_eq!(fade, (LAT_FADE_MS * 1e-3 * rate).round() as usize);
+            let mut rising = 0.0f32;
             let delayed = |i: usize, d: usize| if i >= d { input[i - d] } else { 0.0 };
             let mut mixed = 0usize;
             for (i, &heard) in out.iter().enumerate().skip(old.max(new)) {
@@ -338,12 +345,19 @@ fn latency_changes_in_the_middle_of_the_cross_fade() {
                     let mix = (heard - a) / (b - a);
                     if i < changed {
                         assert!(mix < 0.51, "{rate} Hz sample {i}: {mix} of the new path before latency() moved");
+                    } else if i < changed + fade {
+                        assert!(mix >= rising - 1e-4, "{rate} Hz sample {i}: the new share fell back from {rising} to {mix}");
+                        rising = rising.max(mix);
                     } else {
-                        assert!(mix > 0.49, "{rate} Hz sample {i}: {mix} of the new path after latency() moved");
+                        assert!(mix > 0.49, "{rate} Hz sample {i}: {mix} of the new path after the fade");
                     }
                 }
+                if i < changed {
+                    assert_eq!(heard.to_bits(), a.to_bits(), "{rate} Hz sample {i}: not the old delay before the write");
+                } else if i >= changed + fade {
+                    assert_eq!(heard.to_bits(), b.to_bits(), "{rate} Hz sample {i}: not the new delay after the fade");
+                }
             }
-            let fade = (0.01 * rate) as usize;
             assert!(mixed > fade * 9 / 10 && mixed <= fade + 1, "{rate} Hz: {mixed} samples between the two delays");
         }
     }
