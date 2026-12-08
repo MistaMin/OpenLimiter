@@ -173,6 +173,8 @@ pub(crate) struct Shared {
     pub(crate) loading: AtomicU32,
     /// Whether what was analysed is on disk (`store::KEPT_*`).
     pub(crate) kept: AtomicU32,
+    /// Asks answered: what they found is in the updates before this count goes up.
+    pub(crate) answers: AtomicU64,
 }
 
 pub(crate) struct Worker {
@@ -187,11 +189,29 @@ pub(crate) struct Worker {
     pub(crate) arrivals: ring::Consumer<Arrival>,
     /// Tools the audio thread cannot use, back to where they can be freed.
     pub(crate) scrap: ring::Producer<Box<dyn Module>>,
+    asks: ring::Producer<Ask>,
+    /// Asks sent; the worker counts those it answered in `Shared::answers`.
+    pub(crate) asked: u64,
     thread: Option<JoinHandle<()>>,
 }
 
+/// An offline render's question, before it plays a page that has no stems for its audio: which
+/// stored page begins as this audio does (`len` frames, `store::PREFIX` at least).
+#[derive(Clone, Copy)]
+pub(crate) struct Ask {
+    pub(crate) index: usize,
+    pub(crate) len: usize,
+    pub(crate) frames: [[f32; 2]; ASK],
+}
+
+/// The most frames an `Ask` carries: enough to tell versions apart that begin alike.
+pub(crate) const ASK: usize = 64;
+/// Pages lent ahead after one found by how it begins: the next ones in its file.
+const AHEAD: usize = 4;
+
 /// The worker's ends of the rings.
 struct Ends {
+    asks: ring::Consumer<Ask>,
     capture: ring::Consumer<Chunk>,
     updates: ring::Producer<(u32, Update)>,
     trash: ring::Consumer<Page>,
@@ -215,7 +235,8 @@ impl Worker {
         let (orders, orders_rx) = ring::channel(tools);
         let (arrivals_tx, arrivals) = ring::channel(tools);
         let (scrap, scrap_rx) = ring::channel(tools);
-        let ends = Ends { capture: capture_rx, updates: updates_tx, trash: trash_rx, mixes: mixes_rx, orders: orders_rx, arrivals: arrivals_tx, scrap: scrap_rx };
+        let (asks, asks_rx) = ring::channel(16);
+        let ends = Ends { asks: asks_rx, capture: capture_rx, updates: updates_tx, trash: trash_rx, mixes: mixes_rx, orders: orders_rx, arrivals: arrivals_tx, scrap: scrap_rx };
         let shared = Arc::new(Shared {
             stop: AtomicBool::new(false),
             state: AtomicU32::new(STATE_EMPTY),
@@ -230,13 +251,27 @@ impl Worker {
             missed: AtomicU32::new(0),
             loading: AtomicU32::new(disk.as_ref().map_or(0, Disk::pending)),
             kept: AtomicU32::new(store::KEPT_NOTHING),
+            answers: AtomicU64::new(0),
         });
         let state = Arc::clone(&shared);
         let thread = thread::Builder::new()
             .name("stem-master".into())
             .spawn(move || run(rate, max_pages, &state, &plan, ends, disk, restored, shelf))
             .ok()?;
-        Some(Self { shared, capture, updates, trash, mixes, orders, arrivals, scrap, thread: Some(thread) })
+        Some(Self { shared, capture, updates, trash, mixes, orders, arrivals, scrap, asks, asked: 0, thread: Some(thread) })
+    }
+
+    /// Asks for a stored page by how it begins (offline renders only), and wakes the worker. False
+    /// when the ring is full: the page is not asked for.
+    pub(crate) fn ask(&mut self, ask: Ask) -> bool {
+        let sent = self.asks.push(ask).is_ok();
+        if sent {
+            self.asked += 1;
+            if let Some(thread) = &self.thread {
+                thread.thread().unpark();
+            }
+        }
+        sent
     }
 
     /// Hands captured input to the worker. A full ring loses the chunk (that stretch is not
@@ -444,6 +479,22 @@ impl Store {
     }
 
     /// Takes a page out of the store altogether, as if its place had never been captured.
+    /// A page found by how it begins, for an offline render: lent at `index`, over what is lent
+    /// there (stems of another version of the song), never over audio captured there. The audio
+    /// thread's slot takes it in place of the one it had; the instance's list is left as it is.
+    fn lend_over(&mut self, index: usize, page: Page, mix: Mix) -> bool {
+        match self.pages.get(&index) {
+            _ if index >= self.max_pages => return false,
+            Some(there) if there.lent.is_none() => return false,
+            Some(_) => {}
+            None => (self.full, self.analysed) = (self.full + 1, self.analysed + 1),
+        }
+        let audio: Box<[[f32; 2]]> = mix.clone();
+        self.pages.insert(index, Captured { audio, covered: [u64::MAX; PAGE / 64], count: PAGE, analysed: true, looked: true, lent: Some(Box::new([0; PAGE / 64])) });
+        self.outbox.push_back(Update::Lend(index, page, mix));
+        true
+    }
+
     fn remove(&mut self, index: usize) {
         if let Some(page) = self.pages.remove(&index) {
             self.full -= u64::from(page.count == PAGE);
@@ -522,7 +573,9 @@ impl Store {
 #[allow(clippy::too_many_arguments)]
 fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, disk: Option<Disk>, restored: Restored, shelf: (Arc<Shelf>, u32)) {
     let (shelf, mut seen) = shelf;
-    let Ends { mut capture, mut updates, mut trash, mut mixes, mut orders, mut arrivals, mut scrap } = ends;
+    let Ends { mut asks, mut capture, mut updates, mut trash, mut mixes, mut orders, mut arrivals, mut scrap } = ends;
+    // Asks answered; told once what they found is on its way to the audio thread.
+    let mut answered = 0u64;
     let mut made: VecDeque<Arrival> = VecDeque::new();
     let mut store = Store { pages: BTreeMap::new(), max_pages, outbox: VecDeque::new(), full: 0, analysed: 0, job: 0..0, stale: false, fresh: false };
     let mut disk = disk;
@@ -643,6 +696,18 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
                 }
             }
         }
+        // An offline render asks for stored pages by how they begin, before it plays them.
+        while let Some(ask) = asks.pop() {
+            if let Some(disk) = &mut disk {
+                for Lent { index, page, mix, .. } in disk.by_start(ask.index, &ask.frames[..ask.len.min(ASK)], AHEAD) {
+                    if store.lend_over(index, page, mix) {
+                        shared.found.fetch_add(1, Release);
+                    }
+                }
+            }
+            answered += 1;
+            busy = true;
+        }
         // In batches: a render that is faster than the worker must not keep it from the tools,
         // the pages and the end of its thread.
         for _ in 0..BATCH {
@@ -691,6 +756,9 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
                 break;
             }
             unscoped = unscoped.saturating_sub(1);
+        }
+        if store.outbox.is_empty() {
+            shared.answers.store(answered, Release);
         }
 
         // What is on disk for this instance: the model's identity first (a large model is hashed

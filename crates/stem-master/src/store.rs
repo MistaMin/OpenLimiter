@@ -476,6 +476,94 @@ pub(crate) fn read_stems(dir: &Path, file: &Key, wanted: &[Entry]) -> Vec<Option
     pages
 }
 
+/// How many frames at the start of a page the index of stored pages is keyed by.
+pub(crate) const PREFIX: usize = 16;
+/// The most pages the index of stored pages holds for one folder: about 100 minutes of song at
+/// 44.1 kHz, about 6 MB. It takes stem files in newest first; when a new file comes and it is
+/// full, it starts again from the newest. Pages of files that are not in it are found only by
+/// their content, once their audio has gone by (and the page says so).
+pub(crate) const INDEX_MOST: usize = 1 << 16;
+
+/// The start of a page as a number, for the index: its first `PREFIX` frames, to the bit.
+pub(crate) fn start_key(frames: &[[f32; 2]]) -> Option<u64> {
+    (frames.len() >= PREFIX).then(|| frames[..PREFIX].iter().flatten().fold(0xcbf2_9ce4_8422_2325u64, |hash, sample| (hash ^ u64::from(sample.to_bits())).wrapping_mul(0x0100_0000_01b3)))
+}
+
+/// The stored pages of one folder by how their audio begins (`start_key`): what an offline
+/// render looks a page up by when it has no stems for the audio that plays there.
+#[derive(Default)]
+pub(crate) struct Starts {
+    pub(crate) pages: HashMap<u64, Vec<Entry>>,
+    pub(crate) files: std::collections::HashSet<Key>,
+    pub(crate) count: usize,
+    looked: Option<Instant>,
+}
+
+impl Starts {
+    /// Takes in the stem files of `dir` it does not hold yet, newest first, up to `most` pages;
+    /// when there are new ones and it is full, it starts again from the newest.
+    pub(crate) fn take_in(&mut self, dir: &Path, most: usize) {
+        let files = newest(dir, ".stems");
+        let new = files.iter().any(|file| key_of(&file.2).is_some_and(|key| !self.files.contains(&key)));
+        if !new {
+            return;
+        }
+        if self.count >= most {
+            (self.pages, self.files, self.count) = (HashMap::new(), std::collections::HashSet::new(), 0);
+        }
+        for (_, _, path) in files {
+            if self.count >= most {
+                break;
+            }
+            let Some(file) = key_of(&path).filter(|file| !self.files.contains(file)) else { continue };
+            let Some(starts) = page_starts(&path) else { continue };
+            self.files.insert(file);
+            for (start, entry) in starts.into_iter().take(most - self.count) {
+                self.pages.entry(start).or_default().push(entry);
+                self.count += 1;
+            }
+        }
+    }
+}
+
+/// The index of each folder, shared by every instance in this process: filled when an offline
+/// render first asks, and brought up to date at most once a second.
+static STARTS: Mutex<Vec<(PathBuf, Starts)>> = Mutex::new(Vec::new());
+
+/// The stored pages in `dir` whose audio begins as `start` says.
+fn by_start_in(dir: &Path, start: u64) -> Vec<Entry> {
+    let Ok(mut all) = STARTS.lock() else { return Vec::new() };
+    let at = match all.iter().position(|(of, _)| of == dir) {
+        Some(at) => at,
+        None => {
+            all.push((dir.to_path_buf(), Starts::default()));
+            all.len() - 1
+        }
+    };
+    let starts = &mut all[at].1;
+    if starts.looked.is_none_or(|looked| looked.elapsed() >= Duration::from_secs(1)) {
+        starts.looked = Some(Instant::now());
+        starts.take_in(dir, INDEX_MOST);
+    }
+    starts.pages.get(&start).cloned().unwrap_or_default()
+}
+
+/// Each page of a stem file of this store's, with how its audio begins (`start_key`). Only the
+/// head of each slot is read; what a page is, is checked when it is read whole.
+fn page_starts(path: &Path) -> Option<Vec<(u64, Entry)>> {
+    let file_key = key_of(path)?;
+    let (mut file, count) = open_stems(path)?;
+    let mut head = [0u8; 40 + PREFIX * 8];
+    let mut out = Vec::with_capacity(count);
+    for slot in 0..count {
+        file.seek(SeekFrom::Start((STEMS_HEAD + slot * SLOT) as u64)).ok()?;
+        file.read_exact(&mut head).ok()?;
+        let frames: Vec<[f32; 2]> = head[40..].chunks_exact(8).map(|frame| [f32::from_le_bytes([frame[0], frame[1], frame[2], frame[3]]), f32::from_le_bytes([frame[4], frame[5], frame[6], frame[7]])]).collect();
+        out.push((start_key(&frames)?, Entry { key: head[..32].try_into().ok()?, file: file_key, slot: slot as u32, sum: head[32..40].try_into().ok()? }));
+    }
+    Some(out)
+}
+
 /// A list as it is on disk: the rate and the model its stems belong to, and its pages by their
 /// place on the timeline.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1164,6 +1252,32 @@ impl Disk {
         self.read_lists(&[folder]);
         self.pin_waiting();
         true
+    }
+
+    /// For an offline render: a stored page, in this instance's folders, whose audio begins as
+    /// `frames` does (`PREFIX` of them at least) and is these frames to the bit, of this rate and
+    /// model; lent at `index`, with the pages after it in its file (an analysis is a run of the
+    /// timeline), up to `ahead` more, each at the next place. All of them are proven as they play.
+    pub(crate) fn by_start(&mut self, index: usize, frames: &[[f32; 2]], ahead: usize) -> Vec<Lent> {
+        let Some(start) = start_key(frames).filter(|_| self.identified) else { return Vec::new() };
+        let (rate, model) = (self.list.rate, self.list.model);
+        let dirs: Vec<PathBuf> = self.dirs().map(Path::to_path_buf).collect();
+        for dir in dirs {
+            for entry in by_start_in(&dir, start) {
+                let Some((page, mix)) = read_stems(&dir, &entry.file, &[entry]).pop().flatten() else { continue };
+                if mix[..frames.len()] != *frames || page_key(&mix[..], rate, &model) != entry.key {
+                    continue;
+                }
+                let mut lent = vec![Lent { index, page, mix, proven: false }];
+                let following: Vec<Entry> = stem_entries(&stems_path(&dir, &entry.file)).unwrap_or_default().into_iter().skip(entry.slot as usize + 1).take(ahead).collect();
+                for (next, read) in following.iter().zip(read_stems(&dir, &entry.file, &following)) {
+                    let Some((page, mix)) = read.filter(|(_, mix)| page_key(&mix[..], rate, &model) == next.key) else { break };
+                    lent.push(Lent { index: index + lent.len(), page, mix, proven: false });
+                }
+                return lent;
+            }
+        }
+        Vec::new()
     }
 
     /// The holding place.

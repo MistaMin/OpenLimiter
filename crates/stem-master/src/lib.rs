@@ -37,7 +37,7 @@ use std::sync::atomic::Ordering::{Acquire, Release};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
-use worker::{Arrival, Chunk, Make, Plan, ToolPlan, Update, Worker, CHUNK, FLOOR, MATCH, WARM_S};
+use worker::{Arrival, Ask, Chunk, Make, Plan, ToolPlan, Update, Worker, ASK, CHUNK, FLOOR, MATCH, WARM_S};
 use store::Mix;
 pub use store::{holding_place, Place, HOLDING_PLACE_LIMIT, KEPT_FAILED, KEPT_NOTHING, KEPT_ON_DISK};
 pub use worker::{ERROR_ENGINE, ERROR_MODEL_UNUSABLE, ERROR_NONE, ERROR_NO_MODEL, ERROR_STEM_NAMES, STATE_ANALYSING, STATE_CAPTURED, STATE_EMPTY, STATE_ERROR, STATE_READY};
@@ -650,6 +650,9 @@ pub struct StemMaster {
     proof: Vec<f32>,
     /// How many samples in a row were, to the bit, the audio a lent page was made from.
     same: usize,
+    /// A page that must be looked up by how it begins and started in the last frames of the
+    /// buffer before (fewer than `store::PREFIX`): its place and those frames.
+    tail: Option<(usize, usize, [[f32; 2]; store::PREFIX])>,
     playing: bool,
     position: i64,
     offline: bool,
@@ -737,6 +740,7 @@ impl StemMaster {
             mix_scrap: None,
             proof: Vec::new(),
             same: 0,
+            tail: None,
             playing: false,
             position: 0,
             offline: false,
@@ -918,6 +922,63 @@ impl StemMaster {
         }
     }
 
+    /// In an offline render, a page that starts in this buffer and has no stems for the audio that
+    /// plays (none, or lent stems of other audio) is looked for among the stored pages by how it
+    /// begins, and waited for (within the offline budget): a version of a song put back where
+    /// other versions were analysed has its own stems in its first render. A page that starts in
+    /// the last frames of the buffer (fewer than `store::PREFIX`) is asked for with the next one:
+    /// its frames until then, and the proof's run after them, pass without stems. Never in real time.
+    fn ask_starts(&mut self, left: &[f32], right: &[f32]) {
+        let Some(position) = self.playing.then(|| usize::try_from(self.position).ok()).flatten() else { return };
+        let n = left.len().min(right.len());
+        let frame = |at: usize| [left[at], right[at]];
+        let mut asks: [Option<Ask>; 4] = [None; 4];
+        // A page that started at the end of the buffer before: its frames then, and these.
+        if let Some((index, len, kept)) = self.tail.take().filter(|(index, len, _)| index * PAGE + len == position) {
+            let mut ask = Ask { index, len: (len + n).min(ASK), frames: [[0.0; 2]; ASK] };
+            ask.frames[..len].copy_from_slice(&kept[..len]);
+            (len..ask.len).for_each(|i| ask.frames[i] = frame(i - len));
+            asks[0] = Some(ask);
+        }
+        let mut start = position.div_ceil(PAGE) * PAGE;
+        while start < position + n {
+            let (index, at) = (start / PAGE, start - position);
+            start += PAGE;
+            let unknown = match (self.pages.get(index), self.lent.get(index)) {
+                (Some(None), _) => true,
+                (Some(Some(_)), Some(Some(mix))) => (0..store::PREFIX.min(n - at)).any(|i| mix[i] != frame(at + i)),
+                _ => false,
+            };
+            if !unknown {
+                continue;
+            }
+            if n - at < store::PREFIX {
+                let mut kept = [[0.0; 2]; store::PREFIX];
+                (0..n - at).for_each(|i| kept[i] = frame(at + i));
+                self.tail = Some((index, n - at, kept));
+                continue;
+            }
+            let mut ask = Ask { index, len: (n - at).min(ASK), frames: [[0.0; 2]; ASK] };
+            (0..ask.len).for_each(|i| ask.frames[i] = frame(at + i));
+            if let Some(free) = asks.iter_mut().find(|slot| slot.is_none()) {
+                *free = Some(ask);
+            }
+        }
+        let Some(worker) = &mut self.worker else { return };
+        let sent = asks.into_iter().flatten().filter(|ask| worker.ask(*ask)).count();
+        if sent == 0 {
+            return;
+        }
+        let deadline = Instant::now() + OFFLINE_BUDGET;
+        let waiting = |worker: &Option<Worker>| worker.as_ref().is_some_and(|worker| worker.shared.answers.load(Acquire) < worker.asked);
+        while waiting(&self.worker) && Instant::now() < deadline {
+            // rt-lint: allow(RT-4) offline render only: waiting is what makes the render repeatable
+            std::thread::sleep(Duration::from_micros(200));
+            self.poll();
+        }
+        self.poll();
+    }
+
     /// Puts every tool where its switch and its stem ask for, at once: for when nothing is heard.
     fn settle(&mut self) {
         for tool in &mut self.tools {
@@ -1042,6 +1103,7 @@ impl StemMaster {
         self.poll();
         if self.offline {
             self.await_pages();
+            self.ask_starts(left, right);
         }
         let n = left.len().min(right.len());
         let side = side.filter(|(l, r)| l.len() >= n && r.len() >= n);

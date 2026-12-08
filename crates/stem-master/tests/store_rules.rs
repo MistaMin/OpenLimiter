@@ -845,3 +845,30 @@ fn a_folder_that_comes_back_is_read_again() {
     let lent = next.restore(0, u64::MAX, Duration::from_secs(5));
     assert!(lent.len() == 1 && lent[0].page[..] == kept[..], "its stems are read");
 }
+
+/// Host round finding A7-F: the index of stored pages by how they begin holds at most `most`
+/// pages, the newest files' first; a new file when it is full starts it again from the newest.
+#[test]
+fn the_index_of_page_starts_is_bounded_and_holds_the_newest() {
+    let dir = Scratch::new("starts");
+    let mut disk = dir.disk(Some([30; 12]));
+    fs::create_dir_all(dir.home()).unwrap();
+    let levels = [[0.25, 0.0, 0.0, 0.0], [0.5, 0.0, 0.0, 0.0], [0.125, 0.0, 0.0, 0.0], [0.375, 0.0, 0.0, 0.0]];
+    let base = SystemTime::now() - Duration::from_secs(100);
+    let mut add = |k: usize| {
+        let before = stems_files(&dir.home());
+        keep(&mut disk, k, [40 + k as u8; 32], levels[k]);
+        let file = stems_files(&dir.home()).into_iter().find(|file| !before.contains(file)).unwrap();
+        fs::File::options().write(true).open(&file).unwrap().set_modified(base + Duration::from_secs(k as u64)).unwrap();
+    };
+    (0..3).for_each(&mut add);
+    let start = |k: usize| start_key(&vec![[levels[k].iter().sum::<f32>(); 2]; PREFIX]).unwrap();
+    let mut starts = Starts::default();
+    starts.take_in(&dir.home(), 2);
+    assert_eq!(starts.count, 2);
+    assert!(starts.pages.contains_key(&start(2)) && starts.pages.contains_key(&start(1)) && !starts.pages.contains_key(&start(0)), "the newest two");
+    add(3);
+    starts.take_in(&dir.home(), 2);
+    assert_eq!(starts.count, 2);
+    assert!(starts.pages.contains_key(&start(3)) && starts.pages.contains_key(&start(2)) && !starts.pages.contains_key(&start(1)), "full: started again from the newest");
+}

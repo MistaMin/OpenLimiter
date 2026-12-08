@@ -728,10 +728,10 @@ fn storage_line(view: &StorageView) -> (String, bool, Vec<(&'static str, Answer)
     let name = |folder: &Option<std::path::PathBuf>| folder.as_ref().and_then(|f| f.file_name()).map_or_else(String::new, |n| n.to_string_lossy().into_owned());
     if let Some(loaded) = &view.loaded {
         let place = |answer: StoreAnswer, folder: &Option<std::path::PathBuf>| match (answer, folder) {
-            (StoreAnswer::Folder, Some(_)) => format!("\"{}\"", name(folder)),
-            _ => "this computer".to_string(),
+            (StoreAnswer::Folder, Some(_)) => format!("in \"{}\"", name(folder)),
+            _ => "on this computer".to_string(),
         };
-        let text = format!("A loaded session or preset keeps its stems in {}; these are in {}", place(loaded.answer, &loaded.folder), place(view.answer, &view.folder));
+        let text = format!("A loaded session or preset keeps its stems {}; these are {}", place(loaded.answer, &loaded.folder), place(view.answer, &view.folder));
         return (text, true, vec![("Use loaded", Answer::UseLoaded), ("Keep these", Answer::KeepOwn)]);
     }
     let (text, warn, buttons) = match (view.answer, view.folder_state) {
