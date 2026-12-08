@@ -340,11 +340,31 @@ fn a_damaged_frame_equals_a_full_repaint() {
             whole.damage.add_all();
             whole.live_dirty = true;
             let expected = whole.render(scale).pixels.to_vec();
+            // What the frame was told to repaint, for the message (render collects it again, unchanged).
+            part.collect_damage();
+            let told = (part.damage.pending().map(<[DamageRect]>::to_vec), part.live_dirty);
             let got = part.render(scale);
             let w = got.width;
             let bad: Vec<usize> = (0..got.pixels.len()).filter(|&i| got.pixels[i] != expected[i]).collect();
             let bbox = bad.iter().fold((usize::MAX, usize::MAX, 0, 0), |b, &i| (b.0.min(i % w), b.1.min(i / w), b.2.max(i % w), b.3.max(i / w)));
-            assert!(bad.is_empty(), "scale {scale}, step {step}: {} pixels differ, device bbox {bbox:?}", bad.len());
+            // The differing pixels as device rects (x, y, w, h): runs in a row, stacked while they line up.
+            let mut rects: Vec<(usize, usize, usize, usize)> = Vec::new();
+            for &i in &bad {
+                let (x, y) = (i % w, i / w);
+                match rects.iter_mut().rev().find(|r| r.1 + r.3 - 1 == y && r.0 + r.2 == x) {
+                    Some(r) => r.2 += 1,
+                    None => rects.push((x, y, 1, 1)),
+                }
+            }
+            let mut stacked: Vec<(usize, usize, usize, usize)> = Vec::new();
+            for r in rects {
+                match stacked.iter_mut().find(|s| s.0 == r.0 && s.2 == r.2 && s.1 + s.3 == r.1) {
+                    Some(s) => s.3 += 1,
+                    None => stacked.push(r),
+                }
+            }
+            let first = bad.first().map(|&i| (got.pixels[i], expected[i]));
+            assert!(bad.is_empty(), "scale {scale}, step {step}: {} pixels differ, device bbox {bbox:?}, rects {:?}, first (got, full) {first:x?}, damage {:?}, live dirty {}", bad.len(), &stacked[..stacked.len().min(16)], told.0, told.1);
         }
     }
 }
@@ -840,36 +860,54 @@ fn frame_cost() {
 /// flat translucent band has no seams between its pieces.
 #[test]
 fn column_fill_matches_the_polygon() {
-    use openplugin::dri::goodlookindri::hardware;
     use openplugin::dri::goodlookindri::scene::{Point, Scene};
-    use goodlookindri_shell::raster::Framebuffer;
-    let paint = |s: &Scene| {
-        let mut fb = Framebuffer::new(400, 200);
-        fb.clear(openplugin::dri::goodlookindri::color::Color(0xff10_1010));
-        fb.replay(s, 2.0);
-        fb.pixels
+    // Built and painted in a canvas's frame: the canvas sets the scale kit::area reads, and paints
+    // under its lock, so the frames other tests paint meanwhile keep their own scale.
+    let paint = |build: &dyn Fn(&mut Scene)| {
+        let mut canvas = SceneCanvas::new(200.0, 100.0);
+        canvas.set_background(0x10_1010);
+        let frame = canvas.frame(2.0, |dl| {
+            let mut s = Scene::new();
+            build(&mut s);
+            dl.append(s);
+        });
+        frame.pixels.to_vec()
     };
-    hardware::set_device_scale(2.0);
     let c = openplugin::dri::goodlookindri::color::Color(0xff80_c0ff).with_alpha(0.4);
     let pts: Vec<Point> = (0..=120).map(|i| Point::new(5.0 + i as f32 * 1.6, 50.0 + 30.0 * (i as f32 * 0.11).sin())).collect();
-    let mut cols = Scene::new();
-    kit::area(&mut cols, &pts, 95.0, c);
-    let mut poly = Scene::new();
     let mut p = vec![Point::new(pts[0].x, 95.0)];
     p.extend_from_slice(&pts);
     p.push(Point::new(pts[pts.len() - 1].x, 95.0));
-    poly.fill_poly(p, c, c);
-    let (a, b) = (paint(&cols), paint(&poly));
+    let (a, b) = (paint(&|s| kit::area(s, &pts, 95.0, c)), paint(&|s| s.fill_poly(p.clone(), c, c)));
     let ch = |v: u32, s: u32| ((v >> s) & 255) as i32;
     let worst = a.iter().zip(&b).map(|(x, y)| [0, 8, 16].iter().map(|&s| (ch(*x, s) - ch(*y, s)).abs()).max().unwrap()).max().unwrap();
     let mean = a.iter().zip(&b).map(|(x, y)| (ch(*x, 8) - ch(*y, 8)).abs() as f64).sum::<f64>() / a.len() as f64;
     assert!(mean < 0.5 && worst < 120, "mean {mean}, worst {worst}");
     // Flat band: every pixel of a row well inside it is the same.
-    let mut flat = Scene::new();
-    kit::area(&mut flat, &[Point::new(3.3, 40.0), Point::new(190.7, 40.0)], 90.0, c);
-    let px = paint(&flat);
+    let px = paint(&|s| kit::area(s, &[Point::new(3.3, 40.0), Point::new(190.7, 40.0)], 90.0, c));
     let row = &px[150 * 400 + 10..150 * 400 + 370];
     assert!(row.iter().all(|&v| v == row[0]), "a seam in the flat band");
+}
+/// The toolkit keeps its device scale, knob scale, knob floor and knob mode process-wide; a canvas
+/// sets them and paints under its lock. Set anywhere else, they change what another test paints at
+/// that moment: the repaint test's trace fill, cut into columns for another scale, failed now and
+/// then on Linux CI.
+#[test]
+fn only_a_canvas_sets_the_toolkits_scale() {
+    let calls = [concat!("set_device", "_scale("), concat!("set_knob", "_scale("), concat!("set_knob", "_floor("), concat!("set_knob", "_mode(")];
+    let mut found = Vec::new();
+    let mut dirs = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))];
+    while let Some(dir) = dirs.pop() {
+        for path in std::fs::read_dir(&dir).expect("the sources").flatten().map(|e| e.path()) {
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let text = std::fs::read_to_string(&path).expect("a source file");
+                found.extend(text.lines().enumerate().filter(|(_, l)| calls.iter().any(|c| l.contains(c))).map(|(n, _)| format!("{}:{}", path.display(), n + 1)));
+            }
+        }
+    }
+    assert!(found.is_empty(), "set outside a canvas: {found:?}");
 }
 /// Every page, both heights: no text is cut by its clip, no two labels overlap, nothing is
 /// smaller than 8 pt (about 8 pixels on a 1x screen).
