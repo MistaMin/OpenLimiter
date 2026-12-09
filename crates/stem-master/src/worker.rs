@@ -760,6 +760,11 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
         if slow > 0 {
             thread::sleep(Duration::from_millis(slow));
         }
+        // Let go while it was deaf (the end waits a second for it, then lets it go): a newer
+        // worker has the shelf. So below, wherever a pass that went on regardless would touch it.
+        if shared.stop.load(Acquire) {
+            break 'work;
+        }
         let mut busy = false;
         if active_model.is_none() && looked_model.elapsed() >= Duration::from_secs(1) {
             looked_model = Instant::now();
@@ -840,6 +845,10 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
         }
         let (asked, wanted) = {
             let mut hold = shelf.lock();
+            // Mover, the answer held and the orders are the newer worker's.
+            if shared.stop.load(Acquire) {
+                break 'work;
+            }
             let mover = disk.is_some();
             hold.mover = mover;
             // An answer held for this worker (given before it started) with nothing on disk to
@@ -883,7 +892,11 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
                 thread::sleep(Duration::from_millis(hold_ms));
             }
             let look = session::look(home.as_deref(), folder);
-            shelf.lock().look = Some(look);
+            let mut hold = shelf.lock();
+            if shared.stop.load(Acquire) {
+                break 'work;
+            }
+            hold.look = Some(look);
         }
         if let Some(open) = &mut disk {
             // Another answer while a move is under way: what it put there goes, and the new one starts.
@@ -895,7 +908,13 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
             }
             if let Some((to, placed)) = &mut moving {
                 let dir = to.clone().unwrap_or_else(|| open.home().to_path_buf());
-                match open.move_step(&dir, placed) {
+                let step = open.move_step(&dir, placed);
+                // Let go during the step: the move is taken back at the end, and the record is
+                // the newer worker's to write.
+                if shared.stop.load(Acquire) {
+                    break 'work;
+                }
+                match step {
                     Ok(true) => busy = true,
                     // All there: the record names the new place only if the move is still wanted by
                     // this instance; else what it put there goes again.
@@ -930,7 +949,7 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
         // what it placed there. Its arrival takes its destination out of what is cleared
         // (`arrive`); a move called off takes back what it placed.
         if let Some(open) = disk.as_mut().filter(|open| moving.is_none() && open.leaving()) {
-            if shelf.saved() {
+            if shelf.saved() && !shared.stop.load(Acquire) {
                 open.leave();
                 busy = true;
             }
@@ -1028,7 +1047,7 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
             // A model that cannot be read: no page of it can come, so no block waits for one.
             shared.loading.store(if readable { disk.pending() } else { 0 }, Release);
             shared.kept.store(disk.kept, Release);
-            if disk.fell_back != fell_back {
+            if disk.fell_back != fell_back && !shared.stop.load(Acquire) {
                 fell_back = disk.fell_back;
                 shelf.lock().fell_back = fell_back;
             }

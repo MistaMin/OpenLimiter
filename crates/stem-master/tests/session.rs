@@ -1083,6 +1083,35 @@ fn an_answer_when_no_worker_could_start_does_not_say_moving() {
     }
 }
 
+/// A worker let go (deaf for longer than the wait for its end) that wakes while a newer worker
+/// runs takes none of the page's orders: Remove goes to the newer worker, and works there.
+#[test]
+fn a_worker_let_go_takes_none_of_the_pages_orders() {
+    let home = scratch("let-go-home");
+    let own = analysed(&home, 171);
+    let wanted = stems_in(&home);
+    let session = Memory::with(&record_of(own));
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    let mut m = start(m, RATE);
+    let storage = m.storage();
+    let begun = Instant::now();
+    // Deaf for 3 s: the prepare below waits a second for its end, then lets it go.
+    m.stall_worker(Duration::from_millis(3000));
+    std::thread::sleep(Duration::from_millis(50));
+    m.prepare(RATE * 2.0, BLOCK);
+    // The newer worker takes orders 4 s from now; the one let go wakes about 2 s from now.
+    m.pause_before_orders(Duration::from_millis(4000));
+    storage.remove(&storage.view());
+    while begun.elapsed() < Duration::from_millis(4000) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!((stems_in(&home), lists(&home)), (wanted, 1), "the worker let go took Remove: {:?}", storage.view().note);
+    until(&mut m, "Remove done by the newer worker", |_| lists(&home) == 0 && storage.view().note.is_some());
+    drop(m);
+    let _ = std::fs::remove_dir_all(home);
+}
+
 /// A move that failed, tried again: the copies the failed move placed and took back are not
 /// trusted as there. (From the read of wip/stems-2c, item 2d: the retry trusted what it had seen
 /// whole before the failure, wrote a list naming both files and arrived; the folder held one of
