@@ -539,8 +539,10 @@ impl Starts {
                 break;
             }
             let Some(file) = key_of(&path).filter(|file| !self.files.contains(file)) else { continue };
+            // A test's hold is a step of its own, before the file is read: each gap between steps
+            // is then the hold or the read, in any build.
+            index_hold(dir, beat);
             let starts = page_starts(&path);
-            index_hold(dir);
             beat();
             let Some(starts) = starts else { continue };
             self.files.insert(file);
@@ -573,7 +575,7 @@ struct FolderIndex {
 /// file is held, and how many files were held there so far.
 pub(crate) static INDEX_HOLD: Mutex<Vec<(PathBuf, Duration, u64)>> = Mutex::new(Vec::new());
 
-fn index_hold(dir: &Path) {
+fn index_hold(dir: &Path, beat: &dyn Fn()) {
     let time = INDEX_HOLD.lock().ok().and_then(|mut holds| {
         let (_, time, held) = holds.iter_mut().find(|(folder, time, _)| folder == dir && !time.is_zero())?;
         *held += 1;
@@ -581,6 +583,7 @@ fn index_hold(dir: &Path) {
     });
     if let Some(time) = time {
         std::thread::sleep(time);
+        beat();
     }
 }
 

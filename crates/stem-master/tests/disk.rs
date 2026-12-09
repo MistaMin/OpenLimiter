@@ -613,6 +613,7 @@ fn an_offline_render_waits_for_a_long_index_of_a_store_the_worker_opened() {
     StemMaster::hold_index(&home, Duration::from_millis(500));
     let out = play(&mut other, &l, &r, 0).0;
     StemMaster::hold_index(&home, Duration::ZERO);
+    println!("long index, the store the worker opened: {}", other.render_waits());
     assert!(out[BLOCK..] == reference[BLOCK..], "its stems, from the first render, after an index of fourteen more files: {}", other.render_waits());
     for dir in [home, songs] {
         let _ = std::fs::remove_dir_all(dir);
@@ -686,8 +687,10 @@ fn a_lookup_that_waits_for_its_folders_index_counts_that_indexs_steps() {
         // Once the folder's index is being filled (fourteen files at 0.5 s each).
         index_begun(&folder, before);
         let out = play(&mut b, &l, &r, 0).0;
+        println!("long index, the lookup that waits in the same folder: {}", b.render_waits());
         assert!(out[BLOCK..] == reference[BLOCK..], "the second instance's stems, while the first fills the folder's index: {}", b.render_waits());
         let (out, waits) = indexing.join().unwrap();
+        println!("long index, the indexer of that folder: {waits}");
         assert!(out[BLOCK..] == reference[BLOCK..], "the first instance's stems: {waits}");
     });
     StemMaster::hold_index(&folder, Duration::ZERO);
@@ -720,6 +723,7 @@ fn a_long_index_of_one_folder_holds_up_no_lookup_in_another() {
         // Once the big folder's index is being filled (fourteen files at 0.5 s each).
         index_begun(&big, before);
         let out = play(&mut b, &l, &r, 0).0;
+        println!("long index, a lookup in another folder: {}", b.render_waits());
         assert!(out[BLOCK..] == reference[BLOCK..], "the other folder's stems, while the big one is indexed: {}", b.render_waits());
         let _ = indexing.join();
     });
