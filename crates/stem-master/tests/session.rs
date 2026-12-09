@@ -1132,11 +1132,12 @@ fn a_clearing_takes_a_copy_held_a_moment_once_free() {
     m.set_session(session.clone());
     let mut m = start(m, RATE);
     m.storage().choose_folder(a.clone());
-    until(&mut m, "the record names A, and the holding place's list is gone", |_| session.record().and_then(|record| record.folder).is_some() && lists(&home) == 0);
+    // Not the list: one time in 256 it shares the bucket held, and waits for it too.
+    until(&mut m, "the record names A", |_| session.record().and_then(|record| record.folder).is_some());
     idle(&mut m, 300);
     assert!(home.join(&names[0]).exists(), "the copy held was taken while held");
     drop(held);
-    until(&mut m, "the copy cleared once free", |_| !home.join(&names[0]).exists());
+    until(&mut m, "the copy and the list cleared once free", |_| !home.join(&names[0]).exists() && lists(&home) == 0);
     drop(m);
     for dir in [home, a] {
         let _ = std::fs::remove_dir_all(dir);
