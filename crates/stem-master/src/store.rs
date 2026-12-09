@@ -1096,9 +1096,10 @@ pub(crate) struct Disk {
     pub(crate) fell_back: bool,
     /// The files of this instance found whole in a move's destination (`move_step`).
     whole_at: Option<(PathBuf, BTreeSet<Key>)>,
-    /// A move's old place and new one: the old one is cleared once the session names the new.
-    leaving: Option<(PathBuf, PathBuf)>,
-    /// When the clearing of the old place is tried again (its list's lock was held), and how many
+    /// The old places of moves, cleared once the session names the newest place (`leave_to`).
+    leaving: BTreeSet<PathBuf>,
+    leave_to: Option<PathBuf>,
+    /// When the clearing of the old places is tried again (a list's lock was held), and how many
     /// times it was tried.
     leave_again: Option<(Instant, u32)>,
     /// This instance's list in a move's destination as it was before the move wrote its own
@@ -1141,7 +1142,8 @@ impl Disk {
             kept: KEPT_NOTHING,
             fell_back: false,
             whole_at: None,
-            leaving: None,
+            leaving: BTreeSet::new(),
+            leave_to: None,
             leave_again: None,
             list_before: None,
             list_wrote: None,
@@ -1596,8 +1598,16 @@ impl Disk {
         let old = self.write_dir();
         self.set_folder(to);
         let new = self.write_dir();
-        if fs::canonicalize(&old).ok() != fs::canonicalize(&new).ok() {
-            (self.leaving, self.leave_again) = (Some((old, new)), None);
+        let same = |a: &Path, b: &Path| fs::canonicalize(a).ok() == fs::canonicalize(b).ok();
+        if !same(&old, &new) {
+            // A clearing put off because a lock was held stays wanted (the session held the record
+            // of the place it cleared for); one not begun yet goes, as before.
+            if self.leave_again.is_none() {
+                self.leaving.clear();
+            }
+            self.leaving.insert(old);
+            self.leaving.retain(|place| !same(place, &new));
+            self.leave_to = Some(new);
         }
         self.whole_at = None;
         (self.list_before, self.list_wrote) = (None, None);
@@ -1606,51 +1616,68 @@ impl Disk {
 
     /// The old place of the last move waits to be cleared (`leave`).
     pub(crate) fn leaving(&self) -> bool {
-        self.leaving.is_some() && self.leave_again.is_none_or(|(at, _)| Instant::now() >= at)
+        !self.leaving.is_empty() && self.leave_again.is_none_or(|(at, _)| Instant::now() >= at)
     }
 
     /// Clears the old place of the last move: once the session holds the record that names the
     /// new one, so that a saved session never names a place that was emptied. Another move before
     /// that leaves the older place as it is (its files are then only removed by Clean up).
     pub(crate) fn leave(&mut self) {
-        if let Some((old, new)) = self.leaving.take() {
-            self.clear_place(&old, &new);
+        let Some(new) = self.leave_to.clone() else { return };
+        let olds = std::mem::take(&mut self.leaving);
+        let tries = self.leave_again.map_or(0, |(_, tries)| tries) + 1;
+        if self.clear_places(&olds, &new, tries >= LEAVE_TRIES) {
+            // A list's lock was held a moment (by another instance, or by a child process the
+            // host started, which holds every lock of its parent until its program runs): again
+            // in a second, through any move meanwhile. The list would name the old copies, and
+            // keep them, for good. Held all that time, it is another open copy of this
+            // instance's, and it stays.
+            self.leaving = olds;
+            self.leave_again = Some((Instant::now() + Duration::from_secs(1), tries));
+        } else {
+            self.leave_again = None;
         }
     }
 
-    fn clear_place(&mut self, old: &Path, new: &Path) {
+    /// This instance's lists in `olds` go first, all of them, then its copies there that no list
+    /// names but those in `new`. True when a list's lock was held and it is to be tried again
+    /// (never on the `last` try, which takes the copies no other list names and leaves the rest).
+    fn clear_places(&mut self, olds: &BTreeSet<PathBuf>, new: &Path, last: bool) -> bool {
         let files = self.own_files();
-        let Ok(old) = fs::canonicalize(old) else { return };
+        let olds: Vec<PathBuf> = olds.iter().filter_map(|old| fs::canonicalize(old).ok()).collect();
+        if olds.is_empty() {
+            return false;
+        }
         // Its own holds would keep it from its own files: let go, and hold again after.
         self.pins.clear();
+        let mut put_off = false;
         if let Ok(_one) = publication(&self.home) {
-            let own = list_path(&old, &self.identifier);
-            let held = fs::symlink_metadata(&own).is_ok() && {
-                let free = lock_bucket(&own).and_then(|bucket| open_bucket(&self.home, bucket).ok()).filter(|lock| lock.try_lock().is_ok());
-                if free.is_some() {
-                    unlink_checked(&own, true);
+            let mut held = false;
+            for old in &olds {
+                let own = list_path(old, &self.identifier);
+                if fs::symlink_metadata(&own).is_ok() {
+                    let free = lock_bucket(&own).and_then(|bucket| open_bucket(&self.home, bucket).ok()).filter(|lock| lock.try_lock().is_ok());
+                    if free.is_some() {
+                        unlink_checked(&own, true);
+                    }
+                    held |= free.is_none();
                 }
-                free.is_none()
-            };
-            let tries = self.leave_again.map_or(0, |(_, tries)| tries) + 1;
-            if held && tries < LEAVE_TRIES {
-                // Held a moment (by another instance, or by a child process the host started,
-                // which holds every lock of its parent until its program runs): again in a
-                // second. The list would name the old copies, and keep them, for good. Held all
-                // that time, it is another open copy of this instance's, and it stays.
-                self.leaving = Some((old.clone(), new.to_path_buf()));
-                self.leave_again = Some((Instant::now() + Duration::from_secs(1), tries));
-            } else {
-                self.leave_again = None;
-                // A list that cannot be read may name them: the old copies stay.
-                let Some(named) = self.named_except(Some(new)) else { return };
-                self.remove_files(&old, files.iter().filter(|file| !named.contains(*file)).map(|file| stems_path(&old, file)).collect());
+            }
+            if held && !last {
+                put_off = true;
+            } else if let Some(named) = self.named_except(Some(new)) {
+                // A list that cannot be read may name them (`named_except` is none): the old
+                // copies stay.
+                for old in &olds {
+                    self.remove_files(old, files.iter().filter(|file| !named.contains(*file)).map(|file| stems_path(old, file)).collect());
+                }
             }
         }
         let buckets: BTreeSet<u8> = self.list.entries.values().map(|entry| entry.file[0]).chain(self.held_lists.iter().filter_map(|path| lock_bucket(path))).collect();
         for bucket in buckets {
             self.pin_bucket(bucket);
         }
+        put_off
     }
 
     /// "Remove": this instance's list goes from its folders, then the stem files it named that no

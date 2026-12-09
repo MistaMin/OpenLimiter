@@ -643,6 +643,46 @@ fn an_answer_before_the_workers_first_pass_moves_the_stems() {
     }
 }
 
+/// A clearing put off because its list's lock was held is not dropped by the next move: the user
+/// chose one folder, then at once another. Both old places are cleared once the lock is let go.
+/// (Caught under load with diagnostics: the next move replaced the clearing that waited, the
+/// holding place's list stayed, and it then kept the first folder's copies too:
+/// a_new_folder_gets_the_stems_that_were_only_in_the_old_one.)
+#[test]
+fn a_clearing_put_off_is_not_dropped_by_the_next_move() {
+    let home = scratch("put-off-home");
+    let own = analysed(&home, 55);
+    let wanted = stems_in(&home);
+    let (a, b) = (scratch("put-off-a"), scratch("put-off-b"));
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    let session = Memory::with(&record_of(own));
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    let mut m = start(m, RATE);
+    std::fs::create_dir_all(home.join(".holds")).unwrap();
+    let lock = std::fs::File::options().read(true).write(true).create(true).truncate(false).open(home.join(".holds").join(format!("{:02x}", own[0]))).unwrap();
+    lock.lock_shared().unwrap();
+    let names = |session: &Memory, dir: &Path| session.record().and_then(|record| record.folder).is_some_and(|folder| folder.ends_with(dir.file_name().unwrap()));
+    m.storage().choose_folder(a.clone());
+    until(&mut m, "the record names the first folder", |_| names(&session, &a));
+    // The clearing of the holding place finds the lock held, and waits a second.
+    let held = Instant::now() + Duration::from_millis(300);
+    while Instant::now() < held {
+        m.process(&mut [0.0; 16], &mut [0.0; 16]);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    m.storage().choose_folder(b.clone());
+    until(&mut m, "the record names the second folder", |_| names(&session, &b));
+    drop(lock);
+    until(&mut m, "both old places are cleared", |_| (lists(&home), stems_in(&home), lists(&a), stems_in(&a)) == (0, 0, 0, 0));
+    assert_eq!((lists(&b), stems_in(&b)), (1, wanted));
+    drop(m);
+    for dir in [home, a, b] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 /// Finding 8: a load that names another instance after its stems were restored brings all of the
 /// loaded instance's pages. (Confirmed in a model of the order of events: the drops of the pages
 /// that were lent erased the same places from the new list's waiting pages.)
