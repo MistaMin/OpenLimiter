@@ -1001,6 +1001,64 @@ fn a_take_back_keeps_the_holds_of_pages_waiting() {
     assert!(!free(), "the take-back let go of the waiting page's hold");
 }
 
+/// A copy a take-back left held is not tried again once a later move arrives in that place: the
+/// list that move writes there may be, byte for byte, the one the take-back left, and name it.
+#[test]
+fn a_move_arriving_where_a_held_copy_waits_keeps_it() {
+    let dir = Scratch::new("held-then-arrived");
+    let to = dir.0.join("chosen");
+    fs::create_dir(&to).unwrap();
+    let id = [23; 12];
+    let place = Place { home: Some(dir.home()), folder: None, identifier: Some(id) };
+    let mut open = Disk::open(&place, 48_000, Some(&dir.model()), PAGES).unwrap();
+    keep(&mut open, 0, [7; 32], [0.25; 4]);
+    open.flush();
+    // This instance's list there already, as it is now: a move writes it again byte for byte.
+    fs::copy(list_path(&dir.home(), &id), list_path(&to, &id)).unwrap();
+    let file = stems_files(&dir.home())[0].file_name().unwrap().to_owned();
+    let lock = fs::File::options().read(true).write(true).open(dir.home().join(".holds").join(&file.to_string_lossy()[..2])).unwrap();
+    lock.lock_shared().unwrap();
+    let mut placed = Vec::new();
+    while open.move_step(&to, &mut placed).unwrap() {}
+    open.take_back(&to, &placed);
+    assert!(to.join(&file).exists(), "the held copy stays for now");
+    let mut again = Vec::new();
+    while open.move_step(&to, &mut again).unwrap() {}
+    open.arrive(Some(to.clone()));
+    drop(lock);
+    let begun = std::time::Instant::now();
+    while begun.elapsed() < Duration::from_millis(2500) {
+        if open.taking_back() {
+            open.take_back_held();
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(list_path(&to, &id).is_file(), "the arrived list is there");
+    assert!(to.join(&file).exists(), "the copy the arrived list names was taken back");
+}
+
+/// Remove that cannot take the publication lock removes nothing, and lets go of no hold: the
+/// instance's files stay safe from another instance's sweep.
+#[test]
+fn a_remove_that_cannot_lock_keeps_its_holds() {
+    let dir = Scratch::new("remove-unlocked");
+    let id = [24; 12];
+    let place = Place { home: Some(dir.home()), folder: None, identifier: Some(id) };
+    let mut open = Disk::open(&place, 48_000, Some(&dir.model()), PAGES).unwrap();
+    keep(&mut open, 0, [8; 32], [0.25; 4]);
+    open.flush();
+    let bucket = stems_files(&dir.home())[0].file_name().unwrap().to_string_lossy()[..2].to_string();
+    let free = || fs::File::options().read(true).write(true).open(dir.home().join(".holds").join(&bucket)).unwrap().try_lock().is_ok();
+    assert!(!free(), "the instance's file is held");
+    // The publication lock cannot be taken: a folder has its name.
+    let publish = dir.home().join(".holds").join("publish");
+    let _ = fs::remove_file(&publish);
+    fs::create_dir(&publish).unwrap();
+    let done = open.remove();
+    assert_eq!((done.removed, done.left), (0, 1));
+    assert!(!free(), "a remove that did nothing let go of the instance's hold");
+}
+
 /// Confirm of the last round: an approved folder that cannot be read (a drive unplugged, a folder
 /// renamed away) may hold a list naming stems in the holding place (they fell back there when the
 /// folder refused them). Every removal that relies on lists stops: another instance's Remove

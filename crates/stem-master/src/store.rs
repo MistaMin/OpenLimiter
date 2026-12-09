@@ -1657,6 +1657,11 @@ impl Disk {
     /// now on, and this instance's list and copies in the old place go, as Remove takes them,
     /// except that the new place's lists do not hold them there.
     pub(crate) fn arrive(&mut self, to: Option<PathBuf>) {
+        // Copies a take-back left held there are not tried again: the list this move wrote there
+        // may be the one the take-back left, byte for byte, and name them. What no list names
+        // there is Clean up's.
+        let there = fs::canonicalize(to.as_deref().unwrap_or(&self.home)).ok();
+        self.held_copies.retain(|path, _| path.parent().and_then(|dir| fs::canonicalize(dir).ok()) != there);
         let old = self.write_dir();
         self.set_folder(to);
         let new = self.write_dir();
@@ -1757,14 +1762,15 @@ impl Disk {
     /// analysed from now on is kept again.
     pub(crate) fn remove(&mut self) -> Removal {
         let files = self.own_files();
-        self.pins.clear();
-        self.held_lists.clear();
         let mut done = Removal::default();
         let dirs: Vec<PathBuf> = [Some(self.home.clone()), self.approved().map(Path::to_path_buf)].into_iter().flatten().filter_map(|dir| fs::canonicalize(dir).ok()).collect();
         let Ok(_one) = publication(&self.home) else {
             done.left += 1;
             return done;
         };
+        // Its own holds would keep it from its own files; let go only once nothing can stop it.
+        self.pins.clear();
+        self.held_lists.clear();
         for dir in &dirs {
             let own = list_path(dir, &self.identifier);
             if fs::symlink_metadata(&own).is_err() {
