@@ -638,6 +638,54 @@ fn an_answer_before_the_workers_first_pass_moves_the_stems() {
     }
 }
 
+/// A move that failed, tried again: the copies the failed move placed and took back are not
+/// trusted as there. (From the read of wip/stems-2c, item 2d: the retry trusted what it had seen
+/// whole before the failure, wrote a list naming both files and arrived; the folder held one of
+/// them and the holding place none, so one stem file was gone everywhere.)
+#[test]
+fn a_failed_move_tried_again_keeps_the_stems() {
+    let home = scratch("retry-home");
+    // Two stem files: a first analysis, then more music later on the timeline.
+    let own = {
+        let mut first = home_only(&home);
+        first.set_place(Place { home: Some(home.to_path_buf()), ..Place::default() });
+        let (mut first, _, _) = ready_with(first, PAGES, 52);
+        let identifier = first.place().identifier.unwrap();
+        let (l, r) = music(PAGES * PAGE, 53);
+        play(&mut first, &l, &r, (PAGES * PAGE) as i64);
+        until(&mut first, "a second stem file", |_| stems_in(&home) >= 2);
+        // Its list names both before the object goes.
+        idle(&mut first, 1500);
+        drop(first);
+        identifier
+    };
+    let wanted = stems_in(&home);
+    assert_eq!(wanted, 2);
+    let mut names: Vec<PathBuf> = std::fs::read_dir(&home).unwrap().flatten().map(|entry| entry.path()).filter(|path| path.to_string_lossy().ends_with(".stems")).collect();
+    names.sort();
+    let a = scratch("retry-a");
+    std::fs::create_dir_all(&a).unwrap();
+    // A file that is not a stem file, at the name of the last stem file: the move fails there,
+    // after it placed the first.
+    let planted = a.join(names.last().unwrap().file_name().unwrap());
+    std::fs::write(&planted, b"not a stem file").unwrap();
+    let session = Memory::with(&record_of(own));
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    let mut m = start(m, RATE);
+    m.storage().choose_folder(a.clone());
+    until(&mut m, "the move failed", |m| m.storage().view().note.as_deref().is_some_and(|note| note.contains("failed")));
+    assert!(!a.join(names[0].file_name().unwrap()).exists() && lists(&a) == 0, "what the failed move placed is taken back");
+    std::fs::remove_file(&planted).unwrap();
+    m.storage().choose_folder(a.clone());
+    until(&mut m, "the record names the folder, and the holding place is cleared", |_| session.record().is_some_and(|record| record.folder.is_some()) && lists(&home) == 0);
+    assert_eq!((stems_in(&a), lists(&a)), (wanted, 1), "the stems are all at the place the record names");
+    drop(m);
+    for dir in [home, a] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 /// A move back to a place whose clearing was put off, with the lock let go while the move copies:
 /// the clearing waits for the move's end, and never takes the copies the move just placed there.
 /// (From the read of c263553, item 2c: the retry cleared the move's destination, its list and the

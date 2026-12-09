@@ -1569,6 +1569,8 @@ impl Disk {
     /// have written it since, and then the newer list stays. The files the move put there go,
     /// unless a list that stays there names them (one that cannot be read may: then they all stay).
     pub(crate) fn take_back(&mut self, to: &Path, placed: &[PathBuf]) {
+        // What the move saw whole there is not there any more: a move tried again looks again.
+        self.whole_at = None;
         let Ok(_one) = publication(&self.home) else { return };
         let own = list_path(to, &self.identifier);
         let wrote = self.list_wrote.take();
