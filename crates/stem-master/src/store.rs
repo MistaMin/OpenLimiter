@@ -1767,8 +1767,9 @@ impl Disk {
     }
 
     /// This instance's lists in `olds` go first, all of them, then its copies there that no list
-    /// names but those in `new`. True when a list's lock was held and it is to be tried again
-    /// (never on the `last` try, which takes the copies no other list names and leaves the rest).
+    /// names but those in `new`. True when a list's lock, or a copy's, was held and it is to be
+    /// tried again (never on the `last` try, which takes the copies no other list names and leaves
+    /// the rest).
     fn clear_places(&mut self, olds: &BTreeSet<PathBuf>, new: &Path, last: bool) -> bool {
         let files = self.own_files();
         let olds: Vec<PathBuf> = olds.iter().filter_map(|old| fs::canonicalize(old).ok()).collect();
@@ -1792,7 +1793,9 @@ impl Disk {
                 for old in &olds {
                     // Only what is whole at the new place now: no cache of what was seen there (a
                     // move's, or another open copy's) costs a stem file.
-                    self.remove_files(old, files.iter().filter(|file| !named.contains(*file) && whole(new, file)).map(|file| stems_path(old, file)).collect());
+                    let done = self.remove_files(old, files.iter().filter(|file| !named.contains(*file) && whole(new, file)).map(|file| stems_path(old, file)).collect());
+                    // A copy held a moment is tried again, as a list is; on the last try it stays.
+                    put_off |= done.left > 0 && !last;
                 }
             }
         }

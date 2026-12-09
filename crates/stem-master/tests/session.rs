@@ -1112,6 +1112,36 @@ fn a_worker_let_go_takes_none_of_the_pages_orders() {
     let _ = std::fs::remove_dir_all(home);
 }
 
+/// A copy the clearing of an old place finds held a moment (a child process another thread
+/// started holds every lock of its parent until its program runs) is cleared once free, as a held
+/// list is. (Caught under load: the folder kept a copy and no list, for good.)
+#[test]
+fn a_clearing_takes_a_copy_held_a_moment_once_free() {
+    let home = scratch("copy-held-home");
+    let own = analysed(&home, 59);
+    let a = scratch("copy-held-a");
+    std::fs::create_dir_all(&a).unwrap();
+    let mut names: Vec<String> = std::fs::read_dir(&home).unwrap().flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).filter(|name| name.ends_with(".stems")).collect();
+    names.sort();
+    std::fs::create_dir_all(home.join(".holds")).unwrap();
+    let held = std::fs::File::options().read(true).write(true).create(true).truncate(false).open(home.join(".holds").join(&names[0][..2])).unwrap();
+    held.lock_shared().unwrap();
+    let session = Memory::with(&record_of(own));
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    let mut m = start(m, RATE);
+    m.storage().choose_folder(a.clone());
+    until(&mut m, "the record names A, and the holding place's list is gone", |_| session.record().and_then(|record| record.folder).is_some() && lists(&home) == 0);
+    idle(&mut m, 300);
+    assert!(home.join(&names[0]).exists(), "the copy held was taken while held");
+    drop(held);
+    until(&mut m, "the copy cleared once free", |_| !home.join(&names[0]).exists());
+    drop(m);
+    for dir in [home, a] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 /// A move that failed, tried again: the copies the failed move placed and took back are not
 /// trusted as there. (From the read of wip/stems-2c, item 2d: the retry trusted what it had seen
 /// whole before the failure, wrote a list naming both files and arrived; the folder held one of
