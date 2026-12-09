@@ -304,6 +304,10 @@ impl Worker {
         {
             let mut hold = shelf_here.lock();
             (hold.mover, hold.started) = (mover, true);
+            // An answer held before it started, with stems on disk: this worker moves them now.
+            if let Some(folder) = hold.moving.clone().filter(|_| mover) {
+                hold.note = Some(session::moving_note(&folder));
+            }
         }
         Some(Self { shared, capture, updates, trash, mixes, orders, arrivals, scrap, asks, asked: 0, thread: Some(thread) })
     }

@@ -111,6 +111,11 @@ pub(crate) fn forget(shelf: &Shelf, folder: &Path) -> Option<String> {
     })
 }
 
+/// What the page says while the stems move to `to`.
+pub(crate) fn moving_note(to: &Option<PathBuf>) -> String {
+    format!("Moving the stems to {}…", place_name(to))
+}
+
 /// A place in the page's words.
 pub(crate) fn place_name(to: &Option<PathBuf>) -> String {
     match to {
@@ -277,7 +282,12 @@ impl Shelf {
         // may have stems on disk: the worker that starts takes it, as a move if there are.
         if (hold.mover || !hold.started) && hold.place.identifier.is_some() {
             // The stems go first; the record names the new place once they are all there.
-            hold.note = Some(format!("Moving the stems to {}…", place_name(&folder)));
+            hold.note = Some(if hold.started {
+                moving_note(&folder)
+            } else {
+                // Never prepared, it would say "Moving" for good: nothing moves until it starts.
+                format!("The stems move to {} when the plug-in starts", place_name(&folder))
+            });
             (hold.moving, hold.owns) = (Some(folder), true);
             return;
         }
@@ -404,7 +414,10 @@ impl Storage {
             return;
         }
         let Some(record) = hold.loaded.take() else { return };
-        hold.moving = None;
+        if hold.moving.take().is_some() {
+            // The held move is called off: its note ("Moving...", or "... when the plug-in starts") too.
+            hold.note = None;
+        }
         let approve = record.folder.is_some();
         hold.take(record);
         if approve {

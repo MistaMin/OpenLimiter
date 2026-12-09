@@ -525,7 +525,7 @@ impl Starts {
     /// Takes in the stem files of `dir` it does not hold yet, newest first, up to `most` pages;
     /// when there are new ones and it is full, it starts again from the newest.
     /// Each file taken in counts a step on `beat`.
-    pub(crate) fn take_in(&mut self, dir: &Path, most: usize, beat: &AtomicU64) {
+    pub(crate) fn take_in(&mut self, dir: &Path, most: usize, beat: &dyn Fn()) {
         let files = newest(dir, ".stems");
         let new = files.iter().any(|file| key_of(&file.2).is_some_and(|key| !self.files.contains(&key)));
         if !new {
@@ -541,7 +541,7 @@ impl Starts {
             let Some(file) = key_of(&path).filter(|file| !self.files.contains(file)) else { continue };
             let starts = page_starts(&path);
             index_hold(dir);
-            beat.fetch_add(1, Relaxed);
+            beat();
             let Some(starts) = starts else { continue };
             self.files.insert(file);
             for (start, entry) in starts.into_iter().take(most - self.count) {
@@ -558,9 +558,16 @@ impl Starts {
 /// system that keeps modification times in whole seconds, a file of the same second waits for the
 /// next second's look.
 /// Each folder's index has its own lock: one being filled holds up no lookup in another.
-static STARTS: Mutex<Vec<(PathBuf, Arc<Mutex<Starts>>)>> = Mutex::new(Vec::new());
+static STARTS: Mutex<Vec<(PathBuf, Arc<FolderIndex>)>> = Mutex::new(Vec::new());
 
-/// The stored pages in `dir` whose audio begins as `start` says.
+/// A folder's index, and the files taken into it so far: a lookup that waits for the index
+/// while another fills it counts those as its own steps.
+#[derive(Default)]
+struct FolderIndex {
+    starts: Mutex<Starts>,
+    steps: AtomicU64,
+}
+
 /// Tests only: each stem file of this folder takes this long to index (`StemMaster::hold_index`).
 pub(crate) static INDEX_HOLD: Mutex<Option<(PathBuf, Duration)>> = Mutex::new(None);
 
@@ -575,24 +582,45 @@ fn index_hold(dir: &Path) {
     }
 }
 
+/// The stored pages in `dir` whose audio begins as `start` says. Each file taken into the index
+/// counts a step on `beat` (the worker's passes), and so does each file another lookup takes in
+/// while this one waits for it: a render waits for an index that makes progress, and an indexer
+/// that hangs still counts against its bound.
 fn by_start_in(dir: &Path, start: u64, beat: &AtomicU64) -> Vec<Entry> {
     let folder = {
         let Ok(mut all) = STARTS.lock() else { return Vec::new() };
         match all.iter().find(|(of, _)| of == dir) {
-            Some((_, starts)) => Arc::clone(starts),
+            Some((_, folder)) => Arc::clone(folder),
             None => {
-                let starts = Arc::new(Mutex::new(Starts::default()));
-                all.push((dir.to_path_buf(), Arc::clone(&starts)));
-                starts
+                let folder = Arc::new(FolderIndex::default());
+                all.push((dir.to_path_buf(), Arc::clone(&folder)));
+                folder
             }
         }
     };
-    let Ok(mut starts) = folder.lock() else { return Vec::new() };
+    let mut seen = folder.steps.load(Relaxed);
+    let mut starts = loop {
+        match folder.starts.try_lock() {
+            Ok(starts) => break starts,
+            Err(std::sync::TryLockError::WouldBlock) => {
+                let steps = folder.steps.load(Relaxed);
+                if steps != seen {
+                    seen = steps;
+                    beat.fetch_add(1, Relaxed);
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(std::sync::TryLockError::Poisoned(_)) => return Vec::new(),
+        }
+    };
     let changed = || std::fs::metadata(dir).and_then(|meta| meta.modified()).ok();
     let due = starts.looked.is_none_or(|looked| looked.elapsed() >= Duration::from_secs(1));
     if due || (!starts.pages.contains_key(&start) && changed() != starts.changed) {
         (starts.looked, starts.changed) = (Some(Instant::now()), changed());
-        starts.take_in(dir, INDEX_MOST, beat);
+        starts.take_in(dir, INDEX_MOST, &|| {
+            beat.fetch_add(1, Relaxed);
+            folder.steps.fetch_add(1, Relaxed);
+        });
     }
     starts.pages.get(&start).cloned().unwrap_or_default()
 }

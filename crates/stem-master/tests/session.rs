@@ -618,9 +618,25 @@ fn an_answer_before_the_workers_first_pass_moves_the_stems() {
     let mut m = home_only(&home);
     m.set_session(session.clone());
     m.storage().keep_here();
+    // Nothing moves before the plug-in starts, and the page says so.
+    let note = m.storage().view().note;
+    assert!(note.as_deref().is_some_and(|note| note.contains("when the plug-in starts")), "{note:?}");
+    // Started, with stems on disk to move: they are moving (its first pass held a moment).
+    StemMaster::stall_next_worker(Duration::from_millis(500));
     let mut m = start(m, RATE);
+    let note = m.storage().view().note;
+    assert!(note.as_deref().is_some_and(|note| note.starts_with("Moving the stems to")), "once started: {note:?}");
     until(&mut m, "the record names this computer", |_| session.record().is_some_and(|record| record.answer == Answer::KeepHere));
     assert_eq!((stems_in(&home), lists(&home)), (wanted, 1), "before prepare: the record named this computer before the stems were here");
+    drop(m);
+    // An answer held before `prepare`, then "Use the loaded": the move is called off, and so is its note.
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    m.storage().choose_folder(a.clone());
+    session.load(&record_of(own));
+    m.storage().use_loaded(&m.storage().view());
+    let note = m.storage().view().note;
+    assert!(!note.as_deref().is_some_and(|note| note.contains("when the plug-in starts")), "after Use the loaded: {note:?}");
     drop(m);
     for dir in [home, a] {
         let _ = std::fs::remove_dir_all(dir);

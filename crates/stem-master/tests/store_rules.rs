@@ -904,11 +904,11 @@ fn the_index_of_page_starts_is_bounded_and_holds_the_newest() {
     (0..3).for_each(&mut add);
     let start = |k: usize| start_key(&[[levels[k].iter().sum::<f32>(); 2]; PREFIX]).unwrap();
     let mut starts = Starts::default();
-    starts.take_in(&dir.home(), 2, &Default::default());
+    starts.take_in(&dir.home(), 2, &|| ());
     assert_eq!(starts.count, 2);
     assert!(starts.pages.contains_key(&start(2)) && starts.pages.contains_key(&start(1)) && !starts.pages.contains_key(&start(0)), "the newest two");
     add(3);
-    starts.take_in(&dir.home(), 2, &Default::default());
+    starts.take_in(&dir.home(), 2, &|| ());
     assert_eq!(starts.count, 2);
     assert!(starts.pages.contains_key(&start(3)) && starts.pages.contains_key(&start(2)) && !starts.pages.contains_key(&start(1)), "full: started again from the newest");
 }

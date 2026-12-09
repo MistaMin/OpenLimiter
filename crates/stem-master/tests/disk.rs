@@ -590,10 +590,10 @@ fn a_render_waits_within_one_bound_and_its_end_does_not_wait_without_one() {
 fn an_offline_render_waits_for_a_long_index_of_a_store_the_worker_opened() {
     let home = scratch("content-offline-index");
     let (reference, l, r, _) = analysed(&home, 171);
-    // Eight more songs, analysed elsewhere and copied in: new to the index, which takes them in
+    // Fourteen more songs, analysed elsewhere and copied in: new to the index, which takes them in
     // before it answers.
     let songs = scratch("content-offline-index-songs");
-    for seed in 172..180 {
+    for seed in 400..414 {
         let mut song = StemMaster::default();
         song.set_place(Place { home: Some(songs.clone()), ..Place::default() });
         drop(ready_with(song, PAGES, seed));
@@ -601,7 +601,7 @@ fn an_offline_render_waits_for_a_long_index_of_a_store_the_worker_opened() {
     for file in files(&songs, ".stems") {
         std::fs::copy(&file, home.join(file.file_name().unwrap())).unwrap();
     }
-    assert_eq!(files(&home, ".stems").len(), 9);
+    assert_eq!(files(&home, ".stems").len(), 15);
     let mut other = StemMaster::default();
     other.set_place(Place { home: Some(home.clone()), identifier: Some([10; 12]), ..Place::default() });
     other.prepare(RATE, BLOCK);
@@ -609,11 +609,80 @@ fn an_offline_render_waits_for_a_long_index_of_a_store_the_worker_opened() {
     other.set_model(&model());
     level(&mut other, VOCALS, -12.0);
     other.reset();
-    StemMaster::hold_index(&home, Duration::from_millis(800));
+    StemMaster::hold_index(&home, Duration::from_millis(500));
     let out = play(&mut other, &l, &r, 0).0;
     StemMaster::hold_index(&home, Duration::ZERO);
-    assert!(out[BLOCK..] == reference[BLOCK..], "its stems, from the first render, after an index of eight more files");
+    assert!(out[BLOCK..] == reference[BLOCK..], "its stems, from the first render, after an index of fourteen more files");
     for dir in [home, songs] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// Second look, item 2b, on disk: a page of another instance's, found by how it begins and lent
+/// over this instance's own, is taken back because the audio there is not its audio; the
+/// instance's own entry at that place stays in its list on disk. Read back by a new object of the
+/// instance, which restores every page of its list before its first block.
+#[test]
+fn a_borrowed_page_taken_back_leaves_the_lists_entry_on_disk() {
+    let home = scratch("spared");
+    let (_, _, _, identifier) = analysed(&home, 131);
+    let (_, mut l, mut r, _) = analysed(&home, 132);
+    // The other instance's song, with page 2 its own for its first frames and other audio after.
+    for side in [&mut l, &mut r] {
+        side[2 * PAGE + 128..3 * PAGE].iter_mut().for_each(|x| *x *= 0.5);
+    }
+    let all = (PAGES * PAGE) as f32 / RATE;
+    let mut x = put_back(&home, identifier);
+    assert!((view(&x)[VIEW_RESTORED_S] - all).abs() < 1e-3, "{:?}", view(&x));
+    let _ = play(&mut x, &l, &r, 0);
+    drop(x);
+    let again = put_back(&home, identifier);
+    assert!((view(&again)[VIEW_RESTORED_S] - all).abs() < 1e-3, "the list on disk lost an entry: {:?}", view(&again));
+    drop(again);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// A new object of another instance at `home`, offline, vocals 12 dB down.
+fn offline_object(home: &Path, identifier: [u8; 12]) -> StemMaster {
+    let mut object = StemMaster::default();
+    object.set_place(Place { home: Some(home.to_path_buf()), identifier: Some(identifier), ..Place::default() });
+    let mut object = start(object, RATE);
+    level(&mut object, VOCALS, -12.0);
+    object.reset();
+    object
+}
+
+/// Instances of one project share a folder, and a bounce just after the project opened finds
+/// its index empty: while one instance takes the folder in, another's lookup waits for that
+/// index, and its render counts the index's steps as its own. Both keep their stems.
+#[test]
+fn a_lookup_that_waits_for_its_folders_index_counts_that_indexs_steps() {
+    let (folder, songs) = (scratch("index-shared"), scratch("index-shared-songs"));
+    let (reference, l, r, _) = analysed(&folder, 192);
+    for seed in 420..434 {
+        let mut song = StemMaster::default();
+        song.set_place(Place { home: Some(songs.clone()), ..Place::default() });
+        drop(ready_with(song, PAGES, seed));
+    }
+    for file in files(&songs, ".stems") {
+        std::fs::copy(&file, folder.join(file.file_name().unwrap())).unwrap();
+    }
+    let (mut a, mut b) = (offline_object(&folder, [13; 12]), offline_object(&folder, [14; 12]));
+    StemMaster::hold_index(&folder, Duration::from_millis(500));
+    std::thread::scope(|threads| {
+        let indexing = threads.spawn(|| play(&mut a, &l, &r, 0).0);
+        // Once the folder's index is being filled (fourteen files at 0.5 s each).
+        let before = StemMaster::index_held();
+        while StemMaster::index_held() == before {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let out = play(&mut b, &l, &r, 0).0;
+        assert!(out[BLOCK..] == reference[BLOCK..], "the second instance's stems, while the first fills the folder's index");
+        let out = indexing.join().unwrap();
+        assert!(out[BLOCK..] == reference[BLOCK..], "the first instance's stems");
+    });
+    StemMaster::hold_index(&folder, Duration::ZERO);
+    for dir in [folder, songs] {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
@@ -625,7 +694,7 @@ fn an_offline_render_waits_for_a_long_index_of_a_store_the_worker_opened() {
 fn a_long_index_of_one_folder_holds_up_no_lookup_in_another() {
     let (big, songs, small) = (scratch("index-big"), scratch("index-big-songs"), scratch("index-small"));
     let (_, bl, br, _) = analysed(&big, 181);
-    for seed in 182..190 {
+    for seed in 440..454 {
         let mut song = StemMaster::default();
         song.set_place(Place { home: Some(songs.clone()), ..Place::default() });
         drop(ready_with(song, PAGES, seed));
@@ -634,19 +703,11 @@ fn a_long_index_of_one_folder_holds_up_no_lookup_in_another() {
         std::fs::copy(&file, big.join(file.file_name().unwrap())).unwrap();
     }
     let (reference, l, r, _) = analysed(&small, 191);
-    let object = |home: &Path, identifier: [u8; 12]| {
-        let mut object = StemMaster::default();
-        object.set_place(Place { home: Some(home.to_path_buf()), identifier: Some(identifier), ..Place::default() });
-        let mut object = start(object, RATE);
-        level(&mut object, VOCALS, -12.0);
-        object.reset();
-        object
-    };
-    let (mut a, mut b) = (object(&big, [11; 12]), object(&small, [12; 12]));
-    StemMaster::hold_index(&big, Duration::from_millis(900));
+    let (mut a, mut b) = (offline_object(&big, [11; 12]), offline_object(&small, [12; 12]));
+    StemMaster::hold_index(&big, Duration::from_millis(500));
     std::thread::scope(|threads| {
         let indexing = threads.spawn(|| play(&mut a, &bl, &br, 0));
-        // Once the big folder's index is being filled (eight files at 0.9 s each).
+        // Once the big folder's index is being filled (fourteen files at 0.5 s each).
         let before = StemMaster::index_held();
         while StemMaster::index_held() == before {
             std::thread::sleep(Duration::from_millis(1));
