@@ -858,6 +858,8 @@ fn approved_folder_gets_the_stems(name: &str, seed: u64, loaded: bool) {
     assert_eq!(stems_in(&a), wanted, "A, which the record names, holds every stem file: {:?}", storage.view());
     assert!(session.record().and_then(|record| record.folder).is_some(), "the record names A");
     until(&mut m, "the page shows A in use", |_| storage.view().folder_state == FolderState::Available);
+    let cleared = within(&mut m, 10, || (stems_in(&home), lists(&home)) == (0, 0));
+    assert!(cleared, "the holding place keeps its list and copies: {:?}", (stems_in(&home), lists(&home)));
     drop(m);
     for dir in [home, a] {
         let _ = std::fs::remove_dir_all(dir);
@@ -896,6 +898,111 @@ fn an_answer_after_the_workers_end_waits_for_the_next_worker() {
     std::thread::sleep(Duration::from_millis(300));
     storage.keep_here();
     assert_eq!(session.record().map(|record| record.answer), Some(Answer::Folder), "the record named this computer, which holds no stem file");
+    for dir in [home, a] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// Processes `m` until `done` holds, for at most `seconds`: whether it held.
+fn within(m: &mut StemMaster, seconds: u64, done: impl Fn() -> bool) -> bool {
+    let begun = Instant::now();
+    while !done() && begun.elapsed() < Duration::from_secs(seconds) {
+        m.set_transport(false, 0);
+        m.process(&mut [0.0; 16], &mut [0.0; 16]);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    done()
+}
+
+/// The audit's P1: the plug-in closed while a move copies. The worker's end did not take back what
+/// the move placed, so those copies stayed in the folder with no list naming them, and nothing
+/// cleared them (the record names the old place). The worker's end takes them back.
+#[test]
+fn a_move_cut_short_by_the_workers_end_takes_back_its_copies() {
+    let home = scratch("cut-short-home");
+    let own = analysed_files(&home, 3, 101);
+    let wanted = stems_in(&home);
+    let a = scratch("cut-short-a");
+    std::fs::create_dir_all(&a).unwrap();
+    let session = Memory::with(&record_of(own));
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    let mut m = start(m, RATE);
+    m.slow_worker(Duration::from_millis(300));
+    m.storage().choose_folder(a.clone());
+    until(&mut m, "a first copy in A", |_| stems_in(&a) >= 1);
+    drop(m);
+    let begun = Instant::now();
+    while (stems_in(&a), lists(&a)) != (0, 0) && begun.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!((stems_in(&a), lists(&a)), (0, 0), "copies the move placed stay in A, with no list naming them");
+    assert_eq!((stems_in(&home), lists(&home)), (wanted, 1), "the stems stay where the record names");
+    for dir in [home, a] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// The audit's P2: a move from a folder back to this computer arrives, its clearing is put off by
+/// a lock held a moment, and the plug-in is closed within that second. The pending clearing lived
+/// only in memory, so the folder kept its list and copies for good. It is kept in the holding
+/// place, and the next object of the instance finishes it.
+#[test]
+fn a_clearing_put_off_at_the_plug_ins_end_is_finished_at_the_next_open() {
+    let home = scratch("put-off-end-home");
+    let own = analysed_files(&home, 1, 111);
+    let wanted = stems_in(&home);
+    let a = scratch("put-off-end-a");
+    std::fs::create_dir_all(&a).unwrap();
+    let session = Memory::with(&record_of(own));
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    let mut m = start(m, RATE);
+    m.storage().choose_folder(a.clone());
+    until(&mut m, "the stems go to A and leave home", |_| session.record().and_then(|record| record.folder).is_some() && stems_in(&a) == wanted && lists(&home) == 0 && stems_in(&home) == 0);
+    std::fs::create_dir_all(home.join(".holds")).unwrap();
+    let lock = std::fs::File::options().read(true).write(true).create(true).truncate(false).open(home.join(".holds").join(format!("{:02x}", own[0]))).unwrap();
+    lock.lock_shared().unwrap();
+    m.storage().keep_here();
+    until(&mut m, "the record names this computer", |_| session.record().is_some_and(|record| record.answer == Answer::KeepHere));
+    idle(&mut m, 100);
+    drop(m);
+    drop(lock);
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    let mut m = start(m, RATE);
+    let cleared = within(&mut m, 10, || (stems_in(&a), lists(&a)) == (0, 0));
+    assert!(cleared, "A keeps a list and copies nothing clears: A holds {:?}", (stems_in(&a), lists(&a)));
+    assert_eq!((stems_in(&home), lists(&home)), (wanted, 1));
+    drop(m);
+    for dir in [home, a] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// The audit's P4: the session's folder is not approved here, and Choose folder picks that very
+/// folder. The choice approved it before the move's old place was worked out, so the old place
+/// was the new one, and the holding place kept its list and copies. Every place that holds this
+/// instance's list is cleared but the new one.
+#[test]
+fn choosing_the_sessions_own_folder_clears_the_holding_place() {
+    let home = scratch("p4-home");
+    let own = analysed_files(&home, 2, 131);
+    let wanted = stems_in(&home);
+    let a = scratch("p4-a");
+    std::fs::create_dir_all(&a).unwrap();
+    let record = Record { answer: Answer::Folder, identifier: Some(own), folder: Some(a.clone()) };
+    let session = Memory::with(&record.encode().unwrap());
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    let mut m = start(m, RATE);
+    let storage = m.storage();
+    until(&mut m, "the folder shown as not approved", |_| storage.view().folder_state == FolderState::NotApproved);
+    storage.choose_folder(a.clone());
+    until(&mut m, "the stems in A", |_| stems_in(&a) == wanted && lists(&a) == 1);
+    let cleared = within(&mut m, 10, || (stems_in(&home), lists(&home)) == (0, 0));
+    assert!(cleared, "the holding place keeps its list and copies: {:?} ({:?})", (stems_in(&home), lists(&home)), storage.view().note);
+    drop(m);
     for dir in [home, a] {
         let _ = std::fs::remove_dir_all(dir);
     }

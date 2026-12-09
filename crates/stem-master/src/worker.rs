@@ -1111,6 +1111,12 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
         running.cancel();
     }
     if let Some(disk) = &mut disk {
+        // A move under way goes no further: what it placed goes again. The record names the old
+        // place, so nothing would ever clear those copies; the answer waits for the next worker.
+        if let Some((to, placed)) = moving.take() {
+            let dir = to.unwrap_or_else(|| disk.home().to_path_buf());
+            disk.take_back(&dir, &placed);
+        }
         disk.flush();
     }
 }

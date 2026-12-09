@@ -1168,6 +1168,9 @@ impl Disk {
             take_again: None,
         };
         disk.identify(false);
+        if disk.named {
+            disk.resume_leaving();
+        }
         Some(disk)
     }
 
@@ -1662,28 +1665,71 @@ impl Disk {
         // there is Clean up's.
         let there = fs::canonicalize(to.as_deref().unwrap_or(&self.home)).ok();
         self.held_copies.retain(|path, _| path.parent().and_then(|dir| fs::canonicalize(dir).ok()) != there);
+        // The old places: where it wrote until now, and every place it may write to that holds its
+        // list (the holding place's, from before the session's folder was approved, or after the
+        // folder could not be written). Worked out now, the folder the move went to may be one of
+        // them, already approved by the choice: it is not cleared.
         let old = self.write_dir();
+        let olds: Vec<PathBuf> = [Some(self.home.clone()), self.approved().map(Path::to_path_buf)]
+            .into_iter()
+            .flatten()
+            .filter(|dir| *dir == old || list_path(dir, &self.identifier).is_file())
+            .collect();
         self.set_folder(to);
         let new = self.write_dir();
         let same = |a: &Path, b: &Path| fs::canonicalize(a).ok() == fs::canonicalize(b).ok();
-        if !same(&old, &new) {
+        if olds.iter().any(|old| !same(old, &new)) {
             // A clearing put off because a lock was held stays wanted (the session held the record
             // of the place it cleared for); one not begun yet goes, as before.
             if self.leave_again.is_none() {
                 self.leaving.clear();
             }
-            self.leaving.insert(old);
+            self.leaving.extend(olds);
             self.leaving.retain(|place| !same(place, &new));
             self.leave_to = Some(new);
         }
+        self.keep_leaving();
         self.whole_at = None;
         (self.list_before, self.list_wrote) = (None, None);
         self.dirty = true;
     }
 
+    /// The clearings still to do outlive this object (the plug-in closed, prepared again, or
+    /// another instance loaded before they were done): kept in the holding place, in
+    /// `<identifier>.leaving` (the new place, then the old ones), until they are done.
+    fn keep_leaving(&self) {
+        let path = self.home.join(format!("{}.leaving", hex(&self.identifier)));
+        let places: Option<Vec<&str>> = self.leave_to.iter().chain(&self.leaving).map(|place| place.to_str()).collect();
+        match places.filter(|places| places.len() > 1) {
+            Some(places) => {
+                let _ = put(&self.home, &format!("{}.leaving", hex(&self.identifier)), places.join("\n").as_bytes());
+            }
+            None => {
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
+
+    /// The clearings an earlier object of this instance left (`keep_leaving`): taken up while the
+    /// place written to now is the one they were for. Else (the session names another place, an
+    /// older version of the project) nothing is cleared, and they stay for later.
+    fn resume_leaving(&mut self) {
+        let path = self.home.join(format!("{}.leaving", hex(&self.identifier)));
+        let Some(text) = read_whole(&path, 1 << 16).and_then(|bytes| String::from_utf8(bytes).ok()) else { return };
+        let mut places = text.lines().map(PathBuf::from);
+        let Some(to) = places.next() else { return };
+        let same = |a: &Path, b: &Path| fs::canonicalize(a).ok() == fs::canonicalize(b).ok();
+        if !same(&to, &self.write_dir()) {
+            return;
+        }
+        self.leaving = places.filter(|place| !same(place, &to)).collect();
+        self.leave_to = Some(to);
+    }
+
     /// The old place of the last move waits to be cleared (`leave`).
     pub(crate) fn leaving(&self) -> bool {
-        !self.leaving.is_empty() && self.leave_again.is_none_or(|(at, _)| Instant::now() >= at)
+        // Not before its list is read: the clearing removes only what the list names.
+        !self.leaving.is_empty() && self.identified && self.leave_again.is_none_or(|(at, _)| Instant::now() >= at)
     }
 
     /// Clears the old place of the last move: once the session holds the record that names the
@@ -1704,6 +1750,7 @@ impl Disk {
         } else {
             self.leave_again = None;
         }
+        self.keep_leaving();
     }
 
     /// This instance's lists in `olds` go first, all of them, then its copies there that no list
