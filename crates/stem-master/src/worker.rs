@@ -215,6 +215,8 @@ thread_local! {
     /// Tests only: the next worker started on this thread stops this many milliseconds before
     /// its first pass (`StemMaster::stall_next_worker`).
     pub(crate) static STALL_FIRST: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Tests only: the next worker started on this thread cannot be (`StemMaster::fail_next_worker`).
+    pub(crate) static SPAWN_FAILS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 pub(crate) struct Worker {
@@ -313,9 +315,11 @@ impl Worker {
             hold.worker += 1;
             hold.worker
         };
-        let thread = thread::Builder::new()
-            .name("stem-master".into())
-            .spawn(move || {
+        let builder = thread::Builder::new().name("stem-master".into());
+        let thread = if SPAWN_FAILS.take() {
+            Err(std::io::Error::other("refused: a test"))
+        } else {
+            builder.spawn(move || {
                 run(rate, max_pages, &state, &plan, ends, disk, restored, shelf);
                 // Ended: an answer from now on waits for the next worker, which knows whether
                 // there are stems to move (taken at once, it could name a place without them).
@@ -324,7 +328,14 @@ impl Worker {
                     (hold.mover, hold.started) = (false, false);
                 }
             })
-            .ok()?;
+        };
+        let Ok(thread) = thread else {
+            // None runs: an answer waits for the next one, as before the first start (a worker
+            // let go earlier ends without changing this: it is not the newest).
+            let mut hold = shelf_here.lock();
+            (hold.mover, hold.started) = (false, false);
+            return None;
+        };
         {
             let mut hold = shelf_here.lock();
             (hold.mover, hold.started) = (mover, true);

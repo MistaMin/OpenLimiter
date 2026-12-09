@@ -1565,7 +1565,13 @@ impl Disk {
                 let bytes = fs::symlink_metadata(&path).is_ok().then(|| read_own(&path, list_most(ANY_PAGES))).flatten();
                 self.list_before = Some((path, bytes));
             }
-            self.list_wrote = Some(write_list(&home, to, &self.identifier, &self.list, &self.gone, self.pages).map_err(|error| error.to_string())?);
+            match write_list(&home, to, &self.identifier, &self.list, &self.gone, self.pages) {
+                Ok(bytes) => self.list_wrote = Some(bytes),
+                // A place that cannot be written (a read-only copy of the session) may hold every
+                // file already, and this instance's list naming them all: the move is there.
+                Err(_) if placed.is_empty() && self.listed_whole(to) => return Ok(false),
+                Err(error) => return Err(error.to_string()),
+            }
             return match read_list(&list_path(to, &self.identifier), self.pages) {
                 Some(_) => Ok(false),
                 None => Err("the list written there did not check".into()),
@@ -1624,6 +1630,13 @@ impl Disk {
             self.held_copies.extend(held.into_iter().map(|path| (path, own_then)));
             self.take_again.get_or_insert((Instant::now() + Duration::from_secs(1), 0));
         }
+    }
+
+    /// This instance's list in `to` names every file of its own.
+    fn listed_whole(&self, to: &Path) -> bool {
+        let Some(list) = read_list(&list_path(to, &self.identifier), self.pages) else { return false };
+        let named: BTreeSet<Key> = list.entries.into_values().map(|entry| entry.file).collect();
+        self.own_files().iter().all(|file| named.contains(file))
     }
 
     /// Copies a take-back found held wait to be tried again (`take_back_held`).

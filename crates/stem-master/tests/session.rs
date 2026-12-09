@@ -1008,6 +1008,81 @@ fn choosing_the_sessions_own_folder_clears_the_holding_place() {
     }
 }
 
+/// Approve of a folder that cannot be written, which holds every stem file and this instance's
+/// list naming them all (a read-only copy of the session): approved and shown read-only, as
+/// before Approve moved the stems first; the list write it cannot do is no failure.
+#[cfg(target_os = "macos")]
+#[test]
+fn approving_a_read_only_folder_that_holds_everything_uses_it() {
+    let home = scratch("ro-approve-home");
+    let own = analysed_files(&home, 2, 151);
+    let wanted = stems_in(&home);
+    let a = scratch("ro-approve-a");
+    std::fs::create_dir_all(&a).unwrap();
+    for entry in std::fs::read_dir(&home).unwrap().flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.ends_with(".stems") || name.ends_with(".list") {
+            std::fs::copy(entry.path(), a.join(&*name)).unwrap();
+        }
+    }
+    let flags = |flag: &str| std::process::Command::new("chflags").arg(flag).arg(&a).status().unwrap().success();
+    assert!(flags("uchg"));
+    let session = Memory::with(&Record { answer: Answer::Folder, identifier: Some(own), folder: Some(a.clone()) }.encode().unwrap());
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    let mut m = start(m, RATE);
+    let storage = m.storage();
+    until(&mut m, "the folder shown as not approved", |_| storage.view().folder_state == FolderState::NotApproved);
+    storage.approve_folder(&storage.view());
+    let begun = Instant::now();
+    while storage.view().folder_state != FolderState::ReadOnly && !storage.view().note.is_some_and(|note| note.contains("failed")) && begun.elapsed() < Duration::from_secs(60) {
+        m.set_transport(false, 0);
+        m.process(&mut [0.0; 16], &mut [0.0; 16]);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let shown = storage.view();
+    drop(m);
+    assert!(flags("nouchg"));
+    assert_eq!(shown.folder_state, FolderState::ReadOnly, "{shown:?}");
+    assert!(!shown.note.as_deref().is_some_and(|note| note.contains("failed")), "{shown:?}");
+    assert!(session.record().and_then(|record| record.folder).is_some(), "the record names A");
+    assert_eq!(stems_in(&a), wanted);
+    for dir in [home, a] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// A worker that cannot be started after one that was let go (it did not end in time): an
+/// answer then waits for a worker, as before the first start, and the page does not say
+/// "Moving" while nothing moves.
+#[test]
+fn an_answer_when_no_worker_could_start_does_not_say_moving() {
+    let home = scratch("no-spawn-home");
+    let own = analysed(&home, 161);
+    let a = scratch("no-spawn-a");
+    std::fs::create_dir_all(&a).unwrap();
+    let session = Memory::with(&record_of(own));
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    let mut m = start(m, RATE);
+    let storage = m.storage();
+    // Deaf for longer than the wait for its end: it is let go.
+    m.stall_worker(Duration::from_millis(4000));
+    std::thread::sleep(Duration::from_millis(50));
+    StemMaster::fail_next_worker();
+    m.prepare(RATE * 2.0, BLOCK);
+    // An answer the shelf takes at once (Choose folder waits for a worker to take its order).
+    storage.keep_here();
+    let note = storage.view().note;
+    assert!(!note.as_deref().is_some_and(|note| note.starts_with("Moving")), "{note:?}");
+    drop(m);
+    std::thread::sleep(Duration::from_millis(4000));
+    for dir in [home, a] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 /// A move that failed, tried again: the copies the failed move placed and took back are not
 /// trusted as there. (From the read of wip/stems-2c, item 2d: the retry trusted what it had seen
 /// whole before the failure, wrote a list naming both files and arrived; the folder held one of

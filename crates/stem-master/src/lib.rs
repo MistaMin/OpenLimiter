@@ -973,6 +973,13 @@ impl StemMaster {
         store::INDEX_HOLD.lock().ok().and_then(|holds| holds.iter().find(|(held, ..)| held == folder).map(|(.., held)| *held)).unwrap_or(0)
     }
 
+    /// Tests only: the next worker started on this thread (at `prepare`) cannot be started, as
+    /// when the system refuses a thread.
+    #[doc(hidden)]
+    pub fn fail_next_worker() {
+        worker::SPAWN_FAILS.set(true);
+    }
+
     /// Tests only: the next worker started on this thread (at `prepare`) stops for `time` before
     /// its first pass, as on a machine too busy to start it.
     #[doc(hidden)]
