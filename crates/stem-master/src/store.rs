@@ -723,6 +723,14 @@ const ANY_PAGES: usize = 1 << 21;
 
 /// The stem files the lists in `dirs` name; `None` when one of them cannot be read: it may name
 /// any file, so nothing may be removed on the strength of this answer.
+/// The stem files the lists in `dir` name, but `except`; `None` when one of them cannot be read.
+fn named_in(dir: &Path, except: Option<&Path>) -> Option<BTreeSet<Key>> {
+    newest(dir, ".list").into_iter().map(|file| file.2).filter(|path| named(path, 24, ".list") && Some(path.as_path()) != except).try_fold(BTreeSet::new(), |mut all, path| {
+        all.extend(read_list(&path, ANY_PAGES)?.entries.into_values().map(|entry| entry.file));
+        Some(all)
+    })
+}
+
 fn names_in<'a>(dirs: impl Iterator<Item = &'a Path>) -> Option<BTreeSet<Key>> {
     let mut names = BTreeSet::new();
     for dir in dirs {
@@ -1113,6 +1121,10 @@ pub(crate) struct Disk {
     list_before: Option<(PathBuf, Option<Vec<u8>>)>,
     /// What the move wrote as this instance's list there.
     list_wrote: Option<Vec<u8>>,
+    /// Copies a take-back found held, with what this instance's list beside each held then (its
+    /// hash, or none): tried again once a second (`take_back_held`), `LEAVE_TRIES` times.
+    held_copies: BTreeMap<PathBuf, Option<[u8; 32]>>,
+    take_again: Option<(Instant, u32)>,
     /// Pages of other lists in these folders, by key, and what the folders looked like then.
     others: Option<Others>,
     /// Locks for final names this instance is using in the holding place.
@@ -1152,6 +1164,8 @@ impl Disk {
             leave_again: None,
             list_before: None,
             list_wrote: None,
+            held_copies: BTreeMap::new(),
+            take_again: None,
         };
         disk.identify(false);
         Some(disk)
@@ -1585,31 +1599,57 @@ impl Disk {
         let own = list_path(to, &self.identifier);
         let wrote = self.list_wrote.take();
         let restore = self.list_before.take().filter(|(path, _)| *path == own && wrote.is_some() && fs::symlink_metadata(path).is_ok() && read_own(path, list_most(ANY_PAGES)) == wrote);
-        let others = newest(to, ".list").into_iter().map(|file| file.2).filter(|path| named(path, 24, ".list") && (restore.is_none() || *path != own));
-        let named_there: Option<BTreeSet<Key>> = others.map(|path| read_list(&path, ANY_PAGES).map(|list| list.entries.into_values().map(|entry| entry.file))).try_fold(BTreeSet::new(), |mut all, files| {
-            all.extend(files?);
-            Some(all)
-        });
-        if let Some(named_there) = named_there {
-            // Its own holds would keep it from its own copies: let go, and hold again after. A
-            // copy another instance holds (one it took as its own and has not listed yet) stays,
-            // as in `remove_files`.
-            self.pins.clear();
+        let mut held = Vec::new();
+        if let Some(named_there) = named_in(to, restore.as_ref().map(|_| own.as_path())) {
+            // A copy another instance holds (one it took as its own and has not listed yet, or a
+            // child process that inherited the lock between fork and exec) stays for now, as in
+            // `remove_files`, and is tried again (`take_back_held`).
             for path in placed {
-                if key_of(path).is_some_and(|key| !named_there.contains(&key)) {
-                    let free = lock_bucket(path).and_then(|bucket| open_bucket(&self.home, bucket).ok()).filter(|lock| lock.try_lock().is_ok());
-                    if free.is_some() {
-                        let _ = unlink_checked(path, false);
-                    }
+                if key_of(path).is_some_and(|key| !named_there.contains(&key)) && self.unlink_unheld(path, false).is_none() {
+                    held.push(path.clone());
                 }
             }
-            self.pin_own();
         }
         if let Some((path, before)) = restore {
             let _ = match before {
                 Some(bytes) => put(to, &format!("{}.list", hex(&self.identifier)), &bytes).is_ok(),
                 None => unlink_checked(&path, true),
             };
+        }
+        if !held.is_empty() {
+            let own_then = fs::read(&own).ok().map(|bytes| hash(&[&bytes]));
+            self.held_copies.extend(held.into_iter().map(|path| (path, own_then)));
+            self.take_again.get_or_insert((Instant::now() + Duration::from_secs(1), 0));
+        }
+    }
+
+    /// Copies a take-back found held wait to be tried again (`take_back_held`).
+    pub(crate) fn taking_back(&self) -> bool {
+        !self.held_copies.is_empty() && self.take_again.is_none_or(|(at, _)| Instant::now() >= at)
+    }
+
+    /// Tries again the copies a take-back found held: once a second, `LEAVE_TRIES` times, then they
+    /// are left for Clean up. One that a list beside it names by then stays (the instance that held
+    /// it listed it, or a later move of this one arrived there); this instance's list as the
+    /// take-back left it does not count, as in `take_back`.
+    pub(crate) fn take_back_held(&mut self) {
+        let Ok(_one) = publication(&self.home) else { return };
+        for (path, own_then) in std::mem::take(&mut self.held_copies) {
+            let Some((dir, key)) = path.parent().zip(key_of(&path)) else { continue };
+            let own = list_path(dir, &self.identifier);
+            let unchanged = fs::read(&own).ok().map(|bytes| hash(&[&bytes])) == own_then;
+            match named_in(dir, unchanged.then_some(own.as_path())) {
+                Some(named) if named.contains(&key) => {}
+                Some(_) if self.unlink_unheld(&path, false).is_some() => {}
+                _ => {
+                    self.held_copies.insert(path, own_then);
+                }
+            }
+        }
+        let tries = self.take_again.map_or(0, |(_, tries)| tries) + 1;
+        self.take_again = (!self.held_copies.is_empty() && tries < LEAVE_TRIES).then(|| (Instant::now() + Duration::from_secs(1), tries));
+        if self.take_again.is_none() {
+            self.held_copies.clear();
         }
     }
 
@@ -1670,19 +1710,13 @@ impl Disk {
         if olds.is_empty() {
             return false;
         }
-        // Its own holds would keep it from its own files: let go, and hold again after.
-        self.pins.clear();
         let mut put_off = false;
         if let Ok(_one) = publication(&self.home) {
             let mut held = false;
             for old in &olds {
                 let own = list_path(old, &self.identifier);
                 if fs::symlink_metadata(&own).is_ok() {
-                    let free = lock_bucket(&own).and_then(|bucket| open_bucket(&self.home, bucket).ok()).filter(|lock| lock.try_lock().is_ok());
-                    if free.is_some() {
-                        unlink_checked(&own, true);
-                    }
-                    held |= free.is_none();
+                    held |= self.unlink_unheld(&own, true).is_none();
                 }
             }
             if held && !last {
@@ -1697,17 +1731,22 @@ impl Disk {
                 }
             }
         }
-        self.pin_own();
         put_off
     }
 
-    /// Holds again the buckets of this instance's files and of the lists it holds open, after a
-    /// clearing or a take-back let them go.
-    fn pin_own(&mut self) {
-        let buckets: BTreeSet<u8> = self.list.entries.values().map(|entry| entry.file[0]).chain(self.held_lists.iter().filter_map(|path| lock_bucket(path))).collect();
-        for bucket in buckets {
+    /// Unlinks `path` (`unlink_checked`) unless another open instance holds its bucket: `None` then.
+    /// Its own hold on that bucket would keep it from its own file: let go for that moment only,
+    /// and taken again, so that no other file of its own is left to another instance's sweep.
+    fn unlink_unheld(&mut self, path: &Path, list: bool) -> Option<bool> {
+        let bucket = lock_bucket(path)?;
+        let had = self.pins.remove(&bucket).is_some();
+        let free = open_bucket(&self.home, bucket).ok().filter(|lock| lock.try_lock().is_ok());
+        let done = free.as_ref().map(|_| unlink_checked(path, list));
+        drop(free);
+        if had {
             self.pin_bucket(bucket);
         }
+        done
     }
 
     /// "Remove": this instance's list goes from its folders, then the stem files it named that no
@@ -1785,11 +1824,10 @@ impl Disk {
 
     /// Removes those of `paths` that no open instance holds (the holding place's locks, as
     /// eviction takes them) and that are the store's own stem files.
-    fn remove_files(&self, dir: &Path, paths: Vec<PathBuf>) -> Removal {
+    fn remove_files(&mut self, dir: &Path, paths: Vec<PathBuf>) -> Removal {
         let mut done = Removal::default();
         for path in paths.into_iter().filter(|path| fs::symlink_metadata(path).is_ok() && path.parent() == Some(dir)) {
-            let free = lock_bucket(&path).and_then(|bucket| open_bucket(&self.home, bucket).ok()).filter(|lock| lock.try_lock().is_ok());
-            if free.is_some() && unlink_checked(&path, false) {
+            if self.unlink_unheld(&path, false) == Some(true) {
                 done.removed += 1;
             } else {
                 done.left += 1;

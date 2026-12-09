@@ -767,6 +767,37 @@ fn a_copy_another_instance_holds_is_not_taken_back() {
     }
 }
 
+/// A copy a take-back found held a moment (a child process another thread started inherits the
+/// lock between fork and exec, as another instance's hold) is taken back once it is free.
+#[test]
+fn a_copy_held_a_moment_is_taken_back_once_free() {
+    let home = scratch("held-moment-home");
+    let own = analysed_files(&home, 2, 193);
+    let mut names: Vec<PathBuf> = std::fs::read_dir(&home).unwrap().flatten().map(|entry| entry.path()).filter(|path| path.to_string_lossy().ends_with(".stems")).collect();
+    names.sort();
+    let a = scratch("held-moment-a");
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::write(a.join(names[1].file_name().unwrap()), b"not a stem file").unwrap();
+    let first = names[0].file_name().unwrap().to_string_lossy().into_owned();
+    std::fs::create_dir_all(home.join(".holds")).unwrap();
+    let held = std::fs::File::options().read(true).write(true).create(true).truncate(false).open(home.join(".holds").join(&first[..2])).unwrap();
+    held.lock_shared().unwrap();
+    let session = Memory::with(&record_of(own));
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    let mut m = start(m, RATE);
+    m.storage().choose_folder(a.clone());
+    until(&mut m, "the move failed", |m| m.storage().view().note.as_deref().is_some_and(|note| note.contains("failed")));
+    assert!(a.join(&first).exists(), "the copy held was taken back while held");
+    drop(held);
+    until(&mut m, "the copy taken back once free", |_| !a.join(&first).exists());
+    assert!(a.join(names[1].file_name().unwrap()).exists(), "the file that is not the store's stays");
+    drop(m);
+    for dir in [home, a] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 /// A move that failed, tried again: the copies the failed move placed and took back are not
 /// trusted as there. (From the read of wip/stems-2c, item 2d: the retry trusted what it had seen
 /// whole before the failure, wrote a list naming both files and arrived; the folder held one of

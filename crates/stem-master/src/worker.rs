@@ -901,6 +901,11 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
                 busy = true;
             }
         }
+        // Copies a take-back found held are tried again, never while a move is under way.
+        if let Some(open) = disk.as_mut().filter(|open| moving.is_none() && open.taking_back()) {
+            open.take_back_held();
+            busy = true;
+        }
         // An offline render asks for stored pages by how they begin, before it plays them.
         while let Some(ask) = asks.pop() {
             if let Some(disk) = &mut disk {

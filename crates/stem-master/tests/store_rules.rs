@@ -965,9 +965,40 @@ fn a_move_called_off_at_its_end_leaves_the_destination_as_it_was() {
         while open.move_step(&to, &mut placed).unwrap() {}
         assert!(!placed.is_empty() && list_path(&to, &id).is_file(), "the move is complete: its files and its list are there");
         open.take_back(&to, &placed);
+        // A copy held a moment (a child process started meanwhile inherits the locks between fork
+        // and exec) is taken back once free: tried again once a second.
+        let begun = std::time::Instant::now();
+        while snapshot(&to) != before && begun.elapsed() < Duration::from_secs(40) {
+            if open.taking_back() {
+                open.take_back_held();
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
         let after = snapshot(&to);
         assert!(after == before, "older list {older_list}: before {:?}, after {:?}", before.keys().collect::<Vec<_>>(), after.keys().collect::<Vec<_>>());
     }
+}
+
+/// A take-back lets go of no hold but that of each copy it removes, for that moment: the pages
+/// still waiting to be read stay held, so another instance's sweep cannot evict them.
+#[test]
+fn a_take_back_keeps_the_holds_of_pages_waiting() {
+    let dir = Scratch::new("take-back-holds");
+    let id = [22; 12];
+    let place = Place { home: Some(dir.home()), folder: None, identifier: Some(id) };
+    let mut first = Disk::open(&place, 48_000, Some(&dir.model()), PAGES).unwrap();
+    keep(&mut first, 0, [6; 32], [0.25; 4]);
+    first.flush();
+    drop(first);
+    let bucket = stems_files(&dir.home())[0].file_name().unwrap().to_string_lossy()[..2].to_string();
+    let mut open = Disk::open(&place, 48_000, Some(&dir.model()), PAGES).unwrap();
+    assert_eq!(open.waiting(), 1, "the page waits to be read");
+    let to = dir.0.join("chosen");
+    fs::create_dir(&to).unwrap();
+    let free = || fs::File::options().read(true).write(true).open(dir.home().join(".holds").join(&bucket)).unwrap().try_lock().is_ok();
+    assert!(!free(), "the waiting page is held");
+    open.take_back(&to, &[]);
+    assert!(!free(), "the take-back let go of the waiting page's hold");
 }
 
 /// Confirm of the last round: an approved folder that cannot be read (a drive unplugged, a folder
