@@ -878,8 +878,11 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
                 }
             }
         }
-        // The old place of a move is cleared once the session holds the record of the new one.
-        if let Some(open) = disk.as_mut().filter(|open| open.leaving()) {
+        // The old places of moves are cleared once the session holds the record of the new one, and
+        // never while a move is under way: one back to a place whose clearing waits would lose
+        // what it placed there. Its arrival takes its destination out of what is cleared
+        // (`arrive`); a move called off takes back what it placed.
+        if let Some(open) = disk.as_mut().filter(|open| moving.is_none() && open.leaving()) {
             if shelf.saved() {
                 open.leave();
                 busy = true;

@@ -643,6 +643,48 @@ fn an_answer_before_the_workers_first_pass_moves_the_stems() {
     }
 }
 
+/// A move back to a place whose clearing was put off, with the lock let go while the move copies:
+/// the clearing waits for the move's end, and never takes the copies the move just placed there.
+/// (From the read of c263553, item 2c: the retry cleared the move's destination, its list and the
+/// copies just placed, the move then wrote its list from what it had seen there and arrived, and
+/// the other place was cleared: no stem file was left anywhere.)
+#[test]
+fn a_clearing_that_waits_never_takes_what_a_move_back_placed() {
+    let home = scratch("move-back-home");
+    let own = analysed(&home, 57);
+    let wanted = stems_in(&home);
+    let a = scratch("move-back-a");
+    std::fs::create_dir_all(&a).unwrap();
+    let session = Memory::with(&record_of(own));
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    let mut m = start(m, RATE);
+    std::fs::create_dir_all(home.join(".holds")).unwrap();
+    let lock = std::fs::File::options().read(true).write(true).create(true).truncate(false).open(home.join(".holds").join(format!("{:02x}", own[0]))).unwrap();
+    lock.lock_shared().unwrap();
+    m.storage().choose_folder(a.clone());
+    until(&mut m, "the record names the folder", |_| session.record().and_then(|record| record.folder).is_some());
+    // The clearing of the holding place finds the lock held, and waits a second.
+    idle(&mut m, 300);
+    // Its copies gone (pages made after the move would be the same): the move back has files to copy.
+    for file in std::fs::read_dir(&home).unwrap().flatten().map(|entry| entry.path()).filter(|path| path.to_string_lossy().ends_with(".stems")) {
+        std::fs::remove_file(file).unwrap();
+    }
+    // Each pass of the worker a second long, so that the clearing is due again in every one; the
+    // lock is let go while the worker waits for its next pass, and the answer comes with it.
+    m.slow_worker(Duration::from_millis(1100));
+    idle(&mut m, 50);
+    m.storage().keep_here();
+    drop(lock);
+    until(&mut m, "the stems are back here, and the folder is cleared", |_| session.record().is_some_and(|record| record.answer == Answer::KeepHere) && lists(&a) == 0 && stems_in(&a) == 0);
+    assert_eq!((stems_in(&home), lists(&home)), (wanted, 1), "the stems the move placed here, and its list");
+    m.slow_worker(Duration::ZERO);
+    drop(m);
+    for dir in [home, a] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 /// A clearing put off because its list's lock was held is not dropped by the next move: the user
 /// chose one folder, then at once another. Both old places are cleared once the lock is let go.
 /// (Caught under load with diagnostics: the next move replaced the clearing that waited, the
