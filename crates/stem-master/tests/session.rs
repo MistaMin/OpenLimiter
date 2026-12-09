@@ -1046,6 +1046,7 @@ fn approving_a_read_only_folder_that_holds_everything_uses_it() {
     assert!(flags("nouchg"));
     assert_eq!(shown.folder_state, FolderState::ReadOnly, "{shown:?}");
     assert!(!shown.note.as_deref().is_some_and(|note| note.contains("failed")), "{shown:?}");
+    assert!(!shown.note.as_deref().is_some_and(|note| note.starts_with("Stems moved")), "nothing moved: {shown:?}");
     assert!(session.record().and_then(|record| record.folder).is_some(), "the record names A");
     assert_eq!(stems_in(&a), wanted);
     for dir in [home, a] {
@@ -1136,6 +1137,94 @@ fn a_clearing_takes_a_copy_held_a_moment_once_free() {
     assert!(home.join(&names[0]).exists(), "the copy held was taken while held");
     drop(held);
     until(&mut m, "the copy cleared once free", |_| !home.join(&names[0]).exists());
+    drop(m);
+    for dir in [home, a] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// The audit's P11 (the read of piece 3): a move's clearing kept for the next open (`.leaving`)
+/// was taken up after the project went back to an older save, which names the holding place and
+/// was worked on there: the holding place lost its list and a stem file the older save needs. A
+/// place is cleared only while its list is the one the clearing was for.
+#[test]
+fn a_kept_clearing_leaves_a_place_worked_on_since() {
+    let home = scratch("kept-revert-home");
+    let own = analysed_files(&home, 1, 221);
+    let a = scratch("kept-revert-a");
+    std::fs::create_dir_all(&a).unwrap();
+    let newer = Memory::with(&record_of(own));
+    let mut m = home_only(&home);
+    m.set_session(newer.clone());
+    let mut m = start(m, RATE);
+    std::fs::create_dir_all(home.join(".holds")).unwrap();
+    let lock = std::fs::File::options().read(true).write(true).create(true).truncate(false).open(home.join(".holds").join(format!("{:02x}", own[0]))).unwrap();
+    lock.lock_shared().unwrap();
+    m.storage().choose_folder(a.clone());
+    until(&mut m, "the record names A", |_| newer.record().and_then(|record| record.folder).is_some());
+    idle(&mut m, 100);
+    drop(m);
+    drop(lock);
+    assert_eq!(lists(&home), 1, "the clearing was put off");
+    // The older save, which names the holding place, is worked on: a second stem file.
+    let older = Memory::with(&record_of(own));
+    let mut m = home_only(&home);
+    m.set_session(older.clone());
+    let mut m = start(m, RATE);
+    let (l, r) = music(PAGES * PAGE, 222);
+    play(&mut m, &l, &r, (PAGES * PAGE) as i64);
+    until(&mut m, "a second stem file here", |_| stems_in(&home) >= 2);
+    idle(&mut m, 1500);
+    drop(m);
+    // The newer save again: its open finds the kept clearing.
+    let mut m = home_only(&home);
+    m.set_session(newer.clone());
+    let mut m = start(m, RATE);
+    let cleared = within(&mut m, 3, || lists(&home) == 0);
+    drop(m);
+    assert!(!cleared, "the holding place lost its list: {:?}", (stems_in(&home), lists(&home)));
+    let mut m = home_only(&home);
+    m.set_session(older.clone());
+    let m = start(m, RATE);
+    let restored = view(&m)[VIEW_RESTORED_S];
+    drop(m);
+    let full = (2 * PAGES * PAGE) as f32 / RATE;
+    assert!((restored - full).abs() < 1e-3, "the older save gets {restored:.3} s of {full:.3} s back");
+    for dir in [home, a] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// P4's wider old places (the read of piece 3, item 4): choosing the session's own folder clears
+/// the holding place only while its list is the one this object read there. Work done there since
+/// by a copy of the instance (an older save open beside it) stays.
+#[test]
+fn choosing_the_sessions_own_folder_keeps_work_done_in_the_holding_place_since() {
+    let home = scratch("p4-since-home");
+    let own = analysed_files(&home, 1, 231);
+    let wanted = stems_in(&home);
+    let a = scratch("p4-since-a");
+    std::fs::create_dir_all(&a).unwrap();
+    let session = Memory::with(&Record { answer: Answer::Folder, identifier: Some(own), folder: Some(a.clone()) }.encode().unwrap());
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    let mut m = start(m, RATE);
+    let storage = m.storage();
+    until(&mut m, "the folder shown as not approved", |_| storage.view().folder_state == FolderState::NotApproved);
+    // A copy of the instance that names the holding place works there meanwhile.
+    let mut y = home_only(&home);
+    y.set_session(Memory::with(&record_of(own)));
+    let mut y = start(y, RATE);
+    let (l, r) = music(PAGES * PAGE, 232);
+    play(&mut y, &l, &r, (PAGES * PAGE) as i64);
+    until(&mut y, "a second stem file here", |_| stems_in(&home) > wanted);
+    idle(&mut y, 1500);
+    drop(y);
+    storage.choose_folder(a.clone());
+    until(&mut m, "the stems in A", |_| stems_in(&a) == wanted && lists(&a) == 1);
+    let cleared = within(&mut m, 3, || lists(&home) == 0);
+    assert!(!cleared, "the holding place lost its list, which names the copy's work: {:?}", (stems_in(&home), lists(&home)));
+    assert_eq!(stems_in(&home), wanted + 1);
     drop(m);
     for dir in [home, a] {
         let _ = std::fs::remove_dir_all(dir);

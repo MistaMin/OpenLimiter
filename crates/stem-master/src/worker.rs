@@ -931,7 +931,13 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
                                 open.take_back(&dir, placed);
                                 shelf.not_moved(to.clone(), &why);
                             }
-                            Ok(()) if shelf.arrived(to.clone(), open.identifier) => open.arrive(to.clone()),
+                            Ok(()) if shelf.arrived(to.clone(), open.identifier) => {
+                                if !open.list_written() {
+                                    // Nothing moved: the folder, which cannot be written, held them all.
+                                    shelf.lock().note = Some(format!("The folder {} is used: it holds every stem file already, and cannot be written", session::place_name(to)));
+                                }
+                                open.arrive(to.clone());
+                            }
                             Ok(()) => open.take_back(&dir, placed),
                         }
                         (moving, busy) = (None, true);

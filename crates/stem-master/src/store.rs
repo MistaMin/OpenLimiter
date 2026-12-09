@@ -731,6 +731,46 @@ fn named_in(dir: &Path, except: Option<&Path>) -> Option<BTreeSet<Key>> {
     })
 }
 
+/// The hash of the instance's list in `dir` as it is now; none when it is not there.
+fn list_hash(dir: &Path, identifier: &[u8; 12]) -> Option<Key> {
+    fs::read(list_path(dir, identifier)).ok().map(|bytes| hash(&[&bytes]))
+}
+
+/// A path as text in which any path can be kept, and read back (`path_from`).
+fn path_text(path: &Path) -> Option<String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        Some(hex(path.as_os_str().as_bytes()))
+    }
+    // shortcut: a Windows path that is not Unicode (an unpaired surrogate) is not kept; such a name
+    // cannot be typed, so upgrade only if one is seen.
+    #[cfg(not(unix))]
+    {
+        Some(hex(path.to_str()?.as_bytes()))
+    }
+}
+
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    if !text.len().is_multiple_of(2) {
+        return None;
+    }
+    text.as_bytes().chunks(2).map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()).collect()
+}
+
+fn path_from(text: &str) -> Option<PathBuf> {
+    let bytes = unhex(text)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        Some(PathBuf::from(std::ffi::OsStr::from_bytes(&bytes)))
+    }
+    #[cfg(not(unix))]
+    {
+        String::from_utf8(bytes).ok().map(PathBuf::from)
+    }
+}
+
 fn names_in<'a>(dirs: impl Iterator<Item = &'a Path>) -> Option<BTreeSet<Key>> {
     let mut names = BTreeSet::new();
     for dir in dirs {
@@ -1109,8 +1149,12 @@ pub(crate) struct Disk {
     pub(crate) fell_back: bool,
     /// The files of this instance found whole in a move's destination (`move_step`).
     whole_at: Option<(PathBuf, BTreeSet<Key>)>,
-    /// The old places of moves, cleared once the session names the newest place (`leave_to`).
-    leaving: BTreeSet<PathBuf>,
+    /// The old places of moves, cleared once the session names the newest place (`leave_to`), each
+    /// with the hash of this instance's list there that it is cleared with (none: no list).
+    leaving: BTreeMap<PathBuf, Option<Key>>,
+    /// The hash of this instance's list in each place (canonical) as this object last read or
+    /// wrote it.
+    known: BTreeMap<PathBuf, Key>,
     leave_to: Option<PathBuf>,
     /// When the clearing of the old places is tried again (a list's lock was held), and how many
     /// times it was tried.
@@ -1159,7 +1203,8 @@ impl Disk {
             kept: KEPT_NOTHING,
             fell_back: false,
             whole_at: None,
-            leaving: BTreeSet::new(),
+            leaving: BTreeMap::new(),
+            known: BTreeMap::new(),
             leave_to: None,
             leave_again: None,
             list_before: None,
@@ -1203,6 +1248,9 @@ impl Disk {
         lists.sort_by_key(|list| std::cmp::Reverse(list.0));
         for (_, path) in lists {
             if self.hold_list(&path) {
+                if let Some((dir, bytes)) = path.parent().zip(fs::read(&path).ok()) {
+                    self.knew(dir, &bytes);
+                }
                 if let Some(list) = read_list(&path, pages).filter(|list| list.rate == rate && list.model == model) {
                     for (index, entry) in list.entries {
                         self.waiting.entry(index).or_insert_with(|| Pending { entries: Arc::default(), next: 0, proven: false }).add(entry);
@@ -1365,9 +1413,11 @@ impl Disk {
         self.hold_list(&list_path(&self.home, &self.identifier));
         let home = self.home.clone();
         let mut written = write_list(&home, &dir, &self.identifier, &self.list, &self.gone, self.pages);
+        let mut at = dir.clone();
         if dir != home {
             if written.is_err() {
                 self.fell_back = true;
+                at = home.clone();
                 written = write_list(&home, &home, &self.identifier, &self.list, &self.gone, self.pages);
             } else {
                 // The list is in the folder: the page says the stems are there only when every
@@ -1377,6 +1427,9 @@ impl Disk {
             }
         }
         self.dirty = written.is_err();
+        if let Ok(bytes) = &written {
+            self.knew(&at, bytes);
+        }
         if written.is_ok() {
             self.gone.clear();
             self.again = None;
@@ -1566,7 +1619,10 @@ impl Disk {
                 self.list_before = Some((path, bytes));
             }
             match write_list(&home, to, &self.identifier, &self.list, &self.gone, self.pages) {
-                Ok(bytes) => self.list_wrote = Some(bytes),
+                Ok(bytes) => {
+                    self.knew(to, &bytes);
+                    self.list_wrote = Some(bytes);
+                }
                 // A place that cannot be written (a read-only copy of the session) may hold every
                 // file already, and this instance's list naming them all: the move is there.
                 Err(_) if placed.is_empty() && self.listed_whole(to) => return Ok(false),
@@ -1620,6 +1676,10 @@ impl Disk {
             }
         }
         if let Some((path, before)) = restore {
+            // What is there now is not what this object wrote.
+            if let Ok(dir) = fs::canonicalize(to) {
+                self.known.remove(&dir);
+            }
             let _ = match before {
                 Some(bytes) => put(to, &format!("{}.list", hex(&self.identifier)), &bytes).is_ok(),
                 None => unlink_checked(&path, true),
@@ -1630,6 +1690,23 @@ impl Disk {
             self.held_copies.extend(held.into_iter().map(|path| (path, own_then)));
             self.take_again.get_or_insert((Instant::now() + Duration::from_secs(1), 0));
         }
+    }
+
+    /// This object read or wrote `bytes` as the instance's list in `dir`.
+    fn knew(&mut self, dir: &Path, bytes: &[u8]) {
+        if let Ok(dir) = fs::canonicalize(dir) {
+            self.known.insert(dir, hash(&[bytes]));
+        }
+    }
+
+    fn known(&self, dir: &Path) -> Option<Key> {
+        self.known.get(&fs::canonicalize(dir).ok()?).copied()
+    }
+
+    /// The last move step wrote the list there (else that place, which cannot be written, held
+    /// every file and the list already: `move_step`).
+    pub(crate) fn list_written(&self) -> bool {
+        self.list_wrote.is_some()
     }
 
     /// This instance's list in `to` names every file of its own.
@@ -1682,23 +1759,30 @@ impl Disk {
         // list (the holding place's, from before the session's folder was approved, or after the
         // folder could not be written). Worked out now, the folder the move went to may be one of
         // them, already approved by the choice: it is not cleared.
+        // The place the move leaves goes, as the user asked; another only while its list is the one
+        // this object last read or wrote there (an older save of the project, or a copy with the
+        // same identifier, may have worked there since). Each goes only while its list stays as it
+        // is now (`clear_places`).
         let old = self.write_dir();
-        let olds: Vec<PathBuf> = [Some(self.home.clone()), self.approved().map(Path::to_path_buf)]
+        let olds: Vec<(PathBuf, Option<Key>)> = [Some(self.home.clone()), self.approved().map(Path::to_path_buf)]
             .into_iter()
             .flatten()
-            .filter(|dir| *dir == old || list_path(dir, &self.identifier).is_file())
+            .filter_map(|dir| {
+                let now = list_hash(&dir, &self.identifier);
+                (dir == old || (now.is_some() && now == self.known(&dir))).then_some((dir, now))
+            })
             .collect();
         self.set_folder(to);
         let new = self.write_dir();
         let same = |a: &Path, b: &Path| fs::canonicalize(a).ok() == fs::canonicalize(b).ok();
-        if olds.iter().any(|old| !same(old, &new)) {
+        if olds.iter().any(|(old, _)| !same(old, &new)) {
             // A clearing put off because a lock was held stays wanted (the session held the record
             // of the place it cleared for); one not begun yet goes, as before.
             if self.leave_again.is_none() {
                 self.leaving.clear();
             }
             self.leaving.extend(olds);
-            self.leaving.retain(|place| !same(place, &new));
+            self.leaving.retain(|place, _| !same(place, &new));
             self.leave_to = Some(new);
         }
         self.keep_leaving();
@@ -1709,13 +1793,15 @@ impl Disk {
 
     /// The clearings still to do outlive this object (the plug-in closed, prepared again, or
     /// another instance loaded before they were done): kept in the holding place, in
-    /// `<identifier>.leaving` (the new place, then the old ones), until they are done.
+    /// `<identifier>.leaving` (the new place, then each old one after the hash of its list, or `-`;
+    /// paths in hexadecimal, so that any path is kept), until they are done.
     fn keep_leaving(&self) {
         let path = self.home.join(format!("{}.leaving", hex(&self.identifier)));
-        let places: Option<Vec<&str>> = self.leave_to.iter().chain(&self.leaving).map(|place| place.to_str()).collect();
-        match places.filter(|places| places.len() > 1) {
-            Some(places) => {
-                let _ = put(&self.home, &format!("{}.leaving", hex(&self.identifier)), places.join("\n").as_bytes());
+        let olds: Vec<String> = self.leaving.iter().filter_map(|(place, was)| Some(format!("{} {}", was.map_or_else(|| "-".to_string(), |was| hex(&was)), path_text(place)?))).collect();
+        match self.leave_to.as_deref().and_then(path_text).filter(|_| !olds.is_empty()) {
+            Some(to) => {
+                let text = [to].into_iter().chain(olds).collect::<Vec<_>>().join("\n");
+                let _ = put(&self.home, &format!("{}.leaving", hex(&self.identifier)), text.as_bytes());
             }
             None => {
                 let _ = fs::remove_file(path);
@@ -1729,13 +1815,20 @@ impl Disk {
     fn resume_leaving(&mut self) {
         let path = self.home.join(format!("{}.leaving", hex(&self.identifier)));
         let Some(text) = read_whole(&path, 1 << 16).and_then(|bytes| String::from_utf8(bytes).ok()) else { return };
-        let mut places = text.lines().map(PathBuf::from);
-        let Some(to) = places.next() else { return };
+        let mut lines = text.lines();
+        let Some(to) = lines.next().and_then(path_from) else { return };
         let same = |a: &Path, b: &Path| fs::canonicalize(a).ok() == fs::canonicalize(b).ok();
         if !same(&to, &self.write_dir()) {
             return;
         }
-        self.leaving = places.filter(|place| !same(place, &to)).collect();
+        self.leaving = lines
+            .filter_map(|line| {
+                let (was, place) = line.split_once(' ')?;
+                let was = if was == "-" { None } else { Some(unhex(was)?.try_into().ok()?) };
+                Some((path_from(place)?, was))
+            })
+            .filter(|(place, _)| !same(place, &to))
+            .collect();
         self.leave_to = Some(to);
     }
 
@@ -1750,9 +1843,9 @@ impl Disk {
     /// that leaves the older place as it is (its files are then only removed by Clean up).
     pub(crate) fn leave(&mut self) {
         let Some(new) = self.leave_to.clone() else { return };
-        let olds = std::mem::take(&mut self.leaving);
+        let mut olds = std::mem::take(&mut self.leaving);
         let tries = self.leave_again.map_or(0, |(_, tries)| tries) + 1;
-        if self.clear_places(&olds, &new, tries >= LEAVE_TRIES) {
+        if self.clear_places(&mut olds, &new, tries >= LEAVE_TRIES) {
             // A list's lock was held a moment (by another instance, or by a child process the
             // host started, which holds every lock of its parent until its program runs): again
             // in a second, through any move meanwhile. The list would name the old copies, and
@@ -1770,21 +1863,28 @@ impl Disk {
     /// names but those in `new`. True when a list's lock, or a copy's, was held and it is to be
     /// tried again (never on the `last` try, which takes the copies no other list names and leaves
     /// the rest).
-    fn clear_places(&mut self, olds: &BTreeSet<PathBuf>, new: &Path, last: bool) -> bool {
+    fn clear_places(&mut self, places: &mut BTreeMap<PathBuf, Option<Key>>, new: &Path, last: bool) -> bool {
         let files = self.own_files();
-        let olds: Vec<PathBuf> = olds.iter().filter_map(|old| fs::canonicalize(old).ok()).collect();
-        if olds.is_empty() {
-            return false;
-        }
         let mut put_off = false;
         if let Ok(_one) = publication(&self.home) {
+            // A place whose list is not the one it is cleared with (an older save of the project, or
+            // a copy with the same identifier, worked there since) is left as it is.
+            places.retain(|place, was| list_hash(place, &self.identifier) == *was);
+            let olds: Vec<(PathBuf, PathBuf)> = places.keys().filter_map(|old| Some((old.clone(), fs::canonicalize(old).ok()?))).collect();
             let mut held = false;
-            for old in &olds {
+            for (place, old) in &olds {
                 let own = list_path(old, &self.identifier);
                 if fs::symlink_metadata(&own).is_ok() {
-                    held |= self.unlink_unheld(&own, true).is_none();
+                    match self.unlink_unheld(&own, true) {
+                        None => held = true,
+                        // Its list gone, a place tried again is cleared without one.
+                        Some(_) => {
+                            places.insert(place.clone(), list_hash(old, &self.identifier));
+                        }
+                    }
                 }
             }
+            let olds: Vec<PathBuf> = olds.into_iter().map(|(_, old)| old).collect();
             if held && !last {
                 put_off = true;
             } else if let Some(named) = self.named_except(Some(new)) {
