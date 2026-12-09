@@ -638,6 +638,135 @@ fn an_answer_before_the_workers_first_pass_moves_the_stems() {
     }
 }
 
+/// An instance with `files` stem files and its list in `home`: its identifier.
+fn analysed_files(home: &Path, files: usize, seed: u64) -> [u8; 12] {
+    let (mut first, _, _) = ready_with(home_only(home), PAGES, seed);
+    let identifier = first.place().identifier.unwrap();
+    for k in 1..files {
+        let (l, r) = music(PAGES * PAGE, seed + k as u64);
+        play(&mut first, &l, &r, (k * PAGES * PAGE) as i64);
+        until(&mut first, "another stem file", |_| stems_in(home) > k);
+    }
+    // Its list names them all before the object goes.
+    idle(&mut first, 1500);
+    drop(first);
+    assert_eq!((stems_in(home), lists(home)), (files, 1));
+    identifier
+}
+
+fn stem_names(dir: &Path) -> std::collections::BTreeSet<std::ffi::OsString> {
+    std::fs::read_dir(dir).map(|read| read.flatten().map(|entry| entry.file_name()).filter(|name| name.to_string_lossy().ends_with(".stems")).collect()).unwrap_or_default()
+}
+
+/// The audit's P8: two open copies of one instance (a duplicated track) choose the same folder a
+/// pass apart, and each takes the other's copies there as whole. One is answered "Keep on this
+/// computer" and takes back the copies it placed; the other went on trusting them, wrote its list
+/// and arrived, and its clearing then removed the holding place's copies: 3 of 4 stem files were
+/// nowhere. No stem file may be lost, and the place the record names holds them all.
+#[test]
+fn two_open_copies_one_taking_back_what_the_other_trusts_lose_no_stem_file() {
+    let home = scratch("p8-home");
+    let own = analysed_files(&home, 4, 171);
+    let all = stem_names(&home);
+    let a = scratch("p8-a");
+    std::fs::create_dir_all(&a).unwrap();
+    let (s1, s2) = (Memory::with(&record_of(own)), Memory::with(&record_of(own)));
+    let mut x1 = home_only(&home);
+    x1.set_session(s1.clone());
+    let mut x1 = start(x1, RATE);
+    let mut x2 = home_only(&home);
+    x2.set_session(s2.clone());
+    let mut x2 = start(x2, RATE);
+    x1.slow_worker(Duration::from_millis(1000));
+    x2.slow_worker(Duration::from_millis(1000));
+    idle(&mut x1, 1200);
+    x1.storage().choose_folder(a.clone());
+    until(&mut x1, "a first copy in A", |_| stems_in(&a) >= 1);
+    std::thread::sleep(Duration::from_millis(400));
+    x2.storage().choose_folder(a.clone());
+    until(&mut x2, "three copies in A", |_| stems_in(&a) >= 3);
+    x1.storage().keep_here();
+    let named_a = |session: &Memory| session.record().and_then(|record| record.folder).is_some();
+    until(&mut x2, "the second copy's move ends", |x| named_a(&s2) || x.storage().view().note.is_some_and(|note| note.contains("failed")));
+    drop(x1);
+    x2.slow_worker(Duration::ZERO);
+    if named_a(&s2) {
+        until(&mut x2, "the holding place is cleared", |_| lists(&home) == 0);
+    }
+    let anywhere: std::collections::BTreeSet<_> = stem_names(&a).union(&stem_names(&home)).cloned().collect();
+    let left = (stem_names(&a).len(), lists(&a), stem_names(&home).len(), lists(&home));
+    assert!(all.is_subset(&anywhere), "stem files gone everywhere: {} of {}; A and home hold {left:?}", all.difference(&anywhere).count(), all.len());
+    let there = if named_a(&s2) { &a } else { &home };
+    assert!(all.is_subset(&stem_names(there)), "the place the record names holds them all: A and home hold {left:?}");
+    drop(x2);
+    for dir in [home, a] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// A copy that goes from the destination while the move is under way (after the move saw it whole,
+/// before it writes its list) is copied again, and no old copy goes before its new one is there.
+#[test]
+fn a_copy_gone_from_the_destination_mid_move_is_copied_again() {
+    let home = scratch("gone-mid-move-home");
+    let own = analysed_files(&home, 3, 181);
+    let all = stem_names(&home);
+    let a = scratch("gone-mid-move-a");
+    std::fs::create_dir_all(&a).unwrap();
+    let session = Memory::with(&record_of(own));
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    let mut m = start(m, RATE);
+    // A second a pass: the copies are all there a pass before the list is written.
+    m.slow_worker(Duration::from_millis(1000));
+    idle(&mut m, 1200);
+    m.storage().choose_folder(a.clone());
+    until(&mut m, "every copy in A", |_| stem_names(&a) == all);
+    std::fs::remove_file(a.join(all.iter().next().unwrap())).unwrap();
+    m.slow_worker(Duration::ZERO);
+    until(&mut m, "the record names A, and the holding place is cleared", |_| session.record().and_then(|record| record.folder).is_some() && lists(&home) == 0);
+    let anywhere: std::collections::BTreeSet<_> = stem_names(&a).union(&stem_names(&home)).cloned().collect();
+    let left = (stem_names(&a).len(), lists(&a), stem_names(&home).len(), lists(&home));
+    assert!(all.is_subset(&anywhere), "stem files gone everywhere: {} of {}; A and home hold {left:?}", all.difference(&anywhere).count(), all.len());
+    assert!(all.is_subset(&stem_names(&a)), "A, which the record names, holds them all: A and home hold {left:?}");
+    drop(m);
+    for dir in [home, a] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// The audit's point 8: a copy a move placed and then takes back stays when another instance holds
+/// it (one that took it as its own and has not listed it yet), as `remove_files` leaves it.
+#[test]
+fn a_copy_another_instance_holds_is_not_taken_back() {
+    let home = scratch("held-copy-home");
+    let own = analysed_files(&home, 2, 191);
+    let mut names: Vec<PathBuf> = std::fs::read_dir(&home).unwrap().flatten().map(|entry| entry.path()).filter(|path| path.to_string_lossy().ends_with(".stems")).collect();
+    names.sort();
+    let a = scratch("held-copy-a");
+    std::fs::create_dir_all(&a).unwrap();
+    // A file that is not a stem file at the name of the second: the move fails after it placed
+    // the first, and takes it back.
+    std::fs::write(a.join(names[1].file_name().unwrap()), b"not a stem file").unwrap();
+    // Another instance holds the first file's bucket, as one that took that copy as its own does.
+    let first = names[0].file_name().unwrap().to_string_lossy().into_owned();
+    std::fs::create_dir_all(home.join(".holds")).unwrap();
+    let held = std::fs::File::options().read(true).write(true).create(true).truncate(false).open(home.join(".holds").join(&first[..2])).unwrap();
+    held.lock_shared().unwrap();
+    let session = Memory::with(&record_of(own));
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    let mut m = start(m, RATE);
+    m.storage().choose_folder(a.clone());
+    until(&mut m, "the move failed", |m| m.storage().view().note.as_deref().is_some_and(|note| note.contains("failed")));
+    assert!(a.join(&first).exists(), "the copy another instance holds was taken back");
+    drop(held);
+    drop(m);
+    for dir in [home, a] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 /// A move that failed, tried again: the copies the failed move placed and took back are not
 /// trusted as there. (From the read of wip/stems-2c, item 2d: the retry trusted what it had seen
 /// whole before the failure, wrote a list naming both files and arrived; the folder held one of

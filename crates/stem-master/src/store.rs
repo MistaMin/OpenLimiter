@@ -1534,6 +1534,13 @@ impl Disk {
         });
         self.whole_at = Some((to.to_path_buf(), there));
         let Some(file) = missing else {
+            // What was seen whole there may have gone since (another open copy of this instance
+            // took back what it placed, or a hand): the list names only what is there, so look
+            // again.
+            if self.whole_at.as_ref().is_some_and(|(_, there)| there.iter().any(|file| fs::symlink_metadata(stems_path(to, file)).is_err())) {
+                self.whole_at = None;
+                return Ok(true);
+            }
             let home = self.home.clone();
             let path = list_path(to, &self.identifier);
             if self.list_before.as_ref().is_none_or(|(before, _)| *before != path) {
@@ -1584,11 +1591,19 @@ impl Disk {
             Some(all)
         });
         if let Some(named_there) = named_there {
+            // Its own holds would keep it from its own copies: let go, and hold again after. A
+            // copy another instance holds (one it took as its own and has not listed yet) stays,
+            // as in `remove_files`.
+            self.pins.clear();
             for path in placed {
                 if key_of(path).is_some_and(|key| !named_there.contains(&key)) {
-                    let _ = unlink_checked(path, false);
+                    let free = lock_bucket(path).and_then(|bucket| open_bucket(&self.home, bucket).ok()).filter(|lock| lock.try_lock().is_ok());
+                    if free.is_some() {
+                        let _ = unlink_checked(path, false);
+                    }
                 }
             }
+            self.pin_own();
         }
         if let Some((path, before)) = restore {
             let _ = match before {
@@ -1676,15 +1691,23 @@ impl Disk {
                 // A list that cannot be read may name them (`named_except` is none): the old
                 // copies stay.
                 for old in &olds {
-                    self.remove_files(old, files.iter().filter(|file| !named.contains(*file)).map(|file| stems_path(old, file)).collect());
+                    // Only what is whole at the new place now: no cache of what was seen there (a
+                    // move's, or another open copy's) costs a stem file.
+                    self.remove_files(old, files.iter().filter(|file| !named.contains(*file) && whole(new, file)).map(|file| stems_path(old, file)).collect());
                 }
             }
         }
+        self.pin_own();
+        put_off
+    }
+
+    /// Holds again the buckets of this instance's files and of the lists it holds open, after a
+    /// clearing or a take-back let them go.
+    fn pin_own(&mut self) {
         let buckets: BTreeSet<u8> = self.list.entries.values().map(|entry| entry.file[0]).chain(self.held_lists.iter().filter_map(|path| lock_bucket(path))).collect();
         for bucket in buckets {
             self.pin_bucket(bucket);
         }
-        put_off
     }
 
     /// "Remove": this instance's list goes from its folders, then the stem files it named that no
