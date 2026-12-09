@@ -569,15 +569,17 @@ struct FolderIndex {
 }
 
 /// Tests only: each stem file of this folder takes this long to index (`StemMaster::hold_index`).
-pub(crate) static INDEX_HOLD: Mutex<Option<(PathBuf, Duration)>> = Mutex::new(None);
-
-/// Tests only: how many files `INDEX_HOLD` held.
-pub(crate) static INDEX_HELD: AtomicU64 = AtomicU64::new(0);
+/// Per folder, so that tests that run at once keep their own holds: the folder, how long each
+/// file is held, and how many files were held there so far.
+pub(crate) static INDEX_HOLD: Mutex<Vec<(PathBuf, Duration, u64)>> = Mutex::new(Vec::new());
 
 fn index_hold(dir: &Path) {
-    let hold = INDEX_HOLD.lock().ok().and_then(|hold| hold.clone()).filter(|(held, _)| held == dir);
-    if let Some((_, time)) = hold {
-        INDEX_HELD.fetch_add(1, Relaxed);
+    let time = INDEX_HOLD.lock().ok().and_then(|mut holds| {
+        let (_, time, held) = holds.iter_mut().find(|(folder, time, _)| folder == dir && !time.is_zero())?;
+        *held += 1;
+        Some(*time)
+    });
+    if let Some(time) = time {
         std::thread::sleep(time);
     }
 }

@@ -37,7 +37,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::{Acquire, Release};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize};
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use worker::{Arrival, Ask, Chunk, Make, Plan, ToolPlan, Update, Worker, ASK, CHUNK, FLOOR, MATCH, WARM_S};
 use store::Mix;
 pub use store::{holding_place, Place, HOLDING_PLACE_LIMIT, KEPT_FAILED, KEPT_NOTHING, KEPT_ON_DISK};
@@ -687,6 +687,9 @@ pub struct StemMaster {
     wait_left: Duration,
     /// What is left of this render's waits in all (`OFFLINE_MOST`).
     most_left: Duration,
+    /// What this render's waits came to, and when it began (offline only): `render_waits`.
+    waits: worker::Waits,
+    render_begun: Option<Instant>,
     mix_scrap: Option<Mix>,
     proof: Vec<f32>,
     /// How many samples in a row were, to the bit, the audio a lent page was made from.
@@ -782,6 +785,8 @@ impl StemMaster {
             starts: Vec::new(),
             wait_left: OFFLINE_BUDGET,
             most_left: OFFLINE_MOST,
+            waits: worker::Waits::default(),
+            render_begun: None,
             mix_scrap: None,
             proof: Vec::new(),
             same: 0,
@@ -931,15 +936,41 @@ impl StemMaster {
     /// (`Duration::ZERO`: as fast as it can), as a large folder on a busy machine.
     #[doc(hidden)]
     pub fn hold_index(folder: &Path, time: Duration) {
-        if let Ok(mut hold) = store::INDEX_HOLD.lock() {
-            *hold = (!time.is_zero()).then(|| (folder.to_path_buf(), time));
+        if let Ok(mut holds) = store::INDEX_HOLD.lock() {
+            match holds.iter_mut().find(|(held, ..)| held == folder) {
+                Some((_, held_for, _)) => *held_for = time,
+                None => holds.push((folder.to_path_buf(), time, 0)),
+            }
         }
     }
 
-    /// Tests only: how many stem files `hold_index` has held so far, in all.
+    /// Tests only: what the last offline render's waits for the worker came to, for a failure
+    /// message: what counted against its bound, the longest time without a step of the worker, the
+    /// steps, and when the worker opened its store.
     #[doc(hidden)]
-    pub fn index_held() -> u64 {
-        store::INDEX_HELD.load(std::sync::atomic::Ordering::Relaxed)
+    pub fn render_waits(&self) -> String {
+        let w = self.waits;
+        let opened = self.worker.as_ref().and_then(|worker| *worker.shared.opened.lock().ok()?);
+        let opened = match (opened, self.render_begun) {
+            (None, _) => "has not opened its store".to_string(),
+            (Some(at), Some(begun)) if at > begun => format!("opened its store {:.2} s into the render", (at - begun).as_secs_f64()),
+            (Some(at), Some(begun)) => format!("opened its store {:.2} s before the render", (begun - at).as_secs_f64()),
+            (Some(_), None) => "opened its store (the render's start is not known)".to_string(),
+        };
+        format!(
+            "the render waited {:.2} s for the worker, {:.2} s of it counted as hung (bound {} s); longest time without a worker step {:.2} s; {} steps; the worker {opened}",
+            w.waited.as_secs_f64(),
+            w.hung.as_secs_f64(),
+            OFFLINE_BUDGET.as_secs(),
+            w.longest_gap.as_secs_f64(),
+            w.steps
+        )
+    }
+
+    /// Tests only: how many stem files of `folder` `hold_index` has held so far.
+    #[doc(hidden)]
+    pub fn index_held(folder: &Path) -> u64 {
+        store::INDEX_HOLD.lock().ok().and_then(|holds| holds.iter().find(|(held, ..)| held == folder).map(|(.., held)| *held)).unwrap_or(0)
     }
 
     /// Tests only: the next worker started on this thread (at `prepare`) stops for `time` before
@@ -1034,8 +1065,9 @@ impl StemMaster {
     /// Offline only: waits while `pending` says so (it is asked first, then every 0.2 ms), within
     /// what is left of the render's bounds (`OFFLINE_BUDGET`, `OFFLINE_MOST`).
     fn wait_while(&mut self, mut pending: impl FnMut(&mut Self) -> bool) {
-        let (hung_most, most) = (self.wait_left, self.most_left);
-        let (hung, all) = worker::wait_offline(hung_most, most, || pending(self).then(|| self.worker.as_ref().map_or(0, |worker| worker.shared.passes.load(Acquire))));
+        let (hung_most, most, mut tally) = (self.wait_left, self.most_left, self.waits);
+        let (hung, all) = worker::wait_offline(hung_most, most, &mut tally, || pending(self).then(|| self.worker.as_ref().map_or(0, |worker| worker.shared.passes.load(Acquire))));
+        self.waits = tally;
         self.wait_left = self.wait_left.saturating_sub(hung);
         self.most_left = self.most_left.saturating_sub(all);
     }
@@ -1331,7 +1363,7 @@ impl StemMaster {
         if let (Some(chunk), Some(worker)) = (&mut self.chunk, &mut self.worker) {
             if chunk.len > 0 {
                 let bounds = if self.offline { (self.wait_left, self.most_left) } else { (Duration::ZERO, Duration::ZERO) };
-                let (hung, all) = worker.send(*chunk, bounds);
+                let (hung, all) = worker.send(*chunk, bounds, &mut self.waits);
                 (self.wait_left, self.most_left) = (self.wait_left.saturating_sub(hung), self.most_left.saturating_sub(all));
                 chunk.len = 0;
             }
@@ -1815,6 +1847,7 @@ impl Module for StemMaster {
         // A render begins: its one bound for waiting.
         if playing && !self.playing {
             (self.wait_left, self.most_left) = (OFFLINE_BUDGET, OFFLINE_MOST);
+            (self.waits, self.render_begun) = (worker::Waits::default(), self.offline.then(Instant::now));
         }
         self.playing = playing;
         self.position = sample_pos;
@@ -1823,6 +1856,7 @@ impl Module for StemMaster {
     fn set_offline(&mut self, offline: bool) {
         if offline && !self.offline {
             (self.wait_left, self.most_left) = (OFFLINE_BUDGET, OFFLINE_MOST);
+            (self.waits, self.render_begun) = (worker::Waits::default(), self.playing.then(Instant::now));
         }
         self.offline = offline;
         self.plan.offline.store(offline, Release);

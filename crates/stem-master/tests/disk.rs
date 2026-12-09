@@ -168,7 +168,8 @@ fn another_instance_on_the_same_audio_finds_the_stems_by_their_content() {
     assert!((v[VIEW_MISSED_S] - (PAGES * PAGE) as f32 / RATE).abs() < 1e-3, "played without the stems on disk: {v:?}");
     level(&mut other, VOCALS, -12.0);
     other.reset();
-    assert!(play(&mut other, &l, &r, 0).0 == reference, "the same stems, sample for sample");
+    let out = play(&mut other, &l, &r, 0).0;
+    assert!(out == reference, "the same stems, sample for sample: {}", other.render_waits());
     let _ = std::fs::remove_dir_all(&home);
 }
 
@@ -416,7 +417,7 @@ fn two_instances_on_two_songs_each_restore_their_own_stems_in_new_objects() {
         next.reset();
         let out = play(&mut next, l, r, 0).0;
         assert_eq!(next.analyses(), 0, "{name}: nothing is analysed again");
-        assert!(out[BLOCK..] == reference[BLOCK..], "{name}: its own stems, sample for sample");
+        assert!(out[BLOCK..] == reference[BLOCK..], "{name}: its own stems, sample for sample: {}", next.render_waits());
     }
     let _ = std::fs::remove_dir_all(&home);
 }
@@ -438,7 +439,7 @@ fn a_song_put_back_renders_with_its_stems_in_a_new_object() {
     back.reset();
     let out = play(&mut back, &la, &ra, 0).0;
     assert_eq!(back.analyses(), 0, "nothing is analysed again");
-    assert!(out[BLOCK..] == out_a[BLOCK..], "A's stems, sample for sample");
+    assert!(out[BLOCK..] == out_a[BLOCK..], "A's stems, sample for sample: {}", back.render_waits());
     let _ = std::fs::remove_dir_all(&home);
 }
 
@@ -477,7 +478,7 @@ fn a_version_put_back_renders_with_its_stems_in_the_first_render() {
         let mut back = put_back(&home, identifier);
         let out = play(&mut back, &l, &r, 0).0;
         assert_eq!(back.analyses(), 0, "{others} other versions: nothing is analysed again");
-        assert!(out[BLOCK..] == reference[BLOCK..], "{others} other versions: the first one's stems, in the first render");
+        assert!(out[BLOCK..] == reference[BLOCK..], "{others} other versions: the first one's stems, in the first render: {}", back.render_waits());
         assert_eq!(view(&back)[VIEW_MISSED_S], 0.0, "{others} other versions: nothing played without its stems");
         let _ = std::fs::remove_dir_all(&home);
     }
@@ -495,7 +496,7 @@ fn a_page_that_starts_at_the_end_of_a_block_is_looked_up_with_the_next() {
     let (from, to) = (3 * PAGE - 6, 8 * PAGE);
     let (out, _) = play_blocks(&mut back, &l[from..to], &r[from..to], from as i64, &[16, BLOCK]);
     assert!(out[..16] == l[from..from + 16], "until the next block, the input");
-    assert!(out[16 + BLOCK..] == reference[from + 16 + BLOCK..to], "from the block after the proof's run, the stems");
+    assert!(out[16 + BLOCK..] == reference[from + 16 + BLOCK..to], "from the block after the proof's run, the stems: {}", back.render_waits());
     let _ = std::fs::remove_dir_all(&home);
 }
 
@@ -528,7 +529,7 @@ fn another_instance_offline_has_the_stems_before_they_play() {
     other.reset();
     let out = play(&mut other, &l, &r, 0).0;
     assert_eq!(other.analyses(), 0);
-    assert!(out[BLOCK..] == reference[BLOCK..], "its stems, from the first render");
+    assert!(out[BLOCK..] == reference[BLOCK..], "its stems, from the first render: {}", other.render_waits());
     assert_eq!(view(&other)[VIEW_MISSED_S], 0.0);
     let _ = std::fs::remove_dir_all(&home);
 }
@@ -554,7 +555,7 @@ fn a_version_put_back_renders_with_its_stems_in_the_same_object() {
     m.reset();
     let analyses = m.analyses();
     let out = play(&mut m, &la, &ra, 0).0;
-    assert!(out[BLOCK..] == out_a[BLOCK..], "A's stems, sample for sample");
+    assert!(out[BLOCK..] == out_a[BLOCK..], "A's stems, sample for sample: {}", m.render_waits());
     assert_eq!(m.analyses(), analyses, "nothing analysed for it");
     let _ = std::fs::remove_dir_all(&home);
 }
@@ -574,7 +575,7 @@ fn a_render_waits_within_one_bound_and_its_end_does_not_wait_without_one() {
     let begun = Instant::now();
     let out = play(&mut m, &l, &r, 0);
     let took = begun.elapsed();
-    assert!(took < Duration::from_secs(12), "eight pages asked for took {took:?}");
+    assert!(took < Duration::from_secs(12), "eight pages asked for took {took:?}: {}", m.render_waits());
     assert!(out.0 == l && out.1 == r, "without stems the input passes unchanged");
     let begun = Instant::now();
     drop(m);
@@ -612,7 +613,7 @@ fn an_offline_render_waits_for_a_long_index_of_a_store_the_worker_opened() {
     StemMaster::hold_index(&home, Duration::from_millis(500));
     let out = play(&mut other, &l, &r, 0).0;
     StemMaster::hold_index(&home, Duration::ZERO);
-    assert!(out[BLOCK..] == reference[BLOCK..], "its stems, from the first render, after an index of fourteen more files");
+    assert!(out[BLOCK..] == reference[BLOCK..], "its stems, from the first render, after an index of fourteen more files: {}", other.render_waits());
     for dir in [home, songs] {
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -642,6 +643,16 @@ fn a_borrowed_page_taken_back_leaves_the_lists_entry_on_disk() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// Waits until `hold_index` has held a file of `folder` since `before` was read (`index_held`,
+/// read before the render that fills the index starts, so that a fill already begun is seen).
+fn index_begun(folder: &Path, before: u64) {
+    let begun = Instant::now();
+    while StemMaster::index_held(folder) == before {
+        assert!(begun.elapsed() < Duration::from_secs(60), "the index of {} was not begun in 60 s ({before} files held before)", folder.display());
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 /// A new object of another instance at `home`, offline, vocals 12 dB down.
 fn offline_object(home: &Path, identifier: [u8; 12]) -> StemMaster {
     let mut object = StemMaster::default();
@@ -669,17 +680,15 @@ fn a_lookup_that_waits_for_its_folders_index_counts_that_indexs_steps() {
     }
     let (mut a, mut b) = (offline_object(&folder, [13; 12]), offline_object(&folder, [14; 12]));
     StemMaster::hold_index(&folder, Duration::from_millis(500));
+    let before = StemMaster::index_held(&folder);
     std::thread::scope(|threads| {
-        let indexing = threads.spawn(|| play(&mut a, &l, &r, 0).0);
+        let indexing = threads.spawn(|| (play(&mut a, &l, &r, 0).0, a.render_waits()));
         // Once the folder's index is being filled (fourteen files at 0.5 s each).
-        let before = StemMaster::index_held();
-        while StemMaster::index_held() == before {
-            std::thread::sleep(Duration::from_millis(1));
-        }
+        index_begun(&folder, before);
         let out = play(&mut b, &l, &r, 0).0;
-        assert!(out[BLOCK..] == reference[BLOCK..], "the second instance's stems, while the first fills the folder's index");
-        let out = indexing.join().unwrap();
-        assert!(out[BLOCK..] == reference[BLOCK..], "the first instance's stems");
+        assert!(out[BLOCK..] == reference[BLOCK..], "the second instance's stems, while the first fills the folder's index: {}", b.render_waits());
+        let (out, waits) = indexing.join().unwrap();
+        assert!(out[BLOCK..] == reference[BLOCK..], "the first instance's stems: {waits}");
     });
     StemMaster::hold_index(&folder, Duration::ZERO);
     for dir in [folder, songs] {
@@ -705,15 +714,13 @@ fn a_long_index_of_one_folder_holds_up_no_lookup_in_another() {
     let (reference, l, r, _) = analysed(&small, 191);
     let (mut a, mut b) = (offline_object(&big, [11; 12]), offline_object(&small, [12; 12]));
     StemMaster::hold_index(&big, Duration::from_millis(500));
+    let before = StemMaster::index_held(&big);
     std::thread::scope(|threads| {
         let indexing = threads.spawn(|| play(&mut a, &bl, &br, 0));
         // Once the big folder's index is being filled (fourteen files at 0.5 s each).
-        let before = StemMaster::index_held();
-        while StemMaster::index_held() == before {
-            std::thread::sleep(Duration::from_millis(1));
-        }
+        index_begun(&big, before);
         let out = play(&mut b, &l, &r, 0).0;
-        assert!(out[BLOCK..] == reference[BLOCK..], "the other folder's stems, while the big one is indexed");
+        assert!(out[BLOCK..] == reference[BLOCK..], "the other folder's stems, while the big one is indexed: {}", b.render_waits());
         let _ = indexing.join();
     });
     StemMaster::hold_index(&big, Duration::ZERO);
@@ -737,7 +744,7 @@ fn an_offline_render_waits_for_a_slow_worker_that_is_not_hung() {
     other.reset();
     other.slow_worker(Duration::from_millis(900));
     let out = play(&mut other, &l, &r, 0).0;
-    assert!(out[BLOCK..] == reference[BLOCK..], "its stems, from the first render, from a slow worker");
+    assert!(out[BLOCK..] == reference[BLOCK..], "its stems, from the first render, from a slow worker: {}", other.render_waits());
     assert_eq!(view(&other)[VIEW_MISSED_S], 0.0);
     let _ = std::fs::remove_dir_all(&home);
 }

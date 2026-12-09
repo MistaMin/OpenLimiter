@@ -144,6 +144,14 @@ pub(crate) enum Update {
     Trust(usize),
 }
 
+impl Shared {
+    fn opened_now(&self, opened: bool) {
+        if let (true, Ok(mut at)) = (opened, self.opened.lock()) {
+            *at = Some(Instant::now());
+        }
+    }
+}
+
 /// Pages that were read from disk while the module was prepared: each one's place on the
 /// timeline and the audio it was made from.
 pub(crate) type Restored = Vec<(usize, Box<[[f32; 2]]>)>;
@@ -158,6 +166,8 @@ pub(crate) struct Shared {
     pub(crate) captured: AtomicU64,
     /// Main thread and worker only; the audio thread never touches it.
     pub(crate) model: Mutex<Option<PathBuf>>,
+    /// When the worker last opened its store (tests read it: `StemMaster::render_waits`).
+    pub(crate) opened: Mutex<Option<Instant>>,
     pub(crate) model_version: AtomicU32,
     /// The model is the installed one: looked for while there is none, loaded checked.
     pub(crate) checked: Option<model_install::Model>,
@@ -274,6 +284,7 @@ impl Worker {
             progress: AtomicU32::new(0),
             captured: AtomicU64::new(0),
             model: Mutex::new(model),
+            opened: Mutex::new(disk.is_some().then(Instant::now)),
             model_version: AtomicU32::new(0),
             checked,
             supplied: Mutex::new(Vec::new()),
@@ -336,13 +347,13 @@ impl Worker {
     /// captured this time); only an offline render waits for room, within what is left of its
     /// bounds (`wait_offline`). In real time they are zero: one try and no look at the clock.
     /// Returns what of the wait counts against each.
-    pub(crate) fn send(&mut self, chunk: Chunk, (hung_most, most): (Duration, Duration)) -> (Duration, Duration) {
+    pub(crate) fn send(&mut self, chunk: Chunk, (hung_most, most): (Duration, Duration), tally: &mut Waits) -> (Duration, Duration) {
         let Err(chunk) = self.capture.push(chunk) else { return (Duration::ZERO, Duration::ZERO) };
         if hung_most.is_zero() || most.is_zero() {
             return (Duration::ZERO, Duration::ZERO);
         }
         let (capture, shared, mut chunk) = (&mut self.capture, &self.shared, Some(chunk));
-        wait_offline(hung_most, most, || {
+        wait_offline(hung_most, most, tally, || {
             let waiting = chunk.take()?;
             match capture.push(waiting) {
                 Ok(()) => None,
@@ -760,6 +771,7 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
                     // Opened without the lock: the page reads the place meanwhile.
                     let place = shelf.lock().place.clone();
                     disk = Disk::open(&place, rate.round() as u32, Some(model), max_pages);
+                    shared.opened_now(disk.is_some());
                     let mut hold = shelf.lock();
                     if let (Some(open), None) = (&disk, hold.place.identifier) {
                         hold.place.identifier = Some(open.identifier);
@@ -793,6 +805,7 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
                     lent.into_iter().for_each(|index| store.remove(index));
                     unscoped = store.outbox.len();
                     disk = Disk::open(&place, rate.round() as u32, active_model.as_deref(), max_pages);
+                    shared.opened_now(disk.is_some());
                 }
             }
             busy = true;
@@ -1093,7 +1106,7 @@ pub(crate) fn reported_state(shared: &Shared) -> u32 {
 /// wait counts against the render's bound for a worker that hangs (time in which the worker had
 /// ended no pass for longer than `HUNG`), and how long it took in all. It ends when the counted
 /// time reaches `hung_most`, or the whole time `most` (a worker that works but does not deliver).
-pub(crate) fn wait_offline(hung_most: Duration, most: Duration, mut look: impl FnMut() -> Option<u64>) -> (Duration, Duration) {
+pub(crate) fn wait_offline(hung_most: Duration, most: Duration, tally: &mut Waits, mut look: impl FnMut() -> Option<u64>) -> (Duration, Duration) {
     let begun = Instant::now();
     let Some(mut seen) = look() else { return (Duration::ZERO, Duration::ZERO) };
     let (mut since, mut tick, mut hung) = (begun, begun, Duration::ZERO);
@@ -1103,13 +1116,28 @@ pub(crate) fn wait_offline(hung_most: Duration, most: Duration, mut look: impl F
         let Some(ended) = look() else { break };
         let now = Instant::now();
         if ended != seen {
+            tally.steps += ended.wrapping_sub(seen);
             (seen, since) = (ended, now);
         } else if now - since > HUNG {
             hung += now - tick;
         }
+        tally.longest_gap = tally.longest_gap.max(now - since);
         tick = now;
     }
+    (tally.hung, tally.waited) = (tally.hung + hung, tally.waited + begun.elapsed());
     (hung, begun.elapsed())
+}
+
+/// What an offline render's waits for the worker came to (`wait_offline`), for a test to say why
+/// a render played without its stems.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Waits {
+    /// Waited in all, and of that what counted against the bound (no step for over `HUNG`).
+    pub(crate) waited: Duration,
+    pub(crate) hung: Duration,
+    /// The longest time without a step of the worker, and the steps seen.
+    pub(crate) longest_gap: Duration,
+    pub(crate) steps: u64,
 }
 
 /// A worker that has ended no pass for longer than this is taken as hung (a disk that does not

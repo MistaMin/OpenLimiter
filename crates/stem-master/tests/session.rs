@@ -382,16 +382,13 @@ fn remove_after_a_load_waits_for_the_new_place() {
     let mut m = start(m, RATE);
     let storage = m.storage();
     let shown = storage.view();
-    m.pause_before_orders(Duration::from_millis(600));
+    // Held past the old fixed wait of 1.5 s (a busy machine): the test waits for the orders.
+    m.pause_before_orders(Duration::from_millis(2000));
     std::thread::sleep(Duration::from_millis(200));
     session.load(&record_of(theirs));
     storage.use_loaded(&storage.view());
     storage.remove(&shown);
-    let deadline = Instant::now() + Duration::from_millis(1500);
-    while Instant::now() < deadline {
-        m.process(&mut [0.0; 16], &mut [0.0; 16]);
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    until(&mut m, "the orders are carried out", |_| storage.view().note.is_some());
     assert_eq!(lists(&home), 2, "neither list is removed");
     assert!(storage.view().note.is_some_and(|note| note.contains("place changed")), "{:?}", storage.view().note);
     drop(m);
@@ -410,15 +407,13 @@ fn remove_acts_only_on_the_place_the_page_showed() {
     let mut m = start(m, RATE);
     let storage = m.storage();
     let shown = storage.view();
+    // A worker that is late (a busy machine) takes the orders late.
+    m.pause_before_orders(Duration::from_millis(600));
     // The place changes before the click is carried out: another instance's record is used.
     session.load(&record_of(theirs));
     storage.use_loaded(&storage.view());
     storage.remove(&shown);
-    let deadline = Instant::now() + Duration::from_millis(500);
-    while Instant::now() < deadline {
-        m.process(&mut [0.0; 16], &mut [0.0; 16]);
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    until(&mut m, "the orders are carried out", |_| storage.view().note.is_some());
     assert_eq!(lists(&home), 2, "neither list is removed");
     assert!(storage.view().note.is_some_and(|note| note.contains("place changed")), "{:?}", storage.view().note);
     drop(m);
@@ -918,8 +913,11 @@ fn a_damaged_copy_in_the_new_folder_is_not_taken_and_the_good_one_stays() {
     m.set_session(session.clone());
     let mut m = start(m, RATE);
     let storage = m.storage();
+    // A worker that is late (a busy machine) takes the answer late: the test waits for the end
+    // of the move, whichever way it ends, and not for a time.
+    m.stall_worker(Duration::from_millis(2100));
     storage.choose_folder(b.clone());
-    idle(&mut m, 2000);
+    until(&mut m, "the move ends", |_| storage.view().note.is_some_and(|note| note.contains("failed") || note.starts_with("Stems moved")));
     assert_eq!(session.record().and_then(|record| record.folder), None, "the record still names the holding place");
     assert!(storage.view().note.is_some_and(|note| note.contains("failed")), "{:?}", storage.view().note);
     assert_eq!(stems_in(&home), wanted, "the good copies stay");
