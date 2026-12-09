@@ -307,10 +307,23 @@ impl Worker {
         let state = Arc::clone(&shared);
         // An answer given before the worker's first pass is a move too, when there are stems
         // on disk: known from the start, not from that pass.
-        let (mover, shelf_here) = (disk.is_some(), Arc::clone(&shelf.0));
+        let (mover, shelf_here, shelf_end) = (disk.is_some(), Arc::clone(&shelf.0), Arc::clone(&shelf.0));
+        let generation = {
+            let mut hold = shelf_here.lock();
+            hold.worker += 1;
+            hold.worker
+        };
         let thread = thread::Builder::new()
             .name("stem-master".into())
-            .spawn(move || run(rate, max_pages, &state, &plan, ends, disk, restored, shelf))
+            .spawn(move || {
+                run(rate, max_pages, &state, &plan, ends, disk, restored, shelf);
+                // Ended: an answer from now on waits for the next worker, which knows whether
+                // there are stems to move (taken at once, it could name a place without them).
+                let mut hold = shelf_end.lock();
+                if hold.worker == generation {
+                    (hold.mover, hold.started) = (false, false);
+                }
+            })
             .ok()?;
         {
             let mut hold = shelf_here.lock();
@@ -876,10 +889,20 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
                     // All there: the record names the new place only if the move is still wanted by
                     // this instance; else what it put there goes again.
                     Ok(false) => {
-                        if shelf.arrived(to.clone(), open.identifier) {
-                            open.arrive(to.clone());
-                        } else {
-                            open.take_back(&dir, placed);
+                        // A folder is approved once the stems are all there (Approve moves them
+                        // first); Choose folder approved it already.
+                        let still = shelf.lock().moving.as_ref() == Some(&*to);
+                        let approved = match to.as_deref() {
+                            Some(folder) if still => store::approve(open.home(), folder).map(|_| ()).map_err(|error| error.to_string()),
+                            _ => Ok(()),
+                        };
+                        match approved {
+                            Err(why) => {
+                                open.take_back(&dir, placed);
+                                shelf.not_moved(to.clone(), &why);
+                            }
+                            Ok(()) if shelf.arrived(to.clone(), open.identifier) => open.arrive(to.clone()),
+                            Ok(()) => open.take_back(&dir, placed),
                         }
                         (moving, busy) = (None, true);
                     }
@@ -1090,7 +1113,6 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
     if let Some(disk) = &mut disk {
         disk.flush();
     }
-    shelf.lock().mover = false;
 }
 
 /// The state as the page and the door report it: while a stretch handed over waits for the worker

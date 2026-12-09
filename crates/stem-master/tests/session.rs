@@ -798,6 +798,109 @@ fn a_copy_held_a_moment_is_taken_back_once_free() {
     }
 }
 
+/// The audit's P5: "Use the loaded" on a load of this instance's record that names the place its
+/// running move goes to. The move was called off and took back its copies there, and the record
+/// named the folder, which held a list and no stem file. The move goes on and arrives.
+#[test]
+fn use_the_loaded_naming_the_running_moves_destination_lets_the_move_arrive() {
+    let home = scratch("p5-home");
+    let own = analysed_files(&home, 3, 141);
+    let wanted = stems_in(&home);
+    let a = scratch("p5-a");
+    std::fs::create_dir_all(&a).unwrap();
+    let session = Memory::with(&record_of(own));
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    let mut m = start(m, RATE);
+    let storage = m.storage();
+    m.slow_worker(Duration::from_millis(300));
+    storage.choose_folder(a.clone());
+    until(&mut m, "a first copy in A", |_| stems_in(&a) >= 1);
+    session.load(&Record { answer: Answer::Folder, identifier: Some(own), folder: Some(a.clone()) }.encode().unwrap());
+    storage.use_loaded(&storage.view());
+    m.slow_worker(Duration::ZERO);
+    until(&mut m, "the record names A, its list is there, and no move is under way", |_| {
+        session.record().and_then(|record| record.folder).is_some() && lists(&a) == 1 && !storage.view().note.is_some_and(|note| note.starts_with("Moving"))
+    });
+    assert_eq!(stems_in(&a), wanted, "A, which the record names, holds every stem file: {:?}", storage.view());
+    until(&mut m, "the holding place is cleared", |_| (stems_in(&home), lists(&home)) == (0, 0));
+    drop(m);
+    for dir in [home, a] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// Approve (`how` false) or Use the loaded with a folder (`how` true) for a folder this computer
+/// has not approved, while the stems are in the holding place: the stems go there first, as with
+/// Choose folder. (The audit's P3: the approval made the folder the place written to at once, and
+/// its list named stems it did not hold; the page showed it read-only.)
+fn approved_folder_gets_the_stems(name: &str, seed: u64, loaded: bool) {
+    let home = scratch(&format!("{name}-home"));
+    let own = analysed_files(&home, 2, seed);
+    let wanted = stems_in(&home);
+    let a = scratch(&format!("{name}-a"));
+    std::fs::create_dir_all(&a).unwrap();
+    let named_a = Record { answer: Answer::Folder, identifier: Some(own), folder: Some(a.clone()) }.encode().unwrap();
+    let session = Memory::with(&if loaded { record_of(own) } else { named_a.clone() });
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    let mut m = start(m, RATE);
+    let storage = m.storage();
+    if loaded {
+        session.load(&named_a);
+        until(&mut m, "the load is shown", |_| storage.view().loaded.is_some());
+        storage.use_loaded(&storage.view());
+    } else {
+        until(&mut m, "the folder shown as not approved", |_| storage.view().folder_state == FolderState::NotApproved);
+        storage.approve_folder(&storage.view());
+    }
+    until(&mut m, "a list in A, and no move under way", |_| lists(&a) == 1 && !storage.view().note.is_some_and(|note| note.starts_with("Moving")));
+    assert_eq!(stems_in(&a), wanted, "A, which the record names, holds every stem file: {:?}", storage.view());
+    assert!(session.record().and_then(|record| record.folder).is_some(), "the record names A");
+    until(&mut m, "the page shows A in use", |_| storage.view().folder_state == FolderState::Available);
+    drop(m);
+    for dir in [home, a] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn approving_the_sessions_folder_brings_the_stems_there_first() {
+    approved_folder_gets_the_stems("p3-approve", 121, false);
+}
+
+#[test]
+fn using_a_loaded_record_with_a_folder_brings_the_stems_there_first() {
+    approved_folder_gets_the_stems("p3-loaded", 125, true);
+}
+
+/// The audit's point 9: an answer given once the worker has ended (the plug-in closed, or prepared
+/// again at another rate) was taken at once, with no move: the record named this computer, which
+/// held no stem file. It is held for the next worker, which moves the stems.
+#[test]
+fn an_answer_after_the_workers_end_waits_for_the_next_worker() {
+    let home = scratch("ended-home");
+    let own = analysed(&home, 58);
+    let wanted = stems_in(&home);
+    let a = scratch("ended-a");
+    std::fs::create_dir_all(&a).unwrap();
+    let session = Memory::with(&record_of(own));
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    let mut m = start(m, RATE);
+    m.storage().choose_folder(a.clone());
+    until(&mut m, "the stems in A, and the holding place cleared", |_| session.record().and_then(|record| record.folder).is_some() && stems_in(&a) == wanted && lists(&home) == 0);
+    let storage = m.storage();
+    drop(m);
+    // The worker's end comes just after the object's (it is not waited for).
+    std::thread::sleep(Duration::from_millis(300));
+    storage.keep_here();
+    assert_eq!(session.record().map(|record| record.answer), Some(Answer::Folder), "the record named this computer, which holds no stem file");
+    for dir in [home, a] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 /// A move that failed, tried again: the copies the failed move placed and took back are not
 /// trusted as there. (From the read of wip/stems-2c, item 2d: the retry trusted what it had seen
 /// whole before the failure, wrote a list naming both files and arrived; the folder held one of

@@ -90,6 +90,17 @@ pub(crate) fn approve(shelf: &Shelf, folder: Option<PathBuf>, identifier: Option
         hold.place.home.clone()
     };
     let (Some(home), Some(folder)) = (home, folder) else { return None };
+    {
+        // With stems on disk, they go there first, as for Choose folder: the folder is approved
+        // once they are all there (the worker's arrival). Approved now, it would be written to at
+        // once, and its list would name stems it does not hold.
+        let mut hold = shelf.lock();
+        if hold.mover && hold.place.identifier.is_some() {
+            hold.note = Some(moving_note(&Some(folder.clone())));
+            (hold.moving, hold.owns) = (Some(Some(folder)), true);
+            return None;
+        }
+    }
     match store::approve(&home, &folder) {
         Ok(_) => {
             shelf.lock().note = None;
@@ -158,7 +169,11 @@ pub(crate) struct Hold {
     /// A worker with stems on disk runs, which moves them.
     pub(crate) mover: bool,
     /// A worker was started: until then, whether there are stems on disk to move is not known.
+    /// After it ended, not known again until the next one starts.
     pub(crate) started: bool,
+    /// Which worker started last (each start counts one): the end of an older one, which may come
+    /// after the next one's start, changes nothing.
+    pub(crate) worker: u64,
     /// The store's last write meant for the folder went to the holding place instead.
     pub(crate) fell_back: bool,
     /// What the worker last saw of the folders (`look`).
@@ -414,6 +429,12 @@ impl Storage {
             return;
         }
         let Some(record) = hold.loaded.take() else { return };
+        // The loaded record names this very instance at the place its running move goes to: the
+        // move goes on, and the record names that place once the stems are all there.
+        if record.identifier.is_some() && record.identifier == hold.place.identifier && hold.moving.as_ref() == Some(&record.folder) {
+            hold.write();
+            return;
+        }
         if hold.moving.take().is_some() {
             // The held move is called off: its note ("Moving...", or "... when the plug-in starts") too.
             hold.note = None;
