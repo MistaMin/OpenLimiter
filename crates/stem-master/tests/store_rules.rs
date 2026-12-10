@@ -1249,7 +1249,7 @@ fn two_spellings_of_one_folder_give_one_list_lock() {
     std::os::unix::fs::symlink(&folder, &link).unwrap();
     let id = [25; 12];
     let held = list_hold(&dir.home(), &list_path(&link, &id)).unwrap();
-    let whole = fs::File::options().read(true).write(true).open(dir.home().join(".holds").join(list_lock(&list_path(&folder.join("."), &id)).unwrap())).unwrap();
+    let whole = fs::File::options().read(true).write(true).open(dir.home().join(".holds").join(list_lock(&dir.home(), &list_path(&folder.join("."), &id)).unwrap())).unwrap();
     assert!(whole.try_lock().is_err(), "a hold through the link is not seen through the folder's own path");
     drop(held);
     assert!(whole.try_lock().is_ok());
@@ -1414,4 +1414,97 @@ fn approve_again_takes_the_folder_an_approved_path_leads_to_now() {
     assert_eq!(approved_folders(&home), [fs::canonicalize(dir.0.join("now")).unwrap()]);
     assert!(is_approved(&home, &folder));
     assert!(reapprove(&home, &dir.0.join("session-away")).is_err(), "a path not approved is not approved by it");
+}
+
+/// Copies the files of `from` into a new folder `to`, as a restore or a copy back gives.
+fn copy_folder(from: &std::path::Path, to: &std::path::Path) {
+    fs::create_dir(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
+    }
+}
+
+/// The marker (a): a folder put back at its path as a copy of itself (another inode, its files
+/// and its marker copied, as a restore gives, or a remount that numbers its drive anew) is still
+/// the folder approved, and its lists count.
+#[test]
+fn a_copy_of_the_approved_folder_put_back_at_its_path_is_still_the_folder_approved() {
+    let dir = Scratch::new("marker-restore");
+    let home = dir.home();
+    fs::create_dir(dir.0.join("session")).unwrap();
+    // A closed session: its list in its folder names a stem file in the holding place.
+    let mut closed = dir.disk(Some([9; 12]));
+    keep(&mut closed, 0, [2; 32], [0.25; 4]);
+    let folder = approve(&home, &dir.0.join("session")).unwrap();
+    closed.set_folder(Some(folder.clone()));
+    closed.flush();
+    drop(closed);
+    let named = stems_files(&home)[0].file_stem().unwrap().to_string_lossy().into_owned();
+    fs::rename(&folder, dir.0.join("session-before")).unwrap();
+    copy_folder(&dir.0.join("session-before"), &folder);
+    assert!(unreachable_approved(&home).is_empty(), "the copy put back is taken for another folder");
+    assert!(is_approved(&home, &folder));
+    // Its list counts, and nothing stops the removals that rely on lists. (Not through a Remove:
+    // a child process another test starts holds this one's locks a moment, and a list held then
+    // stays.)
+    let other = dir.disk(Some([10; 12]));
+    assert!(other.named_anywhere_for_test().is_some_and(|names| names.contains(&named)), "the folder's list is not counted");
+}
+
+/// The marker (b): another folder at the approved path, without the marker or with another one,
+/// is not the folder approved: it is there, and counts as not reached (the page offers Approve
+/// again, `StorageView::changed`).
+#[test]
+fn another_folder_at_the_approved_path_is_not_the_folder_approved_whatever_its_marker() {
+    let dir = Scratch::new("marker-other");
+    let home = dir.home();
+    fs::create_dir(dir.0.join("session")).unwrap();
+    let folder = approve(&home, &dir.0.join("session")).unwrap();
+    fs::rename(&folder, dir.0.join("session-before")).unwrap();
+    fs::create_dir(&folder).unwrap();
+    assert_eq!(unreachable_approved(&home), std::slice::from_ref(&folder), "a folder without the marker");
+    assert!(reachable(&folder) && !is_approved(&home, &folder));
+    fs::write(folder.join(".stems-folder"), "0123456789abcdef0123456789abcdef\n").unwrap();
+    assert_eq!(unreachable_approved(&home), std::slice::from_ref(&folder), "a folder with another marker");
+}
+
+/// The marker (c): a copy of an approved folder (its marker copied) approved at a second path gets
+/// a marker of its own; the first approval still holds.
+#[test]
+fn a_copy_approved_at_a_second_path_gets_a_marker_of_its_own() {
+    let dir = Scratch::new("marker-copy");
+    let home = dir.home();
+    fs::create_dir(dir.0.join("first")).unwrap();
+    let first = approve(&home, &dir.0.join("first")).unwrap();
+    let id = fs::read_to_string(first.join(".stems-folder")).unwrap();
+    copy_folder(&first, &dir.0.join("second"));
+    let second = approve(&home, &dir.0.join("second")).unwrap();
+    assert_ne!(fs::read_to_string(second.join(".stems-folder")).unwrap(), id, "the copy keeps the first folder's marker");
+    assert_eq!(fs::read_to_string(first.join(".stems-folder")).unwrap(), id);
+    assert!(is_approved(&home, &first) && is_approved(&home, &second));
+    assert!(unreachable_approved(&home).is_empty());
+}
+
+/// The marker (d): two instances in one process, one opened before its folder was put back as a
+/// copy of itself (the marker kept, as a restore or a remount gives): the list's lock is one, so
+/// the second one's Remove leaves the list the first one holds.
+#[test]
+fn a_folder_put_back_with_its_marker_keeps_its_list_lock() {
+    let dir = Scratch::new("marker-lock");
+    let home = dir.home();
+    fs::create_dir(dir.0.join("session")).unwrap();
+    let folder = approve(&home, &dir.0.join("session")).unwrap();
+    let place = Place { home: Some(home.clone()), folder: Some(folder.clone()), identifier: Some([43; 12]) };
+    let mut a = Disk::open(&place, 48_000, Some(&dir.model()), PAGES).unwrap();
+    keep(&mut a, 0, [9; 32], [0.25; 4]);
+    a.flush();
+    assert!(list_path(&folder, &[43; 12]).exists());
+    fs::rename(&folder, dir.0.join("session-before")).unwrap();
+    copy_folder(&dir.0.join("session-before"), &folder);
+    assert!(is_approved(&home, &folder), "the folder put back is not the folder approved");
+    let mut b = Disk::open(&place, 48_000, Some(&dir.model()), PAGES).unwrap();
+    b.remove();
+    assert!(list_path(&folder, &[43; 12]).exists(), "the second instance removed the list the first one holds");
+    drop(a);
 }

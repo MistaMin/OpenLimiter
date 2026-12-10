@@ -849,10 +849,24 @@ fn approvals(home: &Path) -> Vec<(PathBuf, String)> {
     text.lines().filter_map(|line| line.split_once('\t')).map(|(path, identity)| (PathBuf::from(path), identity.to_string())).collect()
 }
 
-/// What a folder is, beyond its name: on Unix its device and inode, on Windows its creation time.
-/// Another folder put under an approved one's name (the first renamed away, a link changed) is
-/// another folder, and not approved.
-fn identity(folder: &Path) -> Option<String> {
+/// The file that says which folder an approved folder is: a random ID (32 hexadecimal digits)
+/// written into it when it is approved, and recorded with the approval as `m:<ID>`. It stays with
+/// the folder through a remount, a restore or a copy put back at its path; another folder at the
+/// path does not have it.
+const MARKER: &str = ".stems-folder";
+
+/// The marker `folder` carries (`MARKER`), as recorded: `m:<ID>`.
+fn marker(folder: &Path) -> Option<String> {
+    let text = String::from_utf8(read_whole(&folder.join(MARKER), 64)?).ok()?;
+    let id = text.trim_end();
+    (id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit())).then(|| format!("m:{}", id.to_ascii_lowercase()))
+}
+
+/// Where a folder is on its drive: on Unix its device and inode, on Windows its creation time.
+/// Recorded as `d:<that>` for a folder no marker could be written to; an approval recorded before
+/// markers has it without the `d:`. Another folder at the path is another folder; on macOS so is
+/// the same folder after its drive was attached again (volumes are numbered as they are attached).
+fn drive_identity(folder: &Path) -> Option<String> {
     let data = fs::metadata(folder).ok().filter(fs::Metadata::is_dir)?;
     #[cfg(unix)]
     {
@@ -865,15 +879,67 @@ fn identity(folder: &Path) -> Option<String> {
     }
 }
 
+/// What `folder` is now, as an approval records it: its marker, else where it is on its drive.
+fn identity(folder: &Path) -> Option<String> {
+    fs::metadata(folder).ok().filter(fs::Metadata::is_dir)?;
+    marker(folder).or_else(|| Some(format!("d:{}", drive_identity(folder)?)))
+}
+
+/// Whether `folder` is the folder recorded as `what` (`identity`): by its marker when one was
+/// recorded, else by where it is on its drive.
+fn is_folder(folder: &Path, what: &str) -> bool {
+    if what.starts_with("m:") {
+        fs::metadata(folder).is_ok_and(|data| data.is_dir()) && marker(folder).as_deref() == Some(what)
+    } else {
+        drive_identity(folder).is_some_and(|now| now == what.strip_prefix("d:").unwrap_or(what))
+    }
+}
+
+/// The identity to record for `folder`, approved now while `all` are: the marker it carries,
+/// unless another approved path records that one (a copy of that folder), else a new marker
+/// written now. A folder that cannot be written keeps the marker it carries, or else is known by
+/// where it is on its drive.
+fn mark(folder: &Path, all: &[(PathBuf, String)]) -> Option<String> {
+    let carried = marker(folder);
+    if let Some(what) = carried.filter(|what| !all.iter().any(|(path, recorded)| path != folder && recorded == what)) {
+        return Some(what);
+    }
+    let id = hex(&hash(&[&new_identifier()[..], &new_identifier()[..]])[..16]);
+    if put_marker(folder, format!("{id}\n").as_bytes()).is_ok() && marker(folder).as_deref() == Some(format!("m:{id}").as_str()) {
+        return Some(format!("m:{id}"));
+    }
+    Some(format!("d:{}", drive_identity(folder)?))
+}
+
+/// Writes the marker (`MARKER`) as `put` writes a file: whole, on disk, then named; hidden on
+/// Windows, as the dot hides it elsewhere.
+fn put_marker(folder: &Path, bytes: &[u8]) -> io::Result<()> {
+    let temporary = folder.join(format!("{MARKER}.{}.part", hex(&new_identifier()[..8])));
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::attributes(&mut options, 0x2);
+    let written = options.open(&temporary).and_then(|mut file| {
+        file.write_all(bytes)?;
+        file.sync_all()
+    });
+    let named = written.and_then(|()| fs::rename(&temporary, folder.join(MARKER)));
+    if named.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    named
+}
+
 /// Adds `folder` to the approved folders: the folder that is at its canonical path now, which is
-/// what is approved (an earlier approval of that path is replaced).
+/// what is approved (an earlier approval of that path is replaced), with its marker (`mark`).
 pub(crate) fn approve(home: &Path, folder: &Path) -> io::Result<PathBuf> {
     counted();
     let folder = fs::canonicalize(folder)?;
     let text = folder.to_str().filter(|text| !text.contains(['\n', '\r', '\t'])).ok_or_else(|| io::Error::other("the folder's name is not text"))?;
-    let what = identity(&folder).ok_or_else(|| io::Error::other("it is not a folder"))?;
+    fs::metadata(&folder).ok().filter(fs::Metadata::is_dir).ok_or_else(|| io::Error::other("it is not a folder"))?;
     let _one = publication(home)?;
     let all = approvals(home);
+    let what = mark(&folder, &all).ok_or_else(|| io::Error::other("it is not a folder"))?;
     if !all.contains(&(folder.clone(), what.clone())) {
         let mut joined: String = all.iter().filter(|(path, _)| *path != folder).filter_map(|(path, identity)| Some(format!("{}\t{identity}\n", path.to_str()?))).collect();
         joined.push_str(&format!("{text}\t{what}\n"));
@@ -886,7 +952,7 @@ pub(crate) fn approve(home: &Path, folder: &Path) -> io::Result<PathBuf> {
 pub(crate) fn is_approved(home: &Path, folder: &Path) -> bool {
     counted();
     let Ok(folder) = fs::canonicalize(folder) else { return false };
-    identity(&folder).is_some_and(|what| approvals(home).contains(&(folder, what)))
+    approvals(home).iter().any(|(path, what)| *path == folder && is_folder(&folder, what))
 }
 
 thread_local! {
@@ -914,7 +980,7 @@ pub(crate) fn reachable(folder: &Path) -> bool {
 /// folder at its path (a link changed, another volume mounted there) is not it, and counts as not
 /// reached, so that nothing is removed on the account of its lists.
 fn reached_as(folder: &Path, what: &str) -> bool {
-    reachable(folder) && identity(folder).as_deref() == Some(what)
+    reachable(folder) && is_folder(folder, what)
 }
 
 /// The approved folders that cannot be reached now (a drive unplugged, a folder deleted or
@@ -933,12 +999,15 @@ pub(crate) fn reapprove(home: &Path, folder: &Path) -> io::Result<()> {
     counted();
     let canonical = fs::canonicalize(folder)?;
     let text = canonical.to_str().filter(|text| !text.contains(['\n', '\r', '\t'])).ok_or_else(|| io::Error::other("the folder's name is not text"))?;
-    let what = identity(&canonical).ok_or_else(|| io::Error::other("it is not a folder"))?;
+    fs::metadata(&canonical).ok().filter(fs::Metadata::is_dir).ok_or_else(|| io::Error::other("it is not a folder"))?;
     let _one = publication(home)?;
     let all = approvals(home);
     if !all.iter().any(|(path, _)| path == folder) {
         return Err(io::Error::other("it is not approved any more"));
     }
+    // Its marker, or a new one: the path's own approval, going now, does not count.
+    let others: Vec<(PathBuf, String)> = all.iter().filter(|(path, _)| path != folder).cloned().collect();
+    let what = mark(&canonical, &others).ok_or_else(|| io::Error::other("it is not a folder"))?;
     let mut kept: String = all.iter().filter(|(path, _)| path != folder && *path != canonical).filter_map(|(path, identity)| Some(format!("{}\t{identity}\n", path.to_str()?))).collect();
     kept.push_str(&format!("{text}\t{what}\n"));
     put(home, APPROVED, kept.as_bytes())
@@ -1007,19 +1076,22 @@ fn open_bucket(home: &Path, bucket: u8) -> io::Result<fs::File> {
     open_hold(home, &format!("{bucket:02x}"))
 }
 
-/// The lock of one list: by the identity of its folder (`identity`: two spellings of one folder,
-/// a link or another case, give one lock) and the list's name. An open copy of the instance holds
+/// The lock of one list: by the identity of its folder (`identity`: its marker, so that the folder
+/// put back at its path or its drive attached again gives the same lock; two spellings of one
+/// folder, a link or another case, give one lock; the holding place has one name) and the list's
+/// name. An open copy of the instance holds
 /// it shared while it may write the list (`hold_list`); a clearing or Remove takes it whole before
 /// it removes the list. Other instances' holds on the list's bucket hold their own files, and do
 /// not keep it. Never removed: one removed while another opens it would let two hold two files.
-pub(crate) fn list_lock(list: &Path) -> Option<String> {
-    let folder = identity(list.parent()?)?;
+pub(crate) fn list_lock(home: &Path, list: &Path) -> Option<String> {
+    let canonical = fs::canonicalize(list.parent()?).ok()?;
+    let folder = if fs::canonicalize(home).is_ok_and(|home| home == canonical) { "home".to_string() } else { identity(&canonical)? };
     Some(format!("list-{}-{}", folder.replace(':', "-"), list.file_name()?.to_str()?))
 }
 
 /// Holds `list` shared, as an open copy of its instance does (`hold_list`).
 pub(crate) fn list_hold(home: &Path, list: &Path) -> Option<fs::File> {
-    let file = open_hold(home, &list_lock(list)?).ok()?;
+    let file = open_hold(home, &list_lock(home, list)?).ok()?;
     file.try_lock_shared().ok()?;
     Some(file)
 }
@@ -1378,7 +1450,7 @@ impl Disk {
     fn hold_list(&mut self, path: &Path) -> bool {
         if !self.pin(path) { return false; }
         // The list's own lock: a folder that is not there has no list to hold.
-        if let Some(name) = list_lock(path).filter(|name| !self.list_holds.contains_key(name)) {
+        if let Some(name) = list_lock(&self.home, path).filter(|name| !self.list_holds.contains_key(name)) {
             let Some(file) = list_hold(&self.home, path) else { return false };
             self.list_holds.insert(name, file);
         }
@@ -1389,7 +1461,7 @@ impl Disk {
     /// Unlinks this instance's list at `path` unless another open copy of the instance holds it
     /// (its lock, `list_lock`): `None` then. Its own hold is let go for that moment, and taken again.
     fn unlink_list_unheld(&mut self, path: &Path) -> Option<bool> {
-        let name = list_lock(path)?;
+        let name = list_lock(&self.home, path)?;
         let had = self.list_holds.remove(&name).is_some();
         let free = open_hold(&self.home, &name).ok().filter(|lock| lock.try_lock().is_ok());
         let done = free.as_ref().map(|_| unlink_checked(path, true));
@@ -2347,7 +2419,7 @@ impl Disk {
         // naming stems that fell back to the holding place: like a list that cannot be read, it
         // stops every removal that relies on lists; so does another folder at an approved one's
         // path (`reached_as`): the lists of the folder approved, wherever it is, are not read.
-        let mut places: Vec<PathBuf> = [self.home.clone()].into_iter().chain(approvals(&self.home).into_iter().map(|(path, what)| identity(&path).filter(|now| *now == what).map(|_| path)).collect::<Option<Vec<_>>>()?).chain(self.folder.clone()).map(|dir| fs::canonicalize(dir).ok()).collect::<Option<_>>()?;
+        let mut places: Vec<PathBuf> = [self.home.clone()].into_iter().chain(approvals(&self.home).into_iter().map(|(path, what)| is_folder(&path, &what).then_some(path)).collect::<Option<Vec<_>>>()?).chain(self.folder.clone()).map(|dir| fs::canonicalize(dir).ok()).collect::<Option<_>>()?;
         places.retain(|dir| Some(dir) != except.as_ref());
         places.sort();
         places.dedup();
@@ -2392,6 +2464,9 @@ fn guard_seen(guard: &Path, key: &Key) -> Option<(u64, u64)> {
 #[cfg(test)]
 #[allow(dead_code)]
 impl Disk {
+    pub(crate) fn named_anywhere_for_test(&self) -> Option<Vec<String>> {
+        self.named_anywhere().map(|names| names.iter().map(|key| hex(key)).collect())
+    }
     pub(crate) fn strand_for_test(&mut self, path: &Path, guard: &Path, back: bool) {
         self.strand(path, guard, None, back);
     }
