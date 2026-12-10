@@ -896,12 +896,15 @@ fn is_folder(folder: &Path, what: &str) -> bool {
 }
 
 /// The identity to record for `folder`, approved now while `all` are: the marker it carries,
-/// unless another approved path records that one (a copy of that folder), else a new marker
-/// written now. A folder that cannot be written keeps the marker it carries, or else is known by
+/// unless another approved path records that one and holds, now, a folder with it that is
+/// elsewhere on a drive (a copy of that folder), else a new marker written now. The same folder
+/// under another spelling (macOS keeps the case it is given in a canonical path, and does not
+/// resolve firmlinks) is not a copy. A folder that cannot be written keeps the marker it carries, or else is known by
 /// where it is on its drive.
 fn mark(folder: &Path, all: &[(PathBuf, String)]) -> Option<String> {
     let carried = marker(folder);
-    if let Some(what) = carried.filter(|what| !all.iter().any(|(path, recorded)| path != folder && recorded == what)) {
+    let here = drive_identity(folder);
+    if let Some(what) = carried.filter(|what| !all.iter().any(|(path, recorded)| path != folder && recorded == what && marker(path).as_ref() == Some(what) && drive_identity(path) != here)) {
         return Some(what);
     }
     let id = hex(&hash(&[&new_identifier()[..], &new_identifier()[..]])[..16]);
@@ -1081,24 +1084,44 @@ fn open_bucket(home: &Path, bucket: u8) -> io::Result<fs::File> {
     open_hold(home, &format!("{bucket:02x}"))
 }
 
-/// The lock of one list: by the identity of its folder (`identity`: its marker, so that the folder
-/// put back at its path or its drive attached again gives the same lock; two spellings of one
-/// folder, a link or another case, give one lock; the holding place has one name) and the list's
-/// name. An open copy of the instance holds
-/// it shared while it may write the list (`hold_list`); a clearing or Remove takes it whole before
-/// it removes the list. Other instances' holds on the list's bucket hold their own files, and do
-/// not keep it. Never removed: one removed while another opens it would let two hold two files.
-pub(crate) fn list_lock(home: &Path, list: &Path) -> Option<String> {
-    let canonical = fs::canonicalize(list.parent()?).ok()?;
-    let folder = if fs::canonicalize(home).is_ok_and(|home| home == canonical) { "home".to_string() } else { identity(&canonical)? };
-    Some(format!("list-{}-{}", folder.replace(':', "-"), list.file_name()?.to_str()?))
+/// The locks of one list, by its folder and the list's name. An open copy of the instance holds
+/// them all shared while it may write the list (`hold_list`); a clearing or Remove takes them all
+/// whole before it removes the list. A folder gives two names: where it is on its drive (two
+/// spellings of one folder, a link or another case, give one), and its marker when it carries
+/// one. So a marker written, rewritten or deleted under a holder keeps the drive's name held, and
+/// the folder put back at its path with its marker (another inode) keeps the marker's. The
+/// holding place has one name. Left: the folder put back at its path, or its drive attached
+/// again, with its marker deleted changes both. Other instances' holds on the list's bucket hold
+/// their own files, and do not keep it. Never removed: one removed while another opens it would
+/// let two hold two files.
+pub(crate) fn list_locks(home: &Path, list: &Path) -> Vec<String> {
+    let names = || -> Option<Vec<String>> {
+        let canonical = fs::canonicalize(list.parent()?).ok()?;
+        let name = list.file_name()?.to_str()?;
+        if fs::canonicalize(home).is_ok_and(|home| home == canonical) {
+            return Some(vec![format!("list-home-{name}")]);
+        }
+        let drive = drive_identity(&canonical)?;
+        Some([Some(format!("d:{drive}")), marker(&canonical)].into_iter().flatten().map(|what| format!("list-{}-{name}", what.replace(':', "-"))).collect())
+    };
+    names().unwrap_or_default()
 }
 
-/// Holds `list` shared, as an open copy of its instance does (`hold_list`).
-pub(crate) fn list_hold(home: &Path, list: &Path) -> Option<fs::File> {
-    let file = open_hold(home, &list_lock(home, list)?).ok()?;
-    file.try_lock_shared().ok()?;
-    Some(file)
+/// Holds `list` shared under each of its names (`list_locks`), as an open copy of its instance
+/// does (`hold_list`).
+pub(crate) fn list_hold(home: &Path, list: &Path) -> Option<Vec<fs::File>> {
+    let names = list_locks(home, list);
+    if names.is_empty() {
+        return None;
+    }
+    names
+        .iter()
+        .map(|name| {
+            let file = open_hold(home, name).ok()?;
+            file.try_lock_shared().ok()?;
+            Some(file)
+        })
+        .collect()
 }
 
 fn open_hold(home: &Path, name: &str) -> io::Result<fs::File> {
@@ -1454,9 +1477,12 @@ impl Disk {
 
     fn hold_list(&mut self, path: &Path) -> bool {
         if !self.pin(path) { return false; }
-        // The list's own lock: a folder that is not there has no list to hold.
-        if let Some(name) = list_lock(&self.home, path).filter(|name| !self.list_holds.contains_key(name)) {
-            let Some(file) = list_hold(&self.home, path) else { return false };
+        // The list's own locks: a folder that is not there has no list to hold.
+        for name in list_locks(&self.home, path) {
+            if self.list_holds.contains_key(&name) {
+                continue;
+            }
+            let Some(file) = open_hold(&self.home, &name).ok().filter(|file| file.try_lock_shared().is_ok()) else { return false };
             self.list_holds.insert(name, file);
         }
         self.held_lists.insert(path.to_path_buf());
@@ -1466,13 +1492,19 @@ impl Disk {
     /// Unlinks this instance's list at `path` unless another open copy of the instance holds it
     /// (its lock, `list_lock`): `None` then. Its own hold is let go for that moment, and taken again.
     fn unlink_list_unheld(&mut self, path: &Path) -> Option<bool> {
-        let name = list_lock(&self.home, path)?;
-        let had = self.list_holds.remove(&name).is_some();
-        let free = open_hold(&self.home, &name).ok().filter(|lock| lock.try_lock().is_ok());
+        let names = list_locks(&self.home, path);
+        if names.is_empty() {
+            return None;
+        }
+        let had: Vec<String> = names.iter().filter(|name| self.list_holds.remove(*name).is_some()).cloned().collect();
+        // Every name free: a holder under either keeps the list.
+        let free: Option<Vec<fs::File>> = names.iter().map(|name| open_hold(&self.home, name).ok().filter(|lock| lock.try_lock().is_ok())).collect();
         let done = free.as_ref().map(|_| unlink_checked(path, true));
         drop(free);
-        if let Some(file) = had.then(|| list_hold(&self.home, path)).flatten() {
-            self.list_holds.insert(name, file);
+        for name in had {
+            if let Some(file) = open_hold(&self.home, &name).ok().filter(|file| file.try_lock_shared().is_ok()) {
+                self.list_holds.insert(name, file);
+            }
         }
         done
     }

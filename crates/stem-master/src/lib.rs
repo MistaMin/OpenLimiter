@@ -976,7 +976,7 @@ impl StemMaster {
     /// Tests only: holds the list of `identifier` in `dir` as an open copy of that instance does (or
     /// a child process that inherited its locks), for as long as the file returned is open.
     #[doc(hidden)]
-    pub fn hold_list_for_test(home: &std::path::Path, dir: &std::path::Path, identifier: [u8; 12]) -> Option<std::fs::File> {
+    pub fn hold_list_for_test(home: &std::path::Path, dir: &std::path::Path, identifier: [u8; 12]) -> Option<Vec<std::fs::File>> {
         store::list_hold(home, &store::list_path(dir, &identifier))
     }
 

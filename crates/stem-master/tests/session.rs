@@ -2008,6 +2008,52 @@ fn an_approved_path_with_another_folder_is_named_and_can_be_approved_again() {
     }
 }
 
+/// Review of the marker, P14: a marker written under a holder does not take its lock away. X1
+/// chooses A (marker m1) and holds A's list. The marker is deleted; X2 opens on a record naming A,
+/// approves it (a new marker m2) and chooses B: its clearing of A finds the list held (by the
+/// drive's name, which did not change) and leaves it.
+#[test]
+fn a_new_marker_does_not_take_the_list_lock_from_its_holder() {
+    let home = scratch("p14-home");
+    let own = analysed_files(&home, 1, 231);
+    let wanted = stems_in(&home);
+    let (a, b) = (scratch("p14-a"), scratch("p14-b"));
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    let s1 = Memory::with(&record_of(own));
+    let mut x1 = home_only(&home);
+    x1.set_session(s1.clone());
+    let mut x1 = start(x1, RATE);
+    x1.storage().choose_folder(a.clone());
+    until(&mut x1, "X1 in A, and home cleared", |_| s1.record().and_then(|record| record.folder).is_some() && lists(&home) == 0 && stems_in(&a) == wanted);
+    std::fs::remove_file(a.join(".stems-folder")).unwrap();
+    let s2 = Memory::with(&Record { answer: Answer::Folder, identifier: Some(own), folder: Some(a.clone()) }.encode().unwrap());
+    let mut x2 = home_only(&home);
+    x2.set_session(s2.clone());
+    let mut x2 = start(x2, RATE);
+    idle(&mut x2, 1500);
+    let shown = x2.storage().view();
+    x2.storage().approve_folder(&shown);
+    until(&mut x2, "A approved again, with a new marker", |_| a.join(".stems-folder").exists());
+    idle(&mut x2, 1500);
+    x2.storage().choose_folder(b.clone());
+    until(&mut x2, "X2's record names B", |_| s2.record().and_then(|record| record.folder).is_some_and(|folder| folder.ends_with(b.file_name().unwrap())));
+    idle(&mut x2, 3000);
+    idle(&mut x1, 200);
+    let a_now = (stems_in(&a), lists(&a));
+    drop(x2);
+    drop(x1);
+    let mut x1 = home_only(&home);
+    x1.set_session(s1.clone());
+    let x1 = start(x1, RATE);
+    let restored = view(&x1)[VIEW_RESTORED_S];
+    drop(x1);
+    assert_eq!(a_now.1, 1, "A's list, which the open copy X1 holds, was cleared: A holds {a_now:?}; X1 reopened gets {restored:.3} s back");
+    for dir in [home, a, b] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 /// Review of stems-forget, 2a: the page's view, called by the editor on every frame on the host's
 /// main thread, and the page's actions make no file system call on the caller's thread (a network
 /// share that hangs would freeze the host): the worker looks, at its own pace.

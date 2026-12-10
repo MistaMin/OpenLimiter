@@ -1249,7 +1249,7 @@ fn two_spellings_of_one_folder_give_one_list_lock() {
     std::os::unix::fs::symlink(&folder, &link).unwrap();
     let id = [25; 12];
     let held = list_hold(&dir.home(), &list_path(&link, &id)).unwrap();
-    let whole = fs::File::options().read(true).write(true).open(dir.home().join(".holds").join(list_lock(&dir.home(), &list_path(&folder.join("."), &id)).unwrap())).unwrap();
+    let whole = fs::File::options().read(true).write(true).open(dir.home().join(".holds").join(&list_locks(&dir.home(), &list_path(&folder.join("."), &id))[0])).unwrap();
     assert!(whole.try_lock().is_err(), "a hold through the link is not seen through the folder's own path");
     drop(held);
     assert!(whole.try_lock().is_ok());
@@ -1509,4 +1509,41 @@ fn a_folder_put_back_with_its_marker_keeps_its_list_lock() {
     b.remove();
     assert!(list_path(&folder, &[43; 12]).exists(), "the second instance removed the list the first one holds");
     drop(a);
+}
+
+/// The copy rule: one folder approved under two spellings (another case, on a drive that ignores
+/// case: macOS keeps the case it is given in a canonical path) is one folder, not a copy: its
+/// marker stays, and both approvals hold. On a drive that minds case there is nothing to test.
+#[test]
+fn one_folder_approved_under_two_spellings_keeps_its_marker() {
+    let dir = Scratch::new("marker-case");
+    let home = dir.home();
+    // Two spellings that both stay canonical (a firmlink path, or a path in the case it was given):
+    // the second recorded here by hand, as a link to the folder, which `approve` would resolve.
+    #[cfg(unix)]
+    {
+        fs::create_dir(dir.0.join("Linked")).unwrap();
+        let folder = approve(&home, &dir.0.join("Linked")).unwrap();
+        let id = fs::read_to_string(folder.join(".stems-folder")).unwrap();
+        let spelling = dir.0.join("linked-spelling");
+        std::os::unix::fs::symlink(&folder, &spelling).unwrap();
+        let mut lines = fs::read_to_string(home.join(".approved")).unwrap();
+        lines.push_str(&format!("{}\tm:{}\n", spelling.display(), id.trim_end()));
+        fs::write(home.join(".approved"), lines).unwrap();
+        approve(&home, &folder).unwrap();
+        assert_eq!(fs::read_to_string(folder.join(".stems-folder")).unwrap(), id, "the marker of the one folder, recorded under two spellings, was rewritten");
+        assert!(unreachable_approved(&home).is_empty(), "an approval of the one folder no longer holds");
+    }
+    fs::create_dir(dir.0.join("CaseFolder")).unwrap();
+    if !dir.0.join("casefolder").exists() {
+        eprintln!("SPELLINGS the drive minds case: nothing to test");
+        return;
+    }
+    let first = approve(&home, &dir.0.join("CaseFolder")).unwrap();
+    let id = fs::read_to_string(first.join(".stems-folder")).unwrap();
+    let second = approve(&home, &dir.0.join("casefolder")).unwrap();
+    eprintln!("SPELLINGS {first:?} and {second:?}: {}", if first == second { "one canonical path" } else { "two canonical paths" });
+    assert_eq!(fs::read_to_string(first.join(".stems-folder")).unwrap(), id, "the marker of the one folder was rewritten");
+    assert!(is_approved(&home, &first) && is_approved(&home, &second), "an approval of the one folder no longer holds");
+    assert!(unreachable_approved(&home).is_empty());
 }
