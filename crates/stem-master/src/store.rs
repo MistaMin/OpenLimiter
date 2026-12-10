@@ -910,21 +910,28 @@ fn reachable(folder: &Path) -> bool {
     fs::canonicalize(folder).is_ok() && fs::read_dir(folder).is_ok()
 }
 
+/// Whether the approved folder at `folder` is reached as the folder approved (`identity`): another
+/// folder at its path (a link changed, another volume mounted there) is not it, and counts as not
+/// reached, so that nothing is removed on the account of its lists.
+fn reached_as(folder: &Path, what: &str) -> bool {
+    reachable(folder) && identity(folder).as_deref() == Some(what)
+}
+
 /// The approved folders that cannot be reached now (a drive unplugged, a folder deleted or
-/// renamed away). While there is one, nothing that relies on lists is removed (`named_except`):
+/// renamed away, another folder at its path). While there is one, nothing that relies on lists is removed (`named_except`):
 /// the page names it, and the user may forget it (`forget`).
 pub(crate) fn unreachable_approved(home: &Path) -> Vec<PathBuf> {
     counted();
-    approved_folders(home).into_iter().filter(|folder| !reachable(folder)).collect()
+    approvals(home).into_iter().filter(|(folder, what)| !reached_as(folder, what)).map(|(folder, _)| folder).collect()
 }
 
 /// Forgets the approval of `folder` (as `approved_folders` gives it) while it cannot be reached:
 /// the approval goes, nothing else; no file anywhere is removed or moved. Refused while the folder
-/// can be reached. If it comes back, it is not approved: the page asks again.
+/// approved can be reached. If it comes back, it is not approved: the page asks again.
 pub(crate) fn forget(home: &Path, folder: &Path) -> io::Result<()> {
     counted();
     let _one = publication(home)?;
-    if reachable(folder) {
+    if approvals(home).iter().any(|(path, what)| path == folder && reached_as(path, what)) {
         return Err(io::Error::other("the folder is there again"));
     }
     let kept: String = approvals(home).iter().filter(|(path, _)| path != folder).filter_map(|(path, identity)| Some(format!("{}\t{identity}\n", path.to_str()?))).collect();
@@ -2319,8 +2326,9 @@ impl Disk {
         let except = except.and_then(|dir| fs::canonicalize(dir).ok());
         // A place that cannot be reached (a drive unplugged, a folder renamed away) may hold a list
         // naming stems that fell back to the holding place: like a list that cannot be read, it
-        // stops every removal that relies on lists.
-        let mut places: Vec<PathBuf> = [self.home.clone()].into_iter().chain(approved_folders(&self.home)).chain(self.folder.clone()).map(|dir| fs::canonicalize(dir).ok()).collect::<Option<_>>()?;
+        // stops every removal that relies on lists; so does another folder at an approved one's
+        // path (`reached_as`): the lists of the folder approved, wherever it is, are not read.
+        let mut places: Vec<PathBuf> = [self.home.clone()].into_iter().chain(approvals(&self.home).into_iter().map(|(path, what)| identity(&path).filter(|now| *now == what).map(|_| path)).collect::<Option<Vec<_>>>()?).chain(self.folder.clone()).map(|dir| fs::canonicalize(dir).ok()).collect::<Option<_>>()?;
         places.retain(|dir| Some(dir) != except.as_ref());
         places.sort();
         places.dedup();

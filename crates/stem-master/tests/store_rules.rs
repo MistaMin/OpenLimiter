@@ -1363,3 +1363,35 @@ fn an_approval_is_forgotten_only_while_its_folder_cannot_be_reached_and_takes_no
     fs::rename(&away, &folder).unwrap();
     assert!(!is_approved(&home, &folder), "back, it is asked about again");
 }
+
+/// An approved folder's path that now leads to another folder (a link changed, another volume
+/// mounted there) counts as not reached: the list of the folder approved, wherever it went, may
+/// name stems, and nothing is removed on its account. Its approval can be forgotten.
+#[cfg(unix)]
+#[test]
+fn an_approved_path_that_leads_to_another_folder_counts_as_unreachable() {
+    let dir = Scratch::new("approval-swapped");
+    let home = dir.home();
+    fs::create_dir(dir.0.join("session")).unwrap();
+    // A closed session: its list in its folder, its stem file still in the holding place.
+    let mut closed = dir.disk(Some([9; 12]));
+    keep(&mut closed, 0, [2; 32], [0.25; 4]);
+    let folder = approve(&home, &dir.0.join("session")).unwrap();
+    closed.set_folder(Some(folder.clone()));
+    closed.flush();
+    drop(closed);
+    assert!(list_path(&folder, &[9; 12]).exists() && stems_files(&folder).is_empty());
+    // The folder moved away, and its path is now a link to an empty folder.
+    fs::rename(&folder, dir.0.join("session-away")).unwrap();
+    fs::create_dir(dir.0.join("empty")).unwrap();
+    std::os::unix::fs::symlink(dir.0.join("empty"), &folder).unwrap();
+    // Another instance made the very same stems, and removes its own.
+    let mut other = dir.disk(Some([10; 12]));
+    keep(&mut other, 0, [2; 32], [0.25; 4]);
+    other.flush();
+    other.remove();
+    assert_eq!(stems_files(&home).len(), 1, "the stem file the moved folder's list names was removed");
+    assert_eq!(unreachable_approved(&home), std::slice::from_ref(&folder), "another folder at the approved path counts as reached");
+    forget(&home, &folder).unwrap();
+    assert!(approved_folders(&home).is_empty());
+}
