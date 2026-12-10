@@ -65,6 +65,11 @@ pub const HOLDING_PLACE_LIMIT: u64 = 4 << 30;
 /// How many times the clearing of a move's old place is tried while its list's lock is held.
 const LEAVE_TRIES: u32 = 30;
 
+/// How many times Remove tries this instance's list while its lock is held, and the pause between
+/// tries: half a second in all, for each of its two places at most.
+const REMOVE_LIST_TRIES: u32 = 20;
+const REMOVE_LIST_PAUSE: Duration = Duration::from_millis(25);
+
 /// Copies still held after their tries (`Stranded`): at most this many are kept, the oldest going
 /// first (left for Clean up). Each pass tries at most `STRAND_BUCKETS` buckets and reads at most
 /// `STRAND_READS` stem files whole, once a minute while the worker idles.
@@ -1489,6 +1494,20 @@ impl Disk {
         true
     }
 
+    /// As `unlink_list_unheld`, tried again while the list's lock is held, for a short time
+    /// (`REMOVE_LIST_TRIES`, `REMOVE_LIST_PAUSE`): a child process between fork and exec holds
+    /// every lock of its parent a moment. A holder still there after that is another open copy of
+    /// the instance, and the list stays. Remove's, under the publication lock, on the worker.
+    fn unlink_list_waiting(&mut self, path: &Path) -> Option<bool> {
+        for _ in 1..REMOVE_LIST_TRIES {
+            if let Some(done) = self.unlink_list_unheld(path) {
+                return Some(done);
+            }
+            std::thread::sleep(REMOVE_LIST_PAUSE);
+        }
+        self.unlink_list_unheld(path)
+    }
+
     /// Unlinks this instance's list at `path` unless another open copy of the instance holds it
     /// (its lock, `list_lock`): `None` then. Its own hold is let go for that moment, and taken again.
     fn unlink_list_unheld(&mut self, path: &Path) -> Option<bool> {
@@ -2411,7 +2430,7 @@ impl Disk {
             if fs::symlink_metadata(&own).is_err() {
                 continue;
             }
-            if self.unlink_list_unheld(&own) == Some(true) {
+            if self.unlink_list_waiting(&own) == Some(true) {
                 done.removed += 1;
             } else {
                 done.left += 1;

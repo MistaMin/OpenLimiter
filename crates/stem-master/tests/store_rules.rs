@@ -1547,3 +1547,36 @@ fn one_folder_approved_under_two_spellings_keeps_its_marker() {
     assert!(is_approved(&home, &first) && is_approved(&home, &second), "an approval of the one folder no longer holds");
     assert!(unreachable_approved(&home).is_empty());
 }
+
+/// Remove: a hold on its list's lock for a moment (a child process between fork and exec holds
+/// every lock of its parent) does not leave the list: Remove tries it again a short while, and the
+/// list and its stem files go. A hold that stays (another open copy of the instance) still leaves
+/// the list and the files it names.
+#[test]
+fn a_hold_on_the_list_for_a_moment_does_not_leave_it_at_remove() {
+    let dir = Scratch::new("remove-brief-hold");
+    let home = dir.home();
+    let id = [44; 12];
+    let mut disk = dir.disk(Some(id));
+    keep(&mut disk, 0, [6; 32], [0.25; 4]);
+    disk.flush();
+    let list = list_path(&home, &id);
+    assert!(list.exists() && stems_files(&home).len() == 1);
+    let held = list_hold(&home, &list).unwrap();
+    let letting_go = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        drop(held);
+    });
+    let done = disk.remove();
+    letting_go.join().unwrap();
+    assert!(!list.exists(), "a hold of a moment left the list: {:?}", (done.removed, done.left));
+    assert!(stems_files(&home).is_empty(), "its stem file stays");
+
+    let mut disk = dir.disk(Some(id));
+    keep(&mut disk, 0, [6; 32], [0.25; 4]);
+    disk.flush();
+    let _stays = list_hold(&home, &list).unwrap();
+    let done = disk.remove();
+    assert!(list.exists() && done.left >= 1, "a hold that stays did not keep the list");
+    assert_eq!(stems_files(&home).len(), 1, "the files the held list names went");
+}
