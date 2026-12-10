@@ -1280,16 +1280,22 @@ fn another_instance_in_the_lists_bucket_does_not_keep_the_old_place() {
     m.storage().choose_folder(a.clone());
     until(&mut m, "the stems in A, and the holding place cleared", |_| session.record().and_then(|record| record.folder).is_some() && stems_in(&a) == wanted && lists(&home) == 0 && stems_in(&home) == 0);
     // Another instance's hold on the bucket of this instance's list, for as long as it is open.
+    let bucket = format!("{:02x}", own[0]);
     std::fs::create_dir_all(home.join(".holds")).unwrap();
-    let other = std::fs::File::options().read(true).write(true).create(true).truncate(false).open(home.join(".holds").join(format!("{:02x}", own[0]))).unwrap();
+    let other = std::fs::File::options().read(true).write(true).create(true).truncate(false).open(home.join(".holds").join(&bucket)).unwrap();
     other.lock_shared().unwrap();
     m.storage().keep_here();
     until(&mut m, "the record names this computer", |_| session.record().is_some_and(|record| record.answer == Answer::KeepHere));
-    let cleared = within(&mut m, 10, || (stems_in(&a), lists(&a)) == (0, 0));
-    assert!(cleared, "A keeps this instance's list and copies: {:?}", (stems_in(&a), lists(&a)));
+    // A stem file of its own may be in that bucket too (its name is its content's hash): that
+    // one stays while the other instance holds the bucket, and goes once it lets go.
+    let left = |dir: &Path| -> Vec<String> { std::fs::read_dir(dir).unwrap().filter_map(|entry| entry.ok()?.file_name().into_string().ok()).filter(|name| name.ends_with(".stems")).collect() };
+    let cleared = within(&mut m, 10, || lists(&a) == 0 && left(&a).iter().all(|name| name.starts_with(&bucket)));
+    assert!(cleared, "A keeps this instance's list, or copies the other instance does not hold: {:?}", (left(&a), lists(&a), &bucket));
     assert_eq!((stems_in(&home), lists(&home)), (wanted, 1));
-    drop(m);
     drop(other);
+    let gone = within(&mut m, 10, || stems_in(&a) == 0);
+    assert!(gone, "a copy in the bucket let go stays: {:?}", left(&a));
+    drop(m);
     for dir in [home, a] {
         let _ = std::fs::remove_dir_all(dir);
     }
