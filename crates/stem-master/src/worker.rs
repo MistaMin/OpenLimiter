@@ -203,6 +203,8 @@ pub(crate) struct Shared {
     /// Tests only: the worker's next look at the folders takes this many milliseconds longer,
     /// as on a share that hangs.
     pub(crate) look_hold_ms: AtomicU64,
+    /// Tests only: held copies tried again quickly (`StemMaster::quick_retries_for_test`).
+    pub(crate) quick: AtomicBool,
     /// Tests only: every pass of the worker takes this many milliseconds longer, as on a machine
     /// too busy to give it time.
     pub(crate) slow_ms: AtomicU64,
@@ -306,6 +308,7 @@ impl Worker {
             stall_ms: AtomicU64::new(STALL_FIRST.take()),
             pause_ms: AtomicU64::new(0),
             look_hold_ms: AtomicU64::new(0),
+            quick: AtomicBool::new(false),
             slow_ms: AtomicU64::new(0),
             make_ms: AtomicU64::new(0),
             passes: AtomicU64::new(0),
@@ -891,14 +894,17 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
             let asked = if shelf.version.load(Acquire) == seen { std::mem::take(&mut hold.orders) } else { Vec::new() };
             (asked, hold.moving.clone())
         };
-        for order in asked {
+        let mut asked = asked.into_iter();
+        while let Some(order) = asked.next() {
             if matches!(order, Order::Remove { .. }) {
                 // A worker let go still runs (deaf a while): its holds would keep the list, so the
-                // Remove waits for its end, for the next pass, within REMOVE_WAIT.
+                // Remove waits for its end, for the next pass, within REMOVE_WAIT; the orders after
+                // it wait with it, in their order, before any given since.
                 let waits = shelf.lock().running > 1 && removing.get_or_insert_with(Instant::now).elapsed() < REMOVE_WAIT;
                 if waits {
-                    shelf.lock().orders.push(order);
-                    continue;
+                    let rest: Vec<Order> = std::iter::once(order).chain(asked.by_ref()).collect();
+                    shelf.lock().orders.splice(0..0, rest);
+                    break;
                 }
                 removing = None;
             }
@@ -1001,6 +1007,9 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
                 open.leave();
                 busy = true;
             }
+        }
+        if let Some(open) = &mut disk {
+            open.quick = shared.quick.load(Acquire);
         }
         // Copies a take-back found held are tried again, never while a move is under way.
         if let Some(open) = disk.as_mut().filter(|open| moving.is_none() && open.taking_back()) {
@@ -1184,6 +1193,15 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
         // Nothing arriving and nothing to do (the module is switched off, or the song is analysed):
         // look ten times a second. The capture ring holds two seconds.
         let resting = job.is_none() && store.outbox.is_empty() && made.is_empty() && last_capture.elapsed() >= RESTING;
+        // Copies left held after their tries (`retry_stranded`): only while nothing else waits on
+        // the worker (no move, no lookup, no offline render), and only in folders its look reached.
+        if let Some(open) = disk.as_mut().filter(|open| resting && !busy && moving.is_none() && !plan.offline.load(Acquire) && open.stranding()) {
+            // Not under the shelf's lock: the tries read lists and stem files.
+            let reach = shelf.lock().look.as_ref().map(session::Look::reach);
+            if let Some((unreachable, all)) = reach {
+                open.retry_stranded(&unreachable, all);
+            }
+        }
         // Parked, not asleep: dropping the module wakes it.
         thread::park_timeout(Duration::from_millis(if busy { 1 } else if resting { 100 } else { 10 }));
     }

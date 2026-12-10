@@ -979,6 +979,35 @@ fn a_move_called_off_at_its_end_leaves_the_destination_as_it_was() {
     }
 }
 
+/// A move called off at its end, where there was no list before: the list it wrote is not removed
+/// while another open copy of the instance holds it (one that opened meanwhile, and uses it), and
+/// goes once that copy lets go, through the take-back's tries.
+#[test]
+fn a_take_back_leaves_a_list_another_copy_holds_until_free() {
+    let dir = Scratch::new("take-back-held-list");
+    let to = dir.0.join("chosen");
+    fs::create_dir(&to).unwrap();
+    let id = [26; 12];
+    let place = Place { home: Some(dir.home()), folder: None, identifier: Some(id) };
+    let mut open = Disk::open(&place, 48_000, Some(&dir.model()), PAGES).unwrap();
+    keep(&mut open, 0, [6; 32], [0.25; 4]);
+    open.flush();
+    let mut placed = Vec::new();
+    while open.move_step(&to, &mut placed).unwrap() {}
+    let other = list_hold(&dir.home(), &list_path(&to, &id)).unwrap();
+    open.take_back(&to, &placed);
+    assert!(list_path(&to, &id).is_file(), "the list another open copy holds was removed");
+    drop(other);
+    let begun = std::time::Instant::now();
+    while list_path(&to, &id).is_file() && begun.elapsed() < Duration::from_secs(10) {
+        if open.taking_back() {
+            open.take_back_held();
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!list_path(&to, &id).is_file(), "the list stayed once free");
+}
+
 /// A take-back lets go of no hold but that of each copy it removes, for that moment: the pages
 /// still waiting to be read stay held, so another instance's sweep cannot evict them.
 #[test]

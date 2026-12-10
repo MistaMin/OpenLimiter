@@ -57,6 +57,14 @@ pub(crate) fn look(home: Option<&Path>, folder: Option<PathBuf>) -> Look {
     Look { folder, state, unreachable: home.map(store::unreachable_approved).unwrap_or_default() }
 }
 
+impl Look {
+    /// The approved folders it found unreachable, and whether it reached every folder (none
+    /// unreachable, and the place's folder not missing).
+    pub(crate) fn reach(&self) -> (Vec<PathBuf>, bool) {
+        (self.unreachable.clone(), self.unreachable.is_empty() && !matches!(self.state, FolderState::Missing))
+    }
+}
+
 /// "Choose folder", on the worker: approved for writing by the user's pick, then the answer. A
 /// folder the session cannot hold (its name is not text, or not `record::plain`) or that cannot be
 /// used is refused: the note says why.

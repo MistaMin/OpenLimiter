@@ -1000,6 +1000,16 @@ impl StemMaster {
         self.shelf.lock().ends.iter().cloned().collect()
     }
 
+    /// Tests only: this instance's worker tries the copies it found held again every 50 ms, not
+    /// each second, and those left after their tries every half second, not each minute.
+    #[doc(hidden)]
+    pub fn quick_retries_for_test(&self) {
+        if let Some(worker) = &self.worker {
+            worker.shared.quick.store(true, Release);
+            worker.wake();
+        }
+    }
+
     /// Tests only: the next worker started on this thread (at `prepare`) cannot be started, as
     /// when the system refuses a thread.
     #[doc(hidden)]

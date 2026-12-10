@@ -1390,6 +1390,77 @@ fn remove_waits_for_a_worker_let_go() {
     let _ = std::fs::remove_dir_all(home);
 }
 
+/// A copy the clearing of an old place still finds held after its tries (an unrelated open
+/// instance pins its bucket for its whole life) waits, and goes once that instance closes.
+#[test]
+fn a_copy_held_past_its_tries_goes_once_free() {
+    let home = scratch("stranded-home");
+    let own = analysed(&home, 61);
+    let a = scratch("stranded-a");
+    std::fs::create_dir_all(&a).unwrap();
+    let mut names: Vec<String> = std::fs::read_dir(&home).unwrap().flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).filter(|name| name.ends_with(".stems")).collect();
+    names.sort();
+    std::fs::create_dir_all(home.join(".holds")).unwrap();
+    let held = std::fs::File::options().read(true).write(true).create(true).truncate(false).open(home.join(".holds").join(&names[0][..2])).unwrap();
+    held.lock_shared().unwrap();
+    let session = Memory::with(&record_of(own));
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    let mut m = start(m, RATE);
+    m.quick_retries_for_test();
+    // In real time: nothing of this is tried while the host renders offline.
+    m.set_offline(false);
+    m.storage().choose_folder(a.clone());
+    until(&mut m, "the record names A, and the holding place's list is gone", |_| session.record().and_then(|record| record.folder).is_some() && lists(&home) == 0);
+    // The clearing waits for the held copy (its first line names the new place), until its tries
+    // are spent: then no clearing is left in the file.
+    let clearing = |home: &Path| std::fs::read_dir(home).unwrap().flatten().map(|entry| entry.path()).find(|path| path.to_string_lossy().ends_with(".leaving")).and_then(|path| std::fs::read_to_string(path).ok()).is_some_and(|text| text.lines().next().is_some_and(|first| first != "-"));
+    until(&mut m, "the clearing waits for the held copy", |_| clearing(&home));
+    until(&mut m, "the clearing's tries spent", |_| !clearing(&home));
+    idle(&mut m, 300);
+    assert!(home.join(&names[0]).exists(), "the copy held was taken while held");
+    drop(held);
+    until(&mut m, "the copy cleared once free", |_| !home.join(&names[0]).exists());
+    drop(m);
+    for dir in [home, a] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// A Remove that waits for a worker let go keeps its place among the orders: a Choose given after
+/// it is not taken first (it would change the place, and the Remove would then do nothing).
+#[test]
+fn a_waiting_remove_keeps_its_place_among_the_orders() {
+    let home = scratch("remove-order-home");
+    let own = analysed(&home, 179);
+    let a = scratch("remove-order-a");
+    std::fs::create_dir_all(&a).unwrap();
+    let session = Memory::with(&record_of(own));
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    let mut m = start(m, RATE);
+    m.stall_worker(Duration::from_millis(3000));
+    stall_taken(&m);
+    m.prepare(RATE * 2.0, BLOCK);
+    let storage = m.storage();
+    storage.remove(&storage.view());
+    storage.choose_folder(a.clone());
+    let seen = std::cell::RefCell::new(None);
+    within(&mut m, 12, || {
+        let note = storage.view().note.filter(|note| note.starts_with("Removed") || note.starts_with("Nothing was removed"));
+        if seen.borrow().is_none() {
+            *seen.borrow_mut() = note;
+        }
+        seen.borrow().is_some()
+    });
+    let seen = seen.into_inner();
+    assert!(seen.as_deref().is_some_and(|note| note.starts_with("Removed")), "the Remove came after the Choose, or never: {seen:?}");
+    drop(m);
+    for dir in [home, a] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 /// A move that failed, tried again: the copies the failed move placed and took back are not
 /// trusted as there. (From the read of wip/stems-2c, item 2d: the retry trusted what it had seen
 /// whole before the failure, wrote a list naming both files and arrived; the folder held one of

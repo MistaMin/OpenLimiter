@@ -64,6 +64,33 @@ pub const HOLDING_PLACE_LIMIT: u64 = 4 << 30;
 /// another host may be about to open it.
 /// How many times the clearing of a move's old place is tried while its list's lock is held.
 const LEAVE_TRIES: u32 = 30;
+
+/// Copies still held after their tries (`Stranded`): at most this many are kept, the oldest going
+/// first (left for Clean up). Each pass tries at most `STRAND_BUCKETS` buckets and reads at most
+/// `STRAND_READS` stem files whole, once a minute while the worker idles.
+const STRANDED_MOST: usize = 4096;
+const STRAND_BUCKETS: usize = 32;
+const STRAND_READS: usize = 8;
+const STRAND_EVERY: Duration = Duration::from_secs(60);
+/// The `.leaving` file is read up to this size: past it, the oldest copies waiting are not kept
+/// in it (they are left for Clean up), so that the file can always be read back.
+const LEAVING_MOST: usize = 1 << 20;
+
+/// A copy of this instance's that a clearing or a take-back left because another open instance
+/// held its bucket through every try: it goes once the bucket is free, no list names it, `guard`
+/// holds it whole, and this instance's list beside it is still `was` (else it is dropped: the
+/// place was worked on since, and what is left there is Clean up's).
+#[derive(Clone)]
+struct Stranded {
+    /// The new place (a clearing's), or the place the move copied from (a take-back's).
+    guard: PathBuf,
+    was: Option<Key>,
+    /// A take-back's: only the lists beside it count, but this instance's own (`take_back`). A
+    /// clearing's: every place's lists count, but the guard's (`clear_places`).
+    back: bool,
+    /// Order of arrival: the oldest goes first past `STRANDED_MOST`.
+    seq: u64,
+}
 const FRESH: Duration = Duration::from_secs(60);
 const ABANDONED: Duration = Duration::from_secs(3600);
 /// What `prepare` may spend on reading stems: so many bytes of stem files, and so long. What is
@@ -1190,8 +1217,23 @@ pub(crate) struct Disk {
     last_write: String,
     /// Copies a take-back found held, with what this instance's list beside each held then (its
     /// hash, or none): tried again once a second (`take_back_held`), `LEAVE_TRIES` times.
-    held_copies: BTreeMap<PathBuf, Option<[u8; 32]>>,
+    held_copies: BTreeMap<PathBuf, (Option<[u8; 32]>, PathBuf)>,
     take_again: Option<(Instant, u32)>,
+    /// The list a take-back was to remove (none was there before) and found held, with the hash
+    /// of what the move wrote: tried again with the held copies while it is still that.
+    list_back: Option<(PathBuf, Key)>,
+    /// Tests only: retries every 50 ms (`StemMaster::quick_retries_for_test`).
+    pub(crate) quick: bool,
+    /// Copies left held after their tries (`retry_stranded`), kept in the `.leaving` file.
+    stranded: BTreeMap<PathBuf, Stranded>,
+    strand_seq: u64,
+    /// When they are tried next; none: at the first idle pass (after an open).
+    strand_at: Option<Instant>,
+    /// The bucket the next pass starts from, so that 32 held ones do not starve the rest.
+    strand_from: u8,
+    /// Lines of the `.leaving` file an open did not take up (an older save's clearing, for another
+    /// place): written back as they were while this object has no clearing of its own.
+    unresumed: Option<String>,
     /// Pages of other lists in these folders, by key, and what the folders looked like then.
     others: Option<Others>,
     /// Locks for final names this instance is using in the holding place.
@@ -1238,6 +1280,13 @@ impl Disk {
             last_write: String::from("none"),
             held_copies: BTreeMap::new(),
             take_again: None,
+            list_back: None,
+            quick: false,
+            stranded: BTreeMap::new(),
+            strand_seq: 0,
+            strand_at: None,
+            strand_from: 0,
+            unresumed: None,
         };
         disk.identify(false);
         if disk.named {
@@ -1750,15 +1799,28 @@ impl Disk {
             if let Ok(dir) = fs::canonicalize(to) {
                 self.known.remove(&dir);
             }
+            // None there before: removed only while no other open copy holds it (one that opened
+            // since read it, and uses it).
             let _ = match before {
                 Some(bytes) => put(to, &format!("{}.list", hex(&self.identifier)), &bytes).is_ok(),
-                None => unlink_checked(&path, true),
+                None => {
+                    if self.unlink_list_unheld(&path).is_none() {
+                        // Held a moment (a child process between fork and exec holds every lock
+                        // of its parent), or by an open copy that uses it: tried again.
+                        self.list_back = wrote.as_ref().map(|bytes| (path.clone(), hash(&[bytes.as_slice()])));
+                    }
+                    true
+                }
             };
+        }
+        if self.list_back.is_some() {
+            self.take_again.get_or_insert((Instant::now() + self.again(), 0));
         }
         if !held.is_empty() {
             let own_then = fs::read(&own).ok().map(|bytes| hash(&[&bytes]));
-            self.held_copies.extend(held.into_iter().map(|path| (path, own_then)));
-            self.take_again.get_or_insert((Instant::now() + Duration::from_secs(1), 0));
+            let from = self.write_dir();
+            self.held_copies.extend(held.into_iter().map(|path| (path, (own_then, from.clone()))));
+            self.take_again.get_or_insert((Instant::now() + self.again(), 0));
         }
     }
 
@@ -1788,7 +1850,7 @@ impl Disk {
 
     /// Copies a take-back found held wait to be tried again (`take_back_held`).
     pub(crate) fn taking_back(&self) -> bool {
-        !self.held_copies.is_empty() && self.take_again.is_none_or(|(at, _)| Instant::now() >= at)
+        (!self.held_copies.is_empty() || self.list_back.is_some()) && self.take_again.is_none_or(|(at, _)| Instant::now() >= at)
     }
 
     /// Tries again the copies a take-back found held: once a second, `LEAVE_TRIES` times, then they
@@ -1797,7 +1859,13 @@ impl Disk {
     /// take-back left it does not count, as in `take_back`.
     pub(crate) fn take_back_held(&mut self) {
         let Ok(_one) = publication(&self.home) else { return };
-        for (path, own_then) in std::mem::take(&mut self.held_copies) {
+        if let Some((path, wrote)) = self.list_back.take() {
+            // Only while it is what the move wrote: else another copy wrote it since, and it stays.
+            if fs::read(&path).ok().map(|bytes| hash(&[&bytes])) == Some(wrote) && self.unlink_list_unheld(&path).is_none() {
+                self.list_back = Some((path, wrote));
+            }
+        }
+        for (path, (own_then, from)) in std::mem::take(&mut self.held_copies) {
             let Some((dir, key)) = path.parent().zip(key_of(&path)) else { continue };
             let own = list_path(dir, &self.identifier);
             let unchanged = fs::read(&own).ok().map(|bytes| hash(&[&bytes])) == own_then;
@@ -1805,14 +1873,128 @@ impl Disk {
                 Some(named) if named.contains(&key) => {}
                 Some(_) if self.unlink_unheld(&path, false).is_some() => {}
                 _ => {
-                    self.held_copies.insert(path, own_then);
+                    self.held_copies.insert(path, (own_then, from));
                 }
             }
         }
         let tries = self.take_again.map_or(0, |(_, tries)| tries) + 1;
-        self.take_again = (!self.held_copies.is_empty() && tries < LEAVE_TRIES).then(|| (Instant::now() + Duration::from_secs(1), tries));
+        self.take_again = ((!self.held_copies.is_empty() || self.list_back.is_some()) && tries < LEAVE_TRIES).then(|| (Instant::now() + self.again(), tries));
         if self.take_again.is_none() {
-            self.held_copies.clear();
+            // Held all that time: an open copy uses it, and it stays.
+            self.list_back = None;
+        }
+        if self.take_again.is_none() && !self.held_copies.is_empty() {
+            // Still held: they wait for their bucket (`retry_stranded`).
+            for (path, (own_then, from)) in std::mem::take(&mut self.held_copies) {
+                self.strand(&path, &from, own_then, true);
+            }
+            self.keep_leaving();
+        }
+    }
+
+    /// Keeps `path` waiting for its bucket (`Stranded`).
+    fn strand(&mut self, path: &Path, guard: &Path, was: Option<Key>, back: bool) {
+        let Some((dir, name)) = path.parent().zip(path.file_name()) else { return };
+        let path = fs::canonicalize(dir).map_or_else(|_| path.to_path_buf(), |dir| dir.join(name));
+        let guard = fs::canonicalize(guard).unwrap_or_else(|_| guard.to_path_buf());
+        self.strand_seq += 1;
+        self.stranded.insert(path, Stranded { guard, was, back, seq: self.strand_seq });
+        if self.stranded.len() > STRANDED_MOST {
+            if let Some(oldest) = self.stranded.iter().min_by_key(|(_, entry)| entry.seq).map(|(path, _)| path.clone()) {
+                self.stranded.remove(&oldest);
+            }
+        }
+    }
+
+    /// Copies left held after their tries wait to be tried again (`retry_stranded`).
+    pub(crate) fn stranding(&self) -> bool {
+        !self.stranded.is_empty() && self.strand_at.is_none_or(|at| Instant::now() >= at)
+    }
+
+    /// Tries again the copies left held after their tries, cheapest first: one try of each bucket,
+    /// no waiting (a held one keeps all its copies waiting); then the lists; then, only when the
+    /// copy is about to go, the read of it whole at its guard. Only in folders the worker's look
+    /// reached: home, and approved folders not `unreachable`; a clearing's copies only while
+    /// every folder was reached (`all`: the lists of all of them count). Bounded per pass.
+    pub(crate) fn retry_stranded(&mut self, unreachable: &[PathBuf], all: bool) {
+        self.strand_at = Some(Instant::now() + if self.quick { Duration::from_millis(500) } else { STRAND_EVERY });
+        let home = fs::canonicalize(&self.home).unwrap_or_else(|_| self.home.clone());
+        let approved = approved_folders(&self.home);
+        let covered = |dir: &Path| dir == home || (approved.iter().any(|folder| folder == dir) && !unreachable.iter().any(|folder| folder == dir));
+        let mut buckets: BTreeMap<u8, Vec<PathBuf>> = BTreeMap::new();
+        for path in self.stranded.keys() {
+            buckets.entry(lock_bucket(path).unwrap_or(0)).or_default().push(path.clone());
+        }
+        let order: Vec<u8> = buckets.keys().copied().filter(|bucket| *bucket >= self.strand_from).chain(buckets.keys().copied().filter(|bucket| *bucket < self.strand_from)).collect();
+        let mut one = None;
+        let mut named: BTreeMap<(bool, PathBuf), Option<BTreeSet<Key>>> = BTreeMap::new();
+        let (mut reads, mut changed) = (0, false);
+        'pass: for (tried, bucket) in order.into_iter().enumerate() {
+            if tried == STRAND_BUCKETS {
+                break;
+            }
+            self.strand_from = bucket.wrapping_add(1);
+            let had = self.pins.remove(&bucket).is_some();
+            let free = open_bucket(&self.home, bucket).ok().is_some_and(|lock| lock.try_lock().is_ok());
+            if had {
+                self.pin_bucket(bucket);
+            }
+            if !free {
+                continue;
+            }
+            for path in &buckets[&bucket] {
+                let Some(entry) = self.stranded.get(path).cloned() else { continue };
+                let Some((dir, key)) = path.parent().zip(key_of(path)) else {
+                    self.stranded.remove(path);
+                    changed = true;
+                    continue;
+                };
+                if !covered(dir) || !covered(&entry.guard) || !(entry.back || all) {
+                    continue;
+                }
+                if one.is_none() {
+                    match publication(&self.home) {
+                        Ok(lock) => one = Some(lock),
+                        Err(_) => break 'pass,
+                    }
+                }
+                if fs::symlink_metadata(path).is_err() || list_hash(dir, &self.identifier) != entry.was {
+                    self.stranded.remove(path);
+                    changed = true;
+                    continue;
+                }
+                let except = if entry.back { dir.to_path_buf() } else { entry.guard.clone() };
+                let names = match named.entry((entry.back, except)) {
+                    std::collections::btree_map::Entry::Occupied(found) => found.into_mut(),
+                    std::collections::btree_map::Entry::Vacant(slot) => {
+                        let found = if entry.back { named_in(dir, Some(&list_path(dir, &self.identifier))) } else { self.named_except(Some(&entry.guard)) };
+                        slot.insert(found)
+                    }
+                };
+                match names {
+                    // A list that cannot be read may name it: it waits.
+                    None => continue,
+                    // Named by a list now (the instance that held it listed it): it stays.
+                    Some(names) if names.contains(&key) => {
+                        self.stranded.remove(path);
+                        changed = true;
+                        continue;
+                    }
+                    Some(_) => {}
+                }
+                if reads == STRAND_READS {
+                    break 'pass;
+                }
+                reads += 1;
+                if whole(&entry.guard, &key) && self.unlink_unheld(path, false).is_some() {
+                    self.stranded.remove(path);
+                    changed = true;
+                }
+            }
+        }
+        drop(one);
+        if changed {
+            self.keep_leaving();
         }
     }
 
@@ -1825,6 +2007,7 @@ impl Disk {
         // there is Clean up's.
         let there = fs::canonicalize(to.as_deref().unwrap_or(&self.home)).ok();
         self.held_copies.retain(|path, _| path.parent().and_then(|dir| fs::canonicalize(dir).ok()) != there);
+        self.stranded.retain(|path, _| path.parent().map(Path::to_path_buf) != there);
         // The old places: where it wrote until now, and every place it may write to that holds its
         // list (the holding place's, from before the session's folder was approved, or after the
         // folder could not be written). Worked out now, the folder the move went to may be one of
@@ -1868,14 +2051,29 @@ impl Disk {
     fn keep_leaving(&self) {
         let path = self.home.join(format!("{}.leaving", hex(&self.identifier)));
         let olds: Vec<String> = self.leaving.iter().filter_map(|(place, was)| Some(format!("{} {}", was.map_or_else(|| "-".to_string(), |was| hex(&was)), path_text(place)?))).collect();
-        match self.leave_to.as_deref().and_then(path_text).filter(|_| !olds.is_empty()) {
-            Some(to) => {
-                let text = [to].into_iter().chain(olds).collect::<Vec<_>>().join("\n");
-                let _ = put(&self.home, &format!("{}.leaving", hex(&self.identifier)), text.as_bytes());
+        let mut lines: Vec<String> = match self.leave_to.as_deref().and_then(path_text).filter(|_| !olds.is_empty()) {
+            Some(to) => [to].into_iter().chain(olds).collect(),
+            None => self.unresumed.iter().flat_map(|text| text.lines().map(str::to_string)).collect(),
+        };
+        let mut waiting: Vec<(&PathBuf, &Stranded)> = self.stranded.iter().collect();
+        waiting.sort_by_key(|(_, entry)| entry.seq);
+        let waiting: Vec<String> = waiting.into_iter().filter_map(|(copy, entry)| Some(format!("+ {} {} {} {}", entry.was.map_or_else(|| "-".to_string(), |was| hex(&was)), if entry.back { "b" } else { "c" }, path_text(&entry.guard)?, path_text(copy)?))).collect();
+        if lines.is_empty() && !waiting.is_empty() {
+            // No clearing: a first line that names no place.
+            lines.push("-".to_string());
+        }
+        let mut size: usize = lines.iter().chain(&waiting).map(|line| line.len() + 1).sum();
+        lines.extend(waiting.into_iter().skip_while(|line| {
+            let over = size > LEAVING_MOST;
+            if over {
+                size -= line.len() + 1;
             }
-            None => {
-                let _ = fs::remove_file(path);
-            }
+            over
+        }));
+        if lines.is_empty() {
+            let _ = fs::remove_file(path);
+        } else {
+            let _ = put(&self.home, &format!("{}.leaving", hex(&self.identifier)), lines.join("\n").as_bytes());
         }
     }
 
@@ -1884,11 +2082,24 @@ impl Disk {
     /// older version of the project) nothing is cleared, and they stay for later.
     fn resume_leaving(&mut self) {
         let path = self.home.join(format!("{}.leaving", hex(&self.identifier)));
-        let Some(text) = read_whole(&path, 1 << 16).and_then(|bytes| String::from_utf8(bytes).ok()) else { return };
-        let mut lines = text.lines();
+        let Some(text) = read_whole(&path, LEAVING_MOST as u64).and_then(|bytes| String::from_utf8(bytes).ok()) else { return };
+        // The copies waiting for their bucket are taken up whatever place the session names.
+        let (waiting, rest): (Vec<&str>, Vec<&str>) = text.lines().partition(|line| line.starts_with("+ "));
+        let parse = |line: &str| -> Option<(PathBuf, PathBuf, Option<Key>, bool)> {
+            let fields: Vec<&str> = line.get(2..)?.split(' ').collect();
+            let [was, kind, guard, copy] = fields[..] else { return None };
+            let was = if was == "-" { None } else { Some(unhex(was)?.try_into().ok()?) };
+            Some((path_from(copy)?, path_from(guard)?, was, kind == "b"))
+        };
+        for (copy, guard, was, back) in waiting.into_iter().filter_map(parse) {
+            self.strand_seq += 1;
+            self.stranded.insert(copy, Stranded { guard, was, back, seq: self.strand_seq });
+        }
+        let mut lines = rest.iter().copied();
         let Some(to) = lines.next().and_then(path_from) else { return };
         let same = |a: &Path, b: &Path| fs::canonicalize(a).ok() == fs::canonicalize(b).ok();
         if !same(&to, &self.write_dir()) {
+            self.unresumed = Some(rest.join("\n"));
             return;
         }
         self.leaving = lines
@@ -1900,6 +2111,11 @@ impl Disk {
             .filter(|(place, _)| !same(place, &to))
             .collect();
         self.leave_to = Some(to);
+    }
+
+    /// When a held list or copy is tried again.
+    fn again(&self) -> Duration {
+        if self.quick { Duration::from_millis(50) } else { Duration::from_secs(1) }
     }
 
     /// The old place of the last move waits to be cleared (`leave`).
@@ -1922,7 +2138,7 @@ impl Disk {
             // keep them, for good. Held all that time, it is another open copy of this
             // instance's, and it stays.
             self.leaving = olds;
-            self.leave_again = Some((Instant::now() + Duration::from_secs(1), tries));
+            self.leave_again = Some((Instant::now() + self.again(), tries));
         } else {
             self.leave_again = None;
         }
@@ -1963,9 +2179,17 @@ impl Disk {
                 for old in &olds {
                     // Only what is whole at the new place now: no cache of what was seen there (a
                     // move's, or another open copy's) costs a stem file.
-                    let done = self.remove_files(old, files.iter().filter(|file| !named.contains(*file) && whole(new, file)).map(|file| stems_path(old, file)).collect());
-                    // A copy held a moment is tried again, as a list is; on the last try it stays.
+                    let paths: Vec<PathBuf> = files.iter().filter(|file| !named.contains(*file) && whole(new, file)).map(|file| stems_path(old, file)).collect();
+                    let done = self.remove_files(old, paths.clone());
+                    // A copy held a moment is tried again, as a list is; after the last try it
+                    // waits for its bucket (`retry_stranded`).
                     put_off |= done.left > 0 && !last;
+                    if done.left > 0 && last {
+                        let was = list_hash(old, &self.identifier);
+                        for path in paths.iter().filter(|path| fs::symlink_metadata(path).is_ok()) {
+                            self.strand(path, new, was, false);
+                        }
+                    }
                 }
             }
         }
