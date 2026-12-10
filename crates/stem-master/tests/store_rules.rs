@@ -1059,6 +1059,24 @@ fn a_remove_that_cannot_lock_keeps_its_holds() {
     assert!(!free(), "a remove that did nothing let go of the instance's hold");
 }
 
+/// A list's lock is the folder's and the name's: two spellings of one folder (a link, a
+/// trailing part) give one lock, so a clearing sees a hold taken through either.
+#[cfg(unix)]
+#[test]
+fn two_spellings_of_one_folder_give_one_list_lock() {
+    let dir = Scratch::new("list-lock-spellings");
+    let folder = dir.0.join("folder");
+    fs::create_dir(&folder).unwrap();
+    let link = dir.0.join("link");
+    std::os::unix::fs::symlink(&folder, &link).unwrap();
+    let id = [25; 12];
+    let held = list_hold(&dir.home(), &list_path(&link, &id)).unwrap();
+    let whole = fs::File::options().read(true).write(true).open(dir.home().join(".holds").join(list_lock(&list_path(&folder.join("."), &id)).unwrap())).unwrap();
+    assert!(whole.try_lock().is_err(), "a hold through the link is not seen through the folder's own path");
+    drop(held);
+    assert!(whole.try_lock().is_ok());
+}
+
 /// Confirm of the last round: an approved folder that cannot be read (a drive unplugged, a folder
 /// renamed away) may hold a list naming stems in the holding place (they fell back there when the
 /// folder refused them). Every removal that relies on lists stops: another instance's Remove

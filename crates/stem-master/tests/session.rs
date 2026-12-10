@@ -538,9 +538,7 @@ fn a_move_clears_the_old_place_after_its_lock_was_held_a_moment() {
     let mut m = start(m, RATE);
     // The list's lock, held from outside as such a process holds it: shared, as the instance's
     // own holds are, so only the clearing, which takes it whole, is kept out.
-    std::fs::create_dir_all(home.join(".holds")).unwrap();
-    let lock = std::fs::File::options().read(true).write(true).create(true).truncate(false).open(home.join(".holds").join(format!("{:02x}", own[0]))).unwrap();
-    lock.lock_shared().unwrap();
+    let lock = StemMaster::hold_list_for_test(&home, &home, own).unwrap();
     m.storage().choose_folder(a.clone());
     until(&mut m, "the record names the folder", |_| session.record().and_then(|record| record.folder).is_some());
     let held = Instant::now() + Duration::from_millis(1500);
@@ -960,9 +958,7 @@ fn a_clearing_put_off_at_the_plug_ins_end_is_finished_at_the_next_open() {
     let mut m = start(m, RATE);
     m.storage().choose_folder(a.clone());
     until(&mut m, "the stems go to A and leave home", |_| session.record().and_then(|record| record.folder).is_some() && stems_in(&a) == wanted && lists(&home) == 0 && stems_in(&home) == 0);
-    std::fs::create_dir_all(home.join(".holds")).unwrap();
-    let lock = std::fs::File::options().read(true).write(true).create(true).truncate(false).open(home.join(".holds").join(format!("{:02x}", own[0]))).unwrap();
-    lock.lock_shared().unwrap();
+    let lock = StemMaster::hold_list_for_test(&home, &a, own).unwrap();
     m.storage().keep_here();
     until(&mut m, "the record names this computer", |_| session.record().is_some_and(|record| record.answer == Answer::KeepHere));
     idle(&mut m, 100);
@@ -1160,9 +1156,7 @@ fn a_kept_clearing_leaves_a_place_worked_on_since() {
     let mut m = home_only(&home);
     m.set_session(newer.clone());
     let mut m = start(m, RATE);
-    std::fs::create_dir_all(home.join(".holds")).unwrap();
-    let lock = std::fs::File::options().read(true).write(true).create(true).truncate(false).open(home.join(".holds").join(format!("{:02x}", own[0]))).unwrap();
-    lock.lock_shared().unwrap();
+    let lock = StemMaster::hold_list_for_test(&home, &home, own).unwrap();
     m.storage().choose_folder(a.clone());
     until(&mut m, "the record names A", |_| newer.record().and_then(|record| record.folder).is_some());
     idle(&mut m, 100);
@@ -1266,6 +1260,39 @@ fn a_worker_let_go_leaves_the_list_to_the_newer_worker() {
     let _ = std::fs::remove_dir_all(home);
 }
 
+/// The audit's P7: another open instance whose files share the lock bucket of this instance's
+/// list (one bucket in 256; a large session holds about 100) held that bucket for its whole life.
+/// The clearing took it for a hold of the list, put itself off 30 times and gave up, and the old
+/// place kept the list and its copies for good. Only a hold of the list itself puts it off now.
+#[test]
+fn another_instance_in_the_lists_bucket_does_not_keep_the_old_place() {
+    let home = scratch("same-bucket-home");
+    let own = analysed(&home, 181);
+    let wanted = stems_in(&home);
+    let a = scratch("same-bucket-a");
+    std::fs::create_dir_all(&a).unwrap();
+    let session = Memory::with(&record_of(own));
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    let mut m = start(m, RATE);
+    m.storage().choose_folder(a.clone());
+    until(&mut m, "the stems in A, and the holding place cleared", |_| session.record().and_then(|record| record.folder).is_some() && stems_in(&a) == wanted && lists(&home) == 0 && stems_in(&home) == 0);
+    // Another instance's hold on the bucket of this instance's list, for as long as it is open.
+    std::fs::create_dir_all(home.join(".holds")).unwrap();
+    let other = std::fs::File::options().read(true).write(true).create(true).truncate(false).open(home.join(".holds").join(format!("{:02x}", own[0]))).unwrap();
+    other.lock_shared().unwrap();
+    m.storage().keep_here();
+    until(&mut m, "the record names this computer", |_| session.record().is_some_and(|record| record.answer == Answer::KeepHere));
+    let cleared = within(&mut m, 10, || (stems_in(&a), lists(&a)) == (0, 0));
+    assert!(cleared, "A keeps this instance's list and copies: {:?}", (stems_in(&a), lists(&a)));
+    assert_eq!((stems_in(&home), lists(&home)), (wanted, 1));
+    drop(m);
+    drop(other);
+    for dir in [home, a] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 /// A move that failed, tried again: the copies the failed move placed and took back are not
 /// trusted as there. (From the read of wip/stems-2c, item 2d: the retry trusted what it had seen
 /// whole before the failure, wrote a list naming both files and arrived; the folder held one of
@@ -1330,9 +1357,7 @@ fn a_clearing_that_waits_never_takes_what_a_move_back_placed() {
     let mut m = home_only(&home);
     m.set_session(session.clone());
     let mut m = start(m, RATE);
-    std::fs::create_dir_all(home.join(".holds")).unwrap();
-    let lock = std::fs::File::options().read(true).write(true).create(true).truncate(false).open(home.join(".holds").join(format!("{:02x}", own[0]))).unwrap();
-    lock.lock_shared().unwrap();
+    let lock = StemMaster::hold_list_for_test(&home, &home, own).unwrap();
     m.storage().choose_folder(a.clone());
     until(&mut m, "the record names the folder", |_| session.record().and_then(|record| record.folder).is_some());
     // The clearing of the holding place finds the lock held, and waits a second.
@@ -1373,9 +1398,7 @@ fn a_clearing_put_off_is_not_dropped_by_the_next_move() {
     let mut m = home_only(&home);
     m.set_session(session.clone());
     let mut m = start(m, RATE);
-    std::fs::create_dir_all(home.join(".holds")).unwrap();
-    let lock = std::fs::File::options().read(true).write(true).create(true).truncate(false).open(home.join(".holds").join(format!("{:02x}", own[0]))).unwrap();
-    lock.lock_shared().unwrap();
+    let lock = StemMaster::hold_list_for_test(&home, &home, own).unwrap();
     let names = |session: &Memory, dir: &Path| session.record().and_then(|record| record.folder).is_some_and(|folder| folder.ends_with(dir.file_name().unwrap()));
     m.storage().choose_folder(a.clone());
     until(&mut m, "the record names the first folder", |_| names(&session, &a));

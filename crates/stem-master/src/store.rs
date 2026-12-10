@@ -951,9 +951,30 @@ fn lock_bucket(path: &Path) -> Option<u8> {
 }
 
 fn open_bucket(home: &Path, bucket: u8) -> io::Result<fs::File> {
+    open_hold(home, &format!("{bucket:02x}"))
+}
+
+/// The lock of one list: by the identity of its folder (`identity`: two spellings of one folder,
+/// a link or another case, give one lock) and the list's name. An open copy of the instance holds
+/// it shared while it may write the list (`hold_list`); a clearing or Remove takes it whole before
+/// it removes the list. Other instances' holds on the list's bucket hold their own files, and do
+/// not keep it. Never removed: one removed while another opens it would let two hold two files.
+pub(crate) fn list_lock(list: &Path) -> Option<String> {
+    let folder = identity(list.parent()?)?;
+    Some(format!("list-{}-{}", folder.replace(':', "-"), list.file_name()?.to_str()?))
+}
+
+/// Holds `list` shared, as an open copy of its instance does (`hold_list`).
+pub(crate) fn list_hold(home: &Path, list: &Path) -> Option<fs::File> {
+    let file = open_hold(home, &list_lock(list)?).ok()?;
+    file.try_lock_shared().ok()?;
+    Some(file)
+}
+
+fn open_hold(home: &Path, name: &str) -> io::Result<fs::File> {
     let dir = home.join(".holds");
     fs::create_dir_all(&dir)?;
-    let file = cache_options().read(true).write(true).create(true).truncate(false).open(dir.join(format!("{bucket:02x}")))?;
+    let file = cache_options().read(true).write(true).create(true).truncate(false).open(dir.join(name))?;
     if !file.metadata()?.is_file() {
         return Err(io::Error::other("not a cache lock file"));
     }
@@ -1173,6 +1194,8 @@ pub(crate) struct Disk {
     others: Option<Others>,
     /// Locks for final names this instance is using in the holding place.
     held_lists: BTreeSet<PathBuf>,
+    /// The locks of the lists it holds (`list_lock`), by their names.
+    list_holds: BTreeMap<String, fs::File>,
     pins: BTreeMap<u8, fs::File>,
     pub(crate) kept: u32,
 }
@@ -1199,6 +1222,7 @@ impl Disk {
             named: place.identifier.is_some(),
             others: None,
             held_lists: BTreeSet::new(),
+            list_holds: BTreeMap::new(),
             pins: BTreeMap::new(),
             kept: KEPT_NOTHING,
             fell_back: false,
@@ -1275,8 +1299,27 @@ impl Disk {
 
     fn hold_list(&mut self, path: &Path) -> bool {
         if !self.pin(path) { return false; }
+        // The list's own lock: a folder that is not there has no list to hold.
+        if let Some(name) = list_lock(path).filter(|name| !self.list_holds.contains_key(name)) {
+            let Some(file) = list_hold(&self.home, path) else { return false };
+            self.list_holds.insert(name, file);
+        }
         self.held_lists.insert(path.to_path_buf());
         true
+    }
+
+    /// Unlinks this instance's list at `path` unless another open copy of the instance holds it
+    /// (its lock, `list_lock`): `None` then. Its own hold is let go for that moment, and taken again.
+    fn unlink_list_unheld(&mut self, path: &Path) -> Option<bool> {
+        let name = list_lock(path)?;
+        let had = self.list_holds.remove(&name).is_some();
+        let free = open_hold(&self.home, &name).ok().filter(|lock| lock.try_lock().is_ok());
+        let done = free.as_ref().map(|_| unlink_checked(path, true));
+        drop(free);
+        if let Some(file) = had.then(|| list_hold(&self.home, path)).flatten() {
+            self.list_holds.insert(name, file);
+        }
+        done
     }
 
     fn pin_waiting(&mut self) {
@@ -1488,6 +1531,7 @@ impl Disk {
         (self.model, self.identified, self.others) = (model.to_path_buf(), false, None);
         self.waiting.clear();
         self.held_lists.clear();
+        self.list_holds.clear();
         self.pins.clear();
         // What was given up was the other model's: this model's list on disk is not touched by it.
         (self.gone, self.dirty) = (BTreeSet::new(), false);
@@ -1875,7 +1919,7 @@ impl Disk {
             for (place, old) in &olds {
                 let own = list_path(old, &self.identifier);
                 if fs::symlink_metadata(&own).is_ok() {
-                    match self.unlink_unheld(&own, true) {
+                    match self.unlink_list_unheld(&own) {
                         None => held = true,
                         // Its list gone, a place tried again is cleared without one.
                         Some(_) => {
@@ -1934,13 +1978,13 @@ impl Disk {
         // Its own holds would keep it from its own files; let go only once nothing can stop it.
         self.pins.clear();
         self.held_lists.clear();
+        self.list_holds.clear();
         for dir in &dirs {
             let own = list_path(dir, &self.identifier);
             if fs::symlink_metadata(&own).is_err() {
                 continue;
             }
-            let free = lock_bucket(&own).and_then(|bucket| open_bucket(&self.home, bucket).ok()).filter(|lock| lock.try_lock().is_ok());
-            if free.is_some() && unlink_checked(&own, true) {
+            if self.unlink_list_unheld(&own) == Some(true) {
                 done.removed += 1;
             } else {
                 done.left += 1;
