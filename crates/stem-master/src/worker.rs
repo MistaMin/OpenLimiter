@@ -30,6 +30,8 @@ const MOST: usize = store::FILE_PAGES;
 const CONTEXT: usize = 96;
 /// Without input for this long, and with nothing to analyse or hand over, the worker slows down.
 const RESTING: Duration = Duration::from_secs(2);
+/// How long a Remove waits for a worker let go to end (its holds would keep the list), at most.
+const REMOVE_WAIT: Duration = Duration::from_secs(10);
 /// Input counts as the captured input while the difference stays 60 dB under it ...
 pub(crate) const MATCH: f32 = 1.0e-6;
 /// ... or under -100 dBFS (mean square per sample).
@@ -316,6 +318,7 @@ impl Worker {
         let generation = {
             let mut hold = shelf_here.lock();
             hold.worker += 1;
+            hold.running += 1;
             hold.worker
         };
         shared.generation.store(generation, Release);
@@ -328,6 +331,7 @@ impl Worker {
                 // Ended: an answer from now on waits for the next worker, which knows whether
                 // there are stems to move (taken at once, it could name a place without them).
                 let mut hold = shelf_end.lock();
+                hold.running -= 1;
                 if hold.worker == generation {
                     (hold.mover, hold.started) = (false, false);
                 }
@@ -338,6 +342,11 @@ impl Worker {
             // let go earlier ends without changing this: it is not the newest).
             let mut hold = shelf_here.lock();
             (hold.mover, hold.started) = (false, false);
+            // The one let go is the newest again: no other owns the list, so it writes it at its end.
+            hold.running -= 1;
+            if hold.worker == generation {
+                hold.worker -= 1;
+            }
             return None;
         };
         {
@@ -754,6 +763,8 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
     let mut looked_model = Instant::now();
     // When the worker last looked at the folders for the page (`session::look`); `None`: now.
     let mut looked: Option<Instant> = None;
+    // Since when a Remove waits for a worker let go.
+    let mut removing: Option<Instant> = None;
     'work: while !shared.stop.load(Acquire) {
         let stall = shared.stall_ms.swap(0, AcqRel);
         if stall > 0 {
@@ -875,6 +886,16 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
             (asked, hold.moving.clone())
         };
         for order in asked {
+            if matches!(order, Order::Remove { .. }) {
+                // A worker let go still runs (deaf a while): its holds would keep the list, so the
+                // Remove waits for its end, for the next pass, within REMOVE_WAIT.
+                let waits = shelf.lock().running > 1 && removing.get_or_insert_with(Instant::now).elapsed() < REMOVE_WAIT;
+                if waits {
+                    shelf.lock().orders.push(order);
+                    continue;
+                }
+                removing = None;
+            }
             let shown = |folder: &Option<PathBuf>, open: &Disk| folder.as_deref() == open.named_folder();
             let note = match (order, &mut disk) {
                 (Order::Choose { folder }, _) => session::choose(&shelf, folder),

@@ -174,6 +174,8 @@ pub(crate) struct Hold {
     /// Which worker started last (each start counts one): the end of an older one, which may come
     /// after the next one's start, changes nothing.
     pub(crate) worker: u64,
+    /// Workers of this instance still running: one let go may still hold its lists.
+    pub(crate) running: u32,
     /// The store's last write meant for the folder went to the holding place instead.
     pub(crate) fell_back: bool,
     /// What the worker last saw of the folders (`look`).

@@ -1472,6 +1472,8 @@ impl Disk {
         self.dirty = written.is_err();
         if let Ok(bytes) = &written {
             self.knew(&at, bytes);
+            // Held as one found at open: another open copy's clearing leaves it.
+            self.hold_list(&list_path(&at, &self.identifier));
         }
         if written.is_ok() {
             self.gone.clear();
@@ -1666,10 +1668,15 @@ impl Disk {
                 Ok(bytes) => {
                     self.knew(to, &bytes);
                     self.list_wrote = Some(bytes);
+                    self.hold_list(&list_path(to, &self.identifier));
                 }
                 // A place that cannot be written (a read-only copy of the session) may hold every
-                // file already, and this instance's list naming them all: the move is there.
-                Err(_) if placed.is_empty() && self.listed_whole(to) => return Ok(false),
+                // file already, and this instance's list naming them all: the move is there, and
+                // that list is this object's to hold.
+                Err(_) if placed.is_empty() && self.listed_whole(to) => {
+                    self.hold_list(&list_path(to, &self.identifier));
+                    return Ok(false);
+                }
                 Err(error) => return Err(error.to_string()),
             }
             return match read_list(&list_path(to, &self.identifier), self.pages) {

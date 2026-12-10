@@ -1293,6 +1293,99 @@ fn another_instance_in_the_lists_bucket_does_not_keep_the_old_place() {
     }
 }
 
+/// P12 (read of the list lock). Two open copies of one instance. X1 chooses A: its list there is
+/// written after X1 opened. X2 opens on a record naming A, then chooses B; its clearing of A must
+/// not take A's list while X1, whose record names A, is open (X1 holds it as one it wrote).
+#[test]
+fn a_list_written_after_open_is_held() {
+    let home = scratch("p12-home");
+    let own = analysed_files(&home, 1, 231);
+    let wanted = stems_in(&home);
+    let (a, b) = (scratch("p12-a"), scratch("p12-b"));
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    let s1 = Memory::with(&record_of(own));
+    let mut x1 = home_only(&home);
+    x1.set_session(s1.clone());
+    let mut x1 = start(x1, RATE);
+    x1.storage().choose_folder(a.clone());
+    until(&mut x1, "X1 in A, and home cleared", |_| s1.record().and_then(|record| record.folder).is_some() && lists(&home) == 0 && stems_in(&a) == wanted);
+    let s2 = Memory::with(&Record { answer: Answer::Folder, identifier: Some(own), folder: Some(a.clone()) }.encode().unwrap());
+    let mut x2 = home_only(&home);
+    x2.set_session(s2.clone());
+    let mut x2 = start(x2, RATE);
+    idle(&mut x2, 500);
+    x2.storage().choose_folder(b.clone());
+    until(&mut x2, "X2's record names B", |_| s2.record().and_then(|record| record.folder).is_some_and(|folder| folder.ends_with(b.file_name().unwrap())));
+    idle(&mut x2, 3000);
+    idle(&mut x1, 200);
+    let a_now = (stems_in(&a), lists(&a));
+    drop(x2);
+    drop(x1);
+    let mut x1 = home_only(&home);
+    x1.set_session(s1.clone());
+    let x1 = start(x1, RATE);
+    let restored = view(&x1)[VIEW_RESTORED_S];
+    drop(x1);
+    assert_eq!(a_now.1, 1, "A's list, which the open copy X1 uses, was cleared: A holds {a_now:?}; X1 reopened gets {restored:.3} s back");
+    for dir in [home, a, b] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// A worker let go whose successor could not be started still owns the list: it writes it at its
+/// end (no other worker will).
+#[test]
+fn a_worker_let_go_writes_its_list_when_no_newer_one_started() {
+    let home = scratch("let-go-unstarted-home");
+    let own = analysed(&home, 175);
+    let session = Memory::with(&record_of(own));
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    let mut m = start(m, RATE);
+    let list = std::fs::read_dir(&home).unwrap().flatten().map(|entry| entry.path()).find(|path| path.to_string_lossy().ends_with(".list")).unwrap();
+    let before = std::fs::read(&list).unwrap();
+    // No list can be written for now: what the worker keeps waits to be listed.
+    let publish = home.join(".holds").join("publish");
+    let _ = std::fs::remove_file(&publish);
+    std::fs::create_dir_all(&publish).unwrap();
+    let stems = stems_in(&home);
+    let (l, r) = music(PAGES * PAGE, 176);
+    play(&mut m, &l, &r, (PAGES * PAGE) as i64);
+    until(&mut m, "a stem file kept, not listed", |_| stems_in(&home) > stems);
+    m.stall_worker(Duration::from_millis(3000));
+    std::thread::sleep(Duration::from_millis(50));
+    StemMaster::fail_next_worker();
+    m.prepare(RATE * 2.0, BLOCK);
+    std::fs::remove_dir(&publish).unwrap();
+    // The worker let go wakes about 2 s from now, and ends.
+    std::thread::sleep(Duration::from_millis(3500));
+    assert_ne!(std::fs::read(&list).unwrap(), before, "the worker let go did not write its list, and no other worker runs");
+    drop(m);
+    let _ = std::fs::remove_dir_all(home);
+}
+
+/// Remove given while a worker let go still holds the list (deaf for a while) waits for that
+/// worker's end, then removes it: it does not act once and leave the list.
+#[test]
+fn remove_waits_for_a_worker_let_go() {
+    let home = scratch("remove-let-go-home");
+    let own = analysed(&home, 177);
+    let session = Memory::with(&record_of(own));
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    let mut m = start(m, RATE);
+    m.stall_worker(Duration::from_millis(3000));
+    std::thread::sleep(Duration::from_millis(50));
+    m.prepare(RATE * 2.0, BLOCK);
+    let storage = m.storage();
+    storage.remove(&storage.view());
+    let done = within(&mut m, 10, || lists(&home) == 0);
+    assert!(done, "Remove left the list: {:?}", storage.view().note);
+    drop(m);
+    let _ = std::fs::remove_dir_all(home);
+}
+
 /// A move that failed, tried again: the copies the failed move placed and took back are not
 /// trusted as there. (From the read of wip/stems-2c, item 2d: the retry trusted what it had seen
 /// whole before the failure, wrote a list naming both files and arrived; the folder held one of
