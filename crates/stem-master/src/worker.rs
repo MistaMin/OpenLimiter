@@ -158,6 +158,8 @@ pub(crate) type Restored = Vec<(usize, Box<[[f32; 2]]>)>;
 
 pub(crate) struct Shared {
     stop: AtomicBool,
+    /// Which worker this is (`Hold::worker`): one let go ends after a newer one started.
+    generation: AtomicU64,
     pub(crate) state: AtomicU32,
     pub(crate) error: AtomicU32,
     /// f32 bits, 0..=1, of the running analysis.
@@ -305,6 +307,7 @@ impl Worker {
             slow_ms: AtomicU64::new(0),
             make_ms: AtomicU64::new(0),
             passes: AtomicU64::new(0),
+            generation: AtomicU64::new(0),
         });
         let state = Arc::clone(&shared);
         // An answer given before the worker's first pass is a move too, when there are stems
@@ -315,6 +318,7 @@ impl Worker {
             hold.worker += 1;
             hold.worker
         };
+        shared.generation.store(generation, Release);
         let builder = thread::Builder::new().name("stem-master".into());
         let thread = if SPAWN_FAILS.take() {
             Err(std::io::Error::other("refused: a test"))
@@ -802,6 +806,10 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
                     disk = Disk::open(&place, rate.round() as u32, Some(model), max_pages);
                     shared.opened_now(disk.is_some());
                     let mut hold = shelf.lock();
+                    // Let go while it opened: the identifier is the newer worker's to give.
+                    if shared.stop.load(Acquire) {
+                        break 'work;
+                    }
                     if let (Some(open), None) = (&disk, hold.place.identifier) {
                         hold.place.identifier = Some(open.identifier);
                         hold.write();
@@ -827,7 +835,9 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
                         open.flush();
                         if let Some((to, placed)) = moving.take() {
                             open.take_back(&to.clone().unwrap_or_else(|| open.home().to_path_buf()), &placed);
-                            shelf.not_moved(to, "the session named another instance meanwhile");
+                            if !shared.stop.load(Acquire) {
+                                shelf.not_moved(to, "the session named another instance meanwhile");
+                            }
                         }
                     }
                     let lent: Vec<usize> = store.pages.iter().filter(|(_, page)| page.lent.is_some()).map(|(index, _)| *index).collect();
@@ -926,6 +936,11 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
                             Some(folder) if still => store::approve(open.home(), folder).map(|_| ()).map_err(|error| error.to_string()),
                             _ => Ok(()),
                         };
+                        // Let go while the approval waited for its lock: the move is taken back at
+                        // the end, and the record is the newer worker's to write.
+                        if shared.stop.load(Acquire) {
+                            break 'work;
+                        }
                         match approved {
                             Err(why) => {
                                 open.take_back(&dir, placed);
@@ -1103,7 +1118,9 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
                     Some(path) => {
                         shared.progress.store(0, Release);
                         shared.analyses.fetch_add(1, Release);
-                        shelf.lock().owns = true;
+                        if !shared.stop.load(Acquire) {
+                            shelf.lock().owns = true;
+                        }
                         let (left, right) = (store.channel(&range, 0), store.channel(&range, 1));
                         job = Some(match shared.checked {
                             Some(checked) => {
@@ -1153,7 +1170,12 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
             let dir = to.unwrap_or_else(|| disk.home().to_path_buf());
             disk.take_back(&dir, &placed);
         }
-        disk.flush();
+        // Let go (a newer worker started meanwhile): the list is the newer worker's, which may be
+        // at another rate (`write_list` would replace it). What this one kept and did not list
+        // stays for the sweep or Clean up, or is found again by its audio.
+        if shelf.lock().worker == shared.generation.load(Acquire) {
+            disk.flush();
+        }
     }
 }
 

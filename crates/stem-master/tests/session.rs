@@ -1101,14 +1101,16 @@ fn a_worker_let_go_takes_none_of_the_pages_orders() {
     m.stall_worker(Duration::from_millis(3000));
     std::thread::sleep(Duration::from_millis(50));
     m.prepare(RATE * 2.0, BLOCK);
-    // The newer worker takes orders 4 s from now; the one let go wakes about 2 s from now.
-    m.pause_before_orders(Duration::from_millis(4000));
+    // The newer worker takes orders 6 s from now; the one let go wakes about 2 s from now, and
+    // ends (a loaded machine may take a while: its holds keep the list from a Remove until then).
+    m.pause_before_orders(Duration::from_millis(6000));
     storage.remove(&storage.view());
-    while begun.elapsed() < Duration::from_millis(4000) {
+    while begun.elapsed() < Duration::from_millis(5000) {
         std::thread::sleep(Duration::from_millis(20));
     }
     assert_eq!((stems_in(&home), lists(&home)), (wanted, 1), "the worker let go took Remove: {:?}", storage.view().note);
-    until(&mut m, "Remove done by the newer worker", |_| lists(&home) == 0 && storage.view().note.is_some());
+    let done = within(&mut m, 60, || lists(&home) == 0 && storage.view().note.is_some());
+    assert!(done, "Remove done by the newer worker: {:?}", storage.view().note);
     drop(m);
     let _ = std::fs::remove_dir_all(home);
 }
@@ -1230,6 +1232,38 @@ fn choosing_the_sessions_own_folder_keeps_work_done_in_the_holding_place_since()
     for dir in [home, a] {
         let _ = std::fs::remove_dir_all(dir);
     }
+}
+
+/// A worker let go that ends after a newer worker started does not write its list at its end:
+/// the list is the newer worker's (at another rate, `write_list` replaces the newer one).
+#[test]
+fn a_worker_let_go_leaves_the_list_to_the_newer_worker() {
+    let home = scratch("let-go-flush-home");
+    let own = analysed(&home, 173);
+    let session = Memory::with(&record_of(own));
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    let mut m = start(m, RATE);
+    let list = std::fs::read_dir(&home).unwrap().flatten().map(|entry| entry.path()).find(|path| path.to_string_lossy().ends_with(".list")).unwrap();
+    let before = std::fs::read(&list).unwrap();
+    // No list can be written for now: what the worker keeps waits to be listed.
+    let publish = home.join(".holds").join("publish");
+    let _ = std::fs::remove_file(&publish);
+    std::fs::create_dir_all(&publish).unwrap();
+    let stems = stems_in(&home);
+    let (l, r) = music(PAGES * PAGE, 174);
+    play(&mut m, &l, &r, (PAGES * PAGE) as i64);
+    until(&mut m, "a stem file kept, not listed", |_| stems_in(&home) > stems);
+    // Deaf for 3 s: the prepare below waits a second for its end, then lets it go.
+    m.stall_worker(Duration::from_millis(3000));
+    std::thread::sleep(Duration::from_millis(50));
+    m.prepare(RATE * 2.0, BLOCK);
+    std::fs::remove_dir(&publish).unwrap();
+    // The worker let go wakes about 2 s from now, and ends.
+    std::thread::sleep(Duration::from_millis(3500));
+    assert_eq!(std::fs::read(&list).unwrap(), before, "the worker let go wrote its list at its end");
+    drop(m);
+    let _ = std::fs::remove_dir_all(home);
 }
 
 /// A move that failed, tried again: the copies the failed move placed and took back are not
