@@ -742,6 +742,7 @@ enum Answer {
     CleanUp,
     Approve,
     Forget,
+    Reapprove,
 }
 
 /// The storage's line: what it says, whether it warns, and its buttons (label, answer).
@@ -768,9 +769,20 @@ fn storage_line(view: &StorageView) -> (String, bool, Vec<(&'static str, Answer)
     let (text, warn, buttons) = match view.unreachable.first() {
         Some(gone) if buttons.iter().any(|b| matches!(b.1, Answer::Remove | Answer::CleanUp)) => {
             let mut kept: Vec<(&'static str, Answer)> = buttons.into_iter().filter(|b| !matches!(b.1, Answer::Remove | Answer::CleanUp)).collect();
+            let there = view.changed.contains(gone);
+            if there {
+                kept.push(("Approve again", Answer::Reapprove));
+            }
             kept.push(("Forget folder", Answer::Forget));
             let gone = gone.file_name().map_or_else(|| gone.display().to_string(), |n| n.to_string_lossy().into_owned());
-            (format!("Nothing can be removed while the approved folder \"{gone}\" cannot be reached; forget it if it is gone for good"), true, kept)
+            let text = if there {
+                // There, but not the folder approved: a drive attached again (macOS numbers a
+                // volume in the order drives are attached), or another folder put at its path.
+                format!("\"{gone}\" is there, but it is not the folder approved. It may be the same folder after the drive was attached again, or another one")
+            } else {
+                format!("Nothing can be removed while the approved folder \"{gone}\" cannot be reached; forget it if it is gone for good")
+            };
+            (text, true, kept)
         }
         _ => (text, warn, buttons),
     };
@@ -1138,6 +1150,7 @@ impl Page for Stems {
                     Answer::CleanUp => storage.remove_unused(shown),
                     Answer::Approve => storage.approve_folder(shown),
                     Answer::Forget => storage.forget_folder(shown),
+                    Answer::Reapprove => storage.reapprove_folder(shown),
                 }
                 return Response::NONE;
             }
@@ -1292,6 +1305,13 @@ mod tests {
             assert!(warn && text.contains("\"Gone Stems\"") && text.contains("cannot be reached"), "{text}");
             assert_eq!(labels(storage_line(&view)), left);
         }
+        // Another folder at the approved path (the drive attached again, or another folder): the
+        // line says it is there, and offers Approve again beside Forget folder.
+        view.changed = view.unreachable.clone();
+        let (text, warn, _) = storage_line(&view);
+        assert!(warn && text.contains("\"Gone Stems\" is there, but it is not the folder approved") && !text.contains("cannot be reached"), "{text}");
+        assert_eq!(labels(storage_line(&view)), ["Change", "Approve again", "Forget folder"]);
+        view.changed.clear();
         view.folder_state = FolderState::Missing;
         assert_eq!(labels(storage_line(&view)), ["Locate", "This computer"], "no Remove offered: nothing to replace");
         view.unreachable.clear();

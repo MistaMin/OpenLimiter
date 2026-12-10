@@ -1395,3 +1395,23 @@ fn an_approved_path_that_leads_to_another_folder_counts_as_unreachable() {
     forget(&home, &folder).unwrap();
     assert!(approved_folders(&home).is_empty());
 }
+
+/// Approve again: the folder an approved path leads to now (here through a link) is approved in
+/// place of the path's approval, at its canonical path; the path then counts as reached.
+#[cfg(unix)]
+#[test]
+fn approve_again_takes_the_folder_an_approved_path_leads_to_now() {
+    let dir = Scratch::new("approval-again");
+    let home = dir.home();
+    fs::create_dir(dir.0.join("session")).unwrap();
+    let folder = approve(&home, &dir.0.join("session")).unwrap();
+    fs::rename(&folder, dir.0.join("session-away")).unwrap();
+    fs::create_dir(dir.0.join("now")).unwrap();
+    std::os::unix::fs::symlink(dir.0.join("now"), &folder).unwrap();
+    assert_eq!(unreachable_approved(&home), std::slice::from_ref(&folder));
+    reapprove(&home, &folder).unwrap();
+    assert!(unreachable_approved(&home).is_empty(), "the path still counts as not reached");
+    assert_eq!(approved_folders(&home), [fs::canonicalize(dir.0.join("now")).unwrap()]);
+    assert!(is_approved(&home, &folder));
+    assert!(reapprove(&home, &dir.0.join("session-away")).is_err(), "a path not approved is not approved by it");
+}

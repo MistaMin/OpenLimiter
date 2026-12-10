@@ -906,7 +906,7 @@ pub(crate) fn looks_here() -> u64 {
 }
 
 /// Whether the lists in `folder` can be read: it is there and can be listed.
-fn reachable(folder: &Path) -> bool {
+pub(crate) fn reachable(folder: &Path) -> bool {
     fs::canonicalize(folder).is_ok() && fs::read_dir(folder).is_ok()
 }
 
@@ -923,6 +923,25 @@ fn reached_as(folder: &Path, what: &str) -> bool {
 pub(crate) fn unreachable_approved(home: &Path) -> Vec<PathBuf> {
     counted();
     approvals(home).into_iter().filter(|(folder, what)| !reached_as(folder, what)).map(|(folder, _)| folder).collect()
+}
+
+/// "Approve again": the folder now at `folder`, an approved path that holds another folder than
+/// the one approved (the same folder after its drive was attached again, or another the user
+/// takes), is approved in place of the one recorded. Kept at its canonical path, as `approve`
+/// keeps it; the path's own approval goes. Refused once the path is not approved any more.
+pub(crate) fn reapprove(home: &Path, folder: &Path) -> io::Result<()> {
+    counted();
+    let canonical = fs::canonicalize(folder)?;
+    let text = canonical.to_str().filter(|text| !text.contains(['\n', '\r', '\t'])).ok_or_else(|| io::Error::other("the folder's name is not text"))?;
+    let what = identity(&canonical).ok_or_else(|| io::Error::other("it is not a folder"))?;
+    let _one = publication(home)?;
+    let all = approvals(home);
+    if !all.iter().any(|(path, _)| path == folder) {
+        return Err(io::Error::other("it is not approved any more"));
+    }
+    let mut kept: String = all.iter().filter(|(path, _)| path != folder && *path != canonical).filter_map(|(path, identity)| Some(format!("{}\t{identity}\n", path.to_str()?))).collect();
+    kept.push_str(&format!("{text}\t{what}\n"));
+    put(home, APPROVED, kept.as_bytes())
 }
 
 /// Forgets the approval of `folder` (as `approved_folders` gives it) while it cannot be reached:

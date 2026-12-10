@@ -1931,6 +1931,7 @@ fn an_approved_folder_that_cannot_be_reached_is_named_and_can_be_forgotten() {
     std::fs::rename(&gone, &away).unwrap();
     until(&mut m, "the page is told which folder", |m| m.storage().view().unreachable == std::slice::from_ref(&gone));
     let view = storage.view();
+    assert!(view.changed.is_empty(), "a folder that is not there is not another folder");
     // A Remove clicked just before the page showed it: no stem file goes, and the note says why.
     storage.remove(&view);
     until(&mut m, "the removal is told", |m| m.storage().view().note.is_some_and(|note| note.contains("cannot be reached")));
@@ -1940,6 +1941,7 @@ fn an_approved_folder_that_cannot_be_reached_is_named_and_can_be_forgotten() {
     storage.forget_folder(&storage.view());
     until(&mut m, "forgotten", |m| m.storage().view().unreachable.is_empty() && m.storage().view().note.as_deref().is_some_and(|note| note.starts_with("Forgot")));
     assert_eq!(stems_in(&home), held, "forgetting removes no file");
+    assert!(storage.view().note.is_some_and(|note| note.contains("Clean up may remove")), "the note says what forgetting costs");
     assert!(away.join("notes.txt").exists());
 
     // Back: a session that keeps its stems there asks again before anything is written there.
@@ -1950,6 +1952,41 @@ fn an_approved_folder_that_cannot_be_reached_is_named_and_can_be_forgotten() {
     until(&mut back, "the page asks again", |m| m.storage().view().folder_state == FolderState::NotApproved);
     drop((m, back));
     for dir in [home, gone, away] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// An approved path that is there but holds another folder than the one approved (the same folder
+/// after its drive was attached again, or another one): the page is told it is there, and Approve
+/// again approves the folder there now in its place.
+#[test]
+fn an_approved_path_with_another_folder_is_named_and_can_be_approved_again() {
+    let home = scratch("reapprove");
+    let own = analysed(&home, 43);
+    let folder = scratch("reapprove-folder");
+    std::fs::create_dir_all(&folder).unwrap();
+    // Approved on this computer, by a pick in another session.
+    let mut pick = start(home_only(&home), RATE);
+    pick.storage().choose_folder(folder.clone());
+    until(&mut pick, "the pick is approved", |m| m.storage().view().answer == Answer::Folder && m.storage().view().folder_state == FolderState::Available);
+    drop(pick);
+    let folder = std::fs::canonicalize(&folder).unwrap();
+    let mut m = home_only(&home);
+    m.set_session(Memory::with(&record_of(own)));
+    let mut m = start(m, RATE);
+    let storage = m.storage();
+    // Another folder at its path, as after a remount that numbers the drive anew.
+    let before = scratch("reapprove-folder-before");
+    std::fs::rename(&folder, &before).unwrap();
+    std::fs::create_dir_all(&folder).unwrap();
+    until(&mut m, "the page is told the folder there is another", |m| {
+        let view = m.storage().view();
+        view.unreachable == std::slice::from_ref(&folder) && view.changed == view.unreachable
+    });
+    storage.reapprove_folder(&storage.view());
+    until(&mut m, "approved again", |m| m.storage().view().unreachable.is_empty() && m.storage().view().note.as_deref().is_some_and(|note| note.starts_with("Approved")));
+    drop(m);
+    for dir in [home, folder, before] {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
