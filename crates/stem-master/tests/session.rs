@@ -1253,8 +1253,10 @@ fn a_worker_let_go_leaves_the_list_to_the_newer_worker() {
     std::thread::sleep(Duration::from_millis(50));
     m.prepare(RATE * 2.0, BLOCK);
     std::fs::remove_dir(&publish).unwrap();
-    // The worker let go wakes about 2 s from now, and ends.
-    std::thread::sleep(Duration::from_millis(3500));
+    // The worker let go wakes about 2 s from now, and ends: only the newer one runs then.
+    let running = m.workers_running_for_test();
+    let ended = within(&mut m, 30, || running() == 1);
+    assert!(ended, "the worker let go did not end");
     assert_eq!(std::fs::read(&list).unwrap(), before, "the worker let go wrote its list at its end");
     drop(m);
     let _ = std::fs::remove_dir_all(home);
@@ -1358,8 +1360,10 @@ fn a_worker_let_go_writes_its_list_when_no_newer_one_started() {
     StemMaster::fail_next_worker();
     m.prepare(RATE * 2.0, BLOCK);
     std::fs::remove_dir(&publish).unwrap();
-    // The worker let go wakes about 2 s from now, and ends.
-    std::thread::sleep(Duration::from_millis(3500));
+    // The worker let go wakes about 2 s from now, and ends: then none runs.
+    let running = m.workers_running_for_test();
+    let ended = within(&mut m, 30, || running() == 0);
+    assert!(ended, "the worker let go did not end");
     assert_ne!(std::fs::read(&list).unwrap(), before, "the worker let go did not write its list, and no other worker runs");
     drop(m);
     let _ = std::fs::remove_dir_all(home);

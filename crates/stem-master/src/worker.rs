@@ -1195,7 +1195,7 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
         // at another rate (`write_list` would replace it). What this one kept and did not list
         // stays for the sweep or Clean up, or is found again by its audio.
         if shelf.lock().worker == shared.generation.load(Acquire) {
-            disk.flush();
+            disk.flush_at_end();
         }
     }
 }

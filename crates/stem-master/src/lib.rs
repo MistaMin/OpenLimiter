@@ -980,6 +980,13 @@ impl StemMaster {
         store::list_hold(home, &store::list_path(dir, &identifier))
     }
 
+    /// Tests only: how many of this instance's workers still run (one let go counts until it ends).
+    #[doc(hidden)]
+    pub fn workers_running_for_test(&self) -> impl Fn() -> u32 + Send + Sync + 'static {
+        let shelf = Arc::clone(&self.shelf);
+        move || shelf.lock().running
+    }
+
     /// Tests only: the next worker started on this thread (at `prepare`) cannot be started, as
     /// when the system refuses a thread.
     #[doc(hidden)]

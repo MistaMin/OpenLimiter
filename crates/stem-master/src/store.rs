@@ -1444,6 +1444,13 @@ impl Disk {
         }
     }
 
+    /// The worker's last flush: not put off by the wait after a failed write (`again`), which would
+    /// leave what it kept unlisted when it ends within a second of that failure.
+    pub(crate) fn flush_at_end(&mut self) {
+        self.again = None;
+        self.flush();
+    }
+
     /// Writes the list if it changed: where the stems go, and in the holding place when that is
     /// another folder and cannot be written. After a failure it waits a second before it tries
     /// again. The worker calls it between its other work, and when it ends.
