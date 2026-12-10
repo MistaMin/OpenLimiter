@@ -184,7 +184,7 @@ fn until(m: &mut StemMaster, what: &str, done: impl Fn(&StemMaster) -> bool) {
     while !done(m) {
         m.set_transport(false, 0);
         m.process(&mut [0.0; 16], &mut [0.0; 16]);
-        assert!(begun.elapsed() < WAIT, "{what}: {:?}", view(m));
+        assert!(begun.elapsed() < WAIT, "{what}: {:?}\nNOTE {:?}", view(m), m.storage().view().note);
         std::thread::sleep(Duration::from_millis(2));
     }
 }
@@ -1150,6 +1150,9 @@ fn a_clearing_takes_a_copy_held_a_moment_once_free() {
 fn a_kept_clearing_leaves_a_place_worked_on_since() {
     let home = scratch("kept-revert-home");
     let own = analysed_files(&home, 1, 221);
+    let t0 = Instant::now();
+    let mut notes: Vec<String> = Vec::new();
+    let snap = |tag: &str| format!("{tag} @{} ms: stems {:?} lists {:?}", t0.elapsed().as_millis(), std::fs::read_dir(&home).unwrap().flatten().filter_map(|e| { let n = e.file_name().to_string_lossy().into_owned(); n.ends_with(".stems").then(|| n[..4].to_string()) }).collect::<Vec<_>>(), std::fs::read_dir(&home).unwrap().flatten().filter_map(|e| { let n = e.file_name().to_string_lossy().into_owned(); n.ends_with(".list").then(|| (n[..4].to_string(), e.metadata().unwrap().len())) }).collect::<Vec<_>>());
     let a = scratch("kept-revert-a");
     std::fs::create_dir_all(&a).unwrap();
     let newer = Memory::with(&record_of(own));
@@ -1171,14 +1174,19 @@ fn a_kept_clearing_leaves_a_place_worked_on_since() {
     let (l, r) = music(PAGES * PAGE, 222);
     play(&mut m, &l, &r, (PAGES * PAGE) as i64);
     until(&mut m, "a second stem file here", |_| stems_in(&home) >= 2);
+    notes.push(snap("older: second file seen"));
     idle(&mut m, 1500);
+    notes.push(snap("older: before drop"));
+    notes.push(format!("older ends before drop {:?}", m.worker_ends_for_test()));
     drop(m);
+    notes.push(snap("older: dropped"));
     // The newer save again: its open finds the kept clearing.
     let mut m = home_only(&home);
     m.set_session(newer.clone());
     let mut m = start(m, RATE);
     let cleared = within(&mut m, 3, || lists(&home) == 0);
     drop(m);
+    notes.push(snap("newer: dropped"));
     assert!(!cleared, "the holding place lost its list: {:?}", (stems_in(&home), lists(&home)));
     let mut m = home_only(&home);
     m.set_session(older.clone());
@@ -1186,7 +1194,8 @@ fn a_kept_clearing_leaves_a_place_worked_on_since() {
     let restored = view(&m)[VIEW_RESTORED_S];
     drop(m);
     let full = (2 * PAGES * PAGE) as f32 / RATE;
-    assert!((restored - full).abs() < 1e-3, "the older save gets {restored:.3} s of {full:.3} s back");
+    notes.push(snap("older again: dropped"));
+    assert!((restored - full).abs() < 1e-3, "the older save gets {restored:.3} s of {full:.3} s back\nNOTES\n{}", notes.join("\n"));
     for dir in [home, a] {
         let _ = std::fs::remove_dir_all(dir);
     }
