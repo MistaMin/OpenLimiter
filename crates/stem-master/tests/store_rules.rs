@@ -1008,6 +1008,155 @@ fn a_take_back_leaves_a_list_another_copy_holds_until_free() {
     assert!(!list_path(&to, &id).is_file(), "the list stayed once free");
 }
 
+/// The `.leaving` file stays within what is read back of it (1 MiB): past that, the oldest copies
+/// waiting are left out, and the newest are read back whole by the next open.
+#[test]
+fn the_leaving_file_keeps_the_newest_waiting_copies_within_its_size() {
+    let dir = Scratch::new("leaving-size");
+    let id = [27; 12];
+    fs::create_dir_all(dir.home()).unwrap();
+    let mut open = dir.disk(Some(id));
+    // Paths of about 1 KiB: each line holds two, as hex, so 2000 of them come to about 7 MiB.
+    let deep = (0..4).fold(dir.0.join("far"), |path, _| path.join("d".repeat(250)));
+    let copy = |n: usize| deep.join(format!("{n:064x}.stems"));
+    for n in 0..2000 {
+        open.strand_for_test(&copy(n), &deep, false);
+    }
+    open.keep_leaving_for_test();
+    let file = list_path(&dir.home(), &id).with_extension("leaving");
+    let size = fs::metadata(&file).unwrap().len();
+    assert!(size <= 1 << 20 && size > 1 << 19, "the file is {size} bytes");
+    let mut next = dir.disk(Some(id));
+    next.resume_leaving_for_test();
+    let kept = next.stranded_for_test();
+    assert!(!kept.is_empty() && kept.len() < 2000, "{} read back", kept.len());
+    let newest: BTreeSet<PathBuf> = (2000 - kept.len()..2000).map(copy).collect();
+    assert_eq!(kept.into_iter().collect::<BTreeSet<_>>(), newest, "not the newest that were kept");
+}
+
+/// One pass over the copies waiting tries at most 32 buckets and reads at most 8 copies whole,
+/// and the next pass starts where it stopped.
+#[test]
+fn a_pass_over_waiting_copies_stops_at_its_bounds() {
+    let dir = Scratch::new("strand-bounds");
+    let id = [28; 12];
+    fs::create_dir_all(dir.home()).unwrap();
+    let mut open = dir.disk(Some(id));
+    // 40 stem files of this instance, each in a bucket of its own.
+    let mut chosen: std::collections::BTreeMap<String, PathBuf> = std::collections::BTreeMap::new();
+    for n in 0..=255u8 {
+        if chosen.len() == 40 {
+            break;
+        }
+        let before = stems_files(&dir.home());
+        keep(&mut open, n as usize % PAGES, [n; 32], [f32::from(n) / 512.0; STEMS]);
+        for path in stems_files(&dir.home()).into_iter().filter(|path| !before.contains(path)) {
+            let bucket = path.file_name().unwrap().to_string_lossy()[..2].to_string();
+            chosen.entry(bucket).or_insert(path);
+        }
+    }
+    assert_eq!(chosen.len(), 40);
+    // Each waits, guarded by the holding place itself (which holds it whole).
+    for path in chosen.values() {
+        open.strand_for_test(path, &dir.home(), false);
+    }
+    let buckets: Vec<String> = chosen.keys().cloned().collect();
+    // Every bucket held by another instance: 32 are tried, and nothing goes.
+    let holds: Vec<fs::File> = buckets.iter().map(|bucket| {
+        let file = fs::File::options().read(true).write(true).create(true).truncate(false).open(dir.home().join(".holds").join(bucket)).unwrap();
+        file.lock_shared().unwrap();
+        file
+    }).collect();
+    open.retry_stranded(&[], true);
+    assert_eq!(open.stranded_for_test().len(), 40, "a copy in a held bucket went");
+    assert_eq!(format!("{:02x}", open.strand_from_for_test().wrapping_sub(1)), buckets[31], "not 32 buckets tried");
+    drop(holds);
+    // All free: the next pass starts after the 32nd bucket, and stops after 8 copies read whole.
+    open.retry_stranded(&[], true);
+    let gone: Vec<&String> = chosen.iter().filter(|(_, path)| !path.exists()).map(|(bucket, _)| bucket).collect();
+    assert_eq!(gone, buckets[32..40].iter().collect::<Vec<_>>(), "not the 8 copies after where the last pass stopped");
+    assert_eq!(open.stranded_for_test().len(), 32);
+}
+
+/// At most 4096 copies wait; past that the oldest goes first (left for Clean up).
+#[test]
+fn at_most_4096_copies_wait_and_the_oldest_go_first() {
+    let dir = Scratch::new("strand-cap");
+    let mut open = dir.disk(Some([29; 12]));
+    let copy = |n: usize| dir.0.join("far").join(format!("{n:064x}.stems"));
+    for n in 0..4100 {
+        open.strand_for_test(&copy(n), &dir.0, false);
+    }
+    let kept: BTreeSet<PathBuf> = open.stranded_for_test().into_iter().collect();
+    assert_eq!(kept, (4..4100).map(copy).collect::<BTreeSet<_>>());
+}
+
+/// A copy a take-back still finds held after its tries waits, and goes once its bucket is free.
+#[test]
+fn a_take_backs_copy_held_past_its_tries_waits_and_goes_once_free() {
+    let dir = Scratch::new("take-back-waits");
+    let to = dir.0.join("chosen");
+    fs::create_dir(&to).unwrap();
+    let id = [30; 12];
+    let mut open = dir.disk(Some(id));
+    keep(&mut open, 0, [7; 32], [0.25; 4]);
+    open.flush();
+    approve(&dir.home(), &to).unwrap();
+    let mut placed = Vec::new();
+    while open.move_step(&to, &mut placed).unwrap() {}
+    let copy = placed.iter().find(|path| path.to_string_lossy().ends_with(".stems")).unwrap().clone();
+    let bucket = copy.file_name().unwrap().to_string_lossy()[..2].to_string();
+    let held = fs::File::options().read(true).write(true).create(true).truncate(false).open(dir.home().join(".holds").join(&bucket)).unwrap();
+    held.lock_shared().unwrap();
+    open.quick = true;
+    open.take_back(&to, &placed);
+    let begun = std::time::Instant::now();
+    while open.stranded_for_test().is_empty() && begun.elapsed() < Duration::from_secs(10) {
+        if open.taking_back() {
+            open.take_back_held();
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(copy.exists(), "the copy held was taken while held");
+    assert_eq!(open.stranded_for_test(), vec![fs::canonicalize(&to).unwrap().join(copy.file_name().unwrap())], "the copy does not wait");
+    drop(held);
+    open.retry_stranded(&[], true);
+    assert!(!copy.exists(), "the copy stayed once free");
+}
+
+/// A move that arrives in a folder takes back what waits there: those copies are its own again.
+#[test]
+fn a_move_that_arrives_in_its_folder_drops_a_waiting_copy() {
+    let dir = Scratch::new("arrive-drops");
+    let to = dir.0.join("chosen");
+    fs::create_dir(&to).unwrap();
+    let mut open = dir.disk(Some([31; 12]));
+    open.strand_for_test(&to.join(format!("{}.stems", "ab".repeat(32))), &dir.home(), false);
+    open.arrive(Some(to.clone()));
+    assert!(open.stranded_for_test().is_empty(), "a copy in the folder arrived at still waits");
+}
+
+/// A take-back's copy waiting in home goes only while no list in any place names it: a list in an
+/// approved folder may name a stem file that fell back to home (read of f4e9801, item 2).
+#[test]
+fn a_take_backs_copy_in_home_stays_while_a_folders_list_names_it() {
+    let dir = Scratch::new("take-back-home-named");
+    let folder = dir.0.join("folder");
+    fs::create_dir(&folder).unwrap();
+    let id = [32; 12];
+    let mut open = dir.disk(Some(id));
+    keep(&mut open, 0, [8; 32], [0.25; 4]);
+    open.flush();
+    let copy = stems_files(&dir.home())[0].clone();
+    approve(&dir.home(), &folder).unwrap();
+    // A list in the folder names it (its stem files fell back to home); none in home does.
+    fs::copy(list_path(&dir.home(), &id), list_path(&folder, &id)).unwrap();
+    fs::remove_file(list_path(&dir.home(), &id)).unwrap();
+    open.strand_for_test(&copy, &dir.home(), true);
+    open.retry_stranded(&[], true);
+    assert!(copy.exists(), "a copy a folder's list names was removed");
+}
+
 /// A take-back lets go of no hold but that of each copy it removes, for that moment: the pages
 /// still waiting to be read stay held, so another instance's sweep cannot evict them.
 #[test]

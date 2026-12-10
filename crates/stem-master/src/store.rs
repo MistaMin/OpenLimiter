@@ -1911,23 +1911,44 @@ impl Disk {
         !self.stranded.is_empty() && self.strand_at.is_none_or(|at| Instant::now() >= at)
     }
 
-    /// Tries again the copies left held after their tries, cheapest first: one try of each bucket,
-    /// no waiting (a held one keeps all its copies waiting); then the lists; then, only when the
-    /// copy is about to go, the read of it whole at its guard. Only in folders the worker's look
-    /// reached: home, and approved folders not `unreachable`; a clearing's copies only while
-    /// every folder was reached (`all`: the lists of all of them count). Bounded per pass.
+    /// Tries again the copies left held after their tries, cheapest first, and without the
+    /// publication lock: one try of each bucket, no waiting (a held one keeps all its copies
+    /// waiting); this instance's list beside the copy (`was`); the lists that count; the read of
+    /// the copy whole at its guard. Then, under the lock (once a pass, and never through a read),
+    /// again what may have changed meanwhile, and the unlink, which tries the bucket again. Only
+    /// in folders the worker's look reached (home, and approved folders not `unreachable`), and
+    /// lists are read only there. A take-back's copy in a folder counts the lists beside it but
+    /// this instance's own (`take_back`); any other copy counts every place's lists but the
+    /// guard's (a list in a folder may name a stem file that fell back to home), so it waits
+    /// while a folder was not reached (`all`). Bounded per pass.
     pub(crate) fn retry_stranded(&mut self, unreachable: &[PathBuf], all: bool) {
+        // Which lists count: those beside the copy but its own, or every place's but the guard's.
+        type Rule = (Option<PathBuf>, Option<PathBuf>);
         self.strand_at = Some(Instant::now() + if self.quick { Duration::from_millis(500) } else { STRAND_EVERY });
-        let home = fs::canonicalize(&self.home).unwrap_or_else(|_| self.home.clone());
+        let (home, id) = (fs::canonicalize(&self.home).unwrap_or_else(|_| self.home.clone()), self.identifier);
         let approved = approved_folders(&self.home);
-        let covered = |dir: &Path| dir == home || (approved.iter().any(|folder| folder == dir) && !unreachable.iter().any(|folder| folder == dir));
+        let reached: Vec<&PathBuf> = approved.iter().filter(|folder| !unreachable.contains(folder)).collect();
+        let covered = |dir: &Path| dir == home || reached.iter().any(|folder| *folder == dir);
+        // The places: home, the approved folders as approved (canonical), and the session's
+        // folder, which the look reached when `all`.
+        let mut places: Vec<PathBuf> = [home.clone()].into_iter().chain(reached.iter().map(|folder| (*folder).clone())).collect();
+        if all {
+            places.extend(self.folder.as_deref().and_then(|folder| fs::canonicalize(folder).ok()));
+        }
+        places.sort();
+        places.dedup();
+        let lists = |rule: &Rule| match rule {
+            (Some(dir), _) => named_in(dir, Some(&list_path(dir, &id))),
+            (None, except) => names_in(places.iter().filter(|place| Some(*place) != except.as_ref()).map(PathBuf::as_path)),
+        };
         let mut buckets: BTreeMap<u8, Vec<PathBuf>> = BTreeMap::new();
         for path in self.stranded.keys() {
             buckets.entry(lock_bucket(path).unwrap_or(0)).or_default().push(path.clone());
         }
         let order: Vec<u8> = buckets.keys().copied().filter(|bucket| *bucket >= self.strand_from).chain(buckets.keys().copied().filter(|bucket| *bucket < self.strand_from)).collect();
-        let mut one = None;
-        let mut named: BTreeMap<(bool, PathBuf), Option<BTreeSet<Key>>> = BTreeMap::new();
+        let mut named: BTreeMap<Rule, Option<BTreeSet<Key>>> = BTreeMap::new();
+        // Copies read whole at their guard, with what the guard's file was then.
+        let mut ready: Vec<(PathBuf, Rule, (u64, u64))> = Vec::new();
         let (mut reads, mut changed) = (0, false);
         'pass: for (tried, bucket) in order.into_iter().enumerate() {
             if tried == STRAND_BUCKETS {
@@ -1949,29 +1970,18 @@ impl Disk {
                     changed = true;
                     continue;
                 };
-                if !covered(dir) || !covered(&entry.guard) || !(entry.back || all) {
+                let beside = entry.back && dir != home;
+                if !covered(dir) || !covered(&entry.guard) || (!beside && !all) {
                     continue;
                 }
-                if one.is_none() {
-                    match publication(&self.home) {
-                        Ok(lock) => one = Some(lock),
-                        Err(_) => break 'pass,
-                    }
-                }
-                if fs::symlink_metadata(path).is_err() || list_hash(dir, &self.identifier) != entry.was {
+                // The guard as the places are kept (canonical); it was reached, so it answers.
+                let rule: Rule = if beside { (Some(dir.to_path_buf()), None) } else { (None, (!entry.back).then(|| fs::canonicalize(&entry.guard).unwrap_or_else(|_| entry.guard.clone()))) };
+                if fs::symlink_metadata(path).is_err() || list_hash(dir, &id) != entry.was {
                     self.stranded.remove(path);
                     changed = true;
                     continue;
                 }
-                let except = if entry.back { dir.to_path_buf() } else { entry.guard.clone() };
-                let names = match named.entry((entry.back, except)) {
-                    std::collections::btree_map::Entry::Occupied(found) => found.into_mut(),
-                    std::collections::btree_map::Entry::Vacant(slot) => {
-                        let found = if entry.back { named_in(dir, Some(&list_path(dir, &self.identifier))) } else { self.named_except(Some(&entry.guard)) };
-                        slot.insert(found)
-                    }
-                };
-                match names {
+                match named.entry(rule.clone()).or_insert_with(|| lists(&rule)) {
                     // A list that cannot be read may name it: it waits.
                     None => continue,
                     // Named by a list now (the instance that held it listed it): it stays.
@@ -1986,13 +1996,45 @@ impl Disk {
                     break 'pass;
                 }
                 reads += 1;
-                if whole(&entry.guard, &key) && self.unlink_unheld(path, false).is_some() {
-                    self.stranded.remove(path);
-                    changed = true;
+                let seen = guard_seen(&entry.guard, &key);
+                if let Some(seen) = seen.filter(|_| whole(&entry.guard, &key)) {
+                    ready.push((path.clone(), rule, seen));
                 }
             }
         }
-        drop(one);
+        if !ready.is_empty() {
+            if let Ok(_one) = publication(&self.home) {
+                // What may have changed since, read again: the lists, this instance's list beside
+                // the copy, and the guard's file (a stem file's name is its content's hash and is
+                // never written over: one that is still there, as it was, is still whole).
+                let mut named: BTreeMap<Rule, Option<BTreeSet<Key>>> = BTreeMap::new();
+                for (path, rule, seen) in ready {
+                    let Some(entry) = self.stranded.get(&path).cloned() else { continue };
+                    let Some((dir, key)) = path.parent().zip(key_of(&path)) else { continue };
+                    if guard_seen(&entry.guard, &key) != Some(seen) {
+                        continue;
+                    }
+                    if fs::symlink_metadata(&path).is_err() || list_hash(dir, &id) != entry.was {
+                        self.stranded.remove(&path);
+                        changed = true;
+                        continue;
+                    }
+                    match named.entry(rule.clone()).or_insert_with(|| lists(&rule)) {
+                        None => continue,
+                        Some(names) if names.contains(&key) => {
+                            self.stranded.remove(&path);
+                            changed = true;
+                            continue;
+                        }
+                        Some(_) => {}
+                    }
+                    if self.unlink_unheld(&path, false).is_some() {
+                        self.stranded.remove(&path);
+                        changed = true;
+                    }
+                }
+            }
+        }
         if changed {
             self.keep_leaving();
         }
@@ -2305,6 +2347,38 @@ impl Disk {
         held.extend(self.list.entries.values().chain(self.waiting.values().filter_map(|pending| pending.choices().first())).map(|entry| stems_path(&self.home, &entry.file)));
         held.insert(list_path(&self.home, &self.identifier));
         sweep(&self.home, HOLDING_PLACE_LIMIT, &held, self.pages)
+    }
+}
+
+/// The guard's stem file for `key` as it is now (its length and which file it is: a read marks
+/// its time), to tell whether it was replaced.
+fn guard_seen(guard: &Path, key: &Key) -> Option<(u64, u64)> {
+    let data = fs::symlink_metadata(stems_path(guard, key)).ok()?;
+    #[cfg(unix)]
+    let which = std::os::unix::fs::MetadataExt::ino(&data);
+    #[cfg(not(unix))]
+    let which = data.created().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos() as u64;
+    Some((data.len(), which))
+}
+
+/// Tests only (store_rules, which builds this file as its own module): the copies waiting.
+#[cfg(test)]
+#[allow(dead_code)]
+impl Disk {
+    pub(crate) fn strand_for_test(&mut self, path: &Path, guard: &Path, back: bool) {
+        self.strand(path, guard, None, back);
+    }
+    pub(crate) fn stranded_for_test(&self) -> Vec<PathBuf> {
+        self.stranded.keys().cloned().collect()
+    }
+    pub(crate) fn strand_from_for_test(&self) -> u8 {
+        self.strand_from
+    }
+    pub(crate) fn keep_leaving_for_test(&self) {
+        self.keep_leaving();
+    }
+    pub(crate) fn resume_leaving_for_test(&mut self) {
+        self.resume_leaving();
     }
 }
 

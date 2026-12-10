@@ -1461,6 +1461,47 @@ fn a_waiting_remove_keeps_its_place_among_the_orders() {
     }
 }
 
+/// A copy waiting for its bucket when the plug-in closes is taken up by the next open of the
+/// instance (the `.leaving` file's own section), and goes once the bucket is free.
+#[test]
+fn a_waiting_copy_is_taken_up_at_the_next_open() {
+    let home = scratch("stranded-reopen-home");
+    let own = analysed(&home, 63);
+    let a = scratch("stranded-reopen-a");
+    std::fs::create_dir_all(&a).unwrap();
+    let mut names: Vec<String> = std::fs::read_dir(&home).unwrap().flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).filter(|name| name.ends_with(".stems")).collect();
+    names.sort();
+    std::fs::create_dir_all(home.join(".holds")).unwrap();
+    let held = std::fs::File::options().read(true).write(true).create(true).truncate(false).open(home.join(".holds").join(&names[0][..2])).unwrap();
+    held.lock_shared().unwrap();
+    let session = Memory::with(&record_of(own));
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    let mut m = start(m, RATE);
+    m.quick_retries_for_test();
+    m.set_offline(false);
+    m.storage().choose_folder(a.clone());
+    until(&mut m, "the record names A, and the holding place's list is gone", |_| session.record().and_then(|record| record.folder).is_some() && lists(&home) == 0);
+    let clearing = |home: &Path| std::fs::read_dir(home).unwrap().flatten().map(|entry| entry.path()).find(|path| path.to_string_lossy().ends_with(".leaving")).and_then(|path| std::fs::read_to_string(path).ok()).is_some_and(|text| text.lines().next().is_some_and(|first| first != "-"));
+    until(&mut m, "the clearing waits for the held copy", |_| clearing(&home));
+    until(&mut m, "the clearing's tries spent", |_| !clearing(&home));
+    // The plug-in closes with the copy waiting; the next object of the instance opens.
+    drop(m);
+    let mut m = home_only(&home);
+    m.set_session(session.clone());
+    let mut m = start(m, RATE);
+    m.quick_retries_for_test();
+    m.set_offline(false);
+    idle(&mut m, 300);
+    assert!(home.join(&names[0]).exists(), "the copy held was taken while held");
+    drop(held);
+    until(&mut m, "the waiting copy cleared once free, after the reopen", |_| !home.join(&names[0]).exists());
+    drop(m);
+    for dir in [home, a] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 /// A move that failed, tried again: the copies the failed move placed and took back are not
 /// trusted as there. (From the read of wip/stems-2c, item 2d: the retry trusted what it had seen
 /// whole before the failure, wrote a list naming both files and arrived; the folder held one of
