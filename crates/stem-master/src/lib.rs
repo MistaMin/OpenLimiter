@@ -987,6 +987,19 @@ impl StemMaster {
         move || shelf.lock().running
     }
 
+    /// Tests only: whether this instance's worker took the stall `stall_worker` gave it, at the top
+    /// of its next pass: deaf from then on. Until then a pass under way may see a stop first.
+    #[doc(hidden)]
+    pub fn stall_taken_for_test(&self) -> bool {
+        self.worker.as_ref().is_none_or(|worker| worker.shared.stall_ms.load(Acquire) == 0)
+    }
+
+    /// Tests only: how the last workers of this instance ended, and failed starts.
+    #[doc(hidden)]
+    pub fn worker_ends_for_test(&self) -> Vec<String> {
+        self.shelf.lock().ends.iter().cloned().collect()
+    }
+
     /// Tests only: the next worker started on this thread (at `prepare`) cannot be started, as
     /// when the system refuses a thread.
     #[doc(hidden)]

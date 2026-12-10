@@ -1066,7 +1066,7 @@ fn an_answer_when_no_worker_could_start_does_not_say_moving() {
     let storage = m.storage();
     // Deaf for longer than the wait for its end: it is let go.
     m.stall_worker(Duration::from_millis(4000));
-    std::thread::sleep(Duration::from_millis(50));
+    stall_taken(&m);
     StemMaster::fail_next_worker();
     m.prepare(RATE * 2.0, BLOCK);
     // An answer the shelf takes at once (Choose folder waits for a worker to take its order).
@@ -1095,7 +1095,7 @@ fn a_worker_let_go_takes_none_of_the_pages_orders() {
     let begun = Instant::now();
     // Deaf for 3 s: the prepare below waits a second for its end, then lets it go.
     m.stall_worker(Duration::from_millis(3000));
-    std::thread::sleep(Duration::from_millis(50));
+    stall_taken(&m);
     m.prepare(RATE * 2.0, BLOCK);
     // The newer worker takes orders 6 s from now; the one let go wakes about 2 s from now, and
     // ends (a loaded machine may take a while: its holds keep the list from a Remove until then).
@@ -1250,14 +1250,14 @@ fn a_worker_let_go_leaves_the_list_to_the_newer_worker() {
     until(&mut m, "a stem file kept, not listed", |_| stems_in(&home) > stems);
     // Deaf for 3 s: the prepare below waits a second for its end, then lets it go.
     m.stall_worker(Duration::from_millis(3000));
-    std::thread::sleep(Duration::from_millis(50));
+    stall_taken(&m);
     m.prepare(RATE * 2.0, BLOCK);
     std::fs::remove_dir(&publish).unwrap();
     // The worker let go wakes about 2 s from now, and ends: only the newer one runs then.
     let running = m.workers_running_for_test();
     let ended = within(&mut m, 30, || running() == 1);
     assert!(ended, "the worker let go did not end");
-    assert_eq!(std::fs::read(&list).unwrap(), before, "the worker let go wrote its list at its end");
+    assert_eq!(std::fs::read(&list).unwrap(), before, "the worker let go wrote its list at its end: {:#?}", m.worker_ends_for_test());
     drop(m);
     let _ = std::fs::remove_dir_all(home);
 }
@@ -1356,15 +1356,15 @@ fn a_worker_let_go_writes_its_list_when_no_newer_one_started() {
     play(&mut m, &l, &r, (PAGES * PAGE) as i64);
     until(&mut m, "a stem file kept, not listed", |_| stems_in(&home) > stems);
     m.stall_worker(Duration::from_millis(3000));
-    std::thread::sleep(Duration::from_millis(50));
+    stall_taken(&m);
     StemMaster::fail_next_worker();
     m.prepare(RATE * 2.0, BLOCK);
     std::fs::remove_dir(&publish).unwrap();
     // The worker let go wakes about 2 s from now, and ends: then none runs.
     let running = m.workers_running_for_test();
     let ended = within(&mut m, 30, || running() == 0);
-    assert!(ended, "the worker let go did not end");
-    assert_ne!(std::fs::read(&list).unwrap(), before, "the worker let go did not write its list, and no other worker runs");
+    assert!(ended, "the worker let go did not end: {:#?}", m.worker_ends_for_test());
+    assert_ne!(std::fs::read(&list).unwrap(), before, "the worker let go did not write its list, and no other worker runs: {:#?}", m.worker_ends_for_test());
     drop(m);
     let _ = std::fs::remove_dir_all(home);
 }
@@ -1380,7 +1380,7 @@ fn remove_waits_for_a_worker_let_go() {
     m.set_session(session.clone());
     let mut m = start(m, RATE);
     m.stall_worker(Duration::from_millis(3000));
-    std::thread::sleep(Duration::from_millis(50));
+    stall_taken(&m);
     m.prepare(RATE * 2.0, BLOCK);
     let storage = m.storage();
     storage.remove(&storage.view());
@@ -1637,6 +1637,16 @@ fn a_load_naming_the_same_instance_in_another_folder_reads_that_folders_list() {
     drop(m);
     for dir in [home, a, b, other] {
         let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// Waits until the worker took the stall it was given (`stall_worker`): a pass under way when it
+/// was given sees a stop given meanwhile first, and the worker ends at once instead.
+fn stall_taken(m: &StemMaster) {
+    let begun = Instant::now();
+    while !m.stall_taken_for_test() {
+        assert!(begun.elapsed() < WAIT, "the worker never took its stall");
+        std::thread::sleep(Duration::from_millis(1));
     }
 }
 

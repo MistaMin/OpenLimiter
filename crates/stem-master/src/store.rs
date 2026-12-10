@@ -1186,6 +1186,8 @@ pub(crate) struct Disk {
     list_before: Option<(PathBuf, Option<Vec<u8>>)>,
     /// What the move wrote as this instance's list there.
     list_wrote: Option<Vec<u8>>,
+    /// How the last list write went (`end_state`).
+    last_write: String,
     /// Copies a take-back found held, with what this instance's list beside each held then (its
     /// hash, or none): tried again once a second (`take_back_held`), `LEAVE_TRIES` times.
     held_copies: BTreeMap<PathBuf, Option<[u8; 32]>>,
@@ -1233,6 +1235,7 @@ impl Disk {
             leave_again: None,
             list_before: None,
             list_wrote: None,
+            last_write: String::from("none"),
             held_copies: BTreeMap::new(),
             take_again: None,
         };
@@ -1444,6 +1447,11 @@ impl Disk {
         }
     }
 
+    /// What a test reads of the store at the worker's end.
+    pub(crate) fn end_state(&self) -> String {
+        format!("dirty {} identified {} entries {} gone {} again {:?} last write {}", self.dirty, self.identified, self.list.entries.len(), self.gone.len(), self.again.map(|again| again.saturating_duration_since(Instant::now())), self.last_write)
+    }
+
     /// The worker's last flush: not put off by the wait after a failed write (`again`), which would
     /// leave what it kept unlisted when it ends within a second of that failure.
     pub(crate) fn flush_at_end(&mut self) {
@@ -1477,6 +1485,10 @@ impl Disk {
             }
         }
         self.dirty = written.is_err();
+        self.last_write = match &written {
+            Ok(bytes) => format!("{} bytes at {}", bytes.len(), at.display()),
+            Err(error) => format!("failed at {}: {error}", at.display()),
+        };
         if let Ok(bytes) = &written {
             self.knew(&at, bytes);
             // Held as one found at open: another open copy's clearing leaves it.

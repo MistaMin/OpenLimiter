@@ -347,6 +347,8 @@ impl Worker {
             if hold.worker == generation {
                 hold.worker -= 1;
             }
+            let note = format!("start of {generation} failed: shelf's worker {}, running {}", hold.worker, hold.running);
+            hold.ended(note);
             return None;
         };
         {
@@ -765,8 +767,12 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
     let mut looked: Option<Instant> = None;
     // Since when a Remove waits for a worker let go.
     let mut removing: Option<Instant> = None;
+    // What a test reads of this worker's end (`Hold::ended`).
+    let (mut stalled, mut rounds) = (0, 0u64);
     'work: while !shared.stop.load(Acquire) {
+        rounds += 1;
         let stall = shared.stall_ms.swap(0, AcqRel);
+        stalled += stall;
         if stall > 0 {
             // Like a read from a disk that does not answer: deaf to the stop.
             thread::sleep(Duration::from_millis(stall));
@@ -1194,9 +1200,16 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
         // Let go (a newer worker started meanwhile): the list is the newer worker's, which may be
         // at another rate (`write_list` would replace it). What this one kept and did not list
         // stays for the sweep or Clean up, or is found again by its audio.
-        if shelf.lock().worker == shared.generation.load(Acquire) {
+        let (newest, own) = (shelf.lock().worker, shared.generation.load(Acquire));
+        let before = disk.end_state();
+        if newest == own {
             disk.flush_at_end();
         }
+        let note = format!("worker {own} ended (shelf's {newest}, stalled {stalled} ms, {rounds} passes): {}; before {before}; after {}", if newest == own { "flushed" } else { "not flushed" }, disk.end_state());
+        shelf.lock().ended(note);
+    } else {
+        let note = format!("worker {} ended without a store (stalled {stalled} ms, {rounds} passes)", shared.generation.load(Acquire));
+        shelf.lock().ended(note);
     }
 }
 

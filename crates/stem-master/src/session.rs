@@ -176,6 +176,9 @@ pub(crate) struct Hold {
     pub(crate) worker: u64,
     /// Workers of this instance still running: one let go may still hold its lists.
     pub(crate) running: u32,
+    /// How the last workers ended, and failed starts (tests read them:
+    /// `StemMaster::worker_ends_for_test`); the last 8.
+    pub(crate) ends: std::collections::VecDeque<String>,
     /// The store's last write meant for the folder went to the holding place instead.
     pub(crate) fell_back: bool,
     /// What the worker last saw of the folders (`look`).
@@ -183,6 +186,14 @@ pub(crate) struct Hold {
 }
 
 impl Hold {
+    /// Notes how a worker ended, or a start failed (`ends`).
+    pub(crate) fn ended(&mut self, note: String) {
+        if self.ends.len() == 8 {
+            self.ends.pop_front();
+        }
+        self.ends.push_back(note);
+    }
+
     /// What the instance's record says now; `None` while it has neither an identifier nor an answer.
     pub(crate) fn record(&self) -> Option<Record> {
         if self.place.identifier.is_none() && self.answer == Answer::NotAsked {
