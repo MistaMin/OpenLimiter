@@ -1981,12 +1981,29 @@ fn an_approved_path_with_another_folder_is_named_and_can_be_approved_again() {
     std::fs::create_dir_all(&folder).unwrap();
     until(&mut m, "the page is told the folder there is another", |m| {
         let view = m.storage().view();
-        view.unreachable == std::slice::from_ref(&folder) && view.changed == view.unreachable
+        view.unreachable == std::slice::from_ref(&folder) && view.changed.iter().map(|(path, _)| path).eq(view.unreachable.iter())
     });
+    // Refused when the folder at the path is not the one the page showed: another put there since.
+    let shown = storage.view();
+    let second = scratch("reapprove-folder-second");
+    std::fs::rename(&folder, &second).unwrap();
+    std::fs::create_dir_all(&folder).unwrap();
+    storage.reapprove_folder(&shown);
+    until(&mut m, "refused: another folder is there than the one shown", |m| m.storage().view().note.as_deref().is_some_and(|note| note.contains("not approved again") && note.contains("than the one shown")));
+    until(&mut m, "the page is told the folder there now", |m| m.storage().view().changed.first().is_some_and(|(_, seen)| *seen != shown.changed[0].1));
     storage.reapprove_folder(&storage.view());
     until(&mut m, "approved again", |m| m.storage().view().unreachable.is_empty() && m.storage().view().note.as_deref().is_some_and(|note| note.starts_with("Approved")));
+    // Refused when the path is not approved any more at the order (forgotten just before).
+    let third = scratch("reapprove-folder-third");
+    std::fs::rename(&folder, &third).unwrap();
+    std::fs::create_dir_all(&folder).unwrap();
+    until(&mut m, "another folder there again", |m| !m.storage().view().changed.is_empty());
+    let shown = storage.view();
+    storage.forget_folder(&shown);
+    storage.reapprove_folder(&shown);
+    until(&mut m, "refused: not approved any more", |m| m.storage().view().note.as_deref().is_some_and(|note| note.contains("not approved any more")));
     drop(m);
-    for dir in [home, folder, before] {
+    for dir in [home, folder, before, second, third] {
         let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -31,8 +31,9 @@ pub(crate) enum Order {
     Approve { folder: Option<PathBuf>, identifier: Option<[u8; 12]> },
     /// Forget the approval of a folder that cannot be reached.
     Forget { folder: PathBuf },
-    /// Approve the folder now at an approved path that holds another folder than the one approved.
-    Reapprove { folder: PathBuf },
+    /// Approve the folder now at an approved path that holds another folder than the one approved,
+    /// if it is still the one the look saw there (`seen`, its identity).
+    Reapprove { folder: PathBuf, seen: String },
 }
 
 /// What the worker last saw of the folders on disk, for the page: `Storage::view` only copies it.
@@ -41,8 +42,9 @@ pub(crate) struct Look {
     folder: Option<PathBuf>,
     state: FolderState,
     unreachable: Vec<PathBuf>,
-    /// Of `unreachable`, the paths that are there: another folder than the one approved is at them.
-    changed: Vec<PathBuf>,
+    /// Of `unreachable`, the paths that are there: another folder than the one approved is at them;
+    /// with what it saw there (its identity).
+    changed: Vec<(PathBuf, String)>,
 }
 
 /// Looks at the place's folder and the approved folders on disk. The worker's thread only: on a
@@ -59,7 +61,7 @@ pub(crate) fn look(home: Option<&Path>, folder: Option<PathBuf>) -> Look {
     };
     store::counted();
     let unreachable: Vec<PathBuf> = home.map(store::unreachable_approved).unwrap_or_default();
-    let changed = unreachable.iter().filter(|folder| store::reachable(folder)).cloned().collect();
+    let changed = unreachable.iter().filter(|folder| store::reachable(folder)).filter_map(|folder| Some((folder.clone(), store::identity(folder)?))).collect();
     Look { folder, state, unreachable, changed }
 }
 
@@ -138,10 +140,10 @@ pub(crate) fn forget(shelf: &Shelf, folder: &Path) -> Option<String> {
 
 /// "Approve again", on the worker: the folder now at an approved path that held another folder is
 /// approved in place of the one recorded (`store::reapprove`).
-pub(crate) fn reapprove(shelf: &Shelf, folder: &Path) -> Option<String> {
+pub(crate) fn reapprove(shelf: &Shelf, folder: &Path, seen: &str) -> Option<String> {
     let home = shelf.lock().place.home.clone()?;
     let name = place_name(&Some(folder.to_path_buf()));
-    Some(match store::reapprove(&home, folder) {
+    Some(match store::reapprove(&home, folder, seen) {
         Ok(()) => format!("Approved the folder {name} again: its lists count from now on"),
         Err(error) => format!("The folder {name} was not approved again: {error}"),
     })
@@ -395,8 +397,17 @@ pub struct StorageView {
     pub unreachable: Vec<PathBuf>,
     /// Of `unreachable`, the paths that are there but hold another folder than the one approved (the
     /// same folder after its drive was attached again, or another one): the page offers Approve
-    /// again beside Forget.
-    pub changed: Vec<PathBuf>,
+    /// again beside Forget. With what the look saw there: Approve again approves only that.
+    pub changed: Vec<(PathBuf, String)>,
+}
+
+impl StorageView {
+    /// The approved folder the page names while one is not reached: one with another folder at its
+    /// path first (Approve again settles it, at no cost), else the first that cannot be reached.
+    /// Forget folder and Approve again act on it; the next is named once it is settled.
+    pub fn named_folder(&self) -> Option<&PathBuf> {
+        self.changed.first().map(|(folder, _)| folder).or(self.unreachable.first())
+    }
 }
 
 impl Storage {
@@ -506,21 +517,21 @@ impl Storage {
         self.0.lock().orders.push(Order::Remove { folder: shown.folder.clone(), identifier: shown.identifier });
     }
 
-    /// "Forget folder": the approval of the first folder `shown` named as unreachable goes, if it
+    /// "Forget folder": the approval of the folder `shown` named (`StorageView::named_folder`) goes, if it
     /// still cannot be reached. No file is removed or moved; if the folder comes back, the page asks
     /// about it again. The note says what was done.
     pub fn forget_folder(&self, shown: &StorageView) {
-        if let Some(folder) = shown.unreachable.first() {
+        if let Some(folder) = shown.named_folder() {
             self.0.lock().orders.push(Order::Forget { folder: folder.clone() });
         }
     }
 
-    /// "Approve again": the first folder `shown` named as unreachable, if the page said another
-    /// folder is at its path (`StorageView::changed`): the folder there now is approved in its place.
+    /// "Approve again": the first folder `shown` said another folder is at (`StorageView::changed`,
+    /// the one it names): the folder there is approved in its place, if it is still the one seen.
     /// The note says what was done.
     pub fn reapprove_folder(&self, shown: &StorageView) {
-        if let Some(folder) = shown.unreachable.first().filter(|folder| shown.changed.contains(folder)) {
-            self.0.lock().orders.push(Order::Reapprove { folder: folder.clone() });
+        if let Some((folder, seen)) = shown.changed.first() {
+            self.0.lock().orders.push(Order::Reapprove { folder: folder.clone(), seen: seen.clone() });
         }
     }
 

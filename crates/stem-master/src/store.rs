@@ -880,7 +880,7 @@ fn drive_identity(folder: &Path) -> Option<String> {
 }
 
 /// What `folder` is now, as an approval records it: its marker, else where it is on its drive.
-fn identity(folder: &Path) -> Option<String> {
+pub(crate) fn identity(folder: &Path) -> Option<String> {
     fs::metadata(folder).ok().filter(fs::Metadata::is_dir)?;
     marker(folder).or_else(|| Some(format!("d:{}", drive_identity(folder)?)))
 }
@@ -994,8 +994,9 @@ pub(crate) fn unreachable_approved(home: &Path) -> Vec<PathBuf> {
 /// "Approve again": the folder now at `folder`, an approved path that holds another folder than
 /// the one approved (the same folder after its drive was attached again, or another the user
 /// takes), is approved in place of the one recorded. Kept at its canonical path, as `approve`
-/// keeps it; the path's own approval goes. Refused once the path is not approved any more.
-pub(crate) fn reapprove(home: &Path, folder: &Path) -> io::Result<()> {
+/// keeps it; the path's own approval goes. Refused once the path is not approved any more, and
+/// when the folder there is not the one the page showed (`seen`, its `identity` as the look saw it).
+pub(crate) fn reapprove(home: &Path, folder: &Path, seen: &str) -> io::Result<()> {
     counted();
     let canonical = fs::canonicalize(folder)?;
     let text = canonical.to_str().filter(|text| !text.contains(['\n', '\r', '\t'])).ok_or_else(|| io::Error::other("the folder's name is not text"))?;
@@ -1004,6 +1005,10 @@ pub(crate) fn reapprove(home: &Path, folder: &Path) -> io::Result<()> {
     let all = approvals(home);
     if !all.iter().any(|(path, _)| path == folder) {
         return Err(io::Error::other("it is not approved any more"));
+    }
+    // Another folder put there since the page showed it is not approved by it.
+    if identity(&canonical).as_deref() != Some(seen) {
+        return Err(io::Error::other("another folder is there than the one shown"));
     }
     // Its marker, or a new one: the path's own approval, going now, does not count.
     let others: Vec<(PathBuf, String)> = all.iter().filter(|(path, _)| path != folder).cloned().collect();

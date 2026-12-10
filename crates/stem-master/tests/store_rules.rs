@@ -1409,11 +1409,13 @@ fn approve_again_takes_the_folder_an_approved_path_leads_to_now() {
     fs::create_dir(dir.0.join("now")).unwrap();
     std::os::unix::fs::symlink(dir.0.join("now"), &folder).unwrap();
     assert_eq!(unreachable_approved(&home), std::slice::from_ref(&folder));
-    reapprove(&home, &folder).unwrap();
+    assert!(reapprove(&home, &folder, "d:0:0").is_err(), "approved again though another folder is there than the one seen");
+    let seen = identity(&folder).unwrap();
+    reapprove(&home, &folder, &seen).unwrap();
     assert!(unreachable_approved(&home).is_empty(), "the path still counts as not reached");
     assert_eq!(approved_folders(&home), [fs::canonicalize(dir.0.join("now")).unwrap()]);
     assert!(is_approved(&home, &folder));
-    assert!(reapprove(&home, &dir.0.join("session-away")).is_err(), "a path not approved is not approved by it");
+    assert!(reapprove(&home, &dir.0.join("session-away"), &seen).is_err(), "a path not approved is not approved by it");
 }
 
 /// Copies the files of `from` into a new folder `to`, as a restore or a copy back gives.

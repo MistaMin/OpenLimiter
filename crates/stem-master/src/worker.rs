@@ -913,7 +913,7 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
                 (Order::Choose { folder }, _) => session::choose(&shelf, folder),
                 (Order::Approve { folder, identifier }, _) => session::approve(&shelf, folder, identifier),
                 (Order::Forget { folder }, _) => session::forget(&shelf, &folder),
-                (Order::Reapprove { folder }, _) => session::reapprove(&shelf, &folder),
+                (Order::Reapprove { folder, seen }, _) => session::reapprove(&shelf, &folder, &seen),
                 (Order::Remove { folder, identifier }, Some(open)) if identifier == Some(open.identifier) && shown(&folder, open) => Some(session::removal_note(open.remove(), &store::unreachable_approved(open.home()))),
                 (Order::RemoveUnused { folder }, Some(open)) if folder.is_some() && shown(&folder, open) => Some(session::removal_note(open.remove_unused(), &store::unreachable_approved(open.home()))),
                 _ => Some(session::PLACE_CHANGED.to_string()),

@@ -766,10 +766,10 @@ fn storage_line(view: &StorageView) -> (String, bool, Vec<(&'static str, Answer)
     };
     // An approved folder that cannot be reached: Remove and Clean up would remove nothing, so the
     // line says why and offers to forget it instead.
-    let (text, warn, buttons) = match view.unreachable.first() {
+    let (text, warn, buttons) = match view.named_folder() {
         Some(gone) if buttons.iter().any(|b| matches!(b.1, Answer::Remove | Answer::CleanUp)) => {
             let mut kept: Vec<(&'static str, Answer)> = buttons.into_iter().filter(|b| !matches!(b.1, Answer::Remove | Answer::CleanUp)).collect();
-            let there = view.changed.contains(gone);
+            let there = view.changed.iter().any(|(path, _)| path == gone);
             if there {
                 kept.push(("Approve again", Answer::Reapprove));
             }
@@ -1307,10 +1307,20 @@ mod tests {
         }
         // Another folder at the approved path (the drive attached again, or another folder): the
         // line says it is there, and offers Approve again beside Forget folder.
-        view.changed = view.unreachable.clone();
+        view.changed = view.unreachable.iter().map(|path| (path.clone(), "m:0".to_string())).collect();
         let (text, warn, _) = storage_line(&view);
         assert!(warn && text.contains("\"Gone Stems\" is there, but it is not the folder approved") && !text.contains("cannot be reached"), "{text}");
         assert_eq!(labels(storage_line(&view)), ["Change", "Approve again", "Forget folder"]);
+        view.changed.clear();
+        // A changed path behind a missing one: the changed one is named first (Approve again
+        // settles it at no cost); the missing one is named once it is settled.
+        view.unreachable = vec!["/Volumes/Old Drive/Gone Stems".into(), "/Volumes/Music/Moved Stems".into()];
+        view.changed = vec![("/Volumes/Music/Moved Stems".into(), "m:0".into())];
+        let (text, _, _) = storage_line(&view);
+        assert!(text.contains("\"Moved Stems\" is there"), "{text}");
+        assert_eq!(labels(storage_line(&view)), ["Change", "Approve again", "Forget folder"]);
+        assert_eq!(view.named_folder(), Some(&"/Volumes/Music/Moved Stems".into()));
+        view.unreachable = vec!["/Volumes/Old Drive/Gone Stems".into()];
         view.changed.clear();
         view.folder_state = FolderState::Missing;
         assert_eq!(labels(storage_line(&view)), ["Locate", "This computer"], "no Remove offered: nothing to replace");
