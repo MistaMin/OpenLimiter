@@ -457,12 +457,20 @@ impl Multiband {
         self.retarget(t);
     }
 
-    /// A band count or slope write while a figure is told: the figure is the wanted settings', now.
+    /// A band count or slope write while a figure is told, or with the linear-phase crossover (whose
+    /// new path takes over 100 ms to fill): the figure is the wanted settings', now.
     pub(crate) fn topology_written(&mut self) {
         let figure = self.figure_for(self.zero_want, self.bands_want, self.slope_want);
-        if figure != self.told.figure {
+        if figure != self.latency() {
             self.zero_written();
         }
+    }
+
+    /// With the linear-phase crossover, a band count or slope write the paths have not taken whose
+    /// figure is not theirs. Called with `paths[0]` at the wanted Zero Latency setting, where
+    /// `figure_for` changes no path.
+    pub(crate) fn linear_figure_pending(&mut self) -> bool {
+        self.paths[0].linear.is_some() && self.figure_for(self.zero_want, self.bands_want, self.slope_want) != self.paths[0].latency()
     }
 
     pub(crate) fn go_idle(&mut self) {
@@ -637,6 +645,138 @@ impl Multiband {
             };
             if !told.join && told.len == 0 && told.count == 1 && settled && self.exact_lat() == Some(told.figure) {
                 self.go_idle();
+            }
+        }
+    }
+}
+
+/// Band count and slope writes with the linear-phase crossover, read inside (`TRACE`).
+#[cfg(test)]
+mod linear_topology {
+    use super::*;
+
+    fn param(id: &str) -> usize {
+        PARAMS.iter().position(|p| p.id == id).unwrap_or_else(|| panic!("no parameter {id}"))
+    }
+
+    /// The programme of `tests/told_sequences.rs`.
+    fn programme(n: usize, rate: f32, right: bool) -> Vec<f32> {
+        const TONES: [f64; 8] = [137.0, 293.0, 521.0, 953.0, 1789.0, 3371.0, 6173.0, 9_777.0];
+        (0..n)
+            .map(|i| {
+                let t = i as f64 / f64::from(rate);
+                TONES.iter().enumerate().map(|(k, hz)| 0.06 * (std::f64::consts::TAU * hz * t + k as f64 * if right { 2.3 } else { 1.7 }).sin()).sum::<f64>() as f32
+            })
+            .collect()
+    }
+
+    /// Hard compression in every band (about 19 dB of gain reduction), three bands; with `unequal`
+    /// band 4 looks 8 ms further ahead than the others.
+    fn setup(unequal: bool) -> Vec<(usize, f32)> {
+        let mut setup: Vec<(usize, f32)> = (1..=MAX_BANDS).flat_map(|band| [(param(&format!("b{band}.comp.threshold")), -40.0), (param(&format!("b{band}.comp.ratio")), 8.0)]).collect();
+        setup.push((P_BAND_COUNT, 2.0));
+        if unequal {
+            setup.push((param("b4.comp.lookahead"), 8.0));
+        }
+        setup
+    }
+
+    fn module(setup: &[(usize, f32)], rate: f32, block: usize) -> Multiband {
+        let mut m = Multiband::default();
+        m.set_linear_phase(true);
+        for &(index, value) in setup {
+            m.set_param(index, value);
+        }
+        m.prepare(rate, block.max(256));
+        m
+    }
+
+    /// Runs the programme at 48 kHz with writes (samples after 0.25 s) in blocks of `block`.
+    /// Returns the trace, whether a figure was ever told, and the first write after which
+    /// `latency()` was not that of a fresh module with the settings so far.
+    fn run(block: usize, setup: &[(usize, f32)], writes: &[(usize, usize, f32)]) -> (Trace, bool, Option<usize>) {
+        let rate = 48_000.0;
+        let mut m = module(setup, rate, block);
+        let at = (0.25 * rate) as usize;
+        let n = at + (0.3 * rate) as usize;
+        let mut left = programme(n, rate, false);
+        let mut right = programme(n, rate, true);
+        TRACE.with(|x| x.set(Trace::default()));
+        let mut settings = setup.to_vec();
+        let (mut start, mut next, mut told, mut wrong) = (0, 0, false, None);
+        while start < n {
+            while next < writes.len() && at + writes[next].0 <= start {
+                m.set_param(writes[next].1, writes[next].2);
+                settings.push((writes[next].1, writes[next].2));
+                if wrong.is_none() && m.latency() != module(&settings, rate, block).latency() {
+                    wrong = Some(next);
+                }
+                next += 1;
+            }
+            let mut end = (start + block).min(n);
+            if next < writes.len() {
+                end = end.min(at + writes[next].0);
+            }
+            told |= m.told.active;
+            m.process(&mut left[start..end], &mut right[start..end]);
+            start = end;
+        }
+        (TRACE.with(|x| x.get()), told, wrong)
+    }
+
+    /// Unequal look-aheads under hard compression: one band more, one band less, the slope with
+    /// it, a reversal 0.5 to 60 ms into the switch and sweeps of eight writes 1 to 9 ms apart,
+    /// blocks of 32 to 2048. The figure is told at each write, and the unprocessed input never has
+    /// weight.
+    #[test]
+    fn linear_band_count_and_slope_writes_never_hear_the_input() {
+        let ms = |x: f32| (x * 48.0) as usize;
+        let mut sequences: Vec<Vec<(usize, usize, f32)>> = vec![
+            vec![(0, P_BAND_COUNT, 3.0)],
+            vec![(0, P_BAND_COUNT, 3.0), (0, P_XOVER_SLOPE, 2.0)],
+            vec![(0, P_BAND_COUNT, 3.0), (ms(150.0), P_BAND_COUNT, 2.0)],
+            vec![(0, P_BAND_COUNT, 3.0), (ms(150.0), P_BAND_COUNT, 2.0), (ms(170.0), P_XOVER_SLOPE, 2.0)],
+        ];
+        for back in [0.5f32, 3.0, 8.0, 20.0, 60.0] {
+            sequences.push(vec![(0, P_BAND_COUNT, 3.0), (ms(back), P_BAND_COUNT, 2.0)]);
+            sequences.push(vec![(0, P_BAND_COUNT, 3.0), (ms(150.0), P_BAND_COUNT, 2.0), (ms(150.0 + back), P_BAND_COUNT, 3.0)]);
+        }
+        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+        for _ in 0..if cfg!(debug_assertions) { 3 } else { 12 } {
+            let mut t = 0;
+            let mut sweep = Vec::new();
+            for _ in 0..8 {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                let index = if seed.is_multiple_of(3) { P_XOVER_SLOPE } else { P_BAND_COUNT };
+                let value = ((seed >> 8) % if index == P_BAND_COUNT { 6 } else { 3 }) as f32;
+                sweep.push((t, index, value));
+                t += ms(1.0 + ((seed >> 20) % 9) as f32);
+            }
+            sequences.push(sweep);
+        }
+        let mut told = 0;
+        for block in [32usize, 64, 256, 2048] {
+            for writes in &sequences {
+                let (trace, active, wrong) = run(block, &setup(true), writes);
+                assert_eq!(trace.dry, 0, "block {block}, {writes:?}: the unprocessed input had weight in {} samples", trace.dry);
+                assert_eq!(wrong, None, "block {block}, {writes:?}: the figure after this write was not the settings'");
+                told += usize::from(active);
+            }
+        }
+        assert!(told > 0, "no write told a figure: the test sees nothing");
+    }
+
+    /// Equal look-aheads: band count and slope writes tell nothing (the paths switch as they always
+    /// did) and never play the unprocessed input.
+    #[test]
+    fn linear_equal_figure_writes_tell_nothing() {
+        for block in [32usize, 256, 2048] {
+            for writes in [&[(0, P_BAND_COUNT, 3.0)][..], &[(0, P_XOVER_SLOPE, 2.0)], &[(0, P_BAND_COUNT, 0.0), (300, P_XOVER_SLOPE, 0.0), (700, P_BAND_COUNT, 5.0)]] {
+                let (trace, active, wrong) = run(block, &setup(false), writes);
+                assert!(!active, "block {block}, {writes:?}: a figure was told");
+                assert_eq!((trace.dry, trace.offset_samples, wrong), (0, 0, None), "block {block}, {writes:?}");
             }
         }
     }

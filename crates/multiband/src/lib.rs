@@ -1187,8 +1187,9 @@ impl Module for Multiband {
     fn reset(&mut self) {
         self.keep_newest();
         // A Zero Latency write the paths have not taken yet is taken now, so that the figure after
-        // `reset` is the settings'. A pending band count or slope write waits as before.
-        if self.paths[0].zero != self.zero_want {
+        // `reset` is the settings'. With the linear-phase crossover so is a pending band count or
+        // slope write that moves the figure (it was told at the write); otherwise one waits as before.
+        if self.paths[0].zero != self.zero_want || self.linear_figure_pending() {
             self.apply_wanted();
         }
         self.paths[0].reset();
@@ -1241,7 +1242,7 @@ impl Module for Multiband {
             self.apply_wanted();
         } else if zero_changed {
             self.zero_written();
-        } else if self.told.active {
+        } else if self.told.active || self.paths[0].linear.is_some() {
             self.topology_written();
         }
     }

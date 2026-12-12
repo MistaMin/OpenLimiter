@@ -742,3 +742,136 @@ fn the_unprocessed_input_is_never_heard_under_gain_reduction() {
     }
     assert!(failures.is_empty(), "{} of them:\n{}", failures.len(), failures.join("\n"));
 }
+
+/// Plays the programme of `switch` with the linear-phase crossover in mixed blocks, writes at
+/// milliseconds after 0.25 s. Returns the worst and the samples in whose block `latency()` was not
+/// the figure of the settings written so far.
+fn linear_told(rate: f32, setup: &[(usize, f32)], writes: &[Write]) -> (Worst, usize) {
+    let at = (0.25 * rate) as usize;
+    let n = at + (0.35 * rate) as usize;
+    let writes: Vec<WriteAt> = writes.iter().map(|&(ms, index, value)| (at + (ms * 1e-3 * rate) as usize, index, value)).collect();
+    let mut m = module(true, setup);
+    m.prepare(rate, MAX_BLOCK);
+    let mut out = [programme(n, rate, false), programme(n, rate, true)];
+    let [left, right] = &mut out;
+    let mut settings = setup.to_vec();
+    let mut want = m.latency();
+    let (mut start, mut k, mut next, mut late) = (0, 0, 0, 0);
+    while start < n {
+        while let Some(&(when, index, value)) = writes.get(next) {
+            if when > start {
+                break;
+            }
+            m.set_param(index, value);
+            settings.push((index, value));
+            want = figure(rate, true, &settings);
+            next += 1;
+        }
+        let mut len = BLOCKS[k % BLOCKS.len()].min(n - start);
+        if let Some(&(when, _, _)) = writes.get(next) {
+            len = len.min(when - start);
+        }
+        if m.latency() != want {
+            late += len;
+        }
+        m.process(&mut left[start..start + len], &mut right[start..start + len]);
+        start += len;
+        k += 1;
+    }
+    (measure(&out, at, rate), late)
+}
+
+/// Band 4 looks 8 ms further ahead than the others: four bands have a longer figure than three.
+fn unequal(bands: f32) -> Vec<(usize, f32)> {
+    vec![(P_BAND_COUNT, bands), (param("b4.gate.lookahead"), 8.0)]
+}
+
+/// With the linear-phase crossover and unequal look-aheads, a band count write that adds or takes
+/// away the band looking furthest ahead, a slope write with it or after it, a reversal during the
+/// switch and a sweep of writes 7 ms apart tell the wanted settings' figure in the write's block and
+/// in every block after it (the figure used to stay until the new path had filled: about 107 ms at
+/// 48 kHz), at 44.1 to 384 kHz in mixed blocks; the audio neither drops nor clicks.
+#[test]
+fn linear_band_count_and_slope_writes_are_told_at_once() {
+    let sequences: [(&str, f32, &[Write]); 6] = [
+        ("one band more", 2.0, &[(0.0, P_BAND_COUNT, 3.0)]),
+        ("one band less", 3.0, &[(0.0, P_BAND_COUNT, 2.0)]),
+        ("one band more and the slope", 2.0, &[(0.0, P_BAND_COUNT, 3.0), (0.0, P_XOVER_SLOPE, 2.0)]),
+        ("one band less, the slope 20 ms later", 3.0, &[(0.0, P_BAND_COUNT, 2.0), (20.0, P_XOVER_SLOPE, 2.0)]),
+        ("one band more, back 30 ms later", 2.0, &[(0.0, P_BAND_COUNT, 3.0), (30.0, P_BAND_COUNT, 2.0)]),
+        ("a sweep 7 ms apart", 2.0, &[(0.0, P_BAND_COUNT, 3.0), (7.0, P_BAND_COUNT, 1.0), (14.0, P_XOVER_SLOPE, 2.0), (21.0, P_BAND_COUNT, 4.0), (28.0, P_BAND_COUNT, 2.0)]),
+    ];
+    let mut failures = Vec::new();
+    for rate in [44_100.0f32, 48_000.0, 96_000.0, 384_000.0] {
+        assert!(figure(rate, true, &unequal(3.0)) > figure(rate, true, &unequal(2.0)), "{rate} Hz: the look-aheads are not unequal");
+        for (name, bands, writes) in sequences {
+            let (got, late) = linear_told(rate, &unequal(bands), writes);
+            if late > 0 {
+                failures.push(format!("{rate} Hz, {name}: the figure was late for {late} samples"));
+            }
+            check(&format!("{rate} Hz, {name}"), got, STEP_DYNAMICS, &mut failures);
+        }
+    }
+    assert!(failures.is_empty(), "{} of them:\n{}", failures.len(), failures.join("\n"));
+}
+
+/// With the linear-phase crossover and equal look-aheads, band count and slope writes leave the
+/// figure where it is in every block, and the audio neither drops nor clicks.
+#[test]
+fn linear_equal_figure_writes_keep_the_figure() {
+    let mut failures = Vec::new();
+    for rate in [44_100.0f32, 96_000.0] {
+        for writes in [&[(0.0, P_BAND_COUNT, 3.0)][..], &[(0.0, P_XOVER_SLOPE, 2.0)], &[(0.0, P_BAND_COUNT, 1.0), (7.0, P_XOVER_SLOPE, 0.0), (14.0, P_BAND_COUNT, 4.0)]] {
+            let setup = [(P_BAND_COUNT, 2.0)];
+            let (got, late) = linear_told(rate, &setup, writes);
+            assert_eq!(figure(rate, true, &setup), figure(rate, true, &[(P_BAND_COUNT, 4.0)]), "the look-aheads are not equal");
+            if late > 0 {
+                failures.push(format!("{rate} Hz, {writes:?}: the figure moved for {late} samples"));
+            }
+            check(&format!("{rate} Hz, {writes:?}"), got, STEP_DYNAMICS, &mut failures);
+        }
+    }
+    assert!(failures.is_empty(), "{} of them:\n{}", failures.len(), failures.join("\n"));
+}
+
+/// With the linear-phase crossover and unequal look-aheads, `reset` at any point of a band count
+/// switch (one band more, one band less, one band more and back) tells the wanted settings' figure
+/// and plays exactly as a fresh module reset at those settings.
+#[test]
+fn linear_reset_mid_switch_is_a_fresh_start() {
+    let rate = 48_000.0;
+    let ms = |ms: f32| (ms * 1e-3 * rate) as usize;
+    for (name, from, writes) in [("one band more", 2.0f32, &[(0.0f32, 3.0f32)][..]), ("one band less", 3.0, &[(0.0, 2.0)]), ("one band more and back", 2.0, &[(0.0, 3.0), (3.0, 2.0)])] {
+        for phase in [0.5f32, 1.0, 4.0, 7.0, 12.0, 30.0, 60.0, 110.0, 200.0] {
+            let setup = unequal(from);
+            let at = (0.25 * rate) as usize;
+            let len = at + ms(phase);
+            let played: Vec<WriteAt> = writes.iter().map(|&(t, value)| (at + ms(t), P_BAND_COUNT, value)).filter(|w| w.0 < len).collect();
+            let mut m = module(true, &setup);
+            m.prepare(rate, MAX_BLOCK);
+            let mut before = [programme(len, rate, false), programme(len, rate, true)];
+            let [left, right] = &mut before;
+            play(&mut m, rate, true, &setup, &played, left, right);
+            let mut settled = setup.clone();
+            settled.extend(played.iter().map(|&(_, index, value)| (index, value)));
+            m.reset();
+            let mut fresh = module(true, &settled);
+            fresh.prepare(rate, MAX_BLOCK);
+            fresh.reset();
+            assert_eq!(m.latency(), fresh.latency(), "{name}, reset {phase} ms after: the figure");
+            let n = ms(300.0);
+            let mut a = [programme(n, rate, false), programme(n, rate, true)];
+            let mut b = a.clone();
+            let [al, ar] = &mut a;
+            let [bl, br] = &mut b;
+            for start in (0..n).step_by(MAX_BLOCK) {
+                let end = (start + MAX_BLOCK).min(n);
+                m.process(&mut al[start..end], &mut ar[start..end]);
+                fresh.process(&mut bl[start..end], &mut br[start..end]);
+                assert_eq!(m.latency(), fresh.latency(), "{name}, reset {phase} ms after: the figure at {end}");
+            }
+            let first = (0..n).find(|&i| al[i].to_bits() != bl[i].to_bits() || ar[i].to_bits() != br[i].to_bits());
+            assert_eq!(first, None, "{name}, reset {phase} ms after: differs from a fresh reset from sample {first:?}");
+        }
+    }
+}
