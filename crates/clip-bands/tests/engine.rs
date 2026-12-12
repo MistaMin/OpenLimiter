@@ -487,8 +487,8 @@ fn latency_writes_render_identically_at_block_sizes_1_and_4096() {
 }
 
 /// Turning Zero Latency on leaves one silent sample between the fades at 48 kHz.
-/// Turning it off or changing anti-aliasing or oversampling clears the delay lines,
-/// leaving about 2.7 ms of silence and then a tick, as before.
+/// Turning it off or changing anti-aliasing or oversampling empties the clippers and their delay
+/// lines: the dip then stays at zero for the new latency as well and fades in without a tick.
 #[test]
 fn enabling_zero_latency_leaves_one_silent_sample_between_the_fades() {
     const RATE: f32 = 48_000.0;
@@ -520,5 +520,157 @@ fn enabling_zero_latency_leaves_one_silent_sample_between_the_fades() {
             }
         }
         assert_eq!(worst, 1, "block {block}: silent samples between the fades");
+    }
+}
+
+/// A parameter's id and the value written to it.
+type Write = (&'static str, f32);
+
+/// The latency of the linear-phase crossover alone: what the module reports in Zero Latency mode.
+fn linear_latency(rate: f32) -> usize {
+    let mut m = ClipBands::default();
+    m.set_param(P_ZERO_LATENCY, 1.0);
+    m.set_linear_phase(true);
+    m.prepare(rate, 64);
+    m.latency()
+}
+
+/// Two quiet sines (220 Hz left, 330 Hz right; nothing clips) through one instance, in calls of
+/// `block` samples that also end at every write. Returns both outputs and the clippers' part of
+/// the latency after the last write.
+fn sines_through_writes(
+    rate: f32,
+    block: usize,
+    linear: bool,
+    setup: &[Write],
+    writes: &[(usize, Write)],
+    n: usize,
+) -> (Vec<f32>, Vec<f32>, usize) {
+    let mut m = ClipBands::default();
+    for &(id, v) in setup {
+        set_by_id(&mut m, id, v);
+    }
+    m.set_linear_phase(linear);
+    m.prepare(rate, block);
+    let w = std::f32::consts::TAU / rate;
+    let mut l: Vec<f32> = (0..n).map(|i| 0.25 * (220.0 * w * i as f32).sin()).collect();
+    let mut r: Vec<f32> = (0..n).map(|i| 0.2 * (330.0 * w * i as f32).cos()).collect();
+    let mut at = 0;
+    while at < n {
+        for &(when, (id, v)) in writes {
+            if when == at {
+                set_by_id(&mut m, id, v);
+            }
+        }
+        let next_write = writes.iter().map(|w| w.0).filter(|&when| when > at).min().unwrap_or(n);
+        let end = next_write.min(at + block).min(n);
+        m.process(&mut l[at..end], &mut r[at..end]);
+        at = end;
+    }
+    let late = m.latency() - if linear { linear_latency(rate) } else { 0 };
+    (l, r, late)
+}
+
+fn largest_step(x: &[f32]) -> f32 {
+    x.windows(2).fold(0.0f32, |m, w| m.max((w[1] - w[0]).abs()))
+}
+
+fn longest_silence(x: &[f32]) -> usize {
+    let (mut run, mut longest) = (0usize, 0usize);
+    for v in x {
+        run = if *v == 0.0 { run + 1 } else { 0 };
+        longest = longest.max(run);
+    }
+    longest
+}
+
+fn first_difference(a: (&[f32], &[f32]), b: (&[f32], &[f32])) -> Option<usize> {
+    (0..a.0.len()).find(|&i| a.0[i].to_bits() != b.0[i].to_bits() || a.1[i].to_bits() != b.1[i].to_bits())
+}
+
+/// No step between neighbouring samples of `x[write_at..]` is larger than the playing signal's
+/// own largest step plus what the 5 ms fade adds per sample at the signal's peak. A fade that
+/// meets the signal part of the way up (the tick) steps by a large part of the peak at once.
+fn assert_no_tick(x: &[f32], write_at: usize, rate: f32, what: &str) {
+    let before = &x[write_at - 2048..write_at];
+    let bound = largest_step(before) + peak(before) / (0.005 * rate);
+    let step = largest_step(&x[write_at..]);
+    assert!(step <= 1.25 * bound, "{what}: a step of {step}, {} times the bound {bound}", step / bound);
+}
+
+/// The first write is at a multiple of 4096 samples that leaves the signal time to come out whole.
+fn first_write_at(rate: f32, linear: bool) -> usize {
+    let lin = if linear { linear_latency(rate) } else { 0 };
+    (lin + 4096).div_ceil(4096) * 4096
+}
+
+const TICK_RATES: [f32; 4] = [44_100.0, 48_000.0, 96_000.0, 192_000.0];
+
+/// A latency switch empties the clippers and their delay lines at the bottom of the dip, so for
+/// the new latency nothing comes out of them. The dip stays at zero for that long (the bottom
+/// sample and the new latency are silent) and the fade-in starts with the first whole sample: no
+/// tick, at any rate, block size or crossover, and the same samples at every block size.
+#[test]
+fn a_latency_write_stays_silent_for_the_new_latency_and_fades_in_without_a_tick() {
+    let writes: [(&[Write], Write); 4] = [
+        (&[("zeroLatency", 1.0)], ("zeroLatency", 0.0)),
+        (&[], ("aa", 2.0)),
+        (&[], ("oversampling", 1.0)),
+        (&[], ("zeroLatency", 1.0)),
+    ];
+    for rate in TICK_RATES {
+        for linear in [false, true] {
+            let write_at = first_write_at(rate, linear);
+            let n = write_at + 8192;
+            for (setup, write) in writes {
+                let mut smallest: Option<(Vec<f32>, Vec<f32>)> = None;
+                for block in [1usize, 32, 64, 512, 4096] {
+                    let what = format!("{rate} Hz, linear {linear}, {} = {}, block {block}", write.0, write.1);
+                    let (l, r, late) = sines_through_writes(rate, block, linear, setup, &[(write_at, write)], n);
+                    for x in [&l, &r] {
+                        assert_no_tick(x, write_at, rate, &what);
+                        assert_eq!(longest_silence(&x[write_at..]), late + 1, "{what}: silent samples between the fades");
+                    }
+                    match &smallest {
+                        None => smallest = Some((l, r)),
+                        Some(one) => assert_eq!(first_difference((&one.0, &one.1), (&l, &r)), None, "{what}: differs from block 1"),
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A second latency write that arrives while the dip is held at zero switches at once and holds
+/// the silence anew for its own latency: from the bottom of the dip to the second write, then the
+/// second latency. No tick, and block size 1 renders what block size 4096 renders.
+#[test]
+fn a_latency_write_during_the_held_silence_holds_it_anew_without_a_tick() {
+    let cases: [(&[Write], Write, Write); 3] = [
+        (&[("zeroLatency", 1.0)], ("zeroLatency", 0.0), ("aa", 2.0)),
+        (&[], ("aa", 2.0), ("oversampling", 1.0)),
+        (&[], ("oversampling", 1.0), ("zeroLatency", 1.0)),
+    ];
+    for rate in TICK_RATES {
+        for linear in [false, true] {
+            let write_at = first_write_at(rate, linear);
+            let n = write_at + 8192;
+            for (setup, first, second) in cases {
+                let what = format!("{rate} Hz, linear {linear}, {} = {} then {} = {}", first.0, first.1, second.0, second.1);
+                // The first write alone says where its dip ends and how long it holds.
+                let (alone, _, held) = sines_through_writes(rate, 4096, linear, setup, &[(write_at, first)], n);
+                let bottom = write_at + alone[write_at..].iter().position(|v| *v == 0.0).expect("no dip");
+                assert!(held >= 2, "{what}: nothing to hold after the first write");
+                let again = bottom + 1 + held / 2;
+                let writes = [(write_at, first), (again, second)];
+                let (l1, r1, _) = sines_through_writes(rate, 1, linear, setup, &writes, n);
+                let (l, r, late) = sines_through_writes(rate, 4096, linear, setup, &writes, n);
+                assert_eq!(first_difference((&l1, &r1), (&l, &r)), None, "{what}: block 1 differs from block 4096");
+                for x in [&l, &r] {
+                    assert_no_tick(x, write_at, rate, &what);
+                    assert_eq!(longest_silence(&x[write_at..]), again - bottom + late, "{what}: silent samples between the fades");
+                }
+            }
+        }
     }
 }

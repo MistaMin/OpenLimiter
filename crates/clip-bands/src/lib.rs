@@ -443,6 +443,9 @@ pub struct ClipBands {
     slope_active: Slope,
     dip: f32,
     dip_step: f32,
+    /// Samples the dip stays at zero after a latency switch while playing: for their new latency
+    /// the emptied clippers and delay lines put out nothing, and the fade-in waits for them.
+    dip_hold: usize,
     /// The linear-phase crossover, when it takes the place of `crossover` (`set_linear_phase`).
     linear: Option<Box<LinearCrossover>>,
     /// The input as late as the linear-phase crossover: its full-band reference.
@@ -514,6 +517,7 @@ impl Default for ClipBands {
             slope_active: Slope::Db24,
             dip: 1.0,
             dip_step: 1.0,
+            dip_hold: 0,
             linear: None,
             lin_ref: Default::default(),
             lin_wet: 1.0,
@@ -649,6 +653,11 @@ impl ClipBands {
         for d in self.out_dry.iter_mut().chain(self.pre_delay.iter_mut()) {
             d.clear();
         }
+        // The linear-phase crossover is not emptied here (`lin_hold` covers it when it is), so
+        // only the clippers' latency is waited for.
+        if self.streaming && self.dip <= 0.0 {
+            self.dip_hold = self.twin.latency() + self.out_clip.latency();
+        }
     }
 
     fn total_latency(&self) -> usize {
@@ -737,6 +746,7 @@ impl ClipBands {
         }
         self.snap_audibility();
         self.dip = 1.0;
+        self.dip_hold = 0;
         self.in_gain = self.in_gain_target;
         self.out_gain = self.out_gain_target;
         self.blend = self.blend_target;
@@ -1021,7 +1031,9 @@ impl ClipBands {
         let dip_to = if self.dip_pending() { 0.0 } else { 1.0 };
         for i in 0..n {
             self.out_gain += (self.out_gain_target - self.out_gain) * smooth;
-            if self.dip != dip_to {
+            if self.dip_hold > 0 {
+                self.dip_hold -= 1;
+            } else if self.dip != dip_to {
                 self.dip = if self.dip < dip_to { (self.dip + self.dip_step).min(1.0) } else { (self.dip - self.dip_step).max(0.0) };
             }
             let g = self.out_gain * self.dip;
@@ -1094,6 +1106,7 @@ impl Module for ClipBands {
         }
         self.out_fade = if self.out_on { 1.0 } else { 0.0 };
         self.dip = 1.0;
+        self.dip_hold = 0;
         self.in_gain = self.in_gain_target;
         self.out_gain = self.out_gain_target;
         self.blend = self.blend_target;
@@ -1308,7 +1321,14 @@ mod tests {
             for block in [1usize, 64, 512, 4096] {
                 let (ol, or) = render(block, write_at, id, value, true);
                 let (nl, nr) = render(block, write_at, id, value, false);
-                let past = old_switch(write_at, block) + DIP;
+                // Both switches hold the dip at zero for the new latency before they fade in.
+                let hold = {
+                    let mut m = ClipBands::default();
+                    m.set_param(id, value);
+                    m.prepare(DEFAULT_SAMPLE_RATE, block);
+                    m.latency()
+                };
+                let past = old_switch(write_at, block) + hold + DIP;
                 for i in 0..ol.len() {
                     if i >= write_at && i < past {
                         continue;
