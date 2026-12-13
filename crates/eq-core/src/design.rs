@@ -140,6 +140,7 @@ struct ProtoSection {
 const UNIT_SECTION: ProtoSection = ProtoSection { n: [1.0, 0.0, 0.0], d: [1.0, 0.0, 0.0] };
 
 #[derive(Clone, Copy, PartialEq)]
+#[allow(clippy::enum_variant_names)]
 enum Variable {
     BandPass,
     LowPass,
@@ -232,7 +233,7 @@ fn fractional_sections(order: f64, make: &dyn Fn(usize, &mut [ProtoSection; 10])
         return lo_count;
     }
     let hi_count = make(n + 1, &mut hi);
-    if n % 2 == 0 {
+    if n.is_multiple_of(2) {
         if lo_count < 10 {
             lo[lo_count] = ProtoSection { n: [1.0, 1.0, 0.0], d: [1.0, 1.0, 0.0] };
             lo_count += 1;

@@ -15,10 +15,12 @@
 
 #![allow(clippy::excessive_precision)]
 
+mod batch;
 pub mod dynamics;
 pub mod params;
 
-use dynamics::{Dynamics, Mix, Settings, MAX_SLICE};
+use batch::Batch;
+use dynamics::{Dynamics, Mix, Modes, Settings, MAX_SLICE};
 use eq_core::band::CHUNK;
 use eq_core::engine::{any_solo, BandState, ZlEngine, BANDS};
 use eq_core::fade::LatencyFade;
@@ -84,14 +86,36 @@ impl Delay {
     fn idx(&self, age: usize) -> usize {
         (self.write + DELAY - 1 - age.min(DELAY - 1)) & (DELAY - 1)
     }
+    /// `out[k] = ring[self.idx(oldest - k)]`, `out.len() <= oldest + 1`: while no age is
+    /// clamped the indices run on by one, so at most two copies.
+    fn read(&self, ring: &[f32], oldest: usize, out: &mut [f32]) {
+        if oldest < DELAY {
+            let start = self.idx(oldest);
+            let first = (DELAY - start).min(out.len());
+            let rest = out.len() - first;
+            out[..first].copy_from_slice(&ring[start..start + first]);
+            out[first..].copy_from_slice(&ring[..rest]);
+        } else {
+            for (k, o) in out.iter_mut().enumerate() {
+                *o = ring[self.idx(oldest - k)];
+            }
+        }
+    }
 }
 
 pub struct DynamicEq {
     values: Vec<f32>,
+    /// `states()` as of the last `set_param` (they depend on `values` alone).
+    states_cache: [BandState; BANDS],
+    states_fresh: bool,
     sample_rate: f64,
     prepared: bool,
     engine: Box<ZlEngine>,
     dynamics: Box<[Dynamics; BANDS]>,
+    /// The dynamic bands of a control slice, run side by side.
+    batch: Box<Batch>,
+    /// The detector's copy of a segment (only its first `n` values are read).
+    det: [[f32; CHUNK]; 2],
     delay: Option<Delay>,
     lookahead: usize,
     fade: LatencyFade,
@@ -104,10 +128,14 @@ impl Default for DynamicEq {
     fn default() -> Self {
         DynamicEq {
             values: PARAMS.iter().map(|p| p.default).collect(),
+            states_cache: std::array::from_fn(BandState::new),
+            states_fresh: false,
             sample_rate: 48000.0,
             prepared: false,
             engine: Box::default(),
             dynamics: Box::new([Dynamics::default(); BANDS]),
+            batch: Batch::new(),
+            det: [[0.0; CHUNK]; 2],
             delay: None,
             lookahead: 0,
             fade: LatencyFade::default(),
@@ -180,6 +208,15 @@ impl DynamicEq {
         std::array::from_fn(|i| self.band_state(i))
     }
 
+    /// `states()`, made again only after a parameter has been set.
+    fn fresh_states(&mut self) -> [BandState; BANDS] {
+        if !self.states_fresh {
+            self.states_cache = self.states();
+            self.states_fresh = true;
+        }
+        self.states_cache
+    }
+
     fn wanted_lookahead(&self, params: &[BandState; BANDS], solo: bool) -> usize {
         let n = (LOOKAHEAD_SECONDS * self.sample_rate).round() as usize;
         if self.values[P_LOOKAHEAD_ON] > 0.5 {
@@ -242,7 +279,7 @@ impl DynamicEq {
         zero_non_finite(right);
         let key = key.filter(|(a, b)| a.len() >= n && b.len() >= n);
 
-        let params = self.states();
+        let params = self.fresh_states();
         let solo = any_solo(&params);
         self.engine.set_smoother_targets(&params, solo);
 
@@ -285,8 +322,7 @@ impl DynamicEq {
 
     fn segment(&mut self, params: &[BandState; BANDS], solo: bool, left: &mut [f32], right: &mut [f32], key: Option<(&[f32], &[f32])>) {
         let n = left.len();
-        let mut det_l = [0.0f32; CHUNK];
-        let mut det_r = [0.0f32; CHUNK];
+        let [det_l, det_r] = &mut self.det;
         det_l[..n].copy_from_slice(left);
         det_r[..n].copy_from_slice(right);
         let lookahead = self.lookahead;
@@ -307,6 +343,10 @@ impl DynamicEq {
         let applied_gain = &mut self.applied_gain;
         let applied_threshold = &mut self.applied_threshold;
         let delay = self.delay.as_ref();
+        let batch = &mut *self.batch;
+        // Look-ahead read-out of one control slice, made once per segment.
+        let mut hl = [0.0f32; MAX_SLICE];
+        let mut hr = [0.0f32; MAX_SLICE];
         let mut advance = |pos: usize, count: usize, freq: &[f32; BANDS], q: &[f32; BANDS], out: &mut [f32; BANDS]| {
             for i in 0..BANDS {
                 out[i] = 0.0;
@@ -321,23 +361,15 @@ impl DynamicEq {
                 dy.set_trigger_filter(dfreq, dq);
                 dy.set_relative_filter(clamp_frequency(b.dyn_rel_freq, sr), clamp_q(b.dyn_rel_q));
                 let external = b.dyn_source == 5 && key.is_some();
-                let mut hl = [0.0f32; MAX_SLICE];
-                let mut hr = [0.0f32; MAX_SLICE];
                 let (dl, dr): (&[f32], &[f32]) = match (lookahead > 0, delay) {
                     (true, Some(d)) => {
                         let lead = ((b.dyn_lookahead_ms as f64 * 0.001 * sr).round() as usize).min(lookahead);
                         let extra = lookahead - lead;
-                        for k in 0..count {
-                            let age = (n - 1 - (pos + k)) + extra;
-                            let j = d.idx(age);
-                            if external {
-                                hl[k] = d.kl[j];
-                                hr[k] = d.kr[j];
-                            } else {
-                                hl[k] = d.l[j];
-                                hr[k] = d.r[j];
-                            }
-                        }
+                        // Sample `k` is `n - 1 - (pos + k) + extra` samples old.
+                        let oldest = (n - 1 - pos) + extra;
+                        let (ring_l, ring_r) = if external { (&d.kl, &d.kr) } else { (&d.l, &d.r) };
+                        d.read(ring_l, oldest, &mut hl[..count]);
+                        d.read(ring_r, oldest, &mut hr[..count]);
                         (&hl[..count], &hr[..count])
                     }
                     _ => match key {
@@ -383,11 +415,26 @@ impl DynamicEq {
                     action: b.dyn_action,
                     range_db: b.dyn_range_db,
                 };
-                let g = dy.advance(dl, dr, mix, rel, rel_mix, &s);
+                if count == 0 || !dy.runs() {
+                    let g = dy.advance(dl, dr, mix, rel, rel_mix, &s);
+                    applied_threshold[i] = dy.last_threshold_db();
+                    out[i] = g;
+                    applied_gain[i] = g;
+                    continue;
+                }
+                // `advance` in three steps, the followers of every band at once in the middle.
+                let (rl, rr) = match rel {
+                    Some((a, bk)) if a.len() >= count && bk.len() >= count => (a, bk),
+                    _ => (dl, dr),
+                };
+                let m = Modes { mix, rel_mix, rel_free: s.relative_free };
+                batch.add(i, dy.start(&s), m, s, dl, dr, rl, rr, count.min(MAX_SLICE));
+            }
+            batch.run(count.min(MAX_SLICE), dynamics, |i, g, dy| {
                 applied_threshold[i] = dy.last_threshold_db();
                 out[i] = g;
                 applied_gain[i] = g;
-            }
+            });
         };
         self.engine.process_segment(params, left, right, None, any_dynamic, &mut advance);
         if !any_dynamic {
@@ -440,6 +487,7 @@ impl Module for DynamicEq {
             v = v.round();
         }
         self.values[index] = v;
+        self.states_fresh = false;
     }
 
     /// The latency for the current settings (20 ms of lookahead or none). After a change the

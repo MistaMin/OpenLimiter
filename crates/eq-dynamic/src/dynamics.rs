@@ -87,17 +87,114 @@ impl Bp {
         let inv = 1.0 / r[3];
         self.c = [(r[0] * inv) as f32, (r[1] * inv) as f32, (r[2] * inv) as f32, (r[4] * inv) as f32, (r[5] * inv) as f32];
     }
-    fn run(&mut self, x: &mut [f32]) {
+}
+
+/// A `Bp` running one sample at a time: the same recursion as a block through the filter, with
+/// the state snapped when the block ends (`end`).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Live {
+    pub(crate) c: [f32; 5],
+    pub(crate) s1: f32,
+    pub(crate) s2: f32,
+}
+
+impl Live {
+    #[inline(always)]
+    fn of(b: &Bp) -> Self {
+        Live { c: b.c, s1: b.z[0], s2: b.z[1] }
+    }
+    #[inline(always)]
+    fn tick(&mut self, i: f32) -> f32 {
         let [b0, b1, b2, a1, a2] = self.c;
-        let (mut s1, mut s2) = (self.z[0], self.z[1]);
-        for v in x.iter_mut() {
-            let i = *v;
-            let o = i * b0 + s1;
-            *v = o;
-            s1 = i * b1 - o * a1 + s2;
-            s2 = i * b2 - o * a2;
-        }
-        self.z = [snap(s1), snap(s2)];
+        let o = i * b0 + self.s1;
+        self.s1 = i * b1 - o * a1 + self.s2;
+        self.s2 = i * b2 - o * a2;
+        o
+    }
+    #[inline(always)]
+    fn end(&self, b: &mut Bp) {
+        b.z = [snap(self.s1), snap(self.s2)];
+    }
+}
+
+/// The inputs of a bank's two filters for a mix (the second runs only for `Energy`).
+#[inline(always)]
+pub(crate) fn filter_inputs(mix: Mix, l: f32, r: f32) -> (f32, f32) {
+    match mix {
+        Mix::Mid => (0.5 * (l + r), 0.0),
+        Mix::Side => (0.5 * (l - r), 0.0),
+        Mix::Left => (l, 0.0),
+        Mix::Right => (r, 0.0),
+        Mix::Energy => (l, r),
+    }
+}
+
+/// How a band's detector reads its signals.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Modes {
+    pub(crate) mix: Mix,
+    pub(crate) rel_mix: Mix,
+    pub(crate) rel_free: bool,
+}
+
+impl Default for Modes {
+    fn default() -> Self {
+        Modes { mix: Mix::Energy, rel_mix: Mix::Energy, rel_free: false }
+    }
+}
+
+impl Modes {
+    pub(crate) fn energy(&self) -> bool {
+        self.mix == Mix::Energy
+    }
+    pub(crate) fn rel_energy(&self) -> bool {
+        self.rel_mix == Mix::Energy
+    }
+}
+
+/// A sample's detector inputs: the trigger filters' two, then the relative filters' two or,
+/// without a free relative band, the broadband level and 0.
+#[inline(always)]
+pub(crate) fn inputs(m: &Modes, l: f32, r: f32, rl: f32, rr: f32) -> [f32; 4] {
+    let (x0, x1) = filter_inputs(m.mix, l, r);
+    let (x2, x3) = if m.rel_free { filter_inputs(m.rel_mix, rl, rr) } else { (broadband_level(m.rel_mix, rl, rr), 0.0) };
+    [x0, x1, x2, x3]
+}
+
+/// A band's followers and detector filters while a slice runs (`Dynamics::start` to `finish`).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Follow {
+    pub(crate) trig: [Live; 2],
+    pub(crate) rel: [Live; 2],
+    pub(crate) env: f32,
+    pub(crate) fast: f32,
+    pub(crate) reference: f32,
+    pub(crate) ac: f32,
+    pub(crate) rc: f32,
+    pub(crate) fac: f32,
+    pub(crate) refc: f32,
+}
+
+impl Follow {
+    /// One sample (`inputs`): the band-passes, the level, the main and fast followers and the
+    /// reference. A filter a mode does not use does not run.
+    #[inline(always)]
+    fn step(&mut self, m: &Modes, x: [f32; 4]) {
+        let a = self.trig[0].tick(x[0]);
+        let b = if m.energy() { self.trig[1].tick(x[1]) } else { 0.0 };
+        let level = level_of(m.mix, a, b);
+        let follow = if level > self.env { self.ac } else { self.rc };
+        self.env = level + follow * (self.env - level);
+        let ff = if level > self.fast { self.fac } else { self.rc };
+        self.fast = level + ff * (self.fast - level);
+        let rlv = if m.rel_free {
+            let ra = self.rel[0].tick(x[2]);
+            let rb = if m.rel_energy() { self.rel[1].tick(x[3]) } else { 0.0 };
+            level_of(m.rel_mix, ra, rb)
+        } else {
+            x[2]
+        };
+        self.reference = rlv + self.refc * (self.reference - rlv);
     }
 }
 
@@ -129,29 +226,15 @@ impl Bank {
         self.ready = true;
     }
 
-    fn run_mix(&mut self, mix: Mix, l: &[f32], r: &[f32], a: &mut [f32], b: &mut [f32]) {
-        let n = a.len();
-        match mix {
-            Mix::Mid | Mix::Side => {
-                for i in 0..n {
-                    a[i] = if mix == Mix::Mid { 0.5 * (l[i] + r[i]) } else { 0.5 * (l[i] - r[i]) };
-                }
-                self.f[0].run(a);
-            }
-            Mix::Left => {
-                a.copy_from_slice(&l[..n]);
-                self.f[0].run(a);
-            }
-            Mix::Right => {
-                a.copy_from_slice(&r[..n]);
-                self.f[0].run(a);
-            }
-            Mix::Energy => {
-                a.copy_from_slice(&l[..n]);
-                b.copy_from_slice(&r[..n]);
-                self.f[0].run(a);
-                self.f[1].run(b);
-            }
+    fn live(&self) -> [Live; 2] {
+        [Live::of(&self.f[0]), Live::of(&self.f[1])]
+    }
+
+    /// Ends a block run sample by sample: the filters that ran for `mix` keep their state.
+    fn end(&mut self, mix: Mix, f: &[Live; 2]) {
+        f[0].end(&mut self.f[0]);
+        if mix == Mix::Energy {
+            f[1].end(&mut self.f[1]);
         }
     }
 }
@@ -165,8 +248,8 @@ fn level_of(mix: Mix, a: f32, b: f32) -> f32 {
     }
 }
 
-#[inline]
-fn broadband_level(mix: Mix, l: f32, r: f32) -> f32 {
+#[inline(always)]
+pub(crate) fn broadband_level(mix: Mix, l: f32, r: f32) -> f32 {
     match mix {
         Mix::Left => l.abs(),
         Mix::Right => r.abs(),
@@ -220,6 +303,10 @@ pub struct Dynamics {
     reference: f32,
     trigger: Bank,
     relative: Bank,
+    /// Follower coefficients: the last `(rate, time)` asked for and its answer, per use.
+    coeff_cache: [(u64, u32, f32); 2],
+    /// The fixed 1 ms and 80 ms followers at the prepared rate.
+    fixed: [f32; 2],
 }
 
 impl Default for Dynamics {
@@ -233,8 +320,16 @@ impl Default for Dynamics {
             reference: 0.0,
             trigger: Bank::default(),
             relative: Bank::default(),
+            coeff_cache: [(u64::MAX, 0, 0.0); 2],
+            fixed: [coeff(44100.0, 1.0), coeff(44100.0, 80.0)],
         }
     }
+}
+
+/// The one-pole follower coefficient for a time in ms.
+fn coeff(sample_rate: f64, ms: f32) -> f32 {
+    let samples = (sample_rate as f32 * ms.max(0.05) / 1000.0).max(1.0);
+    (-1.0 / samples).exp()
 }
 
 impl Dynamics {
@@ -244,6 +339,8 @@ impl Dynamics {
         self.relative = Bank::default();
         self.trigger.set(sample_rate, 1000.0, 0.7);
         self.relative.set(sample_rate, 1000.0, 0.7);
+        self.coeff_cache = [(u64::MAX, 0, 0.0); 2];
+        self.fixed = [coeff(sample_rate, 1.0), coeff(sample_rate, 80.0)];
         self.reset();
     }
 
@@ -265,9 +362,15 @@ impl Dynamics {
         self.relative.set(self.sample_rate, f, q);
     }
 
-    fn coeff_for_ms(&self, ms: f32) -> f32 {
-        let samples = (self.sample_rate as f32 * ms.max(0.05) / 1000.0).max(1.0);
-        (-1.0 / samples).exp()
+    /// `coeff(rate, ms)`, remembered for the last `(rate, ms)` of use `slot` (the same bits
+    /// give the same answer).
+    fn coeff_for_ms(&mut self, slot: usize, ms: f32) -> f32 {
+        let key = (self.sample_rate.to_bits(), ms.to_bits());
+        let c = &mut self.coeff_cache[slot];
+        if (c.0, c.1) != key {
+            *c = (key.0, key.1, coeff(self.sample_rate, ms));
+        }
+        c.2
     }
 
     pub fn envelope_db(&self) -> f32 {
@@ -286,50 +389,67 @@ impl Dynamics {
     /// `rel` is the relative path's own input (External); `None` uses the detector input.
     #[allow(clippy::too_many_arguments)]
     pub fn advance(&mut self, l: &[f32], r: &[f32], mix: Mix, rel: Option<(&[f32], &[f32])>, rel_mix: Mix, s: &Settings) -> f32 {
-        let (mut attack, mut release, mut threshold) = (s.attack_ms, s.release_ms, s.threshold_db);
-        if s.automatic {
-            attack = 8.0;
-            release = 140.0;
-        }
         let n = l.len().min(r.len()).min(MAX_SLICE);
-        if n == 0 || self.sample_rate <= 0.0 {
+        if n == 0 || !self.runs() {
             self.gain_level = self.envelope;
-            if s.automatic {
-                threshold = (self.reference_db() + 8.0).clamp(-60.0, 0.0);
-            }
-            self.last_threshold_db = threshold;
-            return self.gain_for(threshold, s);
+            return self.settle(s);
         }
-        let mut fa = [0.0f32; MAX_SLICE];
-        let mut fb = [0.0f32; MAX_SLICE];
-        self.trigger.run_mix(mix, l, r, &mut fa[..n], &mut fb[..n]);
         let (rl, rr) = match rel {
             Some((a, b)) if a.len() >= n && b.len() >= n => (a, b),
             _ => (l, r),
         };
-        let mut ra = [0.0f32; MAX_SLICE];
-        let mut rb = [0.0f32; MAX_SLICE];
-        if s.relative_free {
-            self.relative.run_mix(rel_mix, rl, rr, &mut ra[..n], &mut rb[..n]);
-        }
-        let ac = self.coeff_for_ms(attack);
-        let rc = self.coeff_for_ms(release);
-        let fac = self.coeff_for_ms(1.0);
-        let refc = self.coeff_for_ms(80.0);
+        let m = Modes { mix, rel_mix, rel_free: s.relative_free };
+        // The detector band-passes run sample by sample inside the follower loop: the same
+        // recursions as running each filter over the block first, without the scratch blocks.
+        let mut f = self.start(s);
         for i in 0..n {
-            let level = level_of(mix, fa[i], fb[i]);
-            let follow = if level > self.envelope { ac } else { rc };
-            self.envelope = level + follow * (self.envelope - level);
-            let ff = if level > self.fast_envelope { fac } else { rc };
-            self.fast_envelope = level + ff * (self.fast_envelope - level);
-            let rlv = if s.relative_free { level_of(rel_mix, ra[i], rb[i]) } else { broadband_level(rel_mix, rl[i], rr[i]) };
-            self.reference = rlv + refc * (self.reference - rlv);
+            f.step(&m, inputs(&m, l[i], r[i], rl[i], rr[i]));
+        }
+        self.finish(&f, &m, s)
+    }
+
+    /// Whether `advance` runs the followers over a non-empty slice (`start`, `finish`).
+    pub(crate) fn runs(&self) -> bool {
+        self.sample_rate > 0.0
+    }
+
+    /// The followers as a slice starts.
+    pub(crate) fn start(&mut self, s: &Settings) -> Follow {
+        let (attack, release) = if s.automatic { (8.0, 140.0) } else { (s.attack_ms, s.release_ms) };
+        let ac = self.coeff_for_ms(0, attack);
+        let rc = self.coeff_for_ms(1, release);
+        let [fac, refc] = self.fixed;
+        Follow {
+            trig: self.trigger.live(),
+            rel: self.relative.live(),
+            env: self.envelope,
+            fast: self.fast_envelope,
+            reference: self.reference,
+            ac,
+            rc,
+            fac,
+            refc,
+        }
+    }
+
+    /// Keeps the followers after a slice and returns the band's gain offset in dB.
+    pub(crate) fn finish(&mut self, f: &Follow, m: &Modes, s: &Settings) -> f32 {
+        (self.envelope, self.fast_envelope, self.reference) = (f.env, f.fast, f.reference);
+        self.trigger.end(m.mix, &f.trig);
+        if s.relative_free {
+            self.relative.end(m.rel_mix, &f.rel);
         }
         self.gain_level = self.envelope;
         if s.transient_percent > 0.05 {
             let blend = (s.transient_percent / 100.0).clamp(0.0, 1.0);
             self.gain_level = (self.envelope + blend * (self.fast_envelope - self.envelope)).max(0.0);
         }
+        self.settle(s)
+    }
+
+    /// The threshold (automatic or set) and the gain offset at `gain_level`.
+    fn settle(&mut self, s: &Settings) -> f32 {
+        let mut threshold = s.threshold_db;
         if s.automatic {
             threshold = (self.reference_db() + 8.0).clamp(-60.0, 0.0);
         }

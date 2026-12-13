@@ -52,6 +52,7 @@ impl Smoothed {
         self.target
     }
     #[inline]
+    #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> f32 {
         if !self.is_smoothing() {
             return self.target;

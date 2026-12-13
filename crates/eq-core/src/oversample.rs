@@ -22,7 +22,7 @@ fn order_for(attenuation: f64, q: f64) -> usize {
     let attn_p2 = 10f64.powf(-attenuation / 10.0);
     let a = attn_p2 / (1.0 - attn_p2);
     let mut order = ((a * a / 16.0).ln() / q.ln()).ceil() as usize;
-    if order % 2 == 0 {
+    if order.is_multiple_of(2) {
         order += 1;
     }
     if order == 1 {

@@ -3525,6 +3525,7 @@ fn oversampler_digests() {
 
 // ---------------------------------------------------------------- EqBand
 
+#[allow(clippy::too_many_arguments)]
 fn band_for(sr: f64, ty: FilterType, f: f32, gain: f32, q: f32, slope: f32, dplus: usize, ultra: bool) -> EqBand {
     let mut b = EqBand::default();
     b.prepare(sr);

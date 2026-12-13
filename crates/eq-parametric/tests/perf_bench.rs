@@ -194,8 +194,8 @@ struct Row {
 /// process's retired instructions and cycles over the timed run, per sample.
 fn time_blocks(process: &mut dyn FnMut(&mut [f32], &mut [f32]), sr: f64, block: usize, warm: usize, blocks_n: usize) -> Row {
     let total = (warm + blocks_n) * block;
-    let x = programme(total, 0x5eed_1, sr);
-    let y = programme(total, 0x5eed_2, sr);
+    let x = programme(total, 0x0005_eed1, sr);
+    let y = programme(total, 0x0005_eed2, sr);
     let (mut l, mut r) = (vec![0.0f32; block], vec![0.0f32; block]);
     for b in 0..warm {
         l.copy_from_slice(&x[b * block..(b + 1) * block]);

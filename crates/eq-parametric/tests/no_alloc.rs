@@ -52,11 +52,7 @@ fn audio_path_does_not_allocate() {
         let idx = (k * 131) % NPARAMS;
         let p = PARAMS[idx];
         m.set_param(idx, p.min + (p.max - p.min) * ((k % 17) as f32 / 16.0));
-        if k % 2 == 0 {
-            m.process(&mut l, &mut r);
-        } else {
-            m.process(&mut l, &mut r);
-        }
+        m.process(&mut l, &mut r);
         let mut v = [0.0f32; 8];
         let mut c = [0.0f32; 4];
         m.response_db(&[100.0, 1000.0, 5000.0, 15000.0], &mut c);

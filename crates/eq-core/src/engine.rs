@@ -4,6 +4,7 @@
 //! stream gains, and an optional second band bank for the tonal stream of the transient/tonal split.
 
 use crate::band::{EqBand, CHUNK};
+use crate::pipe::{self, Unit, KMAX};
 use crate::response::pan_weights;
 use crate::smooth::Smoothed;
 use crate::types::*;
@@ -195,6 +196,8 @@ pub struct ZlEngine {
     pub bands: [EqBand; BANDS],
     pub tail: [EqBand; BANDS],
     pub smoothers: [BandSmoother; BANDS],
+    /// Per band, `ln` of the last clamped frequency and Q: `(bits, value)`.
+    ln_memo: [[(u32, f32); 2]; BANDS],
     was_dry: [bool; BANDS],
     tail_was_dry: [bool; BANDS],
     split_flags: [bool; BANDS],
@@ -212,6 +215,7 @@ impl Default for ZlEngine {
             bands: std::array::from_fn(|_| EqBand::default()),
             tail: std::array::from_fn(|_| EqBand::default()),
             smoothers: [BandSmoother::default(); BANDS],
+            ln_memo: [[(u32::MAX, 0.0); 2]; BANDS],
             was_dry: [true; BANDS],
             tail_was_dry: [true; BANDS],
             split_flags: [false; BANDS],
@@ -246,9 +250,17 @@ fn blend(data: &mut [f32], dry: &[f32], start: f32, end: f32) {
     }
 }
 
+fn full_wet(start: f32, end: f32) -> bool {
+    start >= 1.0 - 1.0e-6 && end >= 1.0 - 1.0e-6
+}
+
 fn process_lane_pair(band: &mut EqBand, a: &mut [f32], b: &mut [f32], sa: f32, ea: f32, sb: f32, eb: f32) {
-    let ua = sa >= 1.0 - 1.0e-6 && ea >= 1.0 - 1.0e-6;
-    let ub = sb >= 1.0 - 1.0e-6 && eb >= 1.0 - 1.0e-6;
+    let ua = full_wet(sa, ea);
+    let ub = full_wet(sb, eb);
+    if ua && ub {
+        band.process_pair(a, b);
+        return;
+    }
     let n = a.len();
     let mut da = [0.0f32; CHUNK];
     let mut db = [0.0f32; CHUNK];
@@ -267,24 +279,68 @@ fn process_lane_pair(band: &mut EqBand, a: &mut [f32], b: &mut [f32], sa: f32, e
     }
 }
 
+/// Full-wet stereo and mid/side bands waiting to run as one wavefront: their stages, and the
+/// band each run of stages belongs to.
+struct Pending {
+    units: [Unit; KMAX],
+    band: [usize; KMAX],
+    count: usize,
+}
+
+impl Pending {
+    fn flush(&mut self, chain: &mut [EqBand; BANDS], left: &mut [f32], right: &mut [f32]) {
+        if self.count == 0 {
+            return;
+        }
+        pipe::run(&mut self.units[..self.count], left, Some(right), &mut []);
+        let mut k = 0;
+        while k < self.count {
+            let b = self.band[k];
+            let s = chain[b].stage_count();
+            chain[b].wavefront_done(&self.units[k..k + s]);
+            k += s;
+        }
+        self.count = 0;
+    }
+}
+
 /// One band bank over a block of at most `CHUNK` samples, in band order.
+///
+/// Neighbouring bands that are full wet in Stereo or Mid Side run together as one wavefront
+/// (see `pipe`), with the same arithmetic, the same rounding to single precision between bands
+/// and the same mid/side conversions as one band after another.
 fn run_chain(chain: &mut [EqBand; BANDS], was_dry: &mut [bool; BANDS], left: &mut [f32], right: &mut [f32], mixes: &[SliceMix; BANDS]) {
     let n = left.len().min(right.len()).min(CHUNK);
     let (left, right) = (&mut left[..n], &mut right[..n]);
-    let mut mid = [0.0f32; CHUNK];
-    let mut side = [0.0f32; CHUNK];
+    let mut pending = Pending { units: [Unit::default(); KMAX], band: [0; KMAX], count: 0 };
     for i in 0..BANDS {
         let (ms, me) = (mixes[i].start, mixes[i].end);
         if ms <= 1.0e-6 && me <= 1.0e-6 {
             was_dry[i] = true;
             continue;
         }
-        let band = &mut chain[i];
         if was_dry[i] {
-            band.reset();
+            chain[i].reset();
         }
         was_dry[i] = false;
-        match band.stereo_mode() {
+        let mode = chain[i].stereo_mode();
+        if matches!(mode, StereoMode::Stereo | StereoMode::MidSide) {
+            let (wa, wb) = pan_weights(chain[i].pan());
+            let wet = full_wet(ms * wa as f32, me * wa as f32) && full_wet(ms * wb as f32, me * wb as f32);
+            if let Some(k) = chain[i].wavefront_stages().filter(|_| wet) {
+                if pending.count + k > KMAX {
+                    pending.flush(chain, left, right);
+                }
+                let at = pending.count;
+                chain[i].wavefront_units(mode == StereoMode::MidSide, &mut pending.units[at..at + k]);
+                pending.band[at..at + k].fill(i);
+                pending.count += k;
+                continue;
+            }
+        }
+        pending.flush(chain, left, right);
+        let band = &mut chain[i];
+        match mode {
             StereoMode::Stereo => {
                 let (wl, wr) = pan_weights(band.pan());
                 process_lane_pair(band, left, right, ms * wl as f32, me * wl as f32, ms * wr as f32, me * wr as f32);
@@ -292,6 +348,8 @@ fn run_chain(chain: &mut [EqBand; BANDS], was_dry: &mut [bool; BANDS], left: &mu
             StereoMode::Left => process_lane(band, left, 0, ms, me),
             StereoMode::Right => process_lane(band, right, 1, ms, me),
             mode => {
+                let mut mid = [0.0f32; CHUNK];
+                let mut side = [0.0f32; CHUNK];
                 for k in 0..n {
                     mid[k] = 0.5 * (left[k] + right[k]);
                     side[k] = 0.5 * (left[k] - right[k]);
@@ -311,6 +369,16 @@ fn run_chain(chain: &mut [EqBand; BANDS], was_dry: &mut [bool; BANDS], left: &mu
             }
         }
     }
+    pending.flush(chain, left, right);
+}
+
+/// `x.ln()`, remembered in `memo` for the last `x` (by its bits).
+#[inline]
+fn ln_of(memo: &mut (u32, f32), x: f32) -> f32 {
+    if memo.0 != x.to_bits() {
+        *memo = (x.to_bits(), x.ln());
+    }
+    memo.1
 }
 
 impl ZlEngine {
@@ -388,9 +456,10 @@ impl ZlEngine {
         for i in 0..BANDS {
             let b = &params[i];
             let s = &mut self.smoothers[i];
-            s.log_frequency.set_target(clamp_frequency(b.frequency, sr).ln());
+            let [mf, mq] = &mut self.ln_memo[i];
+            s.log_frequency.set_target(ln_of(mf, clamp_frequency(b.frequency, sr)));
             s.gain_db.set_target(b.gain_db);
-            s.log_q.set_target(clamp_q(b.q).ln());
+            s.log_q.set_target(ln_of(mq, clamp_q(b.q)));
             s.wet.set_target(if b.audible(any_solo) { 1.0 } else { 0.0 });
             s.split_trans_db.set_target(b.effective_split_db(b.split_trans_db));
             s.split_tail_db.set_target(b.effective_split_db(b.split_tail_db));
@@ -405,6 +474,7 @@ impl ZlEngine {
         (f, q)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn design_pair(&mut self, i: usize, b: &BandState, f: f32, gain: f32, q: f32, trans: f32, tail: f32) {
         let changed = self.bands[i].apply_if_changed(b.ty, f, gain + trans, q, b.slope_db);
         if self.any_split_bands || self.split_engaged {
@@ -426,8 +496,8 @@ impl ZlEngine {
         self.update_split_flags(params);
         let sr = self.sample_rate;
         for i in 0..BANDS {
-            let b = params[i];
-            let s = self.smoothers[i];
+            let b = &params[i];
+            let s = &self.smoothers[i];
             let f = if use_targets || !s.log_frequency.is_smoothing() { clamp_frequency(b.frequency, sr) } else { s.log_frequency.current().exp() };
             let q = if use_targets || !s.log_q.is_smoothing() { clamp_q(b.q) } else { s.log_q.current().exp() };
             let gain = (if use_targets { b.gain_db } else { s.gain_db.current() }) + offsets[i];
@@ -438,7 +508,7 @@ impl ZlEngine {
                 self.bands[i].set_stereo_mode(b.stereo);
                 self.bands[i].reset();
             }
-            self.design_pair(i, &b, f, gain, q, trans, tail);
+            self.design_pair(i, b, f, gain, q, trans, tail);
         }
     }
 
@@ -490,6 +560,7 @@ impl ZlEngine {
     /// `dynamics(position, count, frequency, q, offsets)` is called once per control slice when
     /// `any_dynamic` is set and fills the per-band gain offsets in dB; `frequency` and `q` are the
     /// values each band is designed at for that slice.
+    #[allow(clippy::type_complexity)]
     pub fn process_segment(
         &mut self,
         params: &[BandState; BANDS],
@@ -540,11 +611,11 @@ impl ZlEngine {
                 dynamics(pos, count, &freq, &qs, &mut offsets);
             }
             for i in 0..BANDS {
-                let b = params[i];
-                let s = self.smoothers[i];
+                let b = &params[i];
+                let s = &self.smoothers[i];
                 let gain = (if s.gain_db.is_smoothing() { s.gain_db.current() } else { b.gain_db }) + offsets[i];
                 let (trans, tail) = (s.split_trans_db.current(), s.split_tail_db.current());
-                self.design_pair(i, &b, freq[i], gain, qs[i], trans, tail);
+                self.design_pair(i, b, freq[i], gain, qs[i], trans, tail);
             }
             let (l, r) = (&mut left[pos..pos + count], &mut right[pos..pos + count]);
             self.process_bands(l, r, &mixes, &mut split, pos);

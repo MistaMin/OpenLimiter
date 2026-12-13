@@ -32,6 +32,583 @@ impl Default for Settings {
 /// Source presets scale the separation bias: Full Mix, Drums, Percussive, Instrument, Vocal.
 pub const SOURCE_SCALE: [f32; 5] = [1.0, 0.8, 0.7, 1.1, 1.4];
 
+// Medians of TIME_FRAMES (9) and FREQUENCY_SPAN (13) values: Batcher's odd-even merge sort
+// on 16 wires (unused wires hold +inf), pruned to the comparators that decide the middle wire
+// (33 and 47 comparators), written out as min/max steps.
+/// The value at sorted position 4 of 9 values without NaN (pruned network).
+#[inline(always)]
+#[allow(unused_assignments)]
+fn median9(x: &[f32; 9]) -> f32 {
+    let mut w0 = x[0];
+    let mut w1 = x[1];
+    let mut w2 = x[2];
+    let mut w3 = x[3];
+    let mut w4 = x[4];
+    let mut w5 = x[5];
+    let mut w6 = x[6];
+    let mut w7 = x[7];
+    let mut w8 = x[8];
+    let mut w9 = f32::INFINITY;
+    let mut w10 = f32::INFINITY;
+    let mut w11 = f32::INFINITY;
+    let mut w12 = f32::INFINITY;
+    let mut w13 = f32::INFINITY;
+    let (a, b) = (w0, w1);
+    w0 = f32::min(a, b);
+    w1 = f32::max(a, b);
+    let (a, b) = (w2, w3);
+    w2 = f32::min(a, b);
+    w3 = f32::max(a, b);
+    let (a, b) = (w0, w2);
+    w0 = f32::min(a, b);
+    w2 = f32::max(a, b);
+    let (a, b) = (w1, w3);
+    w1 = f32::min(a, b);
+    w3 = f32::max(a, b);
+    let (a, b) = (w1, w2);
+    w1 = f32::min(a, b);
+    w2 = f32::max(a, b);
+    let (a, b) = (w4, w5);
+    w4 = f32::min(a, b);
+    w5 = f32::max(a, b);
+    let (a, b) = (w6, w7);
+    w6 = f32::min(a, b);
+    w7 = f32::max(a, b);
+    let (a, b) = (w4, w6);
+    w4 = f32::min(a, b);
+    w6 = f32::max(a, b);
+    let (a, b) = (w5, w7);
+    w5 = f32::min(a, b);
+    w7 = f32::max(a, b);
+    let (a, b) = (w5, w6);
+    w5 = f32::min(a, b);
+    w6 = f32::max(a, b);
+    let (a, b) = (w0, w4);
+    w0 = f32::min(a, b);
+    w4 = f32::max(a, b);
+    let (a, b) = (w2, w6);
+    w2 = f32::min(a, b);
+    w6 = f32::max(a, b);
+    let (a, b) = (w2, w4);
+    w2 = f32::min(a, b);
+    w4 = f32::max(a, b);
+    let (a, b) = (w1, w5);
+    w1 = f32::min(a, b);
+    w5 = f32::max(a, b);
+    let (a, b) = (w3, w7);
+    w3 = f32::min(a, b);
+    w7 = f32::max(a, b);
+    let (a, b) = (w3, w5);
+    w3 = f32::min(a, b);
+    w5 = f32::max(a, b);
+    let (a, b) = (w1, w2);
+    w1 = f32::min(a, b);
+    w2 = f32::max(a, b);
+    let (a, b) = (w3, w4);
+    w3 = f32::min(a, b);
+    w4 = f32::max(a, b);
+    let (a, b) = (w5, w6);
+    w5 = f32::min(a, b);
+    w6 = f32::max(a, b);
+    let (a, b) = (w8, w9);
+    w8 = f32::min(a, b);
+    w9 = f32::max(a, b);
+    let (a, b) = (w8, w10);
+    w8 = f32::min(a, b);
+    w10 = f32::max(a, b);
+    let (a, b) = (w8, w12);
+    w8 = f32::min(a, b);
+    w12 = f32::max(a, b);
+    let (a, b) = (w0, w8);
+    w0 = f32::min(a, b);
+    w8 = f32::max(a, b);
+    let (a, b) = (w4, w12);
+    w4 = f32::min(a, b);
+    w12 = f32::max(a, b);
+    let (a, b) = (w4, w8);
+    w4 = f32::min(a, b);
+    w8 = f32::max(a, b);
+    let (a, b) = (w2, w10);
+    w2 = f32::min(a, b);
+    w10 = f32::max(a, b);
+    let (a, b) = (w2, w4);
+    w2 = f32::min(a, b);
+    w4 = f32::max(a, b);
+    let (a, b) = (w1, w9);
+    w1 = f32::min(a, b);
+    w9 = f32::max(a, b);
+    let (a, b) = (w5, w13);
+    w5 = f32::min(a, b);
+    w13 = f32::max(a, b);
+    let (a, b) = (w5, w9);
+    w5 = f32::min(a, b);
+    w9 = f32::max(a, b);
+    let (a, b) = (w3, w11);
+    w3 = f32::min(a, b);
+    w11 = f32::max(a, b);
+    let (a, b) = (w3, w5);
+    w3 = f32::min(a, b);
+    w5 = f32::max(a, b);
+    let (a, b) = (w3, w4);
+    w3 = f32::min(a, b);
+    w4 = f32::max(a, b);
+    w4
+}
+
+/// The value at sorted position 6 of 13 values without NaN (pruned network).
+#[inline(always)]
+#[allow(unused_assignments)]
+fn median13(x: &[f32; 13]) -> f32 {
+    let mut w0 = x[0];
+    let mut w1 = x[1];
+    let mut w2 = x[2];
+    let mut w3 = x[3];
+    let mut w4 = x[4];
+    let mut w5 = x[5];
+    let mut w6 = x[6];
+    let mut w7 = x[7];
+    let mut w8 = x[8];
+    let mut w9 = x[9];
+    let mut w10 = x[10];
+    let mut w11 = x[11];
+    let mut w12 = x[12];
+    let mut w13 = f32::INFINITY;
+    let mut w14 = f32::INFINITY;
+    let mut w15 = f32::INFINITY;
+    let (a, b) = (w0, w1);
+    w0 = f32::min(a, b);
+    w1 = f32::max(a, b);
+    let (a, b) = (w2, w3);
+    w2 = f32::min(a, b);
+    w3 = f32::max(a, b);
+    let (a, b) = (w0, w2);
+    w0 = f32::min(a, b);
+    w2 = f32::max(a, b);
+    let (a, b) = (w1, w3);
+    w1 = f32::min(a, b);
+    w3 = f32::max(a, b);
+    let (a, b) = (w1, w2);
+    w1 = f32::min(a, b);
+    w2 = f32::max(a, b);
+    let (a, b) = (w4, w5);
+    w4 = f32::min(a, b);
+    w5 = f32::max(a, b);
+    let (a, b) = (w6, w7);
+    w6 = f32::min(a, b);
+    w7 = f32::max(a, b);
+    let (a, b) = (w4, w6);
+    w4 = f32::min(a, b);
+    w6 = f32::max(a, b);
+    let (a, b) = (w5, w7);
+    w5 = f32::min(a, b);
+    w7 = f32::max(a, b);
+    let (a, b) = (w5, w6);
+    w5 = f32::min(a, b);
+    w6 = f32::max(a, b);
+    let (a, b) = (w0, w4);
+    w0 = f32::min(a, b);
+    w4 = f32::max(a, b);
+    let (a, b) = (w2, w6);
+    w2 = f32::min(a, b);
+    w6 = f32::max(a, b);
+    let (a, b) = (w2, w4);
+    w2 = f32::min(a, b);
+    w4 = f32::max(a, b);
+    let (a, b) = (w1, w5);
+    w1 = f32::min(a, b);
+    w5 = f32::max(a, b);
+    let (a, b) = (w3, w7);
+    w3 = f32::min(a, b);
+    w7 = f32::max(a, b);
+    let (a, b) = (w3, w5);
+    w3 = f32::min(a, b);
+    w5 = f32::max(a, b);
+    let (a, b) = (w1, w2);
+    w1 = f32::min(a, b);
+    w2 = f32::max(a, b);
+    let (a, b) = (w3, w4);
+    w3 = f32::min(a, b);
+    w4 = f32::max(a, b);
+    let (a, b) = (w5, w6);
+    w5 = f32::min(a, b);
+    w6 = f32::max(a, b);
+    let (a, b) = (w8, w9);
+    w8 = f32::min(a, b);
+    w9 = f32::max(a, b);
+    let (a, b) = (w10, w11);
+    w10 = f32::min(a, b);
+    w11 = f32::max(a, b);
+    let (a, b) = (w8, w10);
+    w8 = f32::min(a, b);
+    w10 = f32::max(a, b);
+    let (a, b) = (w9, w11);
+    w9 = f32::min(a, b);
+    w11 = f32::max(a, b);
+    let (a, b) = (w9, w10);
+    w9 = f32::min(a, b);
+    w10 = f32::max(a, b);
+    let (a, b) = (w12, w13);
+    w12 = f32::min(a, b);
+    w13 = f32::max(a, b);
+    let (a, b) = (w12, w14);
+    w12 = f32::min(a, b);
+    w14 = f32::max(a, b);
+    let (a, b) = (w8, w12);
+    w8 = f32::min(a, b);
+    w12 = f32::max(a, b);
+    let (a, b) = (w10, w14);
+    w10 = f32::min(a, b);
+    w14 = f32::max(a, b);
+    let (a, b) = (w10, w12);
+    w10 = f32::min(a, b);
+    w12 = f32::max(a, b);
+    let (a, b) = (w9, w13);
+    w9 = f32::min(a, b);
+    w13 = f32::max(a, b);
+    let (a, b) = (w11, w15);
+    w11 = f32::min(a, b);
+    w15 = f32::max(a, b);
+    let (a, b) = (w11, w13);
+    w11 = f32::min(a, b);
+    w13 = f32::max(a, b);
+    let (a, b) = (w9, w10);
+    w9 = f32::min(a, b);
+    w10 = f32::max(a, b);
+    let (a, b) = (w11, w12);
+    w11 = f32::min(a, b);
+    w12 = f32::max(a, b);
+    let (a, b) = (w0, w8);
+    w0 = f32::min(a, b);
+    w8 = f32::max(a, b);
+    let (a, b) = (w4, w12);
+    w4 = f32::min(a, b);
+    w12 = f32::max(a, b);
+    let (a, b) = (w4, w8);
+    w4 = f32::min(a, b);
+    w8 = f32::max(a, b);
+    let (a, b) = (w2, w10);
+    w2 = f32::min(a, b);
+    w10 = f32::max(a, b);
+    let (a, b) = (w6, w14);
+    w6 = f32::min(a, b);
+    w14 = f32::max(a, b);
+    let (a, b) = (w6, w10);
+    w6 = f32::min(a, b);
+    w10 = f32::max(a, b);
+    let (a, b) = (w6, w8);
+    w6 = f32::min(a, b);
+    w8 = f32::max(a, b);
+    let (a, b) = (w1, w9);
+    w1 = f32::min(a, b);
+    w9 = f32::max(a, b);
+    let (a, b) = (w5, w13);
+    w5 = f32::min(a, b);
+    w13 = f32::max(a, b);
+    let (a, b) = (w5, w9);
+    w5 = f32::min(a, b);
+    w9 = f32::max(a, b);
+    let (a, b) = (w3, w11);
+    w3 = f32::min(a, b);
+    w11 = f32::max(a, b);
+    let (a, b) = (w3, w5);
+    w3 = f32::min(a, b);
+    w5 = f32::max(a, b);
+    let (a, b) = (w5, w6);
+    w5 = f32::min(a, b);
+    w6 = f32::max(a, b);
+    w6
+}
+
+#[cfg(target_arch = "aarch64")]
+mod neon {
+    use core::arch::aarch64::*;
+
+    // The same networks on four bins at once (`vminq`/`vmaxq` equal `min`/`max` without NaN).
+    #[inline(always)]
+    #[allow(unused_assignments)]
+    pub(super) unsafe fn median9(src: &[*const f32; 9]) -> float32x4_t {
+        let inf = vdupq_n_f32(f32::INFINITY);
+        let mut w0 = vld1q_f32(src[0]);
+        let mut w1 = vld1q_f32(src[1]);
+        let mut w2 = vld1q_f32(src[2]);
+        let mut w3 = vld1q_f32(src[3]);
+        let mut w4 = vld1q_f32(src[4]);
+        let mut w5 = vld1q_f32(src[5]);
+        let mut w6 = vld1q_f32(src[6]);
+        let mut w7 = vld1q_f32(src[7]);
+        let mut w8 = vld1q_f32(src[8]);
+        let mut w9 = inf;
+        let mut w10 = inf;
+        let mut w11 = inf;
+        let mut w12 = inf;
+        let mut w13 = inf;
+        let (a, b) = (w0, w1);
+        w0 = vminq_f32(a, b);
+        w1 = vmaxq_f32(a, b);
+        let (a, b) = (w2, w3);
+        w2 = vminq_f32(a, b);
+        w3 = vmaxq_f32(a, b);
+        let (a, b) = (w0, w2);
+        w0 = vminq_f32(a, b);
+        w2 = vmaxq_f32(a, b);
+        let (a, b) = (w1, w3);
+        w1 = vminq_f32(a, b);
+        w3 = vmaxq_f32(a, b);
+        let (a, b) = (w1, w2);
+        w1 = vminq_f32(a, b);
+        w2 = vmaxq_f32(a, b);
+        let (a, b) = (w4, w5);
+        w4 = vminq_f32(a, b);
+        w5 = vmaxq_f32(a, b);
+        let (a, b) = (w6, w7);
+        w6 = vminq_f32(a, b);
+        w7 = vmaxq_f32(a, b);
+        let (a, b) = (w4, w6);
+        w4 = vminq_f32(a, b);
+        w6 = vmaxq_f32(a, b);
+        let (a, b) = (w5, w7);
+        w5 = vminq_f32(a, b);
+        w7 = vmaxq_f32(a, b);
+        let (a, b) = (w5, w6);
+        w5 = vminq_f32(a, b);
+        w6 = vmaxq_f32(a, b);
+        let (a, b) = (w0, w4);
+        w0 = vminq_f32(a, b);
+        w4 = vmaxq_f32(a, b);
+        let (a, b) = (w2, w6);
+        w2 = vminq_f32(a, b);
+        w6 = vmaxq_f32(a, b);
+        let (a, b) = (w2, w4);
+        w2 = vminq_f32(a, b);
+        w4 = vmaxq_f32(a, b);
+        let (a, b) = (w1, w5);
+        w1 = vminq_f32(a, b);
+        w5 = vmaxq_f32(a, b);
+        let (a, b) = (w3, w7);
+        w3 = vminq_f32(a, b);
+        w7 = vmaxq_f32(a, b);
+        let (a, b) = (w3, w5);
+        w3 = vminq_f32(a, b);
+        w5 = vmaxq_f32(a, b);
+        let (a, b) = (w1, w2);
+        w1 = vminq_f32(a, b);
+        w2 = vmaxq_f32(a, b);
+        let (a, b) = (w3, w4);
+        w3 = vminq_f32(a, b);
+        w4 = vmaxq_f32(a, b);
+        let (a, b) = (w5, w6);
+        w5 = vminq_f32(a, b);
+        w6 = vmaxq_f32(a, b);
+        let (a, b) = (w8, w9);
+        w8 = vminq_f32(a, b);
+        w9 = vmaxq_f32(a, b);
+        let (a, b) = (w8, w10);
+        w8 = vminq_f32(a, b);
+        w10 = vmaxq_f32(a, b);
+        let (a, b) = (w8, w12);
+        w8 = vminq_f32(a, b);
+        w12 = vmaxq_f32(a, b);
+        let (a, b) = (w0, w8);
+        w0 = vminq_f32(a, b);
+        w8 = vmaxq_f32(a, b);
+        let (a, b) = (w4, w12);
+        w4 = vminq_f32(a, b);
+        w12 = vmaxq_f32(a, b);
+        let (a, b) = (w4, w8);
+        w4 = vminq_f32(a, b);
+        w8 = vmaxq_f32(a, b);
+        let (a, b) = (w2, w10);
+        w2 = vminq_f32(a, b);
+        w10 = vmaxq_f32(a, b);
+        let (a, b) = (w2, w4);
+        w2 = vminq_f32(a, b);
+        w4 = vmaxq_f32(a, b);
+        let (a, b) = (w1, w9);
+        w1 = vminq_f32(a, b);
+        w9 = vmaxq_f32(a, b);
+        let (a, b) = (w5, w13);
+        w5 = vminq_f32(a, b);
+        w13 = vmaxq_f32(a, b);
+        let (a, b) = (w5, w9);
+        w5 = vminq_f32(a, b);
+        w9 = vmaxq_f32(a, b);
+        let (a, b) = (w3, w11);
+        w3 = vminq_f32(a, b);
+        w11 = vmaxq_f32(a, b);
+        let (a, b) = (w3, w5);
+        w3 = vminq_f32(a, b);
+        w5 = vmaxq_f32(a, b);
+        let (a, b) = (w3, w4);
+        w3 = vminq_f32(a, b);
+        w4 = vmaxq_f32(a, b);
+        w4
+    }
+
+    #[inline(always)]
+    #[allow(unused_assignments)]
+    pub(super) unsafe fn median13(src: &[*const f32; 13]) -> float32x4_t {
+        let inf = vdupq_n_f32(f32::INFINITY);
+        let mut w0 = vld1q_f32(src[0]);
+        let mut w1 = vld1q_f32(src[1]);
+        let mut w2 = vld1q_f32(src[2]);
+        let mut w3 = vld1q_f32(src[3]);
+        let mut w4 = vld1q_f32(src[4]);
+        let mut w5 = vld1q_f32(src[5]);
+        let mut w6 = vld1q_f32(src[6]);
+        let mut w7 = vld1q_f32(src[7]);
+        let mut w8 = vld1q_f32(src[8]);
+        let mut w9 = vld1q_f32(src[9]);
+        let mut w10 = vld1q_f32(src[10]);
+        let mut w11 = vld1q_f32(src[11]);
+        let mut w12 = vld1q_f32(src[12]);
+        let mut w13 = inf;
+        let mut w14 = inf;
+        let mut w15 = inf;
+        let (a, b) = (w0, w1);
+        w0 = vminq_f32(a, b);
+        w1 = vmaxq_f32(a, b);
+        let (a, b) = (w2, w3);
+        w2 = vminq_f32(a, b);
+        w3 = vmaxq_f32(a, b);
+        let (a, b) = (w0, w2);
+        w0 = vminq_f32(a, b);
+        w2 = vmaxq_f32(a, b);
+        let (a, b) = (w1, w3);
+        w1 = vminq_f32(a, b);
+        w3 = vmaxq_f32(a, b);
+        let (a, b) = (w1, w2);
+        w1 = vminq_f32(a, b);
+        w2 = vmaxq_f32(a, b);
+        let (a, b) = (w4, w5);
+        w4 = vminq_f32(a, b);
+        w5 = vmaxq_f32(a, b);
+        let (a, b) = (w6, w7);
+        w6 = vminq_f32(a, b);
+        w7 = vmaxq_f32(a, b);
+        let (a, b) = (w4, w6);
+        w4 = vminq_f32(a, b);
+        w6 = vmaxq_f32(a, b);
+        let (a, b) = (w5, w7);
+        w5 = vminq_f32(a, b);
+        w7 = vmaxq_f32(a, b);
+        let (a, b) = (w5, w6);
+        w5 = vminq_f32(a, b);
+        w6 = vmaxq_f32(a, b);
+        let (a, b) = (w0, w4);
+        w0 = vminq_f32(a, b);
+        w4 = vmaxq_f32(a, b);
+        let (a, b) = (w2, w6);
+        w2 = vminq_f32(a, b);
+        w6 = vmaxq_f32(a, b);
+        let (a, b) = (w2, w4);
+        w2 = vminq_f32(a, b);
+        w4 = vmaxq_f32(a, b);
+        let (a, b) = (w1, w5);
+        w1 = vminq_f32(a, b);
+        w5 = vmaxq_f32(a, b);
+        let (a, b) = (w3, w7);
+        w3 = vminq_f32(a, b);
+        w7 = vmaxq_f32(a, b);
+        let (a, b) = (w3, w5);
+        w3 = vminq_f32(a, b);
+        w5 = vmaxq_f32(a, b);
+        let (a, b) = (w1, w2);
+        w1 = vminq_f32(a, b);
+        w2 = vmaxq_f32(a, b);
+        let (a, b) = (w3, w4);
+        w3 = vminq_f32(a, b);
+        w4 = vmaxq_f32(a, b);
+        let (a, b) = (w5, w6);
+        w5 = vminq_f32(a, b);
+        w6 = vmaxq_f32(a, b);
+        let (a, b) = (w8, w9);
+        w8 = vminq_f32(a, b);
+        w9 = vmaxq_f32(a, b);
+        let (a, b) = (w10, w11);
+        w10 = vminq_f32(a, b);
+        w11 = vmaxq_f32(a, b);
+        let (a, b) = (w8, w10);
+        w8 = vminq_f32(a, b);
+        w10 = vmaxq_f32(a, b);
+        let (a, b) = (w9, w11);
+        w9 = vminq_f32(a, b);
+        w11 = vmaxq_f32(a, b);
+        let (a, b) = (w9, w10);
+        w9 = vminq_f32(a, b);
+        w10 = vmaxq_f32(a, b);
+        let (a, b) = (w12, w13);
+        w12 = vminq_f32(a, b);
+        w13 = vmaxq_f32(a, b);
+        let (a, b) = (w12, w14);
+        w12 = vminq_f32(a, b);
+        w14 = vmaxq_f32(a, b);
+        let (a, b) = (w8, w12);
+        w8 = vminq_f32(a, b);
+        w12 = vmaxq_f32(a, b);
+        let (a, b) = (w10, w14);
+        w10 = vminq_f32(a, b);
+        w14 = vmaxq_f32(a, b);
+        let (a, b) = (w10, w12);
+        w10 = vminq_f32(a, b);
+        w12 = vmaxq_f32(a, b);
+        let (a, b) = (w9, w13);
+        w9 = vminq_f32(a, b);
+        w13 = vmaxq_f32(a, b);
+        let (a, b) = (w11, w15);
+        w11 = vminq_f32(a, b);
+        w15 = vmaxq_f32(a, b);
+        let (a, b) = (w11, w13);
+        w11 = vminq_f32(a, b);
+        w13 = vmaxq_f32(a, b);
+        let (a, b) = (w9, w10);
+        w9 = vminq_f32(a, b);
+        w10 = vmaxq_f32(a, b);
+        let (a, b) = (w11, w12);
+        w11 = vminq_f32(a, b);
+        w12 = vmaxq_f32(a, b);
+        let (a, b) = (w0, w8);
+        w0 = vminq_f32(a, b);
+        w8 = vmaxq_f32(a, b);
+        let (a, b) = (w4, w12);
+        w4 = vminq_f32(a, b);
+        w12 = vmaxq_f32(a, b);
+        let (a, b) = (w4, w8);
+        w4 = vminq_f32(a, b);
+        w8 = vmaxq_f32(a, b);
+        let (a, b) = (w2, w10);
+        w2 = vminq_f32(a, b);
+        w10 = vmaxq_f32(a, b);
+        let (a, b) = (w6, w14);
+        w6 = vminq_f32(a, b);
+        w14 = vmaxq_f32(a, b);
+        let (a, b) = (w6, w10);
+        w6 = vminq_f32(a, b);
+        w10 = vmaxq_f32(a, b);
+        let (a, b) = (w6, w8);
+        w6 = vminq_f32(a, b);
+        w8 = vmaxq_f32(a, b);
+        let (a, b) = (w1, w9);
+        w1 = vminq_f32(a, b);
+        w9 = vmaxq_f32(a, b);
+        let (a, b) = (w5, w13);
+        w5 = vminq_f32(a, b);
+        w13 = vmaxq_f32(a, b);
+        let (a, b) = (w5, w9);
+        w5 = vminq_f32(a, b);
+        w9 = vmaxq_f32(a, b);
+        let (a, b) = (w3, w11);
+        w3 = vminq_f32(a, b);
+        w11 = vmaxq_f32(a, b);
+        let (a, b) = (w3, w5);
+        w3 = vminq_f32(a, b);
+        w5 = vmaxq_f32(a, b);
+        let (a, b) = (w5, w6);
+        w5 = vminq_f32(a, b);
+        w6 = vmaxq_f32(a, b);
+        w6
+    }
+}
+
 pub struct SplitSeparator {
     sample_rate: f64,
     fft_size: usize,
@@ -127,16 +704,17 @@ impl SplitSeparator {
     #[allow(clippy::too_many_arguments)]
     pub fn process(&mut self, in_l: &[f32], in_r: &[f32], tl: &mut [f32], tr: &mut [f32], sl: &mut [f32], sr: &mut [f32], s: &Settings) {
         let n = in_l.len().min(in_r.len()).min(tl.len()).min(tr.len()).min(sl.len()).min(sr.len());
-        let (size, dmask) = (self.fft_size as u64, (self.delay_size - 1) as u64);
+        // Every ring is a power of two long: `x % len` is `x & (len - 1)`.
+        let (size_mask, dmask, hop_mask) = (self.fft_size as u64 - 1, (self.delay_size - 1) as u64, self.hop as u64 - 1);
         for i in 0..n {
-            let ii = (self.seen % size) as usize;
+            let ii = (self.seen & size_mask) as usize;
             let di = (self.seen & dmask) as usize;
             self.input[0][ii] = in_l[i];
             self.input[1][ii] = in_r[i];
             self.delay[0][di] = in_l[i];
             self.delay[1][di] = in_r[i];
             self.seen += 1;
-            if self.seen % self.hop as u64 == 0 {
+            if self.seen & hop_mask == 0 {
                 self.synthesise(s);
             }
             let emit = self.seen as i64 - 1 - self.latency as i64;
@@ -159,7 +737,7 @@ impl SplitSeparator {
             return 0.0;
         }
         let ring = &mut self.output[ch];
-        let idx = (t as u64 % ring.len() as u64) as usize;
+        let idx = (t as u64 & (ring.len() as u64 - 1)) as usize;
         let v = ring[idx];
         ring[idx] = 0.0;
         v
@@ -168,9 +746,10 @@ impl SplitSeparator {
     fn analyse(&mut self, ch: usize, slot: usize) {
         let n = self.fft_size;
         let start = self.seen as i64 - n as i64;
+        let mask = n as u64 - 1;
         for i in 0..n {
             let t = start + i as i64;
-            let x = if t >= 0 { self.input[ch][(t as u64 % n as u64) as usize] } else { 0.0 };
+            let x = if t >= 0 { self.input[ch][(t as u64 & mask) as usize] } else { 0.0 };
             self.frame[i] = C32::new(x * self.window[i], 0.0);
         }
         self.fft.forward(&mut self.frame);
@@ -189,14 +768,39 @@ impl SplitSeparator {
         }
         self.fft.inverse(&mut self.frame);
         let ring = &mut self.output[ch];
-        let rs = ring.len() as u64;
+        let (rmask, hmask) = (ring.len() as u64 - 1, self.hop as u64 - 1);
         for i in 0..n {
             let t = frame_start + i as i64;
             if t < 0 {
                 continue;
             }
-            ring[(t as u64 % rs) as usize] += self.frame[i].re * self.window[i] * self.hop_scale[(t as u64 % self.hop as u64) as usize];
+            ring[(t as u64 & rmask) as usize] += self.frame[i].re * self.window[i] * self.hop_scale[(t as u64 & hmask) as usize];
         }
+    }
+
+    /// The raw mask of bins `0..` four at a time while four fit; returns the first bin not
+    /// done. Only without NaN in the magnitudes (see `synthesise`).
+    #[cfg(target_arch = "aarch64")]
+    fn masks_neon(&mut self, bias2: f32) -> usize {
+        use core::arch::aarch64::*;
+        let bins = self.bins;
+        let mut b = 0;
+        while b + 4 <= bins {
+            // SAFETY: rows of `magnitudes` hold `bins` values, `mirrored` holds
+            // `bins + FREQUENCY_SPAN - 1`; every load reads 4 from `b + j` with `b + 4 <= bins`.
+            unsafe {
+                let time: [*const f32; TIME_FRAMES] = std::array::from_fn(|f| self.magnitudes[f].as_ptr().add(b));
+                let freq: [*const f32; FREQUENCY_SPAN] = std::array::from_fn(|j| self.mirrored.as_ptr().add(b + j));
+                let tonal = neon::median9(&time);
+                let transient = neon::median13(&freq);
+                let tp = vmulq_f32(transient, transient);
+                let sp = vmulq_f32(vmulq_f32(tonal, tonal), vdupq_n_f32(bias2));
+                let m = vdivq_f32(tp, vaddq_f32(vaddq_f32(tp, sp), vdupq_n_f32(1.0e-20)));
+                vst1q_f32(self.raw_mask.as_mut_ptr().add(b), m);
+            }
+            b += 4;
+        }
+        b
     }
 
     fn synthesise(&mut self, s: &Settings) {
@@ -223,17 +827,28 @@ impl SplitSeparator {
             }
             self.mirrored[(i + half) as usize] = self.magnitudes[centre][idx as usize];
         }
-        for b in 0..self.bins {
+        // Without NaN the medians come from min/max networks: the same value a sort puts in the
+        // middle (a magnitude is never -0.0, so equal values have equal bits). With a NaN the
+        // sort's own order decides, so it runs as before.
+        let ordered = self.magnitudes.iter().all(|m| m.iter().all(|v| !v.is_nan()));
+        #[cfg(target_arch = "aarch64")]
+        let first = if ordered { self.masks_neon(bias2) } else { 0 };
+        #[cfg(not(target_arch = "aarch64"))]
+        let first = 0;
+        for b in first..self.bins {
             let mut over_time = [0.0f32; TIME_FRAMES];
             for (f, o) in over_time.iter_mut().enumerate() {
                 *o = self.magnitudes[f][b];
             }
             let mut over_freq = [0.0f32; FREQUENCY_SPAN];
             over_freq.copy_from_slice(&self.mirrored[b..b + FREQUENCY_SPAN]);
-            over_time.sort_unstable_by(|a, c| a.partial_cmp(c).unwrap_or(std::cmp::Ordering::Equal));
-            over_freq.sort_unstable_by(|a, c| a.partial_cmp(c).unwrap_or(std::cmp::Ordering::Equal));
-            let tonal = over_time[TIME_FRAMES / 2];
-            let transient = over_freq[FREQUENCY_SPAN / 2];
+            let (tonal, transient) = if ordered {
+                (median9(&over_time), median13(&over_freq))
+            } else {
+                over_time.sort_unstable_by(|a, c| a.partial_cmp(c).unwrap_or(std::cmp::Ordering::Equal));
+                over_freq.sort_unstable_by(|a, c| a.partial_cmp(c).unwrap_or(std::cmp::Ordering::Equal));
+                (over_time[TIME_FRAMES / 2], over_freq[FREQUENCY_SPAN / 2])
+            };
             let tp = transient * transient;
             let sp = tonal * tonal * bias2;
             self.raw_mask[b] = tp / (tp + sp + 1.0e-20);

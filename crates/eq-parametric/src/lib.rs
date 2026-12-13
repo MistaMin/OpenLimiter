@@ -115,6 +115,9 @@ struct Globals {
 
 pub struct ParametricEq {
     values: Vec<f32>,
+    /// `states()` as of the last `set_param` (they depend on `values` alone).
+    states_cache: [BandState; BANDS],
+    states_fresh: bool,
     host_rate: f64,
     rate: f64,
     prepared: bool,
@@ -131,6 +134,8 @@ pub struct ParametricEq {
     os_buf: [Vec<f32>; 2],
     g: Globals,
     dry_delay: [Vec<f32>; 2],
+    /// The dry block of a segment while the bypass fades (only its first `n` values are read).
+    dry_scratch: [[f32; CHUNK]; 2],
     delay_write: usize,
     latched: LatencyConfig,
     primed: bool,
@@ -148,6 +153,8 @@ impl Default for ParametricEq {
     fn default() -> Self {
         ParametricEq {
             values: PARAMS.iter().map(|p| p.default).collect(),
+            states_cache: std::array::from_fn(BandState::new),
+            states_fresh: false,
             host_rate: 48000.0,
             rate: 48000.0,
             prepared: false,
@@ -171,6 +178,7 @@ impl Default for ParametricEq {
                 bypass: Smoothed::default(),
             },
             dry_delay: [Vec::new(), Vec::new()],
+            dry_scratch: [[0.0; CHUNK]; 2],
             delay_write: 0,
             latched: LatencyConfig::default(),
             primed: false,
@@ -232,6 +240,15 @@ impl ParametricEq {
         std::array::from_fn(|i| self.band_state(i))
     }
 
+    /// `states()`, made again only after a parameter has been set.
+    fn fresh_states(&mut self) -> [BandState; BANDS] {
+        if !self.states_fresh {
+            self.states_cache = self.states();
+            self.states_fresh = true;
+        }
+        self.states_cache
+    }
+
     fn mode(&self) -> usize {
         self.v(P_PROCESSING_MODE) as usize
     }
@@ -268,7 +285,7 @@ impl ParametricEq {
 
     fn host_latency(&self, internal: usize, oversampling: bool) -> usize {
         if oversampling {
-            self.os_latency.ceil() as usize + (internal + 1) / 2
+            self.os_latency.ceil() as usize + internal.div_ceil(2)
         } else {
             internal
         }
@@ -423,7 +440,7 @@ impl ParametricEq {
 
     fn core(&mut self, l: &mut [f32], r: &mut [f32]) {
         let n = l.len();
-        let params = self.states();
+        let params = self.fresh_states();
         let solo = any_solo(&params);
         self.engine.set_smoother_targets(&params, solo);
         self.g.output.set_target(self.v(P_OUTPUT_GAIN));
@@ -553,10 +570,9 @@ impl ParametricEq {
         }
         let delayed_dry = self.reported > 0;
         let fade_bypass = self.g.bypass.is_smoothing() || (delayed_dry && self.g.bypass.current() < 1.0 - 1.0e-6);
-        let mut dry = [[0.0f32; CHUNK]; 2];
         if fade_bypass && !delayed_dry {
-            dry[0][..n].copy_from_slice(l);
-            dry[1][..n].copy_from_slice(r);
+            self.dry_scratch[0][..n].copy_from_slice(l);
+            self.dry_scratch[1][..n].copy_from_slice(r);
         }
         if delayed_dry {
             for i in 0..n {
@@ -635,7 +651,7 @@ impl ParametricEq {
                         let age = (n - 1 - i) + self.reported;
                         self.dry_delay[ch][(self.delay_write + DELAY - 1 - age.min(DELAY - 1)) & (DELAY - 1)]
                     } else {
-                        dry[ch][i]
+                        self.dry_scratch[ch][i]
                     };
                     x[i] = d + wet * (x[i] - d);
                 }
@@ -718,6 +734,7 @@ impl Module for ParametricEq {
             v = v.round();
         }
         self.values[index] = v;
+        self.states_fresh = false;
     }
 
     /// Host samples the audio has. A setting that moves the latency is taken up after the
@@ -755,7 +772,7 @@ impl Module for ParametricEq {
             if self.os_pending && self.fade.gain <= 0.0 {
                 self.set_rate(os);
                 self.os_pending = false;
-                let params = self.states();
+                let params = self.fresh_states();
                 let c = self.wanted_config(&params);
                 let lat = self.internal_latency(&c, self.rate);
                 self.fade.switched(lat);

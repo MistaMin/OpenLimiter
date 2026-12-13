@@ -420,6 +420,79 @@ impl Designer {
     }
 }
 
+/// The two-channel spectral product of `convolve`: unpacks the left and right spectra from
+/// the packed transform (`z` at bin `k`, the conjugate of bin `m - k`), applies the 2x2
+/// matrix of kernel spectra and packs the result again. Bin 0 pairs with itself.
+fn spectral_product(time: &[C32], h: &[C32], freq: &mut [C32]) {
+    let m = time.len();
+    let bin = |kk: usize, km: usize| {
+        let z = time[kk];
+        let zc = time[km].conj();
+        let xl = z.add(zc).scale(0.5);
+        let d = z.sub(zc);
+        let xr = C32::new(d.im * 0.5, -d.re * 0.5);
+        let yl = h[kk].mul(xl).add(h[m + kk].mul(xr));
+        let yr = h[2 * m + kk].mul(xl).add(h[3 * m + kk].mul(xr));
+        C32::new(yl.re - yr.im, yl.im + yr.re)
+    };
+    if m == 0 {
+        return;
+    }
+    freq[0] = bin(0, 0);
+    let mut kk = 1;
+    #[cfg(target_arch = "aarch64")]
+    {
+        if m >= 8 && h.len() >= 4 * m && freq.len() >= m {
+            // SAFETY: lengths checked above; bins 1..m-3 in steps of 4 read `time[m - kk - 3..=m - kk]`.
+            kk = unsafe { neon_product(time, h, freq) };
+        }
+    }
+    while kk < m {
+        freq[kk] = bin(kk, m - kk);
+        kk += 1;
+    }
+}
+
+/// Bins `1..` in steps of four while four fit before `m`; returns the first bin not done.
+#[cfg(target_arch = "aarch64")]
+unsafe fn neon_product(time: &[C32], h: &[C32], freq: &mut [C32]) -> usize {
+    use core::arch::aarch64::*;
+    let m = time.len();
+    let tp = time.as_ptr() as *const f32;
+    let hp = h.as_ptr() as *const f32;
+    let fp = freq.as_mut_ptr() as *mut f32;
+    let half = vdupq_n_f32(0.5);
+    // Lanes reversed: the mirrored bins m-kk-3 ..= m-kk come in ascending order.
+    let rev = |v: float32x4_t| {
+        let r = vrev64q_f32(v);
+        vextq_f32(r, r, 2)
+    };
+    // `a * b` as `C32::mul`: re = ar*br - ai*bi, im = ar*bi + ai*br.
+    let cmul = |ar: float32x4_t, ai: float32x4_t, br: float32x4_t, bi: float32x4_t| (vsubq_f32(vmulq_f32(ar, br), vmulq_f32(ai, bi)), vaddq_f32(vmulq_f32(ar, bi), vmulq_f32(ai, br)));
+    let mut kk = 1;
+    while kk + 4 <= m {
+        let z = vld2q_f32(tp.add(2 * kk));
+        let w = vld2q_f32(tp.add(2 * (m - kk - 3)));
+        let (cr, ci) = (rev(w.0), vnegq_f32(rev(w.1)));
+        let (xlr, xli) = (vmulq_f32(vaddq_f32(z.0, cr), half), vmulq_f32(vaddq_f32(z.1, ci), half));
+        let (dr, di) = (vsubq_f32(z.0, cr), vsubq_f32(z.1, ci));
+        let (xrr, xri) = (vmulq_f32(di, half), vmulq_f32(vnegq_f32(dr), half));
+        let h0 = vld2q_f32(hp.add(2 * kk));
+        let h1 = vld2q_f32(hp.add(2 * (m + kk)));
+        let h2 = vld2q_f32(hp.add(2 * (2 * m + kk)));
+        let h3 = vld2q_f32(hp.add(2 * (3 * m + kk)));
+        let (ar, ai) = cmul(h0.0, h0.1, xlr, xli);
+        let (br, bi) = cmul(h1.0, h1.1, xrr, xri);
+        let (ylr, yli) = (vaddq_f32(ar, br), vaddq_f32(ai, bi));
+        let (cr2, ci2) = cmul(h2.0, h2.1, xlr, xli);
+        let (dr2, di2) = cmul(h3.0, h3.1, xrr, xri);
+        let (yrr, yri) = (vaddq_f32(cr2, dr2), vaddq_f32(ci2, di2));
+        vst2q_f32(fp.add(2 * kk), float32x4x2_t(vsubq_f32(ylr, yri), vaddq_f32(yli, yrr)));
+        kk += 4;
+    }
+    kk
+}
+
 /// Audio side of the kernel modes.
 pub struct LpEngine {
     worker: Worker,
@@ -620,39 +693,36 @@ impl LpEngine {
         self.hard_next = false;
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn convolve(ffts: &[Fft], k: &Kernel, time: &mut [C32], freq: &mut [C32], l: &[f32], r: &[f32], overlap: &mut [Vec<f32>; 2], out: &mut [[f32; 512]; 2]) {
         let n = k.len;
         let m = 2 * n;
         let count = l.len();
         let fft = &ffts[(k.order - MIN_ORDER) as usize];
-        for i in 0..m {
-            time[i] = if i < count { C32::new(l[i], r[i]) } else { C32::ZERO };
+        // The block, then zeros to `m`: `forward_padded` gives the bits of `forward` on that.
+        let mut x = [C32::ZERO; 512];
+        for (v, (&a, &b)) in x.iter_mut().zip(l.iter().zip(r)) {
+            *v = C32::new(a, b);
         }
-        fft.forward(&mut time[..m]);
-        let h = &k.spectra;
-        for kk in 0..m {
-            let km = (m - kk) % m;
-            let z = time[kk];
-            let zc = time[km].conj();
-            let xl = z.add(zc).scale(0.5);
-            let d = z.sub(zc);
-            let xr = C32::new(d.im * 0.5, -d.re * 0.5);
-            let yl = h[kk].mul(xl).add(h[m + kk].mul(xr));
-            let yr = h[2 * m + kk].mul(xl).add(h[3 * m + kk].mul(xr));
-            freq[kk] = C32::new(yl.re - yr.im, yl.im + yr.re);
-        }
+        fft.forward_padded(&x[..count.min(512)], &mut time[..m]);
+        spectral_product(&time[..m], &k.spectra[..4 * m], &mut freq[..m]);
         fft.inverse(&mut freq[..m]);
         let tail = n - 1;
+        // `count <= 512 < n`, so `i + count < m` for every `i < tail`: the newer part is always
+        // read from the transform; the older part runs out at `tail - count` (then 0.0 + newer,
+        // which keeps the sign of a zero as before).
+        let keep = tail.saturating_sub(count);
         for ch in 0..2 {
             let ov = &mut overlap[ch];
+            let part = |c: C32| if ch == 0 { c.re } else { c.im };
             for i in 0..count {
-                let y = if ch == 0 { freq[i].re } else { freq[i].im };
-                out[ch][i] = y + ov[i];
+                out[ch][i] = part(freq[i]) + ov[i];
             }
-            for i in 0..tail {
-                let older = if i + count < tail { ov[i + count] } else { 0.0 };
-                let newer = if i + count < m { if ch == 0 { freq[i + count].re } else { freq[i + count].im } } else { 0.0 };
-                ov[i] = older + newer;
+            for i in 0..keep {
+                ov[i] = ov[i + count] + part(freq[i + count]);
+            }
+            for i in keep..tail {
+                ov[i] = 0.0 + part(freq[i + count]);
             }
         }
     }
@@ -691,7 +761,17 @@ impl LpEngine {
             let old = unsafe { &*self.fade };
             Self::convolve(&self.ffts, old, &mut self.time, &mut self.freq, &l[..count], &r[..count], &mut self.overlap_retire, &mut self.acc_fade);
         }
-        for i in 0..count {
+        if !handoff {
+            // No hand-over: the weights are 1 and 0 for every sample, as below.
+            for ch in 0..2 {
+                let (acc, fade) = (&self.acc[ch][..count], &self.acc_fade[ch][..count]);
+                let x = if ch == 0 { &mut l[..count] } else { &mut r[..count] };
+                for ((v, &a), &b) in x.iter_mut().zip(acc).zip(fade) {
+                    *v = 1.0f32 * a + 0.0f32 * b;
+                }
+            }
+        }
+        for i in 0..if handoff { count } else { 0 } {
             let (mut newer, mut older) = (1.0f32, 0.0f32);
             if handoff && self.engage > 0 {
                 newer = 0.0;

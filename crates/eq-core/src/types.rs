@@ -298,6 +298,8 @@ pub fn supported_in_linear_phase(t: FilterType) -> bool {
 pub fn clamp_frequency(f: f32, sr: f64) -> f32 {
     let upper = 20000.0f64.min(sr * 0.49) as f32;
     let lower = 10.0f32;
+    // Also true when `upper` is NaN.
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
     if !(upper > lower) {
         return lower;
     }

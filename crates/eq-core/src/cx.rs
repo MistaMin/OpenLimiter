@@ -95,7 +95,25 @@ fn scalbn(x: f64, e: i32) -> f64 {
         v *= 2f64.powi(-1000);
         k += 1000;
     }
-    v * 2f64.powi(k)
+    v * pow2(k)
+}
+
+/// `2^k` for `|k| <= 1000`, exactly `2f64.powi(k)`: both are the exact power of two (normal
+/// for that range), this one without the multiply loop.
+#[inline]
+fn pow2(k: i32) -> f64 {
+    debug_assert!((-1000..=1000).contains(&k));
+    f64::from_bits(((1023 + k) as u64) << 52)
+}
+
+#[cfg(test)]
+mod pow2_tests {
+    #[test]
+    fn pow2_is_powi_over_its_range() {
+        for k in -1000..=1000 {
+            assert_eq!(super::pow2(k).to_bits(), 2f64.powi(std::hint::black_box(k)).to_bits(), "k = {k}");
+        }
+    }
 }
 
 impl Add for Cx {
@@ -214,6 +232,8 @@ impl MulAssign for Cx {
 }
 
 /// Single-precision complex sample for FFT buffers.
+/// `repr(C)`: the transform reads a buffer of these as pairs of `f32`.
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct C32 {
     pub re: f32,
@@ -242,15 +262,19 @@ impl C32 {
     pub fn scale(self, k: f32) -> Self {
         C32 { re: self.re * k, im: self.im * k }
     }
+    // Plain methods (public API), not the operator traits.
     #[inline]
+    #[allow(clippy::should_implement_trait)]
     pub fn mul(self, o: C32) -> Self {
         C32 { re: self.re * o.re - self.im * o.im, im: self.re * o.im + self.im * o.re }
     }
     #[inline]
+    #[allow(clippy::should_implement_trait)]
     pub fn add(self, o: C32) -> Self {
         C32 { re: self.re + o.re, im: self.im + o.im }
     }
     #[inline]
+    #[allow(clippy::should_implement_trait)]
     pub fn sub(self, o: C32) -> Self {
         C32 { re: self.re - o.re, im: self.im - o.im }
     }

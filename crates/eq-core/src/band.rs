@@ -2,6 +2,7 @@
 //! transposed direct form II state in double precision, an optional double-double ("117-bit")
 //! recursion, and Digital+ phase-compensating all-passes. Never allocates.
 
+use crate::pipe::{self, F64x2, Unit, KMAX};
 use crate::response::{design_band, digital_plus_all_pass, normalize, Norm, MAX_STAGES, NORM_UNITY};
 use crate::types::*;
 
@@ -108,6 +109,7 @@ impl EqBand {
     }
 
     /// Installs this design unless it matches the installed one. Returns true when it redesigned.
+    #[allow(clippy::explicit_counter_loop)]
     pub fn apply_if_changed(&mut self, ty: FilterType, frequency: f32, gain_db: f32, q: f32, slope_db: i32) -> bool {
         if self.sample_rate <= 0.0 {
             return false;
@@ -222,6 +224,42 @@ impl EqBand {
         m
     }
 
+    /// Its stages as wavefront units, lane 0 of the units from state lane `lanes[0]` and lane 1
+    /// from `lanes[1]`; `ms` marks a band that works on mid and side. Returns the count.
+    fn units(&self, lanes: [usize; 2], ms: bool, out: &mut [Unit]) -> usize {
+        let k = self.active_stages.min(out.len());
+        for (s, u) in out[..k].iter_mut().enumerate() {
+            let (za, zb) = (self.state[lanes[0]][s], self.state[lanes[1]][s]);
+            *u = Unit { c: self.coeffs[s], s1: [za[0], zb[0]], s2: [za[1], zb[1]], first: s == 0, last: s + 1 == k, ms };
+        }
+        k
+    }
+
+    /// Takes the state of unit lane `from` back into state lane `lane`, snapped as at the end
+    /// of a block.
+    fn take_lane(&mut self, units: &[Unit], from: usize, lane: usize) {
+        for (z, u) in self.state[lane].iter_mut().zip(units.iter()) {
+            *z = [snap(u.s1[from]), snap(u.s2[from])];
+        }
+    }
+
+    /// True when the band runs in the shared stereo wavefront of the engine: designed, not in
+    /// the 117-bit mode, and at most `pipe::KMAX` stages.
+    pub(crate) fn wavefront_stages(&self) -> Option<usize> {
+        (self.ready && !self.ultra && self.active_stages <= KMAX).then_some(self.active_stages)
+    }
+
+    /// Writes its stages, both lanes, into `out` (`wavefront_stages()` long).
+    pub(crate) fn wavefront_units(&self, ms: bool, out: &mut [Unit]) {
+        self.units([0, 1], ms, out);
+    }
+
+    /// Takes both lanes of state back from the wavefront, snapped as at the end of a block.
+    pub(crate) fn wavefront_done(&mut self, units: &[Unit]) {
+        self.take_lane(units, 0, 0);
+        self.take_lane(units, 1, 1);
+    }
+
     /// Processes one lane (0 or 1) in place.
     pub fn process(&mut self, data: &mut [f32], lane: usize) {
         if data.is_empty() || !self.ready {
@@ -232,36 +270,38 @@ impl EqBand {
             self.process_ultra(data, lane);
             return;
         }
-        let mut work = [0.0f64; CHUNK];
+        let mut units = [Unit::default(); MAX_STAGES];
         for chunk in data.chunks_mut(CHUNK) {
-            let n = chunk.len();
-            for (w, &x) in work.iter_mut().zip(chunk.iter()) {
-                *w = x as f64;
+            let k = self.units([lane, lane], false, &mut units);
+            if k <= KMAX {
+                pipe::run(&mut units[..k], chunk, None, &mut []);
+            } else {
+                let mut wide = [F64x2::default(); CHUNK];
+                pipe::run(&mut units[..k], chunk, None, &mut wide);
             }
-            for s in 0..self.active_stages {
-                let [b0, b1, b2, a1, a2] = self.coeffs[s];
-                let z = &mut self.state[lane][s];
-                let (mut s1, mut s2) = (z[0], z[1]);
-                for w in work[..n].iter_mut() {
-                    let x = *w;
-                    let y = x * b0 + s1;
-                    *w = y;
-                    s1 = x * b1 - y * a1 + s2;
-                    s2 = x * b2 - y * a2;
-                }
-                z[0] = snap(s1);
-                z[1] = snap(s2);
-            }
-            for (o, w) in chunk.iter_mut().zip(work.iter()) {
-                *o = *w as f32;
-            }
+            self.take_lane(&units[..k], 0, lane);
         }
     }
 
     /// Processes lane 0 on `a` and lane 1 on `b`.
     pub fn process_pair(&mut self, a: &mut [f32], b: &mut [f32]) {
-        self.process(a, 0);
-        self.process(b, 1);
+        if a.len() != b.len() || a.is_empty() || !self.ready || self.ultra {
+            self.process(a, 0);
+            self.process(b, 1);
+            return;
+        }
+        let mut units = [Unit::default(); MAX_STAGES];
+        for (ca, cb) in a.chunks_mut(CHUNK).zip(b.chunks_mut(CHUNK)) {
+            let k = self.units([0, 1], false, &mut units);
+            if k <= KMAX {
+                pipe::run(&mut units[..k], ca, Some(cb), &mut []);
+            } else {
+                let mut wide = [F64x2::default(); CHUNK];
+                pipe::run(&mut units[..k], ca, Some(cb), &mut wide);
+            }
+            self.take_lane(&units[..k], 0, 0);
+            self.take_lane(&units[..k], 1, 1);
+        }
     }
 
     fn process_ultra(&mut self, data: &mut [f32], lane: usize) {
