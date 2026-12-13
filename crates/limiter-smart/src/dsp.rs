@@ -175,6 +175,71 @@ impl SlidingMin {
     }
 }
 
+/// Maximum of the last `w` pushed values for a fixed window `w`, branch-free (van Herk /
+/// Gil-Werman, streaming): the window is the suffix of the previous `w`-sample segment plus the
+/// prefix of the current one. A maximum is exact, so this returns the same value as
+/// [`SlidingMax`] for every input it is used with: finite values `>= +0`, where equal values
+/// have equal bits (no NaN, no `-0`).
+#[derive(Default)]
+pub struct WinMax {
+    buf: Vec<f64>,
+    /// Suffix maxima of the previous segment; `suf[w]` is the empty maximum.
+    suf: Vec<f64>,
+    w: usize,
+    j: usize,
+    run: f64,
+}
+
+impl WinMax {
+    pub fn alloc(&mut self, w: usize) {
+        self.w = w.max(1);
+        self.buf = vec![f64::NEG_INFINITY; self.w];
+        self.suf = vec![f64::NEG_INFINITY; self.w + 1];
+        self.clear();
+    }
+    pub fn clear(&mut self) {
+        self.suf.iter_mut().for_each(|v| *v = f64::NEG_INFINITY);
+        self.j = 0;
+        self.run = f64::NEG_INFINITY;
+    }
+    #[inline]
+    pub fn push(&mut self, v: f64) -> f64 {
+        let (Some(b), Some(&s)) = (self.buf.get_mut(self.j), self.suf.get(self.j + 1)) else {
+            return v;
+        };
+        *b = v;
+        self.run = if self.j == 0 { v } else { self.run.max(v) };
+        let out = s.max(self.run);
+        self.j += 1;
+        if self.j >= self.w {
+            self.j = 0;
+            let mut m = f64::NEG_INFINITY;
+            for (s, b) in self.suf.iter_mut().zip(self.buf.iter()).rev() {
+                m = m.max(*b);
+                *s = m;
+            }
+        }
+        out
+    }
+}
+
+/// Minimum of the last `w` values for a fixed window, for finite values `> 0` (see [`WinMax`]).
+#[derive(Default)]
+pub struct WinMin(WinMax);
+
+impl WinMin {
+    pub fn alloc(&mut self, w: usize) {
+        self.0.alloc(w);
+    }
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+    #[inline]
+    pub fn push(&mut self, v: f64) -> f64 {
+        -self.0.push(-v)
+    }
+}
+
 /// Maximum of the last `window` values.
 #[derive(Default)]
 pub struct SlidingMax(SlidingMin);
@@ -223,6 +288,9 @@ impl MovingMean {
     }
     pub fn len(&self) -> usize {
         self.len
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
     }
     #[inline]
     fn at(&self, k: usize) -> f64 {
@@ -471,6 +539,12 @@ impl TpHist {
         let e = self.pos + TP_RING + 1;
         &self.buf[e - TP_TAPS..e]
     }
+    /// The `n` (at most 64) newest samples, oldest first (`f32`).
+    #[inline]
+    pub fn recent(&self, n: usize) -> &[f32] {
+        let e = self.pos + TP_RING + 1;
+        &self.buf[e - n.min(TP_RING)..e]
+    }
     /// The interval end points, exact: the samples `TP_HALF` and `TP_HALF - 1` pushes ago
     /// (`window()[TP_HALF - 1]` and `window()[TP_HALF]` in full precision).
     #[inline]
@@ -498,7 +572,14 @@ pub fn interval_peak(w: &[f32], ends: (f64, f64), k: &TpKernels, refine: bool) -
     if w.len() < TP_TAPS {
         return 0.0;
     }
-    let mut v = [ends.0, 0.0, 0.0, 0.0, ends.1];
+    let p = phases(w, k);
+    pick([ends.0, p[0], p[1], p[2], ends.1], refine)
+}
+
+/// The three interpolated points of [`interval_peak`] (as `f64`), in its exact operation order.
+#[inline]
+fn phases(w: &[f32], k: &TpKernels) -> [f64; 3] {
+    let mut v = [0.0f64; 3];
     // three phases in one pass, a 4-wide accumulator each (vectorises), over the older
     // TP_TAPS - 4 taps; the 4 newest (one of them stored just now) as scalars, so no vector
     // load overlaps the scalar store of this push (store-to-load forwarding)
@@ -516,27 +597,254 @@ pub fn interval_peak(w: &[f32], ends: (f64, f64), k: &TpKernels, refine: bool) -
     for r in 0..3 {
         let kr = &k[r];
         let tail = (kr[V] * w[V] + kr[V + 1] * w[V + 1]) + (kr[V + 2] * w[V + 2] + kr[V + 3] * w[V + 3]);
-        v[r + 1] = (((acc[r][0] + acc[r][1]) + (acc[r][2] + acc[r][3])) + tail) as f64;
+        v[r] = (((acc[r][0] + acc[r][1]) + (acc[r][2] + acc[r][3])) + tail) as f64;
     }
-    let mut best = 0;
-    let mut peak = 0.0f64;
-    for (i, x) in v.iter().enumerate() {
-        if x.abs() > peak {
-            peak = x.abs();
-            best = i;
+    v
+}
+
+/// [`interval_peak`] of two channels at once, to the bit. On aarch64 the six accumulators (two
+/// channels, three phases, four lanes each) run as NEON vectors in one pass, each lane with the
+/// same separate multiply and add in the same order as the portable code (no fused
+/// multiply-add); elsewhere it is two calls of the portable code.
+#[inline]
+pub fn interval_peak2(w: [&[f32]; 2], ends: [(f64, f64); 2], k: &TpKernels, refine: bool) -> [f64; 2] {
+    if w[0].len() < TP_TAPS || w[1].len() < TP_TAPS {
+        return [interval_peak(w[0], ends[0], k, refine), interval_peak(w[1], ends[1], k, refine)];
+    }
+    let p = phases2(w[0], w[1], k);
+    [
+        pick([ends[0].0, p[0][0], p[0][1], p[0][2], ends[0].1], refine),
+        pick([ends[1].0, p[1][0], p[1][1], p[1][2], ends[1].1], refine),
+    ]
+}
+
+#[cfg(not(target_arch = "aarch64"))]
+#[inline]
+fn phases2(w0: &[f32], w1: &[f32], k: &TpKernels) -> [[f64; 3]; 2] {
+    [phases(w0, k), phases(w1, k)]
+}
+
+#[cfg(target_arch = "aarch64")]
+#[inline]
+fn phases2(w0: &[f32], w1: &[f32], k: &TpKernels) -> [[f64; 3]; 2] {
+    use std::arch::aarch64::{float32x4_t, vaddq_f32, vdupq_n_f32, vld1q_f32, vmulq_f32, vst1q_f32};
+    const V: usize = TP_TAPS - 4;
+    let w = [&w0[..TP_TAPS], &w1[..TP_TAPS]];
+    let mut acc = [[[0.0f32; 4]; 3]; 2];
+    // SAFETY: every load and store covers 4 values inside a slice of TP_TAPS (48) values or a
+    // kernel row of TP_TAPS values: offsets 4 c + 3 <= V - 1 = 43.
+    unsafe {
+        let z = vdupq_n_f32(0.0);
+        let mut a: [[float32x4_t; 3]; 2] = [[z; 3]; 2];
+        for c in 0..V / 4 {
+            let x0 = vld1q_f32(w[0].as_ptr().add(4 * c));
+            let x1 = vld1q_f32(w[1].as_ptr().add(4 * c));
+            for r in 0..3 {
+                let kk = vld1q_f32(k[r].as_ptr().add(4 * c));
+                a[0][r] = vaddq_f32(a[0][r], vmulq_f32(kk, x0));
+                a[1][r] = vaddq_f32(a[1][r], vmulq_f32(kk, x1));
+            }
         }
-    }
-    if refine && (1..=3).contains(&best) {
-        let (ym, y0, yp) = (v[best - 1], v[best], v[best + 1]);
-        let den = yp - 2.0 * y0 + ym;
-        // A maximum of |y|: the curvature points back towards zero.
-        if den * y0 < 0.0 {
-            let e = y0 - (yp - ym) * (yp - ym) / (8.0 * den);
-            let a = e.abs();
-            if a.is_finite() && a > peak {
-                peak = a.min(peak * 1.059_253_7);
+        for ch in 0..2 {
+            for r in 0..3 {
+                vst1q_f32(acc[ch][r].as_mut_ptr(), a[ch][r]);
             }
         }
     }
-    peak
+    let mut out = [[0.0f64; 3]; 2];
+    for ch in 0..2 {
+        let w = w[ch];
+        for r in 0..3 {
+            let kr = &k[r];
+            let a = &acc[ch][r];
+            let tail = (kr[V] * w[V] + kr[V + 1] * w[V + 1]) + (kr[V + 2] * w[V + 2] + kr[V + 3] * w[V + 3]);
+            out[ch][r] = (((a[0] + a[1]) + (a[2] + a[3])) + tail) as f64;
+        }
+    }
+    out
+}
+
+/// [`phases`] of the four windows `x[t..t + TP_TAPS]`, t = 0..4, as `[phase][t]` (before the
+/// conversion to `f64`), to the bit: the four windows are the four vector lanes, each with
+/// `phases`' own accumulators, tail and sums, so no lane ever sums across lanes. aarch64: NEON
+/// `vmulq_f32` then a separate `vaddq_f32` (no fused multiply-add); elsewhere the same in
+/// portable arrays.
+#[cfg(target_arch = "aarch64")]
+#[inline]
+pub fn phases4(x: &[f32], k: &TpKernels) -> [[f32; 4]; 3] {
+    use std::arch::aarch64::{vaddq_f32, vdupq_n_f32, vld1q_f32, vmulq_f32, vst1q_f32};
+    const V: usize = TP_TAPS - 4;
+    let x = &x[..TP_TAPS + 3];
+    let mut out = [[0.0f32; 4]; 3];
+    // SAFETY: every load reads 4 values from offset j <= TP_TAPS - 1 of a slice of TP_TAPS + 3.
+    unsafe {
+        let p = x.as_ptr();
+        for (kr, o) in k.iter().zip(out.iter_mut()) {
+            let m = |j: usize| vmulq_f32(vdupq_n_f32(kr[j]), vld1q_f32(p.add(j)));
+            let z = vdupq_n_f32(0.0);
+            let mut a = [z; 4];
+            for c in 0..V / 4 {
+                for (i, a) in a.iter_mut().enumerate() {
+                    *a = vaddq_f32(*a, m(4 * c + i));
+                }
+            }
+            let tail = vaddq_f32(vaddq_f32(m(V), m(V + 1)), vaddq_f32(m(V + 2), m(V + 3)));
+            let s = vaddq_f32(vaddq_f32(vaddq_f32(a[0], a[1]), vaddq_f32(a[2], a[3])), tail);
+            vst1q_f32(o.as_mut_ptr(), s);
+        }
+    }
+    out
+}
+
+#[cfg(not(target_arch = "aarch64"))]
+#[inline]
+pub fn phases4(x: &[f32], k: &TpKernels) -> [[f32; 4]; 3] {
+    const V: usize = TP_TAPS - 4;
+    let x = &x[..TP_TAPS + 3];
+    let mut out = [[0.0f32; 4]; 3];
+    for (kr, o) in k.iter().zip(out.iter_mut()) {
+        let mut a = [[0.0f32; 4]; 4];
+        for c in 0..V / 4 {
+            for (i, a) in a.iter_mut().enumerate() {
+                let j = 4 * c + i;
+                for t in 0..4 {
+                    a[t] += kr[j] * x[j + t];
+                }
+            }
+        }
+        for t in 0..4 {
+            let m = |j: usize| kr[j] * x[j + t];
+            let tail = (m(V) + m(V + 1)) + (m(V + 2) + m(V + 3));
+            o[t] = ((a[0][t] + a[1][t]) + (a[2][t] + a[3][t])) + tail;
+        }
+    }
+    out
+}
+
+/// The larger of two channels' peaks; 0 when that is not finite.
+#[inline]
+fn fold2(p: [f64; 2]) -> f64 {
+    let mut q = 0.0f64;
+    for p in p {
+        q = q.max(p);
+    }
+    if q.is_finite() {
+        q
+    } else {
+        0.0
+    }
+}
+
+/// A stereo true-peak reader on a stream: for each sample, the larger of both channels'
+/// [`interval_peak`] of the interval it closes. The filter is skipped (same result) while the
+/// largest sample in its window times the kernels' gain bound stays within the level `c` given
+/// with the sample, and with `tp` off; then the interval's sample peak is the reading.
+pub struct TpReader {
+    hist: [TpHist; 2],
+    kern: TpKernels,
+    bound: f64,
+    wmax: WinMax,
+}
+
+impl Default for TpReader {
+    fn default() -> Self {
+        let kern = tp_kernels();
+        Self { hist: [TpHist::default(); 2], bound: tp_gain_bound(&kern), kern, wmax: WinMax::default() }
+    }
+}
+
+impl TpReader {
+    pub fn alloc(&mut self) {
+        self.wmax.alloc(TP_TAPS);
+    }
+    pub fn clear(&mut self) {
+        for h in self.hist.iter_mut() {
+            h.clear();
+        }
+        self.wmax.clear();
+    }
+
+    #[inline]
+    fn one(&mut self, l: f64, r: f64, c: f64, tp: bool, refine: bool) -> f64 {
+        self.hist[0].push(l);
+        self.hist[1].push(r);
+        let wm = self.wmax.push(l.abs().max(r.abs()));
+        let read = tp && wm * self.bound > c;
+        let [h0, h1] = &self.hist;
+        let p = if read {
+            interval_peak2([h0.window(), h1.window()], [h0.ends(), h1.ends()], &self.kern, refine)
+        } else {
+            [h0.end_peak(), h1.end_peak()]
+        };
+        fold2(p)
+    }
+
+    /// Pushes the samples `x` (`[left, right]`) in order and writes each one's reading to `out`.
+    /// Four samples at a time: their four windows go through the filter side by side
+    /// ([`phases4`]), each reading the same to the bit as one sample at a time.
+    pub fn read(&mut self, x: &[[f64; 2]], c: &[f64], tp: bool, refine: bool, out: &mut [f64]) {
+        let n = out.len().min(x.len()).min(c.len());
+        let mut j = 0;
+        while j + 4 <= n {
+            let mut ends = [[(0.0, 0.0); 2]; 4];
+            let mut read = [false; 4];
+            for t in 0..4 {
+                let [l, r] = x[j + t];
+                self.hist[0].push(l);
+                self.hist[1].push(r);
+                let wm = self.wmax.push(l.abs().max(r.abs()));
+                read[t] = tp && wm * self.bound > c[j + t];
+                ends[t] = [self.hist[0].ends(), self.hist[1].ends()];
+            }
+            let ph = if read.iter().any(|r| *r) {
+                [phases4(self.hist[0].recent(TP_TAPS + 3), &self.kern), phases4(self.hist[1].recent(TP_TAPS + 3), &self.kern)]
+            } else {
+                [[[0.0; 4]; 3]; 2]
+            };
+            for t in 0..4 {
+                let p = if read[t] {
+                    let at = |ch: usize| {
+                        let (e, p) = (ends[t][ch], &ph[ch]);
+                        pick([e.0, p[0][t] as f64, p[1][t] as f64, p[2][t] as f64, e.1], refine)
+                    };
+                    [at(0), at(1)]
+                } else {
+                    ends[t].map(|(a, b)| a.abs().max(b.abs()))
+                };
+                out[j + t] = fold2(p);
+            }
+            j += 4;
+        }
+        for t in j..n {
+            out[t] = self.one(x[t][0], x[t][1], c[t], tp, refine);
+        }
+    }
+}
+
+/// The largest magnitude of the five points, refined as [`interval_peak`] says.
+#[inline]
+fn pick(v: [f64; 5], refine: bool) -> f64 {
+    // the same choices as the branching form, made with selects (the data decides them at
+    // random, so branches would mispredict); the parabola is formed at the clamped index and
+    // only taken where the branching form takes it, so the result is the same to the bit
+    let mut best = 0;
+    let mut peak = 0.0f64;
+    for (i, x) in v.iter().enumerate() {
+        let a = x.abs();
+        let up = a > peak;
+        peak = if up { a } else { peak };
+        best = if up { i } else { best };
+    }
+    let b = best.clamp(1, 3);
+    let (ym, y0, yp) = (v[b - 1], v[b], v[b + 1]);
+    let den = yp - 2.0 * y0 + ym;
+    // A maximum of |y|: the curvature points back towards zero.
+    let e = y0 - (yp - ym) * (yp - ym) / (8.0 * den);
+    let a = e.abs();
+    let take = refine & (b == best) & (den * y0 < 0.0) & a.is_finite() & (a > peak);
+    if take {
+        a.min(peak * 1.059_253_7)
+    } else {
+        peak
+    }
 }

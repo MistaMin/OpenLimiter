@@ -123,8 +123,10 @@ impl Delay {
             return x;
         }
         self.buf[self.pos] = x;
-        let y = self.buf[(self.pos + n - d.min(n - 1)) % n];
-        self.pos = (self.pos + 1) % n;
+        // `(pos + n - back) % n` and `(pos + 1) % n` without a division (pos < n)
+        let back = d.min(n - 1);
+        let y = self.buf[if self.pos >= back { self.pos - back } else { self.pos + n - back }];
+        self.pos = if self.pos + 1 >= n { 0 } else { self.pos + 1 };
         y
     }
 

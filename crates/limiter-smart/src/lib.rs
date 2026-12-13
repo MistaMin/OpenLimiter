@@ -36,7 +36,7 @@ pub mod lane;
 pub mod os;
 pub mod stages;
 
-use dsp::{db_to_lin, interval_peak, lin_to_db, tp_gain_bound, tp_kernels, Delay, SlidingMax, TpHist, TpKernels, TP_HALF, TP_TAPS};
+use dsp::{db_to_lin, lin_to_db, Delay, TpReader, TP_HALF};
 use engines::{engine_latencies, lookahead_samples, Ctx, Env, Frame, Glide, Multi, Probe, Punch, Pure};
 use olm_api::{Kind, Meters, Module, ParamDesc};
 use stages::{GainMatch, Trim};
@@ -411,48 +411,7 @@ pub struct SmartLimiter {
     view_vals: [f32; view::LEN],
     refine_gated: bool,
     /// Read-out only: a true-peak reader on the final output (never feeds the audio).
-    out_tp: OutPeak,
-}
-
-/// The output true-peak read-out (`view::OUT_TRUE_PEAK`).
-struct OutPeak {
-    hist: [TpHist; 2],
-    kern: TpKernels,
-    bound: f64,
-    wmax: SlidingMax,
-}
-
-impl OutPeak {
-    fn new() -> Self {
-        let kern = tp_kernels();
-        Self { hist: [TpHist::default(); 2], bound: tp_gain_bound(&kern), kern, wmax: SlidingMax::default() }
-    }
-
-    fn clear(&mut self) {
-        for h in self.hist.iter_mut() {
-            h.clear();
-        }
-        self.wmax.clear();
-    }
-
-    /// One output sample; returns the peak of the interval it closes.
-    #[inline]
-    fn push(&mut self, l: f64, r: f64, c: f64) -> f64 {
-        self.hist[0].push(l);
-        self.hist[1].push(r);
-        let wm = self.wmax.push(l.abs().max(r.abs()), TP_TAPS);
-        let read = wm * self.bound > c;
-        let mut q = 0.0f64;
-        for h in self.hist.iter() {
-            let p = if read { interval_peak(h.window(), h.ends(), &self.kern, true) } else { h.end_peak() };
-            q = q.max(p);
-        }
-        if q.is_finite() {
-            q
-        } else {
-            0.0
-        }
-    }
+    out_tp: TpReader,
 }
 
 impl Default for SmartLimiter {
@@ -485,7 +444,7 @@ impl Default for SmartLimiter {
             meter_red: 0.0,
             view_vals: [0.0; view::LEN],
             refine_gated: false,
-            out_tp: OutPeak::new(),
+            out_tp: TpReader::default(),
         }
     }
 }
@@ -625,110 +584,141 @@ impl SmartLimiter {
             self.delta_warm = self.latency + 1;
         }
 
-        for i in 0..n {
-            let mut il = left[i] as f64;
-            let mut ir = right[i] as f64;
-            // non-finite input is silence; finite input is held within +120 dBFS so that no
-            // running sum can overflow
-            il = if il.is_finite() { il.clamp(-1e6, 1e6) } else { 0.0 };
-            ir = if ir.is_finite() { ir.clamp(-1e6, 1e6) } else { 0.0 };
-            in_pk[0] = in_pk[0].max(il.abs());
-            in_pk[1] = in_pk[1].max(ir.abs());
-            self.drive = drive_t + self.k_drive * (self.drive - drive_t);
-            if (self.drive - drive_t).abs() < 1e-12 {
-                self.drive = drive_t;
-            }
-            let (xl, xr) = (il * self.drive, ir * self.drive);
-            // Ceiling glide (5 ms), then carried along with the audio.
-            if self.ceil != c_t {
-                self.ceil = c_t + self.k_drive * (self.ceil - c_t);
-                if (self.ceil - c_t).abs() < 1e-12 * c_t {
-                    self.ceil = c_t;
+        // Per chunk: the engines sample by sample, then the trim's readings of the chunk, then
+        // the trim and the output sample by sample, then the output read-out. Each stage takes
+        // its own inputs in time order, so every value is the one of one sample at a time.
+        const CH: usize = 64;
+        let mut start = 0;
+        while start < n {
+            let m = CH.min(n - start);
+            let mut fr = [Frame::default(); CH];
+            let mut inp = [[0.0f64; 2]; CH];
+            let mut ct = [0.0f64; CH];
+            let mut cc = [0.0f64; CH];
+            for j in 0..m {
+                let i = start + j;
+                let mut il = left[i] as f64;
+                let mut ir = right[i] as f64;
+                // non-finite input is silence; finite input is held within +120 dBFS so that no
+                // running sum can overflow
+                il = if il.is_finite() { il.clamp(-1e6, 1e6) } else { 0.0 };
+                ir = if ir.is_finite() { ir.clamp(-1e6, 1e6) } else { 0.0 };
+                in_pk[0] = in_pk[0].max(il.abs());
+                in_pk[1] = in_pk[1].max(ir.abs());
+                self.drive = drive_t + self.k_drive * (self.drive - drive_t);
+                if (self.drive - drive_t).abs() < 1e-12 {
+                    self.drive = drive_t;
                 }
-                ctx.c_lin = self.ceil;
-                ctx.c_db = lin_to_db(self.ceil);
-            } else if ctx.c_lin != c_t {
-                ctx.c_lin = c_t;
-                ctx.c_db = c_db_t;
-            }
-            self.ceil_line.push(self.ceil, 0);
-            // the trim reads the interval between the samples TP_HALF and TP_HALF - 1 back from
-            // its input; the output leaves the module one latency after it entered
-            let lt = self.l_common + TP_HALF;
-            let c_trim = self.ceil_line.tap(lt).min(self.ceil_line.tap(lt - 1));
-            let c = self.ceil_line.tap(self.latency);
-
-            let a = self.act;
-            let fa = self.slots[a].tick(&ctx, xl, xr);
-            let f = match self.phase {
-                Phase::Idle => fa,
-                Phase::Warm(k) => {
-                    let _ = self.slots[1 - a].tick(&ctx, xl, xr);
-                    self.phase = if k <= 1 { Phase::Fade(0) } else { Phase::Warm(k - 1) };
-                    fa
-                }
-                Phase::Fade(j) => {
-                    let fb = self.slots[1 - a].tick(&ctx, xl, xr);
-                    let w = 0.5 - 0.5 * (std::f64::consts::PI * (j + 1) as f64 / self.fade_len as f64).cos();
-                    let mix = |x: f64, y: f64| x + w * (y - x);
-                    let out = Frame {
-                        l: mix(fa.l, fb.l),
-                        r: mix(fa.r, fb.r),
-                        rl: mix(fa.rl, fb.rl),
-                        rr: mix(fa.rr, fb.rr),
-                        g: mix(fa.g, fb.g),
-                    };
-                    if j + 1 >= self.fade_len {
-                        self.act = 1 - a;
-                        self.phase = Phase::Idle;
-                        self.steer(want);
-                    } else {
-                        self.phase = Phase::Fade(j + 1);
+                let (xl, xr) = (il * self.drive, ir * self.drive);
+                // Ceiling glide (5 ms), then carried along with the audio.
+                if self.ceil != c_t {
+                    self.ceil = c_t + self.k_drive * (self.ceil - c_t);
+                    if (self.ceil - c_t).abs() < 1e-12 * c_t {
+                        self.ceil = c_t;
                     }
-                    out
+                    ctx.c_lin = self.ceil;
+                    ctx.c_db = lin_to_db(self.ceil);
+                } else if ctx.c_lin != c_t {
+                    ctx.c_lin = c_t;
+                    ctx.c_db = c_db_t;
                 }
-            };
+                self.ceil_line.push(self.ceil, 0);
+                // the trim reads the interval between the samples TP_HALF and TP_HALF - 1 back from
+                // its input; the output leaves the module one latency after it entered
+                let lt = self.l_common + TP_HALF;
+                let c_trim = self.ceil_line.tap(lt).min(self.ceil_line.tap(lt - 1));
+                let c = self.ceil_line.tap(self.latency);
 
-            let t = self.trim.tick(f.l, f.r, f.rl, f.rr, f.g, c_trim, tp, refine);
-            let (zl, zr) = (t[2], t[3]);
-            // never past the gliding ceiling (bit transparent whenever the trim kept it)
-            let (yl, yr) = (t[0].clamp(-c, c), t[1].clamp(-c, c));
-            let total = t[4] + if t[5] < 1.0 { lin_to_db(t[5]) } else { 0.0 };
-            deepest = deepest.min(total);
-            if let Some(g) = gain.as_deref_mut() {
-                if let Some(s) = g.get_mut(i) {
-                    *s = total as f32;
-                }
-            }
-            let gmg = self.gm.tick(il, ir, yl, yr, gm_on);
+                let a = self.act;
+                let fa = self.slots[a].tick(&ctx, xl, xr);
+                let f = match self.phase {
+                    Phase::Idle => fa,
+                    Phase::Warm(k) => {
+                        let _ = self.slots[1 - a].tick(&ctx, xl, xr);
+                        self.phase = if k <= 1 { Phase::Fade(0) } else { Phase::Warm(k - 1) };
+                        fa
+                    }
+                    Phase::Fade(j) => {
+                        let fb = self.slots[1 - a].tick(&ctx, xl, xr);
+                        let w = 0.5 - 0.5 * (std::f64::consts::PI * (j + 1) as f64 / self.fade_len as f64).cos();
+                        let mix = |x: f64, y: f64| x + w * (y - x);
+                        let out = Frame {
+                            l: mix(fa.l, fb.l),
+                            r: mix(fa.r, fb.r),
+                            rl: mix(fa.rl, fb.rl),
+                            rr: mix(fa.rr, fb.rr),
+                            g: mix(fa.g, fb.g),
+                        };
+                        if j + 1 >= self.fade_len {
+                            self.act = 1 - a;
+                            self.phase = Phase::Idle;
+                            self.steer(want);
+                        } else {
+                            self.phase = Phase::Fade(j + 1);
+                        }
+                        out
+                    }
+                };
 
-            // delta: what the engine and trim removed, against the engine's own reference
-            if self.delta_warm > 0 {
-                self.delta_warm -= 1;
-                if self.delta_warm == 0 {
-                    self.delta_ready = true;
+                (fr[j], inp[j], ct[j], cc[j]) = (f, [il, ir], c_trim, c);
+            }
+            let mut tx = [[0.0f64; 2]; CH];
+            for (x, f) in tx.iter_mut().zip(&fr[..m]) {
+                *x = [f.l, f.r];
+            }
+            let mut q = [0.0f64; CH];
+            self.trim.read(&tx[..m], &ct[..m], tp, refine, &mut q[..m]);
+            let mut outs = [[0.0f64; 2]; CH];
+            for j in 0..m {
+                let i = start + j;
+                let (f, [il, ir], c_trim, c) = (fr[j], inp[j], ct[j], cc[j]);
+                let t = self.trim.apply(q[j], f.l, f.r, f.rl, f.rr, f.g, c_trim);
+                let (zl, zr) = (t[2], t[3]);
+                // never past the gliding ceiling (bit transparent whenever the trim kept it)
+                let (yl, yr) = (t[0].clamp(-c, c), t[1].clamp(-c, c));
+                let total = t[4] + if t[5] < 1.0 { lin_to_db(t[5]) } else { 0.0 };
+                deepest = deepest.min(total);
+                if let Some(g) = gain.as_deref_mut() {
+                    if let Some(s) = g.get_mut(i) {
+                        *s = total as f32;
+                    }
                 }
-            }
-            let dt = if delta_on && self.delta_ready { 1.0 } else { 0.0 };
-            self.delta = dt + self.k_delta * (self.delta - dt);
-            if (self.delta - dt).abs() < 1e-9 {
-                self.delta = dt;
-            }
-            let (ol, or) = if self.delta == 0.0 {
-                if gmg == 1.0 {
-                    (yl, yr)
+                let gmg = self.gm.tick(il, ir, yl, yr, gm_on);
+
+                // delta: what the engine and trim removed, against the engine's own reference
+                if self.delta_warm > 0 {
+                    self.delta_warm -= 1;
+                    if self.delta_warm == 0 {
+                        self.delta_ready = true;
+                    }
+                }
+                let dt = if delta_on && self.delta_ready { 1.0 } else { 0.0 };
+                self.delta = dt + self.k_delta * (self.delta - dt);
+                if (self.delta - dt).abs() < 1e-9 {
+                    self.delta = dt;
+                }
+                let (ol, or) = if self.delta == 0.0 {
+                    if gmg == 1.0 {
+                        (yl, yr)
+                    } else {
+                        (yl * gmg, yr * gmg)
+                    }
                 } else {
-                    (yl * gmg, yr * gmg)
-                }
-            } else {
-                let d = self.delta;
-                ((1.0 - d) * yl * gmg + d * (zl - yl), (1.0 - d) * yr * gmg + d * (zr - yr))
-            };
-            out_pk[0] = out_pk[0].max(ol.abs());
-            out_pk[1] = out_pk[1].max(or.abs());
-            out_tp = out_tp.max(self.out_tp.push(ol, or, c));
-            left[i] = ol as f32;
-            right[i] = or as f32;
+                    let d = self.delta;
+                    ((1.0 - d) * yl * gmg + d * (zl - yl), (1.0 - d) * yr * gmg + d * (zr - yr))
+                };
+                out_pk[0] = out_pk[0].max(ol.abs());
+                out_pk[1] = out_pk[1].max(or.abs());
+                outs[j] = [ol, or];
+                left[i] = ol as f32;
+                right[i] = or as f32;
+            }
+            let mut oq = [0.0f64; CH];
+            self.out_tp.read(&outs[..m], &cc[..m], true, true, &mut oq[..m]);
+            for v in &oq[..m] {
+                out_tp = out_tp.max(*v);
+            }
+            start += m;
         }
 
         // meters and view
@@ -786,7 +776,7 @@ impl Module for SmartLimiter {
             s.alloc(fs, self.l_common);
         }
         self.trim.alloc(fs);
-        self.out_tp.wmax.alloc(TP_TAPS);
+        self.out_tp.alloc();
         self.gm.prepare(fs);
         self.latency = self.l_common + self.trim.delay;
         self.fade_len = dsp::ms_to_samples(20.0, fs, 1);

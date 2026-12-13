@@ -47,6 +47,16 @@ pub trait Shaper: Send {
     }
     /// The static curve with the current settings. Odd or not, monotone, slope within 0..=1.
     fn curve(&self, x: f64) -> Pt;
+    /// Everything `curve` depends on, when that is these three values: two calls with equal
+    /// keys (to the bit) and equal inputs give equal points, so a point is reused instead of
+    /// computed again. `None` (the default) reuses nothing.
+    fn curve_key(&self) -> Option<[f64; 3]> {
+        None
+    }
+    /// [`curve`](Self::curve) at two inputs (the two channels), each point to the bit.
+    fn curve2(&self, x: [f64; 2]) -> [Pt; 2] {
+        [self.curve(x[0]), self.curve(x[1])]
+    }
     /// Stage after the curve.
     fn post(&mut self, y: [f64; 2]) -> [f64; 2] {
         y
@@ -80,6 +90,12 @@ impl Shaper for Box<dyn Shaper> {
     }
     fn curve(&self, x: f64) -> Pt {
         (**self).curve(x)
+    }
+    fn curve_key(&self) -> Option<[f64; 3]> {
+        (**self).curve_key()
+    }
+    fn curve2(&self, x: [f64; 2]) -> [Pt; 2] {
+        (**self).curve2(x)
     }
     fn post(&mut self, y: [f64; 2]) -> [f64; 2] {
         (**self).post(y)
@@ -156,6 +172,7 @@ impl Glide {
         }
     }
     /// Advances one sample; true while anything moved.
+    #[inline]
     pub fn tick(&mut self) -> bool {
         let mut moved = false;
         for ((c, t), a) in self.cur.iter_mut().zip(self.target).zip(self.a) {
@@ -210,49 +227,63 @@ const CLOSE: f64 = 1e-7;
 /// Coefficient of the residual method's first-order all-pass `(1/3 + z^-1) / (1 + z^-1 / 3)`.
 const AP: f64 = 1.0 / 3.0;
 
-/// A trailing moving sum with a fixed capacity and an active length; re-added from its buffer at
-/// every wrap so rounding left by loud values never outlives them.
-struct MovSum {
-    buf: Vec<f64>,
+/// Two trailing moving sums of the same length side by side (one per lane), with a fixed
+/// capacity and an active length; re-added from the buffer at every wrap so rounding left by
+/// loud values never outlives them. Each lane is the plain one-lane moving sum to the bit: the
+/// same additions in the same order, the two lanes in one vector. The re-add at the wrap sums
+/// the buffer from index 0 up, starting at -0.0 (as `Iterator::sum` does); the buffer is
+/// written in index order between two wraps, so that is the sum of the pushes since the last
+/// wrap in push order, which `fresh` adds up as they come (no long chain of additions at the
+/// wrap).
+struct MovSum2 {
+    buf: Vec<[f64; 2]>,
     len: usize,
     pos: usize,
-    sum: f64,
+    sum: [f64; 2],
+    fresh: [f64; 2],
 }
 
-impl MovSum {
+impl MovSum2 {
     fn new(cap: usize) -> Self {
-        Self { buf: vec![0.0; cap.max(1)], len: 1, pos: 0, sum: 0.0 }
+        Self { buf: vec![[0.0; 2]; cap.max(1)], len: 1, pos: 0, sum: [0.0; 2], fresh: [-0.0; 2] }
     }
     fn restart(&mut self, len: usize) {
         self.len = len.clamp(1, self.buf.len());
-        self.buf[..self.len].fill(0.0);
+        self.buf[..self.len].fill([0.0; 2]);
         self.pos = 0;
-        self.sum = 0.0;
+        self.sum = [0.0; 2];
+        self.fresh = [-0.0; 2];
     }
-    fn push(&mut self, v: f64) -> f64 {
-        self.sum += v - self.buf[self.pos];
-        self.buf[self.pos] = v;
+    #[inline]
+    fn push(&mut self, v: [f64; 2]) -> [f64; 2] {
+        let Some(slot) = self.buf.get_mut(self.pos) else { return self.sum };
+        let old = *slot;
+        *slot = v;
+        self.sum = [self.sum[0] + (v[0] - old[0]), self.sum[1] + (v[1] - old[1])];
+        self.fresh = [self.fresh[0] + v[0], self.fresh[1] + v[1]];
         self.pos += 1;
         if self.pos >= self.len {
             self.pos = 0;
-            self.sum = self.buf[..self.len].iter().sum();
+            self.sum = self.fresh;
+            self.fresh = [-0.0; 2];
         }
         self.sum
     }
 }
 
-/// Two cascaded moving sums: triangular weights over `2 len - 1` samples.
-struct Tri(MovSum, MovSum);
+/// Two cascaded moving sums: triangular weights over `2 len - 1` samples, two lanes.
+struct Tri2(MovSum2, MovSum2);
 
-impl Tri {
+impl Tri2 {
     fn new(cap: usize) -> Self {
-        Self(MovSum::new(cap), MovSum::new(cap))
+        Self(MovSum2::new(cap), MovSum2::new(cap))
     }
     fn restart(&mut self, len: usize) {
         self.0.restart(len);
         self.1.restart(len);
     }
-    fn push(&mut self, v: f64) -> f64 {
+    #[inline]
+    fn push(&mut self, v: [f64; 2]) -> [f64; 2] {
         let s = self.0.push(v);
         self.1.push(s)
     }
@@ -268,18 +299,20 @@ struct AaChan {
     ap_y1: f64,
     /// Adaptive method's smoothed statistics: dx^2, dx df, d2^2, f' d2^2.
     s: [f64; 4],
-    p: Tri,
-    c: Tri,
+    /// The fitted slope's two windows (power `dx^2` and cross term `dx df`) as two lanes.
+    pc: Tri2,
+    /// The curve key `p1` was computed with (`None`: `p1` is not a curve point to reuse).
+    key1: Option<[u64; 3]>,
 }
 
 impl AaChan {
     fn new(cap: usize) -> Self {
-        Self { x1: 0.0, x2: 0.0, p1: Pt::default(), seg1: 0.0, ap_x1: 0.0, ap_y1: 0.0, s: [0.0; 4], p: Tri::new(cap), c: Tri::new(cap) }
+        Self { x1: 0.0, x2: 0.0, p1: Pt::default(), seg1: 0.0, ap_x1: 0.0, ap_y1: 0.0, s: [0.0; 4], pc: Tri2::new(cap), key1: None }
     }
     fn restart(&mut self, len: usize) {
         (self.x1, self.x2, self.p1, self.seg1, self.ap_x1, self.ap_y1, self.s) = (0.0, 0.0, Pt::default(), 0.0, 0.0, 0.0, [0.0; 4]);
-        self.p.restart(len);
-        self.c.restart(len);
+        self.key1 = None;
+        self.pc.restart(len);
     }
 
     /// What the method does to a straight-line curve (the dry twin): Hann-B1 is a one-sample
@@ -296,40 +329,88 @@ impl AaChan {
             }
         };
         (self.x2, self.x1) = (self.x1, x0);
+        self.key1 = None;
         ftz(y)
     }
 
-    /// One processing-rate sample through the method, with `curve` the current curve.
-    fn tick(&mut self, aa: Aa, x0: f64, curve: &dyn Fn(f64) -> Pt, alpha: f64) -> f64 {
+    /// [`tick`](Self::tick) with Hann-B1 or the adaptive method on both channels at once, each
+    /// channel to the bit: the same operations in the same order in each lane, the curve at the
+    /// two new inputs in one call of `curve2` (`curve` for the points only one channel needs).
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    fn tick2<F: Fn(f64) -> Pt, G: Fn([f64; 2]) -> [Pt; 2]>(ch: &mut [AaChan; 2], aa: Aa, x0: [f64; 2], curve: &F, curve2: &G, alpha: f64, key: Option<[u64; 3]>) -> [f64; 2] {
+        let x0 = x0.map(|v| if v.is_finite() { v } else { 0.0 });
+        let p0 = curve2(x0);
+        let [a, b] = ch;
+        let (x1, x2) = ([a.x1, b.x1], [a.x2, b.x2]);
+        let same = |c: &AaChan| key.is_some() && key == c.key1;
+        let p1 = [if same(a) { a.p1 } else { curve(x1[0]) }, if same(b) { b.p1 } else { curve(x1[1]) }];
+        let d = [x0[0] - x1[0], x0[1] - x1[1]];
+        let q = [(p0[0].big_f - p1[0].big_f) / d[0], (p0[1].big_f - p1[1].big_f) / d[1]];
+        let m = [
+            if d[0].abs() < CLOSE { curve(0.5 * (x0[0] + x1[0])).f } else { q[0] },
+            if d[1].abs() < CLOSE { curve(0.5 * (x0[1] + x1[1])).f } else { q[1] },
+        ];
+        if aa == Aa::Adaptive {
+            let y = [a.adaptive(x0[0], x1[0], x2[0], p0[0], p1[0], m[0], alpha), b.adaptive(x0[1], x1[1], x2[1], p0[1], p1[1], m[1], alpha)];
+            (a.x2, a.x1, a.p1, a.key1) = (x1[0], x0[0], p0[0], key);
+            (b.x2, b.x1, b.p1, b.key1) = (x1[1], x0[1], p0[1], key);
+            return [ftz(y[0]), ftz(y[1])];
+        }
+        let pa = a.pc.push([d[0] * d[0], d[0] * (p0[0].f - p1[0].f)]);
+        let pb = b.pc.push([d[1] * d[1], d[1] * (p0[1].f - p1[1].f)]);
+        let k = [((pa[1] + EPS) / (pa[0] + EPS)).clamp(0.0, 1.0), ((pb[1] + EPS) / (pb[0] + EPS)).clamp(0.0, 1.0)];
+        let y = [
+            0.5 * (m[0] + a.seg1) - 0.25 * k[0] * (x0[0] - 2.0 * x1[0] + x2[0]),
+            0.5 * (m[1] + b.seg1) - 0.25 * k[1] * (x0[1] - 2.0 * x1[1] + x2[1]),
+        ];
+        (a.seg1, b.seg1) = (m[0], m[1]);
+        (a.x2, a.x1, a.p1, a.key1) = (x1[0], x0[0], p0[0], key);
+        (b.x2, b.x1, b.p1, b.key1) = (x1[1], x0[1], p0[1], key);
+        [ftz(y[0]), ftz(y[1])]
+    }
+
+    /// The adaptive method's output from the box mean `m` (state updated).
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    fn adaptive(&mut self, x0: f64, x1: f64, x2: f64, p0: Pt, p1: Pt, m: f64, alpha: f64) -> f64 {
+        let d = x0 - x1;
+        let ap = AP * x0 + self.ap_x1 - AP * self.ap_y1;
+        (self.ap_x1, self.ap_y1) = (x0, ftz(ap));
+        let d2 = x0 - 2.0 * x1 + x2;
+        let v = [d * d, d * (p0.f - p1.f), d2 * d2, p1.df * d2 * d2];
+        for (st, v) in self.s.iter_mut().zip(v) {
+            *st = ftz(*st + alpha * (v - *st));
+        }
+        let gs = ((self.s[1] + EPS) / (self.s[0] + EPS)).clamp(0.0, 1.0);
+        let mm = ((self.s[3] + EPS) / (self.s[2] + EPS)).clamp(0.0, 1.0);
+        let sigma = self.s[2] / (self.s[0] + EPS);
+        let rho = 2.0 / 3.0 * (1.0 - 0.25 * sigma).max(0.0).sqrt();
+        m + (gs - rho * (gs - mm)) * (ap - 0.5 * (x0 + x1))
+    }
+
+    /// One processing-rate sample through the method, with `curve` the current curve and `key`
+    /// its [`Shaper::curve_key`] as bits.
+    #[inline]
+    fn tick<F: Fn(f64) -> Pt>(&mut self, aa: Aa, x0: f64, curve: &F, alpha: f64, key: Option<[u64; 3]>) -> f64 {
         let x0 = if x0.is_finite() { x0 } else { 0.0 };
         let p0 = curve(x0);
         // The previous point is re-evaluated with the current settings, so a moving setting never
-        // subtracts an antiderivative from another curve.
+        // subtracts an antiderivative from another curve. With the settings unchanged (equal
+        // keys) that is the point stored with `x1`, to the bit.
         let (x1, x2) = (self.x1, self.x2);
-        let p1 = if aa == Aa::None { self.p1 } else { curve(x1) };
+        let p1 = if aa == Aa::None || (key.is_some() && key == self.key1) { self.p1 } else { curve(x1) };
         let d = x0 - x1;
         let mean = || if d.abs() < CLOSE { curve(0.5 * (x0 + x1)).f } else { (p0.big_f - p1.big_f) / d };
         let y = match aa {
             Aa::None => p0.f,
             Aa::Adaptive => {
                 let m = mean();
-                let ap = AP * x0 + self.ap_x1 - AP * self.ap_y1;
-                (self.ap_x1, self.ap_y1) = (x0, ftz(ap));
-                let d2 = x0 - 2.0 * x1 + x2;
-                let v = [d * d, d * (p0.f - p1.f), d2 * d2, p1.df * d2 * d2];
-                for (st, v) in self.s.iter_mut().zip(v) {
-                    *st = ftz(*st + alpha * (v - *st));
-                }
-                let gs = ((self.s[1] + EPS) / (self.s[0] + EPS)).clamp(0.0, 1.0);
-                let mm = ((self.s[3] + EPS) / (self.s[2] + EPS)).clamp(0.0, 1.0);
-                let sigma = self.s[2] / (self.s[0] + EPS);
-                let rho = 2.0 / 3.0 * (1.0 - 0.25 * sigma).max(0.0).sqrt();
-                m + (gs - rho * (gs - mm)) * (ap - 0.5 * (x0 + x1))
+                self.adaptive(x0, x1, x2, p0, p1, m, alpha)
             }
             Aa::HannB1 => {
                 let m = mean();
-                let pw = self.p.push(d * d);
-                let cw = self.c.push(d * (p0.f - p1.f));
+                let [pw, cw] = self.pc.push([d * d, d * (p0.f - p1.f)]);
                 let k = ((cw + EPS) / (pw + EPS)).clamp(0.0, 1.0);
                 let y = 0.5 * (m + self.seg1) - 0.25 * k * (x0 - 2.0 * x1 + x2);
                 self.seg1 = m;
@@ -337,6 +418,7 @@ impl AaChan {
             }
         };
         (self.x2, self.x1, self.p1) = (self.x1, x0, p0);
+        self.key1 = key;
         ftz(y)
     }
 }
@@ -379,58 +461,97 @@ fn halfband(low_rate: f64, max_m: usize) -> Vec<f32> {
     g.into_iter().map(|v| v as f32).collect()
 }
 
+/// Host samples per channel in one pass of the oversampled path.
+const HOST: usize = 64;
+/// Outputs a FIR pass computes side by side.
+const LANES: usize = 16;
+
+/// `y[t] = sum over k of g[k] x[t + g.len() - 1 - k]`. Each output is the scalar `Iterator::sum`
+/// of its products to the bit: k from 0 up, starting at -0.0, a multiply then a separate add (no
+/// fused multiply-add). Sixteen consecutive outputs run as independent vector lanes.
+#[inline]
+fn fir(g: &[f32], x: &[f32], y: &mut [f32]) {
+    let l = g.len();
+    let n = y.len().min((x.len() + 1).saturating_sub(l));
+    let mut t = 0;
+    while t + LANES <= n {
+        let mut acc = [-0.0f32; LANES];
+        for (k, gk) in g.iter().enumerate() {
+            let w = &x[t + l - 1 - k..t + l - 1 - k + LANES];
+            for j in 0..LANES {
+                acc[j] += gk * w[j];
+            }
+        }
+        y[t..t + LANES].copy_from_slice(&acc);
+        t += LANES;
+    }
+    for t in t..n {
+        y[t] = g.iter().zip(x[t..t + l].iter().rev()).map(|(a, b)| a * b).sum();
+    }
+}
+
 /// Polyphase half-band interpolator by 2. Delay `branch.len() - 1` high-rate samples.
 struct Up {
     g: Vec<f32>,
-    buf: Vec<f32>,
-    pos: usize,
+    /// The last `l - 1` inputs, oldest first, then the inputs of the current pass.
+    hist: Vec<f32>,
+    even: Vec<f32>,
 }
 
 impl Up {
-    fn new(branch: &[f32]) -> Self {
+    /// `cap`: the most inputs of one pass.
+    fn new(branch: &[f32], cap: usize) -> Self {
         let l = branch.len();
-        Self { g: branch.iter().map(|v| 2.0 * v).collect(), buf: vec![0.0; 2 * l], pos: 0 }
+        Self { g: branch.iter().map(|v| 2.0 * v).collect(), hist: vec![0.0; l - 1 + cap], even: vec![0.0; cap] }
     }
     fn clear(&mut self) {
-        self.buf.fill(0.0);
+        self.hist.fill(0.0);
     }
-    #[inline]
-    fn tick(&mut self, x: f32) -> (f32, f32) {
+    /// `x.len()` inputs (at most `cap`) to twice as many outputs in `y`.
+    fn run(&mut self, x: &[f32], y: &mut [f32]) {
         let l = self.g.len();
-        self.pos = if self.pos == 0 { l - 1 } else { self.pos - 1 };
-        self.buf[self.pos] = x;
-        self.buf[self.pos + l] = x;
-        let w = &self.buf[self.pos..self.pos + l];
-        (self.g.iter().zip(w).map(|(a, b)| a * b).sum(), w[l / 2 - 1])
+        let n = x.len().min(self.even.len()).min(y.len() / 2);
+        self.hist[l - 1..l - 1 + n].copy_from_slice(&x[..n]);
+        fir(&self.g, &self.hist[..l - 1 + n], &mut self.even[..n]);
+        let odd = &self.hist[l / 2..l / 2 + n];
+        for ((p, e), o) in y.as_chunks_mut::<2>().0.iter_mut().zip(&self.even[..n]).zip(odd) {
+            (p[0], p[1]) = (*e, *o);
+        }
+        self.hist.copy_within(n..n + l - 1, 0);
     }
 }
 
 /// Polyphase half-band decimator by 2. Delay `branch.len() - 1` high-rate samples.
 struct Down {
     g: Vec<f32>,
+    /// Even and odd inputs: the last `l - 1` of each, oldest first, then the current pass's.
     even: Vec<f32>,
     odd: Vec<f32>,
-    pos: usize,
 }
 
 impl Down {
-    fn new(branch: &[f32]) -> Self {
+    /// `cap`: the most outputs of one pass.
+    fn new(branch: &[f32], cap: usize) -> Self {
         let l = branch.len();
-        Self { g: branch.to_vec(), even: vec![0.0; 2 * l], odd: vec![0.0; 2 * l], pos: 0 }
+        Self { g: branch.to_vec(), even: vec![0.0; l - 1 + cap], odd: vec![0.0; l - 1 + cap] }
     }
     fn clear(&mut self) {
         self.even.fill(0.0);
         self.odd.fill(0.0);
     }
-    #[inline]
-    fn tick(&mut self, e: f32, o: f32) -> f32 {
+    /// `2 y.len()` inputs to `y.len()` outputs (at most `cap`).
+    fn run(&mut self, x: &[f32], y: &mut [f32]) {
         let l = self.g.len();
-        self.pos = if self.pos == 0 { l - 1 } else { self.pos - 1 };
-        self.even[self.pos] = e;
-        self.even[self.pos + l] = e;
-        self.odd[self.pos] = o;
-        self.odd[self.pos + l] = o;
-        self.g.iter().zip(&self.even[self.pos..self.pos + l]).map(|(a, b)| a * b).sum::<f32>() + 0.5 * self.odd[self.pos + l / 2]
+        let n = y.len().min(self.even.len() + 1 - l).min(x.len() / 2);
+        for ((p, e), o) in x.as_chunks::<2>().0.iter().zip(&mut self.even[l - 1..l - 1 + n]).zip(&mut self.odd[l - 1..l - 1 + n]) {
+            (*e, *o) = (p[0], p[1]);
+        }
+        fir(&self.g, &self.even[..l - 1 + n], &mut y[..n]);
+        for (v, o) in y[..n].iter_mut().zip(&self.odd[l / 2 - 1..l / 2 - 1 + n]) {
+            *v += 0.5 * o;
+        }
+        self.even.copy_within(n..n + l - 1, 0);
+        self.odd.copy_within(n..n + l - 1, 0);
     }
 }
 
@@ -458,6 +579,8 @@ pub struct Shaped<S: Shaper> {
     pad_pos: usize,
     alpha: f64,
     lat: usize,
+    /// Two channels of the oversampled path, twice: a stage reads one pair and writes the other.
+    work: Vec<Vec<f32>>,
 }
 
 /// The static curve of `s` at `x`, with a drawn curve replacing it when present.
@@ -491,6 +614,7 @@ impl<S: Shaper> Shaped<S> {
             pad_pos: 0,
             alpha: 0.0,
             lat: 0,
+            work: Vec::new(),
         };
         e.prepare(48_000.0, 512);
         e
@@ -534,14 +658,21 @@ impl<S: Shaper> Shaped<S> {
             self.pad_pos = (self.pad_pos + 1) % MAX_FACTOR;
         }
         let u = self.s.pre(x);
-        let (aa, alpha, drawn) = (self.aa, self.alpha, self.drawn);
+        // borrowed, not copied: a drawn curve is 280 bytes, read every frame
+        let (aa, alpha, drawn) = (self.aa, self.alpha, &self.drawn);
         if self.twin {
             let y = [self.ach[0].linear(aa, u[0]), self.ach[1].linear(aa, u[1])];
             return self.s.post(y);
         }
         let s = &self.s;
         let curve = |v: f64| curve_point(s, drawn.as_ref(), v);
-        let y = [self.ach[0].tick(aa, u[0], &curve, alpha), self.ach[1].tick(aa, u[1], &curve, alpha)];
+        let key = s.curve_key().map(|k| k.map(f64::to_bits));
+        let y = if aa != Aa::None {
+            let curve2 = |v: [f64; 2]| if drawn.is_some() { [curve(v[0]), curve(v[1])] } else { s.curve2(v) };
+            AaChan::tick2(&mut self.ach, aa, u, &curve, &curve2, alpha, key)
+        } else {
+            [self.ach[0].tick(aa, u[0], &curve, alpha, key), self.ach[1].tick(aa, u[1], &curve, alpha, key)]
+        };
         self.s.post(y)
     }
 }
@@ -555,8 +686,12 @@ impl<S: Shaper> ClipEngine for Shaped<S> {
         self.fs = if sample_rate.is_finite() && sample_rate >= 8_000.0 { sample_rate as f64 } else { 48_000.0 };
         let branches: Vec<Vec<f32>> = (1..=MAX_STAGES).map(|s| halfband(self.fs * (1u64 << (s - 1)) as f64, if s == 1 { 47 } else { 31 })).collect();
         self.stage_delay = branches.iter().map(|b| b.len() - 1).collect();
-        self.up = std::array::from_fn(|_| branches.iter().map(|b| Up::new(b)).collect());
-        self.down = std::array::from_fn(|_| branches.iter().map(|b| Down::new(b)).collect());
+        // pass buffers for the stages the highest offered factor runs, none for the others
+        let t = OS_STAGES[self.top];
+        let cap = |s: usize| if s < t { HOST << s } else { 0 };
+        self.up = std::array::from_fn(|_| branches.iter().enumerate().map(|(s, b)| Up::new(b, cap(s))).collect());
+        self.down = std::array::from_fn(|_| branches.iter().enumerate().map(|(s, b)| Down::new(b, cap(s))).collect());
+        self.work = vec![vec![0.0; if t > 0 { HOST << t } else { 0 }]; 4];
         let max_rate = self.fs * (1u64 << OS_STAGES[self.top]) as f64;
         let cap = (max_rate * 2e-3).round() as usize + 1;
         self.ach = [AaChan::new(cap), AaChan::new(cap)];
@@ -592,6 +727,10 @@ impl<S: Shaper> ClipEngine for Shaped<S> {
 
     fn set_custom(&mut self, points: Option<&[f32]>) {
         self.drawn = points.map(Drawn::new);
+        // a new curve under the same settings: nothing stored may be reused
+        for c in &mut self.ach {
+            c.key1 = None;
+        }
     }
 
     fn static_gain(&self, x: f32) -> f32 {
@@ -609,22 +748,35 @@ impl<S: Shaper> ClipEngine for Shaped<S> {
     fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
         let n = left.len().min(right.len());
         let st = self.stages;
-        let mut a = [[0.0f32; MAX_FACTOR]; 2];
-        let mut b = [[0.0f32; MAX_FACTOR]; 2];
-        for i in 0..n {
-            if st == 0 {
-                let y = self.frame([left[i] as f64, right[i] as f64]);
-                (left[i], right[i]) = (y[0] as f32, y[1] as f32);
-                continue;
+        if st == 0 {
+            for (l, r) in left[..n].iter_mut().zip(&mut right[..n]) {
+                let y = self.frame([*l as f64, *r as f64]);
+                (*l, *r) = (y[0] as f32, y[1] as f32);
             }
-            (a[0][0], a[1][0]) = (left[i], right[i]);
-            let mut len = 1;
+            return;
+        }
+        // Whole passes per stage: every filter sees its inputs in time order, so its outputs are
+        // those of one sample at a time; the curve then runs frame by frame in time order.
+        let mut work = std::mem::take(&mut self.work);
+        let [a0, a1, b0, b1] = &mut work[..] else {
+            self.work = work;
+            return;
+        };
+        let host = HOST.min(a0.len() >> st);
+        if host == 0 {
+            self.work = work;
+            return;
+        }
+        let (mut a, mut b) = ([a0, a1], [b0, b1]);
+        let mut i = 0;
+        while i < n {
+            let m = host.min(n - i);
+            a[0][..m].copy_from_slice(&left[i..i + m]);
+            a[1][..m].copy_from_slice(&right[i..i + m]);
+            let mut len = m;
             for s in 0..st {
                 for c in 0..2 {
-                    for j in 0..len {
-                        let (e, o) = self.up[c][s].tick(a[c][j]);
-                        (b[c][2 * j], b[c][2 * j + 1]) = (e, o);
-                    }
+                    self.up[c][s].run(&a[c][..len], &mut b[c][..2 * len]);
                 }
                 std::mem::swap(&mut a, &mut b);
                 len *= 2;
@@ -637,14 +789,15 @@ impl<S: Shaper> ClipEngine for Shaped<S> {
             for s in (0..st).rev() {
                 len /= 2;
                 for c in 0..2 {
-                    for j in 0..len {
-                        b[c][j] = self.down[c][s].tick(a[c][2 * j], a[c][2 * j + 1]);
-                    }
+                    self.down[c][s].run(&a[c][..2 * len], &mut b[c][..len]);
                 }
                 std::mem::swap(&mut a, &mut b);
             }
-            (left[i], right[i]) = (a[0][0], a[1][0]);
+            left[i..i + m].copy_from_slice(&a[0][..m]);
+            right[i..i + m].copy_from_slice(&a[1][..m]);
+            i += m;
         }
+        self.work = work;
     }
 }
 

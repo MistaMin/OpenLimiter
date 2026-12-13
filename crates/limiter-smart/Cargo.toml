@@ -11,3 +11,7 @@ olm-api = { path = "../api" }
 
 [profile.test]
 opt-level = 3
+
+[lints.clippy]
+# index loops mirror the reference formulas (taps, phases, engines) one for one
+needless_range_loop = "allow"

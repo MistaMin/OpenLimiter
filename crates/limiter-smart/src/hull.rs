@@ -125,7 +125,7 @@ impl Hull {
             };
             if stays(self, 1) {
                 while lo < hi {
-                    let mid = (lo + hi + 1) / 2;
+                    let mid = (lo + hi).div_ceil(2);
                     if stays(self, mid) {
                         lo = mid;
                     } else {

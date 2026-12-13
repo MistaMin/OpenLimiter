@@ -7,7 +7,7 @@
 //! so that the decoded L/R stays within the ceiling (see `stages::requirement`).
 
 use crate::dsp::{
-    db_to_lin, lin_to_db, ms_to_samples, pole, tp_kernels, Delay, KWeighting, MovingMean, SlidingMax, TpHist, TP_HALF,
+    db_to_lin, lin_to_db, ms_to_samples, pole, tp_kernels, Delay, KWeighting, MovingMean, WinMax, TpHist, TP_HALF,
     TP_TAPS,
 };
 use crate::hull::Hull;
@@ -215,13 +215,13 @@ pub struct Det1x {
     prev: [f64; 2],
     kern: crate::dsp::TpKernels,
     bound: f64,
-    wmax: SlidingMax,
+    wmax: WinMax,
 }
 
 impl Default for Det1x {
     fn default() -> Self {
         let kern = tp_kernels();
-        Self { hist: [TpHist::default(); 2], prev: [0.0; 2], bound: crate::dsp::tp_gain_bound(&kern), kern, wmax: SlidingMax::default() }
+        Self { hist: [TpHist::default(); 2], prev: [0.0; 2], bound: crate::dsp::tp_gain_bound(&kern), kern, wmax: WinMax::default() }
     }
 }
 
@@ -242,15 +242,20 @@ impl Det1x {
     pub fn push(&mut self, a: f64, b: f64, tp: bool, refine: bool, quiet: f64) -> [f64; 2] {
         self.hist[0].push(a);
         self.hist[1].push(b);
-        let wm = self.wmax.push(a.abs().max(b.abs()), TP_TAPS);
+        let wm = self.wmax.push(a.abs().max(b.abs()));
         let read = tp && wm * self.bound > quiet;
         let mut out = [0.0; 2];
+        let ends = [self.hist[0].ends(), self.hist[1].ends()];
+        let nows = if read {
+            crate::dsp::interval_peak2([self.hist[0].window(), self.hist[1].window()], ends, &self.kern, refine)
+        } else {
+            [0.0; 2]
+        };
         for c in 0..2 {
-            let h = &self.hist[c];
-            let (e0, e1) = h.ends();
+            let (e0, _) = ends[c];
             let s = e0.abs();
             if read {
-                let now = crate::dsp::interval_peak(h.window(), (e0, e1), &self.kern, refine);
+                let now = nows[c];
                 out[c] = s.max(now).max(self.prev[c]);
                 self.prev[c] = now;
             } else {
@@ -305,8 +310,8 @@ pub struct Pure {
     // bass-adaptive post-hold
     lp: [f64; 2],
     a_lp: f64,
-    plo: SlidingMax,
-    ptot: SlidingMax,
+    plo: WinMax,
+    ptot: WinMax,
     w20: usize,
     rho: f64,
     k_rho: f64,
@@ -332,8 +337,8 @@ impl Default for Pure {
             m: 0,
             lp: [0.0; 2],
             a_lp: 0.0,
-            plo: SlidingMax::default(),
-            ptot: SlidingMax::default(),
+            plo: WinMax::default(),
+            ptot: WinMax::default(),
             w20: 1,
             rho: 0.0,
             k_rho: 0.0,
@@ -413,8 +418,8 @@ impl Pure {
             self.lp[c] += self.a_lp * (x - self.lp[c]);
         }
         let lo = if ms { self.lp[0].abs() + self.lp[1].abs() } else { self.lp[0].abs().max(self.lp[1].abs()) };
-        let plo = self.plo.push(lo, self.w20);
-        let ptot = self.ptot.push(pk, self.w20);
+        let plo = self.plo.push(lo);
+        let ptot = self.ptot.push(pk);
         let rho_t = if ptot > 1e-9 { (plo / ptot).clamp(0.0, 1.0) } else { 0.0 };
         self.rho = rho_t + self.k_rho * (self.rho - rho_t);
 
@@ -494,7 +499,7 @@ pub struct SlowMacro {
     lt_need: usize,
     k_lt: f64,
     active: bool,
-    penv: [SlidingMax; 2],
+    penv: [WinMax; 2],
     w20: usize,
     blk: usize,
     blk_n: usize,
@@ -627,7 +632,7 @@ impl SlowMacro {
             }
         }
         self.active = l50 > Self::ABSOLUTE_GATE && (!self.lt_known || l50 > self.lt - Self::RELATIVE_GATE);
-        let pe = [self.penv[0].push(p[0], self.w20), self.penv[1].push(p[1], self.w20)];
+        let pe = [self.penv[0].push(p[0]), self.penv[1].push(p[1])];
         if self.active {
             self.acc_a += 1.0;
             self.acc_ms += x2;
@@ -804,7 +809,7 @@ impl Env {
             let (p0, p1) = self.osp.push(a0, a1);
             [p0, p1]
         } else {
-            let quiet = ctx.c_lin * MARGIN * db_to_lin(crate::stages::knee_floor_db(ctx.knee));
+            let quiet = ctx.c_lin * MARGIN * crate::stages::knee_floor_gain(ctx.knee);
             self.det.push(a0, a1, ctx.tp, ctx.refine, if ms { 0.5 * quiet } else { quiet })
         };
         let ce = if self.os { ctx.c_lin * MARGIN / self.os_peak } else { ctx.c_lin * MARGIN };
@@ -1368,7 +1373,7 @@ impl Xover {
                 let centre = self.pre[c].push(x[c], self.dx);
                 let mut acc = [[0.0f32; 4]; 3];
                 for (wc, ((k0, k1), k2)) in
-                    w.chunks_exact(4).zip(self.kern[0].chunks_exact(4).zip(self.kern[1].chunks_exact(4)).zip(self.kern[2].chunks_exact(4)))
+                    w.as_chunks::<4>().0.iter().zip(self.kern[0].as_chunks::<4>().0.iter().zip(self.kern[1].as_chunks::<4>().0).zip(self.kern[2].as_chunks::<4>().0))
                 {
                     for i in 0..4 {
                         acc[0][i] += k0[i] * wc[i];
@@ -1803,7 +1808,7 @@ impl Glide {
         let ms = self.ms;
         let (a0, a1) = encode(ms, l, r);
         let ce = ctx.c_lin * MARGIN;
-        let quiet = ce * db_to_lin(crate::stages::knee_floor_db(ctx.knee));
+        let quiet = ce * crate::stages::knee_floor_gain(ctx.knee);
         let p = self.det.push(a0, a1, ctx.tp, ctx.refine, if ms { 0.5 * quiet } else { quiet });
         let ce_db = lin_to_db(ce);
         let pk = if ms { p[0] + p[1] } else { p[0].max(p[1]) };

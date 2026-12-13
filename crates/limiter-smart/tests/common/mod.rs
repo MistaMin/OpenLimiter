@@ -30,8 +30,8 @@ pub fn run_block(m: &mut SmartLimiter, l: &[f64], r: &[f64], block: usize) -> (V
     let n = l.len();
     let mut a: Vec<f32> = l.iter().map(|v| *v as f32).collect();
     let mut b: Vec<f32> = r.iter().map(|v| *v as f32).collect();
-    a.extend(std::iter::repeat(0.0).take(lat));
-    b.extend(std::iter::repeat(0.0).take(lat));
+    a.extend(std::iter::repeat_n(0.0, lat));
+    b.extend(std::iter::repeat_n(0.0, lat));
     for (ca, cb) in a.chunks_mut(block.max(1)).zip(b.chunks_mut(block.max(1))) {
         m.process(ca, cb);
     }
@@ -48,8 +48,8 @@ pub fn run_traced(m: &mut SmartLimiter, l: &[f64], r: &[f64]) -> (Vec<f64>, Vec<
     let n = l.len();
     let mut a: Vec<f32> = l.iter().map(|v| *v as f32).collect();
     let mut b: Vec<f32> = r.iter().map(|v| *v as f32).collect();
-    a.extend(std::iter::repeat(0.0).take(lat));
-    b.extend(std::iter::repeat(0.0).take(lat));
+    a.extend(std::iter::repeat_n(0.0, lat));
+    b.extend(std::iter::repeat_n(0.0, lat));
     let mut g = vec![0.0f32; a.len()];
     let mut pos = 0;
     while pos < a.len() {

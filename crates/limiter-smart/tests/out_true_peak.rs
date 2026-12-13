@@ -10,7 +10,7 @@ fn read_out(m: &mut SmartLimiter, x: &[f64]) -> (f32, Vec<f64>) {
     // the last block's read-out after a settled run, deepest over the last 20 blocks
     let lat = m.latency();
     let mut a: Vec<f32> = x.iter().map(|v| *v as f32).collect();
-    a.extend(std::iter::repeat(0.0).take(lat));
+    a.extend(std::iter::repeat_n(0.0, lat));
     let mut b = a.clone();
     let mut tp = -200.0f32;
     let blocks = a.len().div_ceil(512);

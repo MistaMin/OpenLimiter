@@ -41,6 +41,42 @@ pub fn exp_knee(u: f64, t: f64, m: f64) -> Pt {
     Pt { f: (fe + m * (fp - fe)).copysign(u), big_f: 0.5 * t * t + fi_e + m * (fi_p - fi_e), df: de + m * (dp - de) }
 }
 
+/// Two lanes of a value.
+#[inline(always)]
+fn lanes2<F: Fn(usize) -> f64>(f: F) -> [f64; 2] {
+    [f(0), f(1)]
+}
+
+/// [`exp_knee`] at two inputs, each point to the bit: the same operations in each lane, both
+/// knee forms formed and the lane's own taken; `exp_m1` only for a lane past the knee start.
+pub fn exp_knee2(u: [f64; 2], t: f64, m: f64) -> [Pt; 2] {
+    let k = 1.0 - t;
+    let v = [u[0].abs(), u[1].abs()];
+    let lin = [v[0] <= t, v[1] <= t];
+    if lin[0] && lin[1] {
+        return [Pt::linear(u[0]), Pt::linear(u[1])];
+    }
+    let w = lanes2(|i| v[i] - t);
+    let em = lanes2(|i| if lin[i] { 0.0 } else { (-(w[i] / k).min(700.0)).exp_m1() });
+    let fe = lanes2(|i| t - k * em[i]);
+    let fi_e = lanes2(|i| w[i] + k * k * em[i]);
+    let de = lanes2(|i| 1.0 + em[i]);
+    let near = [w[0] < 2.0 * k, w[1] < 2.0 * k];
+    let fp = lanes2(|i| if near[i] { t + w[i] - w[i] * w[i] / (4.0 * k) } else { 1.0 });
+    let fi_p = lanes2(|i| {
+        if near[i] {
+            t * w[i] + 0.5 * w[i] * w[i] - w[i] * w[i] * w[i] / (12.0 * k)
+        } else {
+            2.0 * k * t + 4.0 / 3.0 * k * k + w[i] - 2.0 * k
+        }
+    });
+    let dp = lanes2(|i| if near[i] { 1.0 - w[i] / (2.0 * k) } else { 0.0 });
+    let f = lanes2(|i| (fe[i] + m * (fp[i] - fe[i])).copysign(u[i]));
+    let big_f = lanes2(|i| 0.5 * t * t + fi_e[i] + m * (fi_p[i] - fi_e[i]));
+    let df = lanes2(|i| de[i] + m * (dp[i] - de[i]));
+    [0, 1].map(|i| if lin[i] { Pt::linear(u[i]) } else { Pt { f: f[i], big_f: big_f[i], df: df[i] } })
+}
+
 impl Shaper for ExpKnee {
     fn name(&self) -> &'static str {
         "Honey"
@@ -57,6 +93,9 @@ impl Shaper for ExpKnee {
     fn ceiling(&self) -> f64 {
         self.g.cur[0]
     }
+    fn curve_key(&self) -> Option<[f64; 3]> {
+        Some(self.g.cur)
+    }
     fn pre(&mut self, x: [f64; 2]) -> [f64; 2] {
         self.g.tick();
         x
@@ -64,6 +103,11 @@ impl Shaper for ExpKnee {
     fn curve(&self, x: f64) -> Pt {
         let [c, shape, m] = self.g.cur;
         scaled(c, exp_knee(x / c, 0.10 + 0.85 * shape, m))
+    }
+    fn curve2(&self, x: [f64; 2]) -> [Pt; 2] {
+        let [c, shape, m] = self.g.cur;
+        let p = exp_knee2([x[0] / c, x[1] / c], 0.10 + 0.85 * shape, m);
+        [scaled(c, p[0]), scaled(c, p[1])]
     }
 }
 
@@ -110,6 +154,9 @@ impl Shaper for Hard {
     fn ceiling(&self) -> f64 {
         self.g.cur[0]
     }
+    fn curve_key(&self) -> Option<[f64; 3]> {
+        Some(self.g.cur)
+    }
     fn pre(&mut self, x: [f64; 2]) -> [f64; 2] {
         self.g.tick();
         x
@@ -150,6 +197,10 @@ pub struct SmoothClip {
     sum1: u64,
     sum2: u64,
     hil: [f64; HILBERT.div_ceil(2)],
+    /// The bits of `[c, shape, character, rate]` that `memo` (knee level, release pole) was
+    /// computed from: the same libm calls on the same bits give the same values.
+    memo_key: [u64; 4],
+    memo: (f64, f64),
 }
 
 impl Default for SmoothClip {
@@ -178,6 +229,8 @@ impl Default for SmoothClip {
             sum1: 0,
             sum2: 0,
             hil,
+            memo_key: [u64::MAX; 4],
+            memo: (0.0, 0.0),
         };
         s.alloc(48_000.0);
         s.set_rate(48_000.0);
@@ -229,15 +282,23 @@ impl Shaper for SmoothClip {
     fn ceiling(&self) -> f64 {
         self.g.cur[0]
     }
+    fn curve_key(&self) -> Option<[f64; 3]> {
+        Some(self.g.cur)
+    }
     fn latency(&self) -> usize {
         HILBERT + 2 * self.k - 2
     }
     fn pre(&mut self, x: [f64; 2]) -> [f64; 2] {
         self.g.tick();
         let [c, shape, character] = self.g.cur;
-        let t = c * 10f64.powf(-KNEE_DB * shape / 20.0);
-        let tau = RELEASE_MS * 1e-3 * character * self.rate;
-        let alpha = if tau > 1e-3 { (-1.0 / tau).exp() } else { 0.0 };
+        let key = [c.to_bits(), shape.to_bits(), character.to_bits(), self.rate.to_bits()];
+        if key != self.memo_key {
+            let t = c * 10f64.powf(-KNEE_DB * shape / 20.0);
+            let tau = RELEASE_MS * 1e-3 * character * self.rate;
+            let alpha = if tau > 1e-3 { (-1.0 / tau).exp() } else { 0.0 };
+            (self.memo_key, self.memo) = (key, (t, alpha));
+        }
+        let (t, alpha) = self.memo;
         let (k, m, w) = (self.k, self.mask, 2 * self.k - 1);
         let n = self.n;
         self.x[0][n & m] = x[0];
@@ -366,6 +427,9 @@ impl Shaper for ToneClip {
     fn ceiling(&self) -> f64 {
         self.g.cur[0]
     }
+    fn curve_key(&self) -> Option<[f64; 3]> {
+        Some(self.g.cur)
+    }
     fn pre(&mut self, x: [f64; 2]) -> [f64; 2] {
         if self.g.tick() {
             self.update();
@@ -476,6 +540,9 @@ impl Shaper for Ferro {
     fn ceiling(&self) -> f64 {
         self.g.cur[0]
     }
+    fn curve_key(&self) -> Option<[f64; 3]> {
+        Some(self.g.cur)
+    }
     fn pre(&mut self, x: [f64; 2]) -> [f64; 2] {
         self.g.tick();
         let k = 2.0 * self.g.cur[2];
@@ -511,11 +578,14 @@ pub struct Rail {
     rate: f64,
     /// Per channel: overload envelope, previous output.
     st: [[f64; 2]; 2],
+    /// The bits of `[character, rate]` the release pole `memo` was computed from.
+    memo_key: [u64; 2],
+    memo: f64,
 }
 
 impl Default for Rail {
     fn default() -> Self {
-        let mut s = Self { g: Glide::new([1.0, 0.65, 0.6]), rate: 48_000.0, st: [[0.0; 2]; 2] };
+        let mut s = Self { g: Glide::new([1.0, 0.65, 0.6]), rate: 48_000.0, st: [[0.0; 2]; 2], memo_key: [u64::MAX; 2], memo: 0.0 };
         s.set_rate(48_000.0);
         s
     }
@@ -539,10 +609,17 @@ impl Shaper for Rail {
     fn ceiling(&self) -> f64 {
         self.g.cur[0]
     }
+    fn curve_key(&self) -> Option<[f64; 3]> {
+        Some(self.g.cur)
+    }
     fn pre(&mut self, x: [f64; 2]) -> [f64; 2] {
         self.g.tick();
         let [c, _, character] = self.g.cur;
-        let release = (-1.0 / (self.rate * (0.03 - 0.028 * character))).exp();
+        let key = [character.to_bits(), self.rate.to_bits()];
+        if key != self.memo_key {
+            (self.memo_key, self.memo) = (key, (-1.0 / (self.rate * (0.03 - 0.028 * character))).exp());
+        }
+        let release = self.memo;
         let mut out = [0.0; 2];
         for (ch, (st, x)) in self.st.iter_mut().zip(x).enumerate() {
             let excess = (x.abs() / c - 1.0).clamp(0.0, 10_000.0);

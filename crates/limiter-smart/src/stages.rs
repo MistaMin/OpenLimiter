@@ -2,10 +2,7 @@
 //! multiband allocation, the crest meter that drives automatic release, the Option B
 //! residual true-peak trim and gain match.
 
-use crate::dsp::{
-    db_to_lin, interval_peak, lin_to_db, pole, tp_kernels, Delay, KWeighting, MovingMean, SlidingMax, SlidingMin,
-    TpHist, TpKernels, TP_HALF, TP_TAPS,
-};
+use crate::dsp::{db_to_lin, lin_to_db, pole, Delay, KWeighting, MovingMean, TpReader, WinMax, WinMin, TP_HALF};
 
 // ---------------------------------------------------------------------------------------------
 // Static curves (pure functions, also for an editor)
@@ -33,6 +30,17 @@ pub fn knee_gain_db(over: f64, knee: f64) -> f64 {
 #[inline]
 pub fn knee_floor_db(knee: f64) -> f64 {
     -0.5 * knee.max(0.0)
+}
+
+/// `db_to_lin(knee_floor_db(knee))`, to the bit: with no knee (or NaN) that is `exp(+-0) = 1`
+/// exactly, so the call is skipped.
+#[inline]
+pub fn knee_floor_gain(knee: f64) -> f64 {
+    if knee > 0.0 {
+        db_to_lin(knee_floor_db(knee))
+    } else {
+        1.0
+    }
 }
 
 /// Unlinked diamond (Lagrange) gains for `|M| = a`, `|S| = b` and the L/R ceiling `c`,
@@ -69,7 +77,7 @@ pub fn diamond(a: f64, b: f64, c: f64, link: f64) -> (f64, f64) {
 /// * Mid-Side: the knee acts on the diamond size `|M'| + |S'|`, then the diamond allocation.
 #[inline]
 pub fn requirement(ms: bool, p: [f64; 2], gs: [f64; 2], c_db: f64, c_lin: f64, knee: f64, link: f64) -> [f64; 2] {
-    let floor = c_lin * db_to_lin(knee_floor_db(knee));
+    let floor = c_lin * knee_floor_gain(knee);
     if ms {
         let a = p[0] * db_to_lin(gs[0]);
         let b = p[1] * db_to_lin(gs[1]);
@@ -118,7 +126,7 @@ pub fn requirement(ms: bool, p: [f64; 2], gs: [f64; 2], c_db: f64, c_lin: f64, k
 pub fn band_allocation(x: [f64; 4], c_db: f64, c_lin: f64, knee: f64, focus: f64) -> [f64; 4] {
     let xs = x[0] + x[1] + x[2] + x[3];
     let a = xs.abs();
-    if !(a > c_lin * db_to_lin(knee_floor_db(knee))) {
+    if !(a > c_lin * knee_floor_gain(knee)) {
         return [1.0; 4];
     }
     let k = knee_gain_db(lin_to_db(a) - c_db, knee);
@@ -238,7 +246,7 @@ pub fn clip_adaa1(u0: f64, u1: f64, k: f64) -> f64 {
 #[derive(Default)]
 pub struct Crest {
     ms: MovingMean,
-    pk: SlidingMax,
+    pk: WinMax,
     win: usize,
     pub crest_db: f64,
 }
@@ -260,7 +268,7 @@ impl Crest {
     #[inline]
     pub fn push(&mut self, x2: f64, p: f64, update: bool) {
         let m = self.ms.push(x2);
-        let pk = self.pk.push(p, self.win);
+        let pk = self.pk.push(p);
         if update {
             self.crest_db = if m > 1e-14 && pk > 1e-7 { lin_to_db(pk) - 10.0 * m.log10() } else { 12.0 };
         }
@@ -276,14 +284,11 @@ impl Crest {
 ///
 /// Delay `TP_HALF + 2 (bl - 1) + f_new` (32 samples at 48 kHz: 8 + 20 + 4).
 pub struct Trim {
-    kern: TpKernels,
-    bound: f64,
-    wmax: SlidingMax,
-    hist: [TpHist; 2],
+    tp: TpReader,
     audio: [Delay; 2],
     refs: [Delay; 2],
     trace: Delay,
-    hold: SlidingMin,
+    hold: WinMin,
     b1: ExactBox,
     b2: ExactBox,
     w: usize,
@@ -295,16 +300,12 @@ pub struct Trim {
 
 impl Default for Trim {
     fn default() -> Self {
-        let kern = tp_kernels();
         Self {
-            bound: crate::dsp::tp_gain_bound(&kern),
-            kern,
-            wmax: SlidingMax::default(),
-            hist: [TpHist::default(); 2],
+            tp: TpReader::default(),
             audio: [Delay::default(), Delay::default()],
             refs: [Delay::default(), Delay::default()],
             trace: Delay::default(),
-            hold: SlidingMin::default(),
+            hold: WinMin::default(),
             b1: ExactBox::default(),
             b2: ExactBox::default(),
             w: 28,
@@ -336,8 +337,8 @@ impl Trim {
         self.delay = TP_HALF + 2 * (bl - 1) + f_new;
         // intervals of output sample k are known at k + TP_HALF - 1 and k + TP_HALF
         self.w = self.delay - (TP_HALF - 1) + 1 + f_old;
-        self.hold.alloc(self.w + 1);
-        self.wmax.alloc(TP_TAPS);
+        self.hold.alloc(self.w);
+        self.tp.alloc();
         self.b1.alloc(bl);
         self.b2.alloc(bl);
         for d in self.audio.iter_mut().chain(self.refs.iter_mut()) {
@@ -348,15 +349,12 @@ impl Trim {
     }
 
     pub fn clear(&mut self) {
-        for h in self.hist.iter_mut() {
-            h.clear();
-        }
+        self.tp.clear();
         for d in self.audio.iter_mut().chain(self.refs.iter_mut()) {
             d.clear();
         }
         self.trace.clear();
         self.hold.clear();
-        self.wmax.clear();
         self.b1.clear();
         self.b2.clear();
         self.last_gain = 1.0;
@@ -364,28 +362,21 @@ impl Trim {
         self.block_peak = 0.0;
     }
 
-    /// One stereo sample. `tp`: reconstructed peak (else sample peak); `refine`: parabolic
-    /// refinement. Returns the delayed, trimmed output, the delayed reference and trace.
+    /// The true-peak readings `q` of the next samples `x` (`[left, right]`), against the ceilings
+    /// `c`: what [`apply`](Self::apply) takes for each of them, in the same order.
+    pub fn read(&mut self, x: &[[f64; 2]], c: &[f64], tp: bool, refine: bool, q: &mut [f64]) {
+        self.tp.read(x, c, tp, refine, q);
+    }
+
+    /// One stereo sample with its reading `q` from [`read`](Self::read) (reconstructed peak
+    /// with `tp`, else sample peak). Returns the delayed, trimmed output, the delayed reference
+    /// and trace.
     #[inline]
     #[allow(clippy::too_many_arguments)]
-    pub fn tick(&mut self, l: f64, r: f64, rl: f64, rr: f64, tr: f64, c: f64, tp: bool, refine: bool) -> [f64; 6] {
-        self.hist[0].push(l);
-        self.hist[1].push(r);
-        // the largest sample in the reader's window bounds every interpolated point; when even
-        // that bound stays under the ceiling the reader is skipped (the result is the same)
-        let wm = self.wmax.push(l.abs().max(r.abs()), TP_TAPS);
-        let mut q = 0.0f64;
-        let read = tp && wm * self.bound > c;
-        for h in self.hist.iter() {
-            let p = if read { interval_peak(h.window(), h.ends(), &self.kern, refine) } else { h.end_peak() };
-            q = q.max(p);
-        }
-        if !q.is_finite() {
-            q = 0.0;
-        }
+    pub fn apply(&mut self, q: f64, l: f64, r: f64, rl: f64, rr: f64, tr: f64, c: f64) -> [f64; 6] {
         self.block_peak = self.block_peak.max(q);
         let req = if q > c { c / q } else { 1.0 };
-        let h = self.hold.push(req, self.w);
+        let h = self.hold.push(req);
         let g = self.b2.push(self.b1.push(h));
         let d = self.delay;
         let yl = self.audio[0].push(l, d);
