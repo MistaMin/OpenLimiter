@@ -139,7 +139,7 @@ impl Fft {
         if buf.len() >= 8 {
             // SAFETY: `buf` holds a power of two (>= 8) values and each stage table `h` values
             // (see `new`).
-            unsafe { neon::run(buf, table, from, None) };
+            unsafe { neon::run::<false>(buf, table, from, None) };
             return;
         }
         portable::passes(buf, table, false, from);
@@ -191,7 +191,7 @@ impl Fft {
         #[cfg(target_arch = "aarch64")]
         if n >= 8 {
             // SAFETY: as in `stages`.
-            unsafe { neon::run(buf, &self.inverse, 1, Some(s)) };
+            unsafe { neon::run::<true>(buf, &self.inverse, 1, Some(s)) };
             return;
         }
         portable::passes(buf, &self.forward, true, 1);
@@ -239,17 +239,33 @@ mod neon {
     use crate::cx::C32;
     use core::arch::aarch64::*;
 
-    /// `b * w` as `C32::mul` computes it: re = br*wr - bi*wi, im = br*wi + bi*wr.
+    /// `a + b` per lane with `a` as the first operand of the machine add, whatever the compiler
+    /// would prefer: where both are NaN the result is `a`'s NaN (quieted). Equal to
+    /// `vaddq_f32(a, b)` in every other bit.
     #[inline(always)]
-    unsafe fn cmul(br: float32x4_t, bi: float32x4_t, wr: float32x4_t, wi: float32x4_t) -> (float32x4_t, float32x4_t) {
-        (vsubq_f32(vmulq_f32(br, wr), vmulq_f32(bi, wi)), vaddq_f32(vmulq_f32(br, wi), vmulq_f32(bi, wr)))
+    unsafe fn add_first(a: float32x4_t, b: float32x4_t) -> float32x4_t {
+        let r: float32x4_t;
+        // SAFETY: one vector add on registers; no memory, stack or flags touched.
+        unsafe { core::arch::asm!("fadd {r:v}.4s, {a:v}.4s, {b:v}.4s", r = lateout(vreg) r, a = in(vreg) a, b = in(vreg) b, options(pure, nomem, nostack, preserves_flags)) };
+        r
+    }
+
+    /// `b * w` as `C32::mul` computes it: re = br*wr - bi*wi, im = br*wi + bi*wr. Where two NaNs
+    /// meet, the one the reference build's scalar loop kept: in the forward transform the
+    /// source order; in the inverse (`w` the conjugated twiddle) its compiler had folded the
+    /// conjugation into im = bi*wr - br*(-wi), so `bi`'s NaN wins there (an unoptimised build
+    /// kept the source order).
+    #[inline(always)]
+    unsafe fn cmul<const INV: bool>(br: float32x4_t, bi: float32x4_t, wr: float32x4_t, wi: float32x4_t) -> (float32x4_t, float32x4_t) {
+        let im = if INV && cfg!(not(debug_assertions)) { add_first(vmulq_f32(bi, wr), vmulq_f32(br, wi)) } else { add_first(vmulq_f32(br, wi), vmulq_f32(bi, wr)) };
+        (vsubq_f32(vmulq_f32(br, wr), vmulq_f32(bi, wi)), im)
     }
 
     /// One butterfly lane-wise: returns (a + b*w, a - b*w).
     #[inline(always)]
-    unsafe fn bfly(ar: float32x4_t, ai: float32x4_t, br: float32x4_t, bi: float32x4_t, wr: float32x4_t, wi: float32x4_t) -> [float32x4_t; 4] {
-        let (tr, ti) = cmul(br, bi, wr, wi);
-        [vaddq_f32(ar, tr), vaddq_f32(ai, ti), vsubq_f32(ar, tr), vsubq_f32(ai, ti)]
+    unsafe fn bfly<const INV: bool>(ar: float32x4_t, ai: float32x4_t, br: float32x4_t, bi: float32x4_t, wr: float32x4_t, wi: float32x4_t) -> [float32x4_t; 4] {
+        let (tr, ti) = cmul::<INV>(br, bi, wr, wi);
+        [add_first(ar, tr), add_first(ai, ti), vsubq_f32(ar, tr), vsubq_f32(ai, ti)]
     }
 
     #[inline(always)]
@@ -278,7 +294,7 @@ mod neon {
     /// order per butterfly. `scale` (the inverse's 1/N) is applied as the last stage stores.
     /// Needs `n >= 8`, a power of two, `from` a power of two (1 or >= 8), and
     /// `table.len() >= n - 1`.
-    pub(super) unsafe fn run(buf: &mut [C32], table: &[C32], from: usize, scale: Option<f32>) {
+    pub(super) unsafe fn run<const INV: bool>(buf: &mut [C32], table: &[C32], from: usize, scale: Option<f32>) {
         let n = buf.len();
         debug_assert!(n >= 8 && n.is_power_of_two() && table.len() >= n - 1);
         debug_assert!(from == 1 || (from >= 8 && from.is_power_of_two()));
@@ -290,22 +306,22 @@ mod neon {
             while b < n {
                 let q = p.add(2 * b);
                 if from == 1 {
-                    first3(q, BLOCK, table, None);
+                    first3::<INV>(q, BLOCK, table, None);
                 }
-                stages(q, BLOCK, table, from.max(8), None);
+                stages::<INV>(q, BLOCK, table, from.max(8), None);
                 b += BLOCK;
             }
-            stages(p, n, table, BLOCK, s);
+            stages::<INV>(p, n, table, BLOCK, s);
             return;
         }
         if from == 1 {
-            first3(p, n, table, if n == 8 { s } else { None });
+            first3::<INV>(p, n, table, if n == 8 { s } else { None });
         }
-        stages(p, n, table, from.max(8), s);
+        stages::<INV>(p, n, table, from.max(8), s);
     }
 
     /// Stages of half-length 1, 2 and 4 on each group of eight of `p[..n]`, in registers.
-    unsafe fn first3(p: *mut f32, n: usize, table: &[C32], s8: Option<float32x4_t>) {
+    unsafe fn first3<const INV: bool>(p: *mut f32, n: usize, table: &[C32], s8: Option<float32x4_t>) {
         let tw = table.as_ptr() as *const f32;
         let w1r = vdupq_n_f32(table[0].re);
         let w1i = vdupq_n_f32(table[0].im);
@@ -319,11 +335,11 @@ mod neon {
             let x = vld2q_f32(q); // c0..c3
             let y = vld2q_f32(q.add(8)); // c4..c7
             // Half 1: pairs (c0 c1) (c2 c3) (c4 c5) (c6 c7).
-            let o = bfly(vuzp1q_f32(x.0, y.0), vuzp1q_f32(x.1, y.1), vuzp2q_f32(x.0, y.0), vuzp2q_f32(x.1, y.1), w1r, w1i);
+            let o = bfly::<INV>(vuzp1q_f32(x.0, y.0), vuzp1q_f32(x.1, y.1), vuzp2q_f32(x.0, y.0), vuzp2q_f32(x.1, y.1), w1r, w1i);
             // o: a' = [c0 c2 c4 c6], b' = [c1 c3 c5 c7]. Half 2: (c0 c2) (c1 c3) (c4 c6) (c5 c7).
-            let o = bfly(vtrn1q_f32(o[0], o[2]), vtrn1q_f32(o[1], o[3]), vtrn2q_f32(o[0], o[2]), vtrn2q_f32(o[1], o[3]), w2r, w2i);
+            let o = bfly::<INV>(vtrn1q_f32(o[0], o[2]), vtrn1q_f32(o[1], o[3]), vtrn2q_f32(o[0], o[2]), vtrn2q_f32(o[1], o[3]), w2r, w2i);
             // o: a'' = [c0 c1 c4 c5], b'' = [c2 c3 c6 c7]. Half 4: (c0 c4) (c1 c5) (c2 c6) (c3 c7).
-            let o = bfly(zip64_lo(o[0], o[2]), zip64_lo(o[1], o[3]), zip64_hi(o[0], o[2]), zip64_hi(o[1], o[3]), w4.0, w4.1);
+            let o = bfly::<INV>(zip64_lo(o[0], o[2]), zip64_lo(o[1], o[3]), zip64_hi(o[0], o[2]), zip64_hi(o[1], o[3]), w4.0, w4.1);
             let o = scaled(o, s8);
             vst2q_f32(q, float32x4x2_t(o[0], o[1]));
             vst2q_f32(q.add(8), float32x4x2_t(o[2], o[3]));
@@ -333,7 +349,7 @@ mod neon {
 
     /// Stages of half-length `half` (>= 8), `2 * half`, ... `n / 2` on `p[..n]`, two at a time
     /// (half h then 2h on blocks of 4h), four butterflies a lane; `s` scales the last stage.
-    unsafe fn stages(p: *mut f32, n: usize, table: &[C32], mut half: usize, s: Option<float32x4_t>) {
+    unsafe fn stages<const INV: bool>(p: *mut f32, n: usize, table: &[C32], mut half: usize, s: Option<float32x4_t>) {
         let tw = table.as_ptr() as *const f32;
         while half < n {
             if 4 * half > n {
@@ -346,7 +362,7 @@ mod neon {
                     let a = vld2q_f32(pa);
                     let b = vld2q_f32(pb);
                     let w = vld2q_f32(t1.add(2 * k));
-                    let o = scaled(bfly(a.0, a.1, b.0, b.1, w.0, w.1), s);
+                    let o = scaled(bfly::<INV>(a.0, a.1, b.0, b.1, w.0, w.1), s);
                     vst2q_f32(pa, float32x4x2_t(o[0], o[1]));
                     vst2q_f32(pb, float32x4x2_t(o[2], o[3]));
                     k += 4;
@@ -370,12 +386,12 @@ mod neon {
                     let c = vld2q_f32(pc);
                     let d = vld2q_f32(pd);
                     let w1 = vld2q_f32(t1.add(2 * k));
-                    let ab = bfly(a.0, a.1, b.0, b.1, w1.0, w1.1);
-                    let cd = bfly(c.0, c.1, d.0, d.1, w1.0, w1.1);
+                    let ab = bfly::<INV>(a.0, a.1, b.0, b.1, w1.0, w1.1);
+                    let cd = bfly::<INV>(c.0, c.1, d.0, d.1, w1.0, w1.1);
                     let wa = vld2q_f32(t2.add(2 * k));
                     let wb = vld2q_f32(t2.add(2 * (k + half)));
-                    let ac = scaled(bfly(ab[0], ab[1], cd[0], cd[1], wa.0, wa.1), sl);
-                    let bd = scaled(bfly(ab[2], ab[3], cd[2], cd[3], wb.0, wb.1), sl);
+                    let ac = scaled(bfly::<INV>(ab[0], ab[1], cd[0], cd[1], wa.0, wa.1), sl);
+                    let bd = scaled(bfly::<INV>(ab[2], ab[3], cd[2], cd[3], wb.0, wb.1), sl);
                     vst2q_f32(pa, float32x4x2_t(ac[0], ac[1]));
                     vst2q_f32(pc, float32x4x2_t(ac[2], ac[3]));
                     vst2q_f32(pb, float32x4x2_t(bd[0], bd[1]));
