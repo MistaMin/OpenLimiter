@@ -1,8 +1,8 @@
 //! The engine's output and everything it publishes, locked bit for bit to the engine of commit
 //! 5334247 (before the speed work). Each group plays a set of cases (rates, block sizes, bus
 //! layouts, parameters, abnormal input, editor requests) and hashes every output sample, the
-//! latency and the editor's readings after every block; the digests below were taken from the
-//! unchanged engine. A changed digest means a changed bit somewhere: never update one to pass.
+//! latency and the editor's readings after every block; the digests below were taken in a release build
+//! on macOS arm64 from the unchanged engine (they follow the platform's libm and default NaN). A changed digest means a changed bit somewhere: never update one to pass.
 
 use openlimiter::OpenLimiter;
 use openplugin::prelude::*;
@@ -359,8 +359,10 @@ fn golden(name: &str) -> u64 {
 }
 
 fn check(name: &str, cases: &[Case]) {
-    if cfg!(debug_assertions) {
-        eprintln!("{name}: the digests are taken in release builds only");
+    // The digests were taken in a release build on macOS arm64. They follow the platform's libm
+    // and default NaN, so they hold there only.
+    if cfg!(debug_assertions) || !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        eprintln!("{name}: the digests hold for release builds on macOS arm64 only");
         return;
     }
     let got = group_digest(cases);
