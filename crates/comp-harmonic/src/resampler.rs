@@ -13,7 +13,7 @@
 //! same up/down chain with nothing in between, so they match the wet path in magnitude and phase,
 //! not only in nominal delay.
 
-use crate::lanes4::{add_first, F32x4, Mask4};
+use crate::lanes4::{F32x4, Mask4};
 use std::f64::consts::PI;
 
 /// Oversampling factor choice.
@@ -383,7 +383,7 @@ impl IirStage {
                 // The reference's optimised build added `direct + delayed` (its source said the reverse,
                 // which its debug build kept on aarch64): where both are NaN, that picks which one is heard.
                 #[cfg(any(not(debug_assertions), target_arch = "x86_64"))]
-                let (v0, v1) = (add_first(y[0], dd[0]), add_first(y[2], dd[1]));
+                let (v0, v1) = (crate::lanes4::add_first(y[0], dd[0]), crate::lanes4::add_first(y[2], dd[1]));
                 #[cfg(all(debug_assertions, not(target_arch = "x86_64")))]
                 let (v0, v1) = (dd[0] + y[0], dd[1] + y[2]);
                 o0[i] = v0 * 0.5;
