@@ -52,13 +52,20 @@ pub struct Case {
     /// NaN, infinities, denormals, -0 and huge values in the input.
     pub abnormal: bool,
     pub seed: u64,
+    /// A sidechain key a host may give: NaN of both signs, quiet and signalling, with random
+    /// payloads, infinities, denormals and +-MAX among the key's samples (the plug-in cleans the
+    /// main input only).
+    pub hostile_key: bool,
+    /// Runs of huge finite samples in the main input (+-MAX, +-1e38, values around 1.85e19 whose
+    /// square overflows): they pass the input cleaning and make infinities and NaN in the chain.
+    pub huge: bool,
 }
 
 pub const MIXED: &[usize] = &[1, 7, 64, 333, 1024, 4096, 13, 240, 241, 4095, 32, 2];
 
 impl Case {
     pub fn new(sr: f32, blocks: &'static [usize], io: Io) -> Self {
-        Self { sr, blocks, seconds: 0.5, io, params: Vec::new(), events: Vec::new(), level: 1.0, abnormal: false, seed: 1 }
+        Self { sr, blocks, seconds: 0.5, io, params: Vec::new(), events: Vec::new(), level: 1.0, abnormal: false, seed: 1, hostile_key: false, huge: false }
     }
     pub fn with(mut self, id: &'static str, v: f32) -> Self {
         self.params.push((id, v));
@@ -83,6 +90,37 @@ impl Case {
     pub fn seed(mut self, s: u64) -> Self {
         self.seed = s;
         self
+    }
+    pub fn hostile_key(mut self) -> Self {
+        self.hostile_key = true;
+        self
+    }
+    pub fn huge(mut self) -> Self {
+        self.huge = true;
+        self
+    }
+}
+
+/// Huge finite samples for `Case::huge`.
+const HUGE: [f32; 10] = [f32::MAX, f32::MIN, 1.0e38, -1.0e38, 1.844_674_4e19, -1.844_674_4e19, 1.85e19, -1.86e19, 1.0e30, 3.0e19];
+
+/// One sample of a hostile key: mostly `v`, now and then a value no audio should hold.
+fn hostile(rng: &mut Rng, v: f32) -> f32 {
+    let r = rng.next();
+    let payload = (r >> 20) as u32 & 0x003f_ffff;
+    match r % 40 {
+        0 => f32::NAN,
+        1 => -f32::NAN,
+        2 => f32::from_bits(0x7fc0_0000 | payload),
+        3 => f32::from_bits(0xffc0_0000 | payload),
+        4 => f32::from_bits(0x7f80_0001 | payload),
+        5 => f32::from_bits(0xff80_0001 | payload),
+        6 => f32::INFINITY,
+        7 => f32::NEG_INFINITY,
+        8 => f32::from_bits(payload & 0x807f_ffff),
+        9 => f32::MAX,
+        10 => f32::MIN,
+        _ => v,
     }
 }
 
@@ -118,6 +156,9 @@ fn sample(case: &Case, rng: &mut Rng, frame: usize, ch: usize) -> f32 {
         }
         _ => 0.9 * (std::f32::consts::TAU * (20.0 + 8000.0 * (t % 0.13)) * t).sin(),
     } * case.level;
+    if case.huge && (frame % 4801 < 9 || frame % 4801 == 2400 || (frame * 31 + ch * 17) % 997 == 0) {
+        v = HUGE[(frame * 7 + ch * 3) % HUGE.len()];
+    }
     if case.abnormal {
         v = match (frame * 7 + ch * 3) % 401 {
             0 => f32::NAN,
@@ -169,6 +210,9 @@ pub fn play(case: &Case) -> Vec<u64> {
             }
             for (c, buf) in key.iter_mut().enumerate() {
                 buf[j] = 0.4 * key_rng.bipolar() + if c == 1 { 0.1 } else { 0.0 };
+                if case.hostile_key {
+                    buf[j] = hostile(&mut key_rng, buf[j]);
+                }
             }
         }
         {
@@ -351,6 +395,8 @@ const GOLDEN: &[(&str, u64)] = &[
     ("modes", 0x8a4b7721a39915f1),
     ("long", 0x1c95e3967f6aa162),
     ("slots", 0xa5544ae2f8a7eeae),
+    ("nankey", 0x55d5a35230258512),
+    ("hugemain", 0x6a101b6420ed48d4),
     // GOLDEN-END
 ];
 
@@ -367,6 +413,80 @@ fn check(name: &str, cases: &[Case]) {
     }
     let got = group_digest(cases);
     assert_eq!(got, golden(name), "{name}: the engine's output or readings changed (digest {got:#018x})");
+}
+
+/// Slots whose module reads the sidechain key.
+const KEYED: [&str; 8] = ["bands", "dual", "decomp", "deexp", "deq", "sup", "mband", "stems"];
+
+/// Whether a parameter chooses what a module listens to (a key source, the sidechain switch).
+fn is_key_choice(id: &str) -> bool {
+    let tail = id.rsplit('.').next().unwrap_or(id);
+    tail == "keySource" || tail == "sidechain" || (tail.starts_with('b') && (tail.ends_with("Source") || tail.ends_with("RelSource")))
+}
+
+/// A hostile key through every module that reads the key: the Harmonic Compressor's Sidechain
+/// Listen (alone, before the limiter, with Autogain; its key filter off and on), and each other
+/// keyed module alone with every key choice at its last entry (External).
+pub fn nankey() -> Vec<Case> {
+    let mut out = Vec::new();
+    for (k, (blocks, io)) in [(MIXED, Io::StereoKey), (&[17usize][..], Io::MonoKey)].into_iter().enumerate() {
+        for sc in [0.0, 1.0] {
+            for (j, extra) in [&[("chain0.on", 0.0)][..], &[], &[("chain0.on", 0.0), ("autogain", 1.0)]].into_iter().enumerate() {
+                let mut c = Case::new(48_000.0, blocks, io).secs(0.75).seed(300 + (k * 8 + j) as u64).hostile_key();
+                c = c.with("hcomp.on", 1.0).with("hcomp.keySource", 1.0).with("hcomp.scListen", 1.0).with("hcomp.scEnabled", sc);
+                for &(id, v) in extra {
+                    c = c.with(id, v);
+                }
+                out.push(c);
+            }
+        }
+    }
+    for (k, key) in KEYED.into_iter().enumerate() {
+        let on: &'static str = Box::leak(format!("{key}.on").into_boxed_str());
+        let prefix = format!("{key}.");
+        for (blocks, io) in [(MIXED, Io::StereoKey), (&[17usize][..], Io::MonoKey)] {
+            let mut c = Case::new(44_100.0, blocks, io).secs(0.6).seed(400 + k as u64).hostile_key().with("chain0.on", 0.0).with(on, 1.0);
+            for q in openlimiter::INFO.params.iter().filter(|q| q.id.starts_with(&prefix) && is_key_choice(q.id)) {
+                c = c.with(q.id, q.max);
+            }
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Huge finite samples in the main input through each module alone at its defaults, the default
+/// chain (also after +24 dB of input gain), Autogain with Delta, and mono.
+pub fn hugemain() -> Vec<Case> {
+    let mut out = Vec::new();
+    // every slot's on switch: "<slot>.on", the classic limiter's is "chain0.on"; not Codec
+    // Preview's, whose output follows its encoder thread's pace and is not repeatable, nor the
+    // limiter modes', whose gain uses the crate's own exp and log: their last bits differ from
+    // the reference build's by design (owner's ruling 4)
+    let slots = openlimiter::INFO.params.iter().filter(|q| q.id.ends_with(".on") && q.id.matches('.').count() == 1 && q.id != "codec.on" && q.id != "modes.on");
+    for (k, q) in slots.enumerate() {
+        let mut c = Case::new(48_000.0, &[256], if k.is_multiple_of(2) { Io::Stereo } else { Io::StereoKey }).secs(0.5).seed(500 + k as u64).huge();
+        if q.id != "chain0.on" {
+            c = c.with("chain0.on", 0.0).with(q.id, 1.0);
+        }
+        out.push(c);
+    }
+    let c = || Case::new(44_100.0, MIXED, Io::Stereo).secs(0.75).huge();
+    out.push(c());
+    out.push(c().with("inputLink", 0.0).with("inputGainL", 24.0).with("inputGainR", 24.0));
+    out.push(c().with("autogain", 1.0).with("delta", 1.0));
+    out.push(Case::new(48_000.0, &[17], Io::Mono).secs(0.5).huge());
+    out
+}
+
+#[test]
+fn nankey_all() {
+    check("nankey", &nankey());
+}
+
+#[test]
+fn hugemain_all() {
+    check("hugemain", &hugemain());
 }
 
 #[test]
