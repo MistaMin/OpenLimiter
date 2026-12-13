@@ -13,6 +13,7 @@
 //! same up/down chain with nothing in between, so they match the wet path in magnitude and phase,
 //! not only in nominal delay.
 
+use crate::lanes4::{F32x4, Mask4};
 use std::f64::consts::PI;
 
 /// Oversampling factor choice.
@@ -256,24 +257,88 @@ impl IirPath {
     }
 }
 
-#[inline]
-fn allpass_chain(coefs: &[f32], state: &mut [f32], mut x: f32) -> f32 {
-    for (a, s) in coefs.iter().zip(state.iter_mut()) {
-        let y = a * x + *s;
-        *s = x - a * y;
+/// The four all-pass chains of a stage as lanes: left direct, left delayed, right direct, right
+/// delayed. A lane whose path has fewer sections passes the extra sections by unchanged (input
+/// and state). Each lane does what the per-channel chain did: `y = a x + s; s = x - a y`.
+#[derive(Clone, Debug)]
+struct Chains4 {
+    coef: Vec<[f32; 4]>,
+    on: Vec<[bool; 4]>,
+    state: Vec<[f32; 4]>,
+}
+
+/// Most sections of one path of any stage.
+const MAX_SECTIONS: usize = 8;
+
+impl Chains4 {
+    fn new(p: &IirPath) -> Self {
+        let n = p.direct.len().max(p.delayed.len());
+        assert!(n <= MAX_SECTIONS, "{n} all-pass sections");
+        let coef = (0..n)
+            .map(|k| {
+                let d = p.direct.get(k).copied().unwrap_or(0.0);
+                let e = p.delayed.get(k).copied().unwrap_or(0.0);
+                [d, e, d, e]
+            })
+            .collect();
+        let on = (0..n)
+            .map(|k| {
+                let (d, e) = (k < p.direct.len(), k < p.delayed.len());
+                [d, e, d, e]
+            })
+            .collect();
+        Self { coef, on, state: vec![[0.0; 4]; n] }
+    }
+
+    fn reset(&mut self) {
+        self.state.fill([0.0; 4]);
+    }
+
+    /// Runs `f` with the coefficients, flags and state as lanes and the number of sections all
+    /// four lanes run, then keeps the state.
+    #[inline(always)]
+    fn with(&mut self, f: impl FnOnce(&[F32x4], &[Mask4], &mut [F32x4], usize)) {
+        let n = self.coef.len();
+        let full = self.on.iter().take_while(|o| o.iter().all(|&b| b)).count();
+        let mut c = [F32x4::splat(0.0); MAX_SECTIONS];
+        let mut m = [Mask4::new([false; 4]); MAX_SECTIONS];
+        let mut s = [F32x4::splat(0.0); MAX_SECTIONS];
+        for (((c, m), s), ((coef, on), state)) in c.iter_mut().zip(&mut m).zip(&mut s).zip(self.coef.iter().zip(&self.on).zip(&self.state)) {
+            *c = F32x4::from_array(*coef);
+            *m = Mask4::new(*on);
+            *s = F32x4::from_array(*state);
+        }
+        f(&c[..n], &m[..n], &mut s[..n], full);
+        for (st, s) in self.state.iter_mut().zip(&s) {
+            *st = s.to_array();
+        }
+    }
+}
+
+/// One sample through the four chains: the first `full` sections run in every lane, the rest
+/// only in the lanes their flags name.
+#[inline(always)]
+fn allpass4(coef: &[F32x4], on: &[Mask4], state: &mut [F32x4], full: usize, mut x: F32x4) -> F32x4 {
+    let (cf, cp) = coef.split_at(full);
+    let (sf, sp) = state.split_at_mut(full);
+    for (a, s) in cf.iter().zip(sf.iter_mut()) {
+        let y = a.mul(x).add(*s);
+        *s = x.sub(a.mul(y));
         x = y;
+    }
+    for ((a, m), s) in cp.iter().zip(&on[full..]).zip(sp.iter_mut()) {
+        let y = a.mul(x).add(*s);
+        let ns = x.sub(a.mul(y));
+        *s = ns.pick(*m, *s);
+        x = y.pick(*m, x);
     }
     x
 }
 
 #[derive(Clone, Debug)]
 struct IirStage {
-    up: IirPath,
-    down: IirPath,
-    up_direct: [Vec<f32>; 2],
-    up_delayed: [Vec<f32>; 2],
-    dn_direct: [Vec<f32>; 2],
-    dn_delayed: [Vec<f32>; 2],
+    up: Chains4,
+    down: Chains4,
     delay_down: [f32; 2],
     latency: f64,
 }
@@ -283,89 +348,126 @@ impl IirStage {
         let d = stage_designs(n);
         let (cu, cd) = (&d.iir_up, &d.iir_down);
         let latency = iir_phase_delay(cu) + iir_phase_delay(cd);
-        let up = IirPath::new(cu);
-        let down = IirPath::new(cd);
-        let z = |len: usize| [vec![0.0f32; len], vec![0.0f32; len]];
-        Self {
-            up_direct: z(up.direct.len()),
-            up_delayed: z(up.delayed.len()),
-            dn_direct: z(down.direct.len()),
-            dn_delayed: z(down.delayed.len()),
-            up,
-            down,
-            delay_down: [0.0; 2],
-            latency,
-        }
+        Self { up: Chains4::new(&IirPath::new(cu)), down: Chains4::new(&IirPath::new(cd)), delay_down: [0.0; 2], latency }
     }
 
     fn reset(&mut self) {
-        for v in self.up_direct.iter_mut().chain(self.up_delayed.iter_mut()) {
-            v.fill(0.0);
-        }
-        for v in self.dn_direct.iter_mut().chain(self.dn_delayed.iter_mut()) {
-            v.fill(0.0);
-        }
+        self.up.reset();
+        self.down.reset();
         self.delay_down = [0.0; 2];
     }
 
-    fn up(&mut self, ch: usize, input: &[f32], out: &mut [f32]) {
-        for (i, &x) in input.iter().enumerate() {
-            out[2 * i] = allpass_chain(&self.up.direct, &mut self.up_direct[ch], x);
-            out[2 * i + 1] = allpass_chain(&self.up.delayed, &mut self.up_delayed[ch], x);
-        }
+    fn up(&mut self, input: [&[f32]; 2], out: [&mut [f32]; 2]) {
+        let [o0, o1] = out;
+        let n = input[0].len().min(input[1].len());
+        self.up.with(|c, m, s, full| {
+            for i in 0..n {
+                let (l, r) = (input[0][i], input[1][i]);
+                let y = allpass4(c, m, s, full, F32x4::from_array([l, l, r, r])).to_array();
+                o0[2 * i] = y[0];
+                o0[2 * i + 1] = y[1];
+                o1[2 * i] = y[2];
+                o1[2 * i + 1] = y[3];
+            }
+        });
     }
 
-    fn down(&mut self, ch: usize, input: &[f32], out: &mut [f32]) {
-        for (i, y) in out.iter_mut().enumerate() {
-            let direct = allpass_chain(&self.down.direct, &mut self.dn_direct[ch], input[2 * i]);
-            let delayed = allpass_chain(&self.down.delayed, &mut self.dn_delayed[ch], input[2 * i + 1]);
-            *y = (self.delay_down[ch] + direct) * 0.5;
-            self.delay_down[ch] = delayed;
-        }
+    fn down(&mut self, input: [&[f32]; 2], out: [&mut [f32]; 2]) {
+        let [o0, o1] = out;
+        let n = o0.len().min(o1.len());
+        let dd = &mut self.delay_down;
+        self.down.with(|c, m, s, full| {
+            for i in 0..n {
+                let x = [input[0][2 * i], input[0][2 * i + 1], input[1][2 * i], input[1][2 * i + 1]];
+                let y = allpass4(c, m, s, full, F32x4::from_array(x)).to_array();
+                o0[i] = (dd[0] + y[0]) * 0.5;
+                dd[0] = y[1];
+                o1[i] = (dd[1] + y[2]) * 0.5;
+                dd[1] = y[3];
+            }
+        });
     }
 }
 
-/// A delay line read backwards from the newest sample. Each sample is stored twice, `size` apart,
-/// so the last `size` samples are always one contiguous slice ([`Ring::recent`]): the filters walk
-/// it with iterators instead of masking an index per tap.
-#[derive(Clone, Debug)]
-struct Ring {
-    buf: Vec<f32>,
-    size: usize,
-    pos: usize,
+/// Inputs (up) or outputs (down) per pass of a FIR stage: the history buffers hold the samples
+/// the taps reach back plus one chunk, so every window is one contiguous slice.
+const FIR_CHUNK: usize = 256;
+
+/// A tap as (input phase, samples back in that phase, coefficient). The up stage has one phase;
+/// the down stage reads its even-indexed inputs as phase 0 and its odd-indexed ones as phase 1.
+type Tap = (usize, usize, f32);
+
+/// `out[k] = 0 + h0 x0 + h1 x1 + ...` over the taps in order, for the `4 V` outputs from `base`
+/// on: output `k` reads `bufs[phase][base + k - back]`. Each output is one lane and keeps the
+/// scalar sum's order (newest tap first, as the taps are listed).
+#[inline(always)]
+fn fir_lanes<const V: usize>(taps: &[Tap], bufs: [&[f32]; 2], base: usize) -> [[f32; 4]; V] {
+    let mut acc = [F32x4::splat(0.0); V];
+    for &(p, back, h) in taps {
+        let hv = F32x4::splat(h);
+        let src = &bufs[p][base - back..base - back + 4 * V];
+        for (v, a) in acc.iter_mut().enumerate() {
+            *a = a.add(hv.mul(F32x4::load(&src[4 * v..])));
+        }
+    }
+    // a plain loop: `array::map` here was left out of line in some builds, inside the FIR loop
+    let mut out = [[0.0f32; 4]; V];
+    for (o, a) in out.iter_mut().zip(acc) {
+        *o = a.to_array();
+    }
+    out
 }
 
-impl Ring {
-    fn new(len: usize) -> Self {
-        let size = len.max(1);
-        Self { buf: vec![0.0; 2 * size], size, pos: 0 }
+/// [`fir_lanes`] over `n` outputs from `base`, written by `put(k, value)`.
+#[inline(always)]
+fn fir_run(taps: &[Tap], bufs: [&[f32]; 2], base: usize, n: usize, mut put: impl FnMut(usize, f32)) {
+    let mut k = 0;
+    while k + 32 <= n {
+        for (v, a) in fir_lanes::<8>(taps, bufs, base + k).iter().enumerate() {
+            for (j, &y) in a.iter().enumerate() {
+                put(k + 4 * v + j, y);
+            }
+        }
+        k += 32;
     }
-    #[inline]
-    fn push(&mut self, x: f32) {
-        self.pos = if self.pos + 1 == self.size { 0 } else { self.pos + 1 };
-        self.buf[self.pos] = x;
-        self.buf[self.pos + self.size] = x;
+    while k + 16 <= n {
+        for (v, a) in fir_lanes::<4>(taps, bufs, base + k).iter().enumerate() {
+            for (j, &y) in a.iter().enumerate() {
+                put(k + 4 * v + j, y);
+            }
+        }
+        k += 16;
     }
-    /// The last `size` samples, oldest first: `recent()[size - 1 - k]` is `k` steps before the newest.
-    #[inline]
-    fn recent(&self) -> &[f32] {
-        &self.buf[self.pos + 1..self.pos + 1 + self.size]
+    while k + 4 <= n {
+        for (j, &y) in fir_lanes::<1>(taps, bufs, base + k)[0].iter().enumerate() {
+            put(k + j, y);
+        }
+        k += 4;
     }
-    fn clear(&mut self) {
-        self.buf.fill(0.0);
+    while k < n {
+        let mut acc = 0.0f32;
+        for &(p, back, h) in taps {
+            acc += h * bufs[p][base + k - back];
+        }
+        put(k, acc);
+        k += 1;
     }
 }
 
 #[derive(Clone, Debug)]
 struct FirStage {
-    /// Up: the non-zero even-index taps h[2k] times 2 (the zero-stuffing gain).
-    up_even: Vec<f32>,
+    /// Up: the non-zero even-index taps h[2k] times 2 (the zero-stuffing gain), newest first.
+    up_taps: Vec<Tap>,
     /// Up: the centre tap's delay in low-rate samples.
     up_centre: usize,
-    /// Down: (offset back from the newest high-rate sample, tap) for every non-zero tap.
-    down_taps: Vec<(usize, f32)>,
-    up_hist: [Ring; 2],
-    dn_hist: [Ring; 2],
+    /// Down: every non-zero tap, newest first.
+    down_taps: Vec<Tap>,
+    /// Up: per channel, the last `up_taps.len() - 1` inputs, then room for a chunk.
+    up_buf: [Vec<f32>; 2],
+    up_hist: usize,
+    /// Down: per channel and phase, the history the taps reach, then room for a chunk.
+    dn_buf: [[Vec<f32>; 2]; 2],
+    dn_hist: usize,
     latency: f64,
 }
 
@@ -375,52 +477,63 @@ impl FirStage {
         let (hu, hd) = (&d.fir_up, &d.fir_down);
         let mu = (hu.len() - 1) / 2;
         let md = (hd.len() - 1) / 2;
-        let up_even: Vec<f32> = hu.iter().step_by(2).map(|&h| (2.0 * h) as f32).collect();
-        let down_taps: Vec<(usize, f32)> =
-            hd.iter().enumerate().filter(|(_, &h)| h != 0.0).map(|(j, &h)| (j, h as f32)).collect();
+        let up_taps: Vec<Tap> = hu.iter().step_by(2).enumerate().map(|(t, &h)| (0, t, (2.0 * h) as f32)).collect();
+        // Input 2i - j: even j reads even input i - j/2, odd j odd input i - (j + 1)/2.
+        let down_taps: Vec<Tap> = hd
+            .iter()
+            .enumerate()
+            .filter(|(_, &h)| h != 0.0)
+            .map(|(j, &h)| if j % 2 == 0 { (0, j / 2, h as f32) } else { (1, j.div_ceil(2), h as f32) })
+            .collect();
+        let up_hist = up_taps.len() - 1;
+        let dn_hist = down_taps.iter().map(|t| t.1).max().unwrap_or(0);
+        let buf = |h: usize| vec![0.0f32; h + FIR_CHUNK];
         Self {
             up_centre: (mu - 1) / 2,
-            up_hist: [Ring::new(up_even.len()), Ring::new(up_even.len())],
-            dn_hist: [Ring::new(hd.len()), Ring::new(hd.len())],
-            up_even,
+            up_buf: [buf(up_hist), buf(up_hist)],
+            up_hist,
+            dn_buf: [[buf(dn_hist), buf(dn_hist)], [buf(dn_hist), buf(dn_hist)]],
+            dn_hist,
+            up_taps,
             down_taps,
             latency: (mu + md) as f64,
         }
     }
 
     fn reset(&mut self) {
-        for r in self.up_hist.iter_mut().chain(self.dn_hist.iter_mut()) {
-            r.clear();
+        for b in self.up_buf.iter_mut().chain(self.dn_buf.iter_mut().flatten()) {
+            b.fill(0.0);
         }
     }
 
     fn up(&mut self, ch: usize, input: &[f32], out: &mut [f32]) {
-        let hist = &mut self.up_hist[ch];
-        for (i, &x) in input.iter().enumerate() {
-            hist.push(x);
-            let recent = hist.recent();
-            // Same taps in the same order as before (newest first): the sum is bit-identical.
-            let mut acc = 0.0f32;
-            for (&h, &v) in self.up_even.iter().zip(recent.iter().rev()) {
-                acc += h * v;
+        let hh = self.up_hist;
+        let buf = &mut self.up_buf[ch];
+        for (c, chunk) in input.chunks(FIR_CHUNK).enumerate() {
+            let n = chunk.len();
+            buf[hh..hh + n].copy_from_slice(chunk);
+            let o = &mut out[2 * c * FIR_CHUNK..2 * (c * FIR_CHUNK + n)];
+            fir_run(&self.up_taps, [buf.as_slice(), buf.as_slice()], hh, n, |k, y| o[2 * k] = y);
+            for k in 0..n {
+                o[2 * k + 1] = buf[hh + k - self.up_centre];
             }
-            out[2 * i] = acc;
-            out[2 * i + 1] = recent[recent.len() - 1 - self.up_centre];
+            buf.copy_within(n..n + hh, 0);
         }
     }
 
     fn down(&mut self, ch: usize, input: &[f32], out: &mut [f32]) {
-        let hist = &mut self.dn_hist[ch];
-        for (i, y) in out.iter_mut().enumerate() {
-            hist.push(input[2 * i]);
-            let recent = hist.recent();
-            let last = recent.len() - 1;
-            let mut acc = 0.0f32;
-            for &(j, h) in &self.down_taps {
-                acc += h * recent[last - j];
+        let hd = self.dn_hist;
+        let [e, o] = &mut self.dn_buf[ch];
+        for (c, oc) in out.chunks_mut(FIR_CHUNK).enumerate() {
+            let n = oc.len();
+            let inp = &input[2 * c * FIR_CHUNK..2 * (c * FIR_CHUNK + n)];
+            for k in 0..n {
+                e[hd + k] = inp[2 * k];
+                o[hd + k] = inp[2 * k + 1];
             }
-            *y = acc;
-            hist.push(input[2 * i + 1]);
+            fir_run(&self.down_taps, [e.as_slice(), o.as_slice()], hd, n, |k, y| oc[k] = y);
+            e.copy_within(n..n + hd, 0);
+            o.copy_within(n..n + hd, 0);
         }
     }
 }
@@ -438,16 +551,24 @@ impl Stage {
             Stage::Fir(s) => s.reset(),
         }
     }
-    fn up(&mut self, ch: usize, input: &[f32], out: &mut [f32]) {
+    fn up(&mut self, input: [&[f32]; 2], out: [&mut [f32]; 2]) {
         match self {
-            Stage::Iir(s) => s.up(ch, input, out),
-            Stage::Fir(s) => s.up(ch, input, out),
+            Stage::Iir(s) => s.up(input, out),
+            Stage::Fir(s) => {
+                let [o0, o1] = out;
+                s.up(0, input[0], o0);
+                s.up(1, input[1], o1);
+            }
         }
     }
-    fn down(&mut self, ch: usize, input: &[f32], out: &mut [f32]) {
+    fn down(&mut self, input: [&[f32]; 2], out: [&mut [f32]; 2]) {
         match self {
-            Stage::Iir(s) => s.down(ch, input, out),
-            Stage::Fir(s) => s.down(ch, input, out),
+            Stage::Iir(s) => s.down(input, out),
+            Stage::Fir(s) => {
+                let [o0, o1] = out;
+                s.down(0, input[0], o0);
+                s.down(1, input[1], o1);
+            }
         }
     }
     /// Up plus down latency, in samples of this stage's high rate.
@@ -602,9 +723,8 @@ impl Multirate {
     fn run_up(stages: &mut [Stage], work: &mut Work, n: usize) -> usize {
         let mut len = n;
         for stage in stages.iter_mut() {
-            for ch in 0..2 {
-                stage.up(ch, &work.a[ch][..len], &mut work.b[ch][..2 * len]);
-            }
+            let ([a0, a1], [b0, b1]) = (&work.a, &mut work.b);
+            stage.up([&a0[..len], &a1[..len]], [&mut b0[..2 * len], &mut b1[..2 * len]]);
             std::mem::swap(&mut work.a, &mut work.b);
             len *= 2;
         }
@@ -613,9 +733,8 @@ impl Multirate {
 
     fn run_down(stages: &mut [Stage], work: &mut Work, mut len: usize) {
         for stage in stages.iter_mut().rev() {
-            for ch in 0..2 {
-                stage.down(ch, &work.a[ch][..len], &mut work.b[ch][..len / 2]);
-            }
+            let ([a0, a1], [b0, b1]) = (&work.a, &mut work.b);
+            stage.down([&a0[..len], &a1[..len]], [&mut b0[..len / 2], &mut b1[..len / 2]]);
             std::mem::swap(&mut work.a, &mut work.b);
             len /= 2;
         }

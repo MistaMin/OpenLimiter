@@ -1,0 +1,143 @@
+//! Four `f32` lanes for the resampler kernels: NEON on aarch64, four plain `f32` elsewhere. Every
+//! method is one IEEE-754 operation per lane in the order written. A multiply and an add stay two
+//! roundings (no fused multiply-add), so a lane computes exactly the bits the scalar code
+//! computes, on every target.
+// The methods are named like the operators they stand for; operator traits would hide the order.
+#![allow(clippy::should_implement_trait)]
+
+#[cfg(target_arch = "aarch64")]
+mod imp {
+    use std::arch::aarch64::*;
+
+    #[derive(Clone, Copy)]
+    pub struct F32x4(float32x4_t);
+
+    impl F32x4 {
+        #[inline(always)]
+        pub fn splat(v: f32) -> Self {
+            // SAFETY: NEON is part of every aarch64 target.
+            unsafe { Self(vdupq_n_f32(v)) }
+        }
+        /// The four values from `s[0..4]`.
+        #[inline(always)]
+        pub fn load(s: &[f32]) -> Self {
+            let s = &s[..4];
+            // SAFETY: NEON is part of every aarch64 target; `s` holds four readable f32.
+            unsafe { Self(vld1q_f32(s.as_ptr())) }
+        }
+        #[inline(always)]
+        pub fn from_array(a: [f32; 4]) -> Self {
+            Self::load(&a)
+        }
+        /// Writes the four values to `s[0..4]`.
+        #[inline(always)]
+        pub fn store(self, s: &mut [f32]) {
+            let s = &mut s[..4];
+            // SAFETY: NEON is part of every aarch64 target; `s` holds four writable f32.
+            unsafe { vst1q_f32(s.as_mut_ptr(), self.0) }
+        }
+        #[inline(always)]
+        pub fn to_array(self) -> [f32; 4] {
+            let mut o = [0.0; 4];
+            self.store(&mut o);
+            o
+        }
+        #[inline(always)]
+        pub fn add(self, o: Self) -> Self {
+            // SAFETY: NEON is part of every aarch64 target.
+            unsafe { Self(vaddq_f32(self.0, o.0)) }
+        }
+        #[inline(always)]
+        pub fn sub(self, o: Self) -> Self {
+            // SAFETY: NEON is part of every aarch64 target.
+            unsafe { Self(vsubq_f32(self.0, o.0)) }
+        }
+        #[inline(always)]
+        pub fn mul(self, o: Self) -> Self {
+            // SAFETY: NEON is part of every aarch64 target.
+            unsafe { Self(vmulq_f32(self.0, o.0)) }
+        }
+        /// Per lane: `self` where `on` is set, else `other`.
+        #[inline(always)]
+        pub fn pick(self, on: Mask4, other: Self) -> Self {
+            // SAFETY: NEON is part of every aarch64 target.
+            unsafe { Self(vbslq_f32(on.0, self.0, other.0)) }
+        }
+    }
+
+    /// Per-lane flags for [`F32x4::pick`].
+    #[derive(Clone, Copy)]
+    pub struct Mask4(uint32x4_t);
+
+    impl Mask4 {
+        pub fn new(on: [bool; 4]) -> Self {
+            let m = on.map(|b| if b { u32::MAX } else { 0 });
+            // SAFETY: NEON is part of every aarch64 target; `m` holds four readable u32.
+            unsafe { Self(vld1q_u32(m.as_ptr())) }
+        }
+    }
+}
+
+#[cfg(not(target_arch = "aarch64"))]
+mod imp {
+    #[derive(Clone, Copy)]
+    pub struct F32x4([f32; 4]);
+
+    impl F32x4 {
+        #[inline(always)]
+        pub fn splat(v: f32) -> Self {
+            Self([v; 4])
+        }
+        /// The four values from `s[0..4]`.
+        #[inline(always)]
+        pub fn load(s: &[f32]) -> Self {
+            Self([s[0], s[1], s[2], s[3]])
+        }
+        #[inline(always)]
+        pub fn from_array(a: [f32; 4]) -> Self {
+            Self(a)
+        }
+        /// Writes the four values to `s[0..4]`.
+        #[inline(always)]
+        pub fn store(self, s: &mut [f32]) {
+            s[..4].copy_from_slice(&self.0);
+        }
+        #[inline(always)]
+        pub fn to_array(self) -> [f32; 4] {
+            self.0
+        }
+        #[inline(always)]
+        fn zip(self, o: Self, f: impl Fn(f32, f32) -> f32) -> Self {
+            Self([f(self.0[0], o.0[0]), f(self.0[1], o.0[1]), f(self.0[2], o.0[2]), f(self.0[3], o.0[3])])
+        }
+        #[inline(always)]
+        pub fn add(self, o: Self) -> Self {
+            self.zip(o, |a, b| a + b)
+        }
+        #[inline(always)]
+        pub fn sub(self, o: Self) -> Self {
+            self.zip(o, |a, b| a - b)
+        }
+        #[inline(always)]
+        pub fn mul(self, o: Self) -> Self {
+            self.zip(o, |a, b| a * b)
+        }
+        /// Per lane: `self` where `on` is set, else `other`.
+        #[inline(always)]
+        pub fn pick(self, on: Mask4, other: Self) -> Self {
+            Self([0, 1, 2, 3].map(|i| if on.0[i] { self.0[i] } else { other.0[i] }))
+        }
+    }
+
+    /// Per-lane flags for [`F32x4::pick`].
+    #[derive(Clone, Copy)]
+    pub struct Mask4([bool; 4]);
+
+    impl Mask4 {
+        pub fn new(on: [bool; 4]) -> Self {
+            Self(on)
+        }
+    }
+}
+
+pub use imp::{F32x4, Mask4};

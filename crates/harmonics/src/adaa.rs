@@ -9,7 +9,7 @@
 //! sample, so the result is always the kernel applied to one fixed curve, even while drive,
 //! bias or harmonic amounts move. That replaces the shipping `Hold` switch (see the report).
 
-use crate::curve::Curve;
+use crate::curve::{Curve, ShapeCurve};
 
 /// Close-sample switch for the first-order mean, relative to `max(1, |u|)` (shipping value).
 pub const CLOSE1: f64 = 1e-5;
@@ -235,5 +235,202 @@ impl<C: Curve> Curve for EvenPart<'_, C> {
     #[inline]
     fn lip(&self) -> f64 {
         self.0.lip()
+    }
+}
+
+// ---------------------------------------------------------------- shared evaluations
+
+/// [`mean1`] with the curve values given: `r1a = R1(a)`, `r1b = R1(b)`, `rm = r((a + b) / 2)`.
+#[inline(always)]
+fn mean1_from(a: f64, b: f64, r1a: f64, r1b: f64, rm: f64, lip: f64) -> f64 {
+    let d = b - a;
+    let scale = 1f64.max(a.abs()).max(b.abs());
+    if d.abs() <= CLOSE1 * scale {
+        return rm;
+    }
+    let q = (r1b - r1a) / d;
+    if q.is_finite() && (q - rm).abs() <= 0.5 * lip * d.abs() + 1e-12 * (1.0 + rm.abs()) {
+        q
+    } else {
+        rm
+    }
+}
+
+/// [`blend_weight`] with `rn = r(-u)` given.
+#[inline(always)]
+fn blend_from(r: f64, rn: f64, u: f64) -> f64 {
+    if u.abs() <= 1e-9 {
+        return 0.0;
+    }
+    let c = -0.5 * (r - rn) / u;
+    let c2 = c * c;
+    let c4 = c2 * c2;
+    let c8 = c4 * c4;
+    let k2 = KNEE * KNEE;
+    let k8 = k2 * k2 * k2 * k2;
+    c8 / (c8 + k8)
+}
+
+impl Adaa1 {
+    /// The end of [`Adaa1::step`] with its mean (curve units) and the next blend weight given.
+    #[inline(always)]
+    fn finish(&mut self, xs: f64, g: f64, mean_cu: f64, w_next: f64) -> f64 {
+        let mean = mean_cu / g;
+        let ar = self.ap_r.run(mean);
+        let al = self.ap_l.run(0.5 * (xs + self.x1));
+        let w = if self.no_blend { 0.0 } else { self.w1 };
+        let h = ar + w * (al - self.x1);
+        self.w1 = if self.no_blend { 0.0 } else { w_next };
+        self.x1 = xs;
+        h
+    }
+}
+
+/// `(r, R1)` at one point.
+type RR1 = (f64, f64);
+
+/// A unit's two first-order kernels, on the residual (`a`) and on its even part (`e`), over a
+/// run of samples (`g` the drive of each): the outputs of `a.step(c, ..)` and
+/// `e.step(&EvenPart(c), ..)` sample by sample. Both kernels take the curve at the same points
+/// (`+-u0`, `+-u1` and `+-m`), so each point is evaluated once, and `+-u1` is the `+-u0` of the
+/// sample before while the drive stays. The values and every operation after them are those of
+/// the two steps, so the outputs are bit-identical.
+pub fn run_pair1<C: Curve>(a: &mut Adaa1, e: &mut Adaa1, c: &C, xs: &[f64], g: &[f64], out: &mut [(f64, f64)]) {
+    let n = xs.len().min(g.len()).min(out.len());
+    let lip = c.lip();
+    // the last u0 (bits) with r, R1 at u0 and at -u0
+    let mut prev: Option<(u64, RR1, RR1)> = None;
+    for i in 0..n {
+        let (x, gi) = (xs[i], g[i]);
+        if a.x1.to_bits() != e.x1.to_bits() {
+            out[i] = (a.step(c, x, gi), e.step(&EvenPart(c), x, gi));
+            prev = None;
+            continue;
+        }
+        let u0 = gi * x;
+        let u1 = gi * a.x1;
+        let (p1, n1) = match prev {
+            Some((bits, p, q)) if bits == u1.to_bits() => (p, q),
+            _ => (c.r01(u1), c.r01(-u1)),
+        };
+        let p0 = c.r01(u0);
+        let n0 = c.r01(-u0);
+        let m = 0.5 * (u1 + u0);
+        let rm = c.r(m);
+        let rnm = c.r(-m);
+        let mean_a = mean1_from(u1, u0, p1.1, p0.1, rm, lip);
+        let mean_e = mean1_from(u1, u0, 0.5 * (p1.1 - n1.1), 0.5 * (p0.1 - n0.1), 0.5 * (rm + rnm), lip);
+        let w_a = if a.no_blend { 0.0 } else { blend_from(p0.0, n0.0, u0) };
+        let w_e = if e.no_blend { 0.0 } else { blend_from(0.5 * (p0.0 + n0.0), 0.5 * (n0.0 + p0.0), u0) };
+        out[i] = (a.finish(x, gi, mean_a, w_a), e.finish(x, gi, mean_e, w_e));
+        prev = Some((u0.to_bits(), p0, n0));
+    }
+}
+
+// ---------------------------------------------------------------- shared evaluations, second order
+
+/// `(r, R1, R2)` at `u` and at `-u`: one node of a second-order step, for the residual and for
+/// its even part.
+type Node = [(f64, f64, f64); 2];
+
+#[inline(always)]
+fn node(cv: &ShapeCurve, u: f64) -> Node {
+    [cv.all(u), cv.all(-u)]
+}
+
+/// [`tri_half`] on the residual (first) and on [`EvenPart`] (second) from `c` to `e`, with the
+/// node at `c` and the one at `e` given. Each half keeps the operations and their order of its
+/// own `tri_half` call, so the bits are the same.
+#[inline(always)]
+fn tri_pair(cv: &ShapeCurve, c: f64, e: f64, vc: &Node, ve: &Node) -> (f64, f64) {
+    let (rc, r1c, r2c) = vc[0];
+    let (rn, r1n, r2n) = vc[1];
+    let (rc_e, r1c_e, r2c_e) = (0.5 * (rc + rn), 0.5 * (r1c - r1n), 0.5 * (r2c + r2n));
+    let d = e - c;
+    if d.abs() > CLOSE2 * 1f64.max(c.abs()) {
+        let lim = (2.0 / 3.0) * cv.lip() * d.abs();
+        let q = (ve[0].2 - r2c - d * r1c) / (d * d);
+        let q_e = (0.5 * (ve[0].2 + ve[1].2) - r2c_e - d * r1c_e) / (d * d);
+        let a = if q.is_finite() && (2.0 * q - rc).abs() <= lim + 1e-12 * (1.0 + rc.abs()) {
+            q
+        } else {
+            tri_half(cv, c, rc, r1c, r2c, e)
+        };
+        let b = if q_e.is_finite() && (2.0 * q_e - rc_e).abs() <= lim + 1e-12 * (1.0 + rc_e.abs()) {
+            q_e
+        } else {
+            tri_half(&EvenPart(cv), c, rc_e, r1c_e, r2c_e, e)
+        };
+        return (a, b);
+    }
+    let mut a = 0.0;
+    let mut b = 0.0;
+    for i in 0..5 {
+        let s = 0.5 * (1.0 + GL_T[i]);
+        let p = c + d * s;
+        let r = cv.r(p);
+        let w = 0.5 * GL_W[i] * (1.0 - s);
+        a += w * r;
+        b += w * (0.5 * (r + cv.r(-p)));
+    }
+    (a, b)
+}
+
+/// One step of both second-order kernels, `a` on the residual and `e` on its even part (same
+/// history), from the nodes at `u0 = g x`, `u1 = g x1` and `u2 = g x2`.
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn pair2_from(a: &mut Adaa2, e: &mut Adaa2, cv: &ShapeCurve, x: f64, g: f64, n0: &Node, n1: &Node, n2: &Node) -> (f64, f64) {
+    let (x1, x2) = (a.x1, a.x2);
+    let u1 = g * x1;
+    let up = tri_pair(cv, u1, g * x, n1, n0);
+    let lo = tri_pair(cv, u1, g * x2, n1, n2);
+    let (rc, rn) = (n1[0].0, n1[1].0);
+    let w_a = if a.no_blend { 0.0 } else { blend_from(rc, rn, u1) };
+    let w_e = if e.no_blend { 0.0 } else { blend_from(0.5 * (rc + rn), 0.5 * (rn + rc), u1) };
+    let lin_tri = (x + 4.0 * x1 + x2) / 6.0;
+    let h_a = (up.0 + lo.0) / g + w_a * (lin_tri - x1);
+    let h_e = (up.1 + lo.1) / g + w_e * (lin_tri - x1);
+    (a.x2, a.x1, e.x2, e.x1) = (x1, x, x1, x);
+    (h_a, h_e)
+}
+
+/// `(a.step(cv, x, g), e.step(&EvenPart(cv), x, g))` with each curve node evaluated once for
+/// both kernels. Kernels with different histories take the two steps.
+#[inline]
+pub fn step_pair2(a: &mut Adaa2, e: &mut Adaa2, cv: &ShapeCurve, x: f64, g: f64) -> (f64, f64) {
+    if a.x1.to_bits() != e.x1.to_bits() || a.x2.to_bits() != e.x2.to_bits() {
+        return (a.step(cv, x, g), e.step(&EvenPart(cv), x, g));
+    }
+    let (n0, n1, n2) = (node(cv, g * x), node(cv, g * a.x1), node(cv, g * a.x2));
+    pair2_from(a, e, cv, x, g, &n0, &n1, &n2)
+}
+
+/// [`step_pair2`] over a run of samples (`g` the drive of each), for one fixed curve. The node at
+/// `u1` is the `u0` node of the sample before and the one at `u2` its `u1` node, each reused only
+/// when its `u` has the same bits, so a drive change, a reset or a new curve (a new call) never
+/// meets a stale node. The cache lives in this call only.
+pub fn run_pair2(a: &mut Adaa2, e: &mut Adaa2, cv: &ShapeCurve, xs: &[f64], g: &[f64], out: &mut [(f64, f64)]) {
+    let n = xs.len().min(g.len()).min(out.len());
+    // (bits of u, node) of the sample before at its u0 and at its u1
+    let mut c0: Option<(u64, Node)> = None;
+    let mut c1: Option<(u64, Node)> = None;
+    for i in 0..n {
+        let (x, gi) = (xs[i], g[i]);
+        if a.x1.to_bits() != e.x1.to_bits() || a.x2.to_bits() != e.x2.to_bits() {
+            out[i] = (a.step(cv, x, gi), e.step(&EvenPart(cv), x, gi));
+            (c0, c1) = (None, None);
+            continue;
+        }
+        let (u0, u1, u2) = (gi * x, gi * a.x1, gi * a.x2);
+        let look = |c: Option<(u64, Node)>, u: f64| match c {
+            Some((bits, v)) if bits == u.to_bits() => v,
+            _ => node(cv, u),
+        };
+        let n1 = look(c0, u1);
+        let n2 = look(c1, u2);
+        let n0 = node(cv, u0);
+        out[i] = pair2_from(a, e, cv, x, gi, &n0, &n1, &n2);
+        (c0, c1) = (Some((u0.to_bits(), n0)), Some((u1.to_bits(), n1)));
     }
 }

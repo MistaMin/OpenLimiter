@@ -16,6 +16,8 @@
 //!   only). Outside `[-1, 1]` the generator is continued with a quadratic taper that brings its
 //!   slope to zero over one unit and then holds it constant (C1, bounded).
 
+use crate::lanes::F64x2;
+
 /// A static curve with unit small-signal slope, given by its residual `r = phi - u`.
 pub trait Curve {
     /// `r(u) = phi(u) - u`.
@@ -26,6 +28,17 @@ pub trait Curve {
     fn r2(&self, u: f64) -> f64;
     /// An upper bound on `|r'(u)|` over all `u` (used by the safety checks).
     fn lip(&self) -> f64;
+    /// `(r(u), R1(u))` (the same bits as [`Curve::r`] and [`Curve::r1`]).
+    #[inline(always)]
+    fn r01(&self, u: f64) -> (f64, f64) {
+        (self.r(u), self.r1(u))
+    }
+    /// `r` at the two lanes of `u` (the same bits as two calls of [`Curve::r`]).
+    #[inline(always)]
+    fn r2l(&self, u: F64x2) -> F64x2 {
+        let a = u.to_array();
+        F64x2::from_array([self.r(a[0]), self.r(a[1])])
+    }
 }
 
 pub const FAMILY_POLY: usize = 0;
@@ -105,12 +118,38 @@ pub fn generator_coefficients(rho: [f64; 4]) -> [f64; 4] {
     [rho[0] * f, rho[1] * f, rho[2] * f, rho[3] * f]
 }
 
+/// Horner coefficients of the generator and its derivative and antiderivatives:
+/// `p[k]`, `k p[k]`, `p[k] / (k + 1)` and `p[k] / ((k + 1) (k + 2))`, each formed by the same
+/// operations the per-sample loop used, once per generator change.
+#[derive(Clone, Copy, Debug)]
+struct PolyCoef {
+    v: [f64; 6],
+    d: [f64; 6],
+    i1: [f64; 6],
+    i2: [f64; 6],
+}
+
+impl PolyCoef {
+    fn new(p: &[f64; 6]) -> Self {
+        let mut c = Self { v: *p, d: [0.0; 6], i1: [0.0; 6], i2: [0.0; 6] };
+        for (k, &pk) in p.iter().enumerate().skip(2) {
+            let kf = k as f64;
+            c.d[k] = kf * pk;
+            c.i1[k] = pk / (kf + 1.0);
+            c.i2[k] = pk / ((kf + 1.0) * (kf + 2.0));
+        }
+        c
+    }
+}
+
 /// The module's curve: base family at a bias plus the harmonic generator.
 #[derive(Clone, Copy, Debug)]
 pub struct ShapeCurve {
     family: usize,
     /// Generator polynomial `P(u) = sum p[k] u^k`, k = 2..5 (p[0] = p[1] = 0).
     p: [f64; 6],
+    /// Its Horner coefficients for `P`, `P'`, `P1` and `P2` (see [`Self::poly_all`]).
+    pc: PolyCoef,
     // generator values at the taper joins u = +1 and u = -1: P, P', P1, P2
     jp: [f64; 4],
     jn: [f64; 4],
@@ -132,6 +171,7 @@ impl ShapeCurve {
         let mut c = Self {
             family: family.min(FAMILY_TAPE),
             p: [0.0; 6],
+            pc: PolyCoef::new(&[0.0; 6]),
             jp: [0.0; 4],
             jn: [0.0; 4],
             ep: [0.0; 3],
@@ -152,9 +192,10 @@ impl ShapeCurve {
         // 2 u^2 ; -4 u^3 ; 8 u^4 - 8 u^2 ; 16 u^5 - 20 u^3
         let p = [0.0, 0.0, 2.0 * a[0] - 8.0 * a[2], -4.0 * a[1] - 20.0 * a[3], 8.0 * a[2], 16.0 * a[3]];
         self.p = p;
+        self.pc = PolyCoef::new(&p);
         self.has_gen = a.iter().any(|v| *v != 0.0);
-        self.jp = Self::poly_all(&p, 1.0);
-        self.jn = Self::poly_all(&p, -1.0);
+        self.jp = Self::poly_all(&self.pc, 1.0);
+        self.jn = Self::poly_all(&self.pc, -1.0);
         self.ep = Self::taper_end(&self.jp, 1.0);
         self.en = Self::taper_end(&self.jn, -1.0);
         self.update_lip();
@@ -179,16 +220,14 @@ impl ShapeCurve {
         self.lip = 1e-9 + lg + ls;
     }
 
-    #[inline]
-    fn poly_all(p: &[f64; 6], u: f64) -> [f64; 4] {
+    #[inline(always)]
+    fn poly_all(pc: &PolyCoef, u: f64) -> [f64; 4] {
         let (mut v, mut d, mut i1, mut i2) = (0.0, 0.0, 0.0, 0.0);
         for k in (2..6).rev() {
-            let pk = p[k];
-            let kf = k as f64;
-            v = v * u + pk;
-            d = d * u + kf * pk;
-            i1 = i1 * u + pk / (kf + 1.0);
-            i2 = i2 * u + pk / ((kf + 1.0) * (kf + 2.0));
+            v = v * u + pc.v[k];
+            d = d * u + pc.d[k];
+            i1 = i1 * u + pc.i1[k];
+            i2 = i2 * u + pc.i2[k];
         }
         // v holds sum p_k u^(k-2): shift to the right powers
         let u2 = u * u;
@@ -204,13 +243,13 @@ impl ShapeCurve {
     }
 
     /// Generator `G`, `G1`, `G2` at `u`.
-    #[inline]
+    #[inline(always)]
     fn gen(&self, u: f64) -> (f64, f64, f64) {
         if !self.has_gen {
             return (0.0, 0.0, 0.0);
         }
         if (-1.0..=1.0).contains(&u) {
-            let a = Self::poly_all(&self.p, u);
+            let a = Self::poly_all(&self.pc, u);
             return (a[0], a[2], a[3]);
         }
         let (s, j, e) = if u > 1.0 { (1.0, &self.jp, &self.ep) } else { (-1.0, &self.jn, &self.en) };
@@ -226,7 +265,7 @@ impl ShapeCurve {
     }
 
     /// Base residual `rS`, `RS1`, `RS2` at `u`.
-    #[inline]
+    #[inline(always)]
     fn base_res(&self, u: f64) -> (f64, f64, f64) {
         if self.family == FAMILY_POLY {
             return (0.0, 0.0, 0.0);
@@ -241,7 +280,7 @@ impl ShapeCurve {
     }
 
     /// `r`, `r1`, `r2` together.
-    #[inline]
+    #[inline(always)]
     pub fn all(&self, u: f64) -> (f64, f64, f64) {
         let (a, b, c) = self.base_res(u);
         let (d, e, f) = self.gen(u);
@@ -277,4 +316,81 @@ impl Curve for ShapeCurve {
     fn lip(&self) -> f64 {
         self.lip
     }
+    #[inline(always)]
+    fn r2l(&self, u: F64x2) -> F64x2 {
+        self.r_pair(u)
+    }
+    /// `all(u).0` is `r(u)`: the same sum of the same two parts.
+    #[inline(always)]
+    fn r01(&self, u: f64) -> (f64, f64) {
+        let (r, r1, _) = self.all(u);
+        (r, r1)
+    }
+}
+
+// ---------------------------------------------------------------- two lanes
+
+impl ShapeCurve {
+    /// [`Curve::r`] at two points, the same bits as two scalar calls: every branch of the
+    /// scalar code is evaluated in both lanes and each lane keeps the one its value takes.
+    /// Lanes that are not finite go through the scalar code.
+    #[inline(always)]
+    pub fn r_pair(&self, u: F64x2) -> F64x2 {
+        let ua = u.to_array();
+        if !(ua[0].is_finite() && ua[1].is_finite()) {
+            return F64x2::from_array([self.r(ua[0]), self.r(ua[1])]);
+        }
+        let a = if self.family == FAMILY_POLY {
+            F64x2::zero()
+        } else {
+            let v = u.add(F64x2::splat(self.b));
+            let s = if self.family == FAMILY_SAT { sat_s2l(v) } else { tape_s2l(v) };
+            s.sub(F64x2::splat(self.sb[0])).mul_s(self.inv_sd).sub(u)
+        };
+        a.add(self.gen_g2l(u))
+    }
+
+    /// The `G` of [`Self::gen`] at two finite points.
+    #[inline(always)]
+    fn gen_g2l(&self, u: F64x2) -> F64x2 {
+        if !self.has_gen {
+            return F64x2::zero();
+        }
+        let pc = &self.pc;
+        // inside [-1, 1]: P(u) = (sum p_k u^(k-2)) u^2
+        let mut v = F64x2::zero();
+        for k in (2..6).rev() {
+            v = v.mul(u).add(F64x2::splat(pc.v[k]));
+        }
+        let inner = v.mul(u.mul(u));
+        // the tapers: s = +1 above, -1 below
+        let pick = |x: f64, y: f64| u.pick_gt(1.0, F64x2::splat(x), F64x2::splat(y));
+        let s = pick(1.0, -1.0);
+        let p = pick(self.jp[0], self.jn[0]);
+        let d = pick(self.jp[1], self.jn[1]);
+        let e0 = pick(self.ep[0], self.en[0]);
+        let t = u.sub(s);
+        let t2 = t.mul(t);
+        let near = p.add(d.mul(t.sub(s.mul(t2).div(F64x2::splat(2.0)))));
+        let taper = t.abs().pick_gt(1.0, e0, near);
+        u.abs().pick_gt(1.0, taper, inner)
+    }
+}
+
+/// `S(v)` of the soft saturator at two points.
+#[inline(always)]
+fn sat_s2l(v: F64x2) -> F64x2 {
+    let q = F64x2::splat(1.0).add(v.mul(v)).sqrt();
+    v.div(q)
+}
+
+/// `S(v)` of the tape knee at two points (sign of `v`).
+#[inline(always)]
+fn tape_s2l(v: F64x2) -> F64x2 {
+    let a = v.abs();
+    let w2 = TAPE_W * TAPE_W;
+    let e = a.sub(F64x2::splat(TAPE_K));
+    let knee = a.sub(e.mul(e).mul(e).div(F64x2::splat(3.0 * w2)));
+    let upper = a.pick_ge(TAPE_TOP, F64x2::splat(1.0), knee);
+    a.pick_gt(TAPE_K, upper, a).copysign(v)
 }

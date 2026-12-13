@@ -1,4 +1,6 @@
 //! Harmonic levels per order match the settings: FFT of sines through the whole module.
+// The harmonic or row index drives several tables at once.
+#![allow(clippy::needless_range_loop)]
 
 mod common;
 

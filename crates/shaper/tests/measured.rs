@@ -2,6 +2,9 @@
 //! from. Analysis follows `measurements/scripts/srcG_jobs.py` (gain = output RMS minus input
 //! RMS over a steady window; distortion = root-sum-square of harmonics 2..9 relative to the
 //! fundamental), done here by exact correlation over a whole number of cycles.
+// Stored tables keep the shape of their data files (-3.14 is a measured level, not pi), and the
+// harmonic index drives both the frequency and the slot.
+#![allow(clippy::needless_range_loop, clippy::type_complexity, clippy::approx_constant)]
 
 use olm_api::Module;
 use shaper::*;

@@ -1,0 +1,12 @@
+hmoves-fet-48000-64 2cbabe7a3dd53580
+hmoves-fet-96000-ragged d453be030e648657
+hmoves-fet-44100-1 37455309bb8a3d1f
+hmoves-fet-48000-settle e31070df11dd093b
+hmoves-idle-48000-64 eec157c492374232
+hmoves-idle-96000-ragged de70cd8361ae182d
+hmoves-idle-44100-1 449b4dec454e1050
+hmoves-idle-48000-settle e98e126a811e3d4d
+hmoves-fet8xlin-48000-64 93403758a72dbe60
+hmoves-fet8xlin-96000-ragged 027814aec0bc9e2a
+hmoves-fet8xlin-44100-1 e501801651f46539
+hmoves-fet8xlin-48000-settle c816512e2bea804f

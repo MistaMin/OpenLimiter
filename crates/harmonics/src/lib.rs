@@ -22,13 +22,15 @@
 pub mod adaa;
 pub mod curve;
 pub mod filters;
+pub mod lanes;
 pub mod os;
 
 use adaa::{Adaa1, Adaa2, EvenPart};
 use curve::{ShapeCurve, BIAS_MAX, FAMILY_POLY};
-use filters::{Biquad, DcBlock, KWeight};
+use filters::{Biquad, Biquad2, DcBlock, DcBlock2, KWeight2};
+use lanes::F64x2;
 use olm_api::{Kind, Meters, Module, ParamDesc};
-use os::{Oversampler, MAX_TAPS, OS_LATENCY};
+use os::{OsFilter, OsPair, OS_LATENCY};
 
 // ---------------------------------------------------------------- parameters
 
@@ -170,24 +172,60 @@ pub fn transfer(shape: &Shape, x: f64) -> f64 {
 /// Amplitudes of harmonics 0..=5 (0 = DC) of `phi(a cos t)` for a curve input amplitude `a`
 /// (curve units), by a 256-point DFT of one period.
 pub fn curve_harmonics(c: &ShapeCurve, a: f64) -> [f64; 6] {
-    const N: usize = 256;
+    harmonics_on(&DftTable::new(), c, a)
+}
+
+const DFT_N: usize = 256;
+
+/// The [`curve_harmonics`] points, once: `cos t`, then `cos n t` and `sin n t` for n = 1..=5 by
+/// its Chebyshev recurrence, and for each point the first point with the same `cos t` bits
+/// (where `phi` gives the same value).
+#[derive(Clone, Copy)]
+struct DftTable {
+    c1: [f64; DFT_N],
+    cs: [[f64; 10]; DFT_N],
+    twin: [u16; DFT_N],
+}
+
+impl DftTable {
+    fn new() -> Self {
+        let mut tab = Self { c1: [0.0; DFT_N], cs: [[0.0; 10]; DFT_N], twin: [0; DFT_N] };
+        for k in 0..DFT_N {
+            let t = 2.0 * std::f64::consts::PI * k as f64 / DFT_N as f64;
+            let (s1, c1) = t.sin_cos();
+            tab.c1[k] = c1;
+            // cos(n t), sin(n t) by the Chebyshev recurrence
+            let (mut cp, mut sp, mut cn, mut sn) = (1.0, 0.0, c1, s1);
+            for n in 1..6 {
+                tab.cs[k][n - 1] = cn;
+                tab.cs[k][n + 4] = sn;
+                let (cq, sq) = (2.0 * c1 * cn - cp, 2.0 * c1 * sn - sp);
+                cp = cn;
+                sp = sn;
+                cn = cq;
+                sn = sq;
+            }
+            tab.twin[k] = (0..k).find(|&j| tab.c1[j].to_bits() == c1.to_bits()).unwrap_or(k) as u16;
+        }
+        tab
+    }
+}
+
+/// [`curve_harmonics`] with its sines and cosines from a table.
+fn harmonics_on(tab: &DftTable, c: &ShapeCurve, a: f64) -> [f64; 6] {
+    const N: usize = DFT_N;
     let mut re = [0.0f64; 6];
     let mut im = [0.0f64; 6];
+    let mut ys = [0.0f64; DFT_N];
     for k in 0..N {
-        let t = 2.0 * std::f64::consts::PI * k as f64 / N as f64;
-        let (s1, c1) = t.sin_cos();
-        let y = c.phi(a * c1);
-        // cos(n t), sin(n t) by the Chebyshev recurrence
-        let (mut cp, mut sp, mut cn, mut sn) = (1.0, 0.0, c1, s1);
+        let tw = tab.twin[k] as usize;
+        let y = if tw < k { ys[tw] } else { c.phi(a * tab.c1[k]) };
+        ys[k] = y;
+        let cs = &tab.cs[k];
         re[0] += y;
         for n in 1..6 {
-            re[n] += y * cn;
-            im[n] -= y * sn;
-            let (cq, sq) = (2.0 * c1 * cn - cp, 2.0 * c1 * sn - sp);
-            cp = cn;
-            sp = sn;
-            cn = cq;
-            sn = sq;
+            re[n] += y * cs[n - 1];
+            im[n] -= y * cs[n + 4];
         }
     }
     let mut out = [0.0; 6];
@@ -249,11 +287,11 @@ struct Unit {
     src_lp: Biquad,
     a1: Adaa1,
     a2: Adaa2,
-    os: Oversampler,
+    /// The oversamplers of the residual and of its even part.
+    osp: OsPair,
     // the same kernels on the even part only (no blend), for the DC blocker
     e1: Adaa1,
     e2: Adaa2,
-    eos: Oversampler,
     dc: DcBlock,
     h_hp: Biquad,
     h_lp: Biquad,
@@ -265,10 +303,8 @@ struct Ctx<'a> {
     aa: usize,
     /// Filter in/out weights (0 = bypassed, 1 = in), smoothed: src HP, src LP, harm HP, harm LP.
     fw: [f64; 4],
-    os2: &'a [f64; MAX_TAPS],
-    n2: usize,
-    os4: &'a [f64; MAX_TAPS],
-    n4: usize,
+    f2: &'a OsFilter,
+    f4: &'a OsFilter,
 }
 
 impl Unit {
@@ -277,7 +313,7 @@ impl Unit {
         self.src_lp.clear();
         self.a1.reset();
         self.a2.reset();
-        self.os.reset();
+        self.osp.reset();
         self.reset_even();
         self.dc.clear();
         self.h_hp.clear();
@@ -289,10 +325,9 @@ impl Unit {
         self.src_lp.flush();
         self.a1.flush();
         self.a2.flush();
-        self.os.flush();
+        self.osp.flush();
         self.e1.flush();
         self.e2.flush();
-        self.eos.flush();
         self.dc.flush();
         self.h_hp.flush();
         self.h_lp.flush();
@@ -303,34 +338,91 @@ impl Unit {
         self.e1.reset();
         self.e2.no_blend = true;
         self.e2.reset();
-        self.eos.reset();
+    }
+
+    /// The source filters: the curve input.
+    #[inline(always)]
+    fn pre(&mut self, fw: &[f64; 4], x: f64) -> f64 {
+        // the filters always run, so switching one in or out is a crossfade from a warm state
+        let mut xs = x;
+        let f = self.src_hp.run(xs);
+        xs += fw[0] * (f - xs);
+        let f = self.src_lp.run(xs);
+        xs += fw[1] * (f - xs);
+        xs
+    }
+
+    /// The DC blocker on the even part `he` of the kernel output `h`, then the harmonics filters.
+    #[inline(always)]
+    fn post(&mut self, fw: &[f64; 4], h: f64, he: f64) -> f64 {
+        // DC block the even part only: h = odd + DC(even)
+        let mut h = h + (self.dc.run(he) - he);
+        let f = self.h_hp.run(h);
+        h += fw[2] * (f - h);
+        let f = self.h_lp.run(h);
+        h += fw[3] * (f - h);
+        h
     }
 
     /// Returns the added signal and the curve-input magnitude.
     #[inline]
     fn run(&mut self, c: &Ctx, x: f64) -> (f64, f64) {
-        // the filters always run, so switching one in or out is a crossfade from a warm state
-        let mut xs = x;
-        let f = self.src_hp.run(xs);
-        xs += c.fw[0] * (f - xs);
-        let f = self.src_lp.run(xs);
-        xs += c.fw[1] * (f - xs);
+        let xs = self.pre(&c.fw, x);
+        let (h, he) = self.kernel(c, xs);
+        (self.post(&c.fw, h, he), (c.g * xs).abs())
+    }
+
+    /// The anti-aliasing kernels: the added signal and its even part.
+    #[inline(always)]
+    fn kernel(&mut self, c: &Ctx, xs: f64) -> (f64, f64) {
         let ev = EvenPart(c.curve);
-        let (mut h, he) = match c.aa {
-            AA_ADAA2 => (self.a2.step(c.curve, xs, c.g), self.e2.step(&ev, xs, c.g)),
-            AA_OS2 => (self.os.step(c.curve, c.os2, c.n2, 2, xs, c.g), self.eos.step(&ev, c.os2, c.n2, 2, xs, c.g)),
-            AA_OS4 => (self.os.step(c.curve, c.os4, c.n4, 4, xs, c.g), self.eos.step(&ev, c.os4, c.n4, 4, xs, c.g)),
+        match c.aa {
+            AA_ADAA2 => adaa::step_pair2(&mut self.a2, &mut self.e2, c.curve, xs, c.g),
+            AA_OS2 => self.osp.step(c.curve, c.f2, xs, c.g),
+            AA_OS4 => self.osp.step(c.curve, c.f4, xs, c.g),
             AA_NONE => (adaa::naive(c.curve, xs, c.g), adaa::naive(&ev, xs, c.g)),
             _ => (self.a1.step(c.curve, xs, c.g), self.e1.step(&ev, xs, c.g)),
-        };
-        // DC block the even part only: h = odd + DC(even)
-        h += self.dc.run(he) - he;
-        let f = self.h_hp.run(h);
-        h += c.fw[2] * (f - h);
-        let f = self.h_lp.run(h);
-        h += c.fw[3] * (f - h);
-        (h, (c.g * xs).abs())
+        }
     }
+}
+
+/// Samples per pass of the staged path of `process`.
+const CHUNK: usize = 32;
+
+/// Values every sample of a block uses.
+struct Targets {
+    rho: [f64; 4],
+    g: f64,
+    b: f64,
+    mix: f64,
+    trim: f64,
+    f: [f64; 4],
+    k: f64,
+    d: usize,
+    fw: [f64; 4],
+    ag_lo: f64,
+    ag_hi: f64,
+}
+
+/// Block read-out sums and peaks.
+#[derive(Default)]
+struct Acc {
+    pk_in: f64,
+    pk_out: f64,
+    pk_u: f64,
+    e_add: f64,
+    e_dry: f64,
+}
+
+/// What the first pass of a staged chunk hands to the last for one sample.
+#[derive(Clone, Copy, Default)]
+struct Staged {
+    dl: f64,
+    dr: f64,
+    fw: [f64; 4],
+    mix: f64,
+    fade: f64,
+    trim: f64,
 }
 
 /// Latency in samples for an anti-alias choice.
@@ -366,6 +458,8 @@ pub struct Harmonics {
     channels_now: usize,
     fade: f64,
     fade_step: f64,
+    /// The last fade value and its raised-cosine weight (the same input gives the same bits).
+    fade_w: (u64, f64),
 
     // smoothed
     s_rho: [f64; 4],
@@ -399,13 +493,12 @@ pub struct Harmonics {
     units: [Unit; 2],
     dry: [[f64; DRY_LEN]; 2],
     dry_pos: usize,
-    os2: [f64; MAX_TAPS],
-    n2: usize,
-    os4: [f64; MAX_TAPS],
-    n4: usize,
+    f2: OsFilter,
+    f4: OsFilter,
+    dft: DftTable,
 
-    kin: [KWeight; 2],
-    kout: [KWeight; 2],
+    kin: KWeight2,
+    kout: KWeight2,
     p_in: f64,
     p_out: f64,
     ag_target: f64,
@@ -416,10 +509,6 @@ pub struct Harmonics {
 
 impl Default for Harmonics {
     fn default() -> Self {
-        let mut os2 = [0.0; MAX_TAPS];
-        let mut os4 = [0.0; MAX_TAPS];
-        let n2 = os::design(2, &mut os2);
-        let n4 = os::design(4, &mut os4);
         let mut m = Self {
             family: FAMILY_POLY,
             h_db: [-30.0, -40.0, H_OFF_DB as f64, H_OFF_DB as f64],
@@ -439,6 +528,7 @@ impl Default for Harmonics {
             channels_now: CH_STEREO,
             fade: 1.0,
             fade_step: 0.0,
+            fade_w: (1.0f64.to_bits(), 0.5 - 0.5 * (std::f64::consts::PI * 1.0f64).cos()),
             s_rho: [0.0; 4],
             s_g: 1.0,
             s_b: 0.0,
@@ -467,12 +557,11 @@ impl Default for Harmonics {
             units: [Unit::default(); 2],
             dry: [[0.0; DRY_LEN]; 2],
             dry_pos: 0,
-            os2,
-            n2,
-            os4,
-            n4,
-            kin: [KWeight::default(); 2],
-            kout: [KWeight::default(); 2],
+            f2: OsFilter::new(2),
+            f4: OsFilter::new(4),
+            dft: DftTable::new(),
+            kin: KWeight2::default(),
+            kout: KWeight2::default(),
             p_in: 0.0,
             p_out: 0.0,
             ag_target: 1.0,
@@ -576,6 +665,277 @@ impl Harmonics {
         }
     }
 
+
+    /// Parameter smoothing, the family / channel fade, the curve and the filter frequencies, for
+    /// one sample.
+    #[inline(always)]
+    fn begin(&mut self, t: &Targets) {
+        let k = t.k;
+        let mut moved = false;
+        for j in 0..4 {
+            moved |= Self::smooth2(&mut self.q_rho[j], &mut self.s_rho[j], t.rho[j], k);
+        }
+        Self::smooth2(&mut self.q_g, &mut self.s_g, t.g, k);
+        moved |= Self::smooth2(&mut self.q_b, &mut self.s_b, t.b, k);
+        Self::smooth2(&mut self.q_mix, &mut self.s_mix, t.mix, k);
+        Self::smooth2(&mut self.q_trim, &mut self.s_trim, t.trim, k);
+        for j in 0..4 {
+            Self::smooth2(&mut self.q_fw[j], &mut self.s_fw[j], t.fw[j], k);
+        }
+
+        // family / channel changes go through a short fade of the added signal
+        let pending = self.family != self.family_now || self.channels != self.channels_now;
+        if pending {
+            self.fade -= self.fade_step;
+            if self.fade <= 0.0 {
+                self.fade = 0.0;
+                if self.channels != self.channels_now {
+                    for u in self.units.iter_mut() {
+                        u.clear();
+                    }
+                }
+                self.family_now = self.family;
+                self.channels_now = self.channels;
+            }
+        } else if self.fade < 1.0 {
+            self.fade = (self.fade + self.fade_step).min(1.0);
+        }
+        if moved || self.built_family != self.family_now {
+            self.rebuild_curve(false);
+        }
+
+        if self.filter_count == 0 {
+            let mut changed = false;
+            for j in 0..4 {
+                changed |= Self::smooth(&mut self.s_freq[j], t.f[j], self.k_freq);
+            }
+            if changed {
+                self.update_filters();
+            }
+        }
+        // FILTER_EVERY is a tuning constant (1 today: the filters follow every sample)
+        #[allow(clippy::modulo_one)]
+        {
+            self.filter_count = (self.filter_count + 1) % FILTER_EVERY;
+        }
+    }
+
+    /// The input of one sample (non-finite as silence) and the dry signal delayed by the latency:
+    /// `(l, r, dl, dr)`.
+    #[inline(always)]
+    fn input(&mut self, t: &Targets, acc: &mut Acc, li: f32, ri: f32) -> (f64, f64, f64, f64) {
+        // a non-finite input would stay in every filter state: treat it as silence
+        let l = if li.is_finite() { li as f64 } else { 0.0 };
+        let r = if ri.is_finite() { ri as f64 } else { 0.0 };
+        acc.pk_in = acc.pk_in.max(l.abs()).max(r.abs());
+
+        // dry, delayed by the latency
+        self.dry_pos = (self.dry_pos + 1) & (DRY_LEN - 1);
+        self.dry[0][self.dry_pos] = l;
+        self.dry[1][self.dry_pos] = r;
+        let rp = self.dry_pos.wrapping_sub(t.d) & (DRY_LEN - 1);
+        (l, r, self.dry[0][rp], self.dry[1][rp])
+    }
+
+    /// Mix, auto gain and trim of one sample with the added signal `hl`, `hr`; `mix`, `fade`
+    /// and `trim` are the smoothed values of this sample.
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    fn finish(&mut self, t: &Targets, acc: &mut Acc, dl: f64, dr: f64, hl: f64, hr: f64, mix: f64, fade: f64, trim: f64) -> (f32, f32) {
+        // raised-cosine fade: no slope step at either end
+        if self.fade_w.0 != fade.to_bits() {
+            self.fade_w = (fade.to_bits(), 0.5 - 0.5 * (std::f64::consts::PI * fade).cos());
+        }
+        let w = mix * self.fade_w.1;
+        let al = w * hl;
+        let ar = w * hr;
+        let ol = dl + al;
+        let or = dr + ar;
+        acc.e_add += al * al + ar * ar;
+        acc.e_dry += dl * dl + dr * dr;
+
+        // auto gain: K-weighted delayed input against the output, before the gain
+        let ki = self.kin.run(F64x2::from_array([dl, dr])).to_array();
+        let ko = self.kout.run(F64x2::from_array([ol, or])).to_array();
+        let kp = self.k_ag_pow;
+        self.p_in = ki[0] * ki[0] + ki[1] * ki[1] + kp * (self.p_in - (ki[0] * ki[0] + ki[1] * ki[1]));
+        self.p_out = ko[0] * ko[0] + ko[1] * ko[1] + kp * (self.p_out - (ko[0] * ko[0] + ko[1] * ko[1]));
+        if self.p_in > AG_GATE_MS && self.p_out > 1e-30 {
+            self.ag_target = (self.p_in / self.p_out).sqrt().clamp(t.ag_lo, t.ag_hi);
+        }
+        let ag_goal = if self.auto_gain { self.ag_target } else { 1.0 };
+        Self::smooth2(&mut self.q_ag, &mut self.s_ag, ag_goal, self.k_ag_gain);
+        let gain = self.s_ag * trim;
+
+        let (yl, yr) = if self.listen { (al * gain, ar * gain) } else { (ol * gain, or * gain) };
+        acc.pk_out = acc.pk_out.max(yl.abs()).max(yr.abs());
+        (yl as f32, yr as f32)
+    }
+
+    /// One sample, every stage in turn.
+    #[inline(always)]
+    fn sample(&mut self, t: &Targets, acc: &mut Acc, li: f32, ri: f32) -> (f32, f32) {
+        self.begin(t);
+        let (l, r, dl, dr) = self.input(t, acc, li, ri);
+
+        // the added signal
+        let ctx = Ctx { curve: &self.curve, g: self.s_g, aa: self.aa, fw: self.s_fw, f2: &self.f2, f4: &self.f4 };
+        let (hl, hr) = match self.channels_now {
+            CH_MID_SIDE | CH_MID | CH_SIDE => {
+                let m = 0.5 * (l + r);
+                let s = 0.5 * (l - r);
+                let (hm, um) = if self.channels_now != CH_SIDE { self.units[0].run(&ctx, m) } else { (0.0, 0.0) };
+                let (hs, us) = if self.channels_now != CH_MID { self.units[1].run(&ctx, s) } else { (0.0, 0.0) };
+                acc.pk_u = acc.pk_u.max(um).max(us);
+                (hm + hs, hm - hs)
+            }
+            _ => {
+                let (a, ua) = self.units[0].run(&ctx, l);
+                let (b, ub) = self.units[1].run(&ctx, r);
+                acc.pk_u = acc.pk_u.max(ua).max(ub);
+                (a, b)
+            }
+        };
+        let (mix, fade, trim) = (self.s_mix, self.fade, self.s_trim);
+        self.finish(t, acc, dl, dr, hl, hr, mix, fade, trim)
+    }
+
+    /// True while no smoother of the curve or of the filter frequencies moves and no family or
+    /// channel change is pending: then the curve and the filters stay as they are for every
+    /// sample of the next chunk.
+    fn steady(&self, t: &Targets) -> bool {
+        let same = |a: f64, b: f64| a.to_bits() == b.to_bits();
+        self.family == self.family_now
+            && self.channels == self.channels_now
+            && self.built_family == self.family_now
+            && (0..4).all(|j| same(self.q_rho[j], t.rho[j]) && same(self.s_rho[j], t.rho[j]) && same(self.s_freq[j], t.f[j]))
+            && same(self.q_b, t.b)
+            && same(self.s_b, t.b)
+    }
+
+    /// True when [`Self::begin`] would change nothing: every smoother on its target (same bits),
+    /// the fade complete, nothing pending, the filter frequencies there. Stays true while the
+    /// targets do (`steady` holds the rest).
+    fn at_rest(&self, t: &Targets) -> bool {
+        let same = |a: f64, b: f64| a.to_bits() == b.to_bits();
+        let pair = |q: f64, s: f64, v: f64| same(q, v) && same(s, v);
+        self.fade == 1.0
+            && pair(self.q_g, self.s_g, t.g)
+            && pair(self.q_mix, self.s_mix, t.mix)
+            && pair(self.q_trim, self.s_trim, t.trim)
+            && (0..4).all(|j| pair(self.q_fw[j], self.s_fw[j], t.fw[j]))
+            && self.filter_count == 0
+            && FILTER_EVERY == 1
+    }
+
+    /// A chunk of a steady stretch in three passes: everything before the anti-aliasing kernels,
+    /// the kernels over the whole chunk, everything after them. No state of a
+    /// later pass feeds an earlier one, and each pass keeps the sample order, so the outputs are
+    /// those of [`Self::sample`] one sample at a time.
+    fn staged(&mut self, t: &Targets, acc: &mut Acc, left: &mut [f32], right: &mut [f32]) {
+        let len = left.len().min(right.len()).min(CHUNK);
+        let ms = self.channels_now != CH_STEREO;
+        let run = [self.channels_now != CH_SIDE, self.channels_now != CH_MID];
+        let mut st = [Staged::default(); CHUNK];
+        let mut xs = [[0.0f64; CHUNK]; 2];
+        let mut gs = [0.0f64; CHUNK];
+
+        let rest = self.at_rest(t);
+        // both units run: their filters run in two lanes, after the loop that feeds them
+        let both = run[0] && run[1];
+        for c in 0..len {
+            if !rest {
+                self.begin(t);
+            }
+            let (l, r, dl, dr) = self.input(t, acc, left[c], right[c]);
+            let x = if ms { [0.5 * (l + r), 0.5 * (l - r)] } else { [l, r] };
+            let g = self.s_g;
+            gs[c] = g;
+            st[c] = Staged { dl, dr, fw: self.s_fw, mix: self.s_mix, fade: self.fade, trim: self.s_trim };
+            if both {
+                (xs[0][c], xs[1][c]) = (x[0], x[1]);
+                continue;
+            }
+            let mut um = [0.0; 2];
+            for u in 0..2 {
+                if run[u] {
+                    xs[u][c] = self.units[u].pre(&self.s_fw, x[u]);
+                    um[u] = (g * xs[u][c]).abs();
+                }
+            }
+            acc.pk_u = acc.pk_u.max(um[0]).max(um[1]);
+        }
+        if both {
+            // Unit::pre in lanes
+            let [p, q] = &mut self.units;
+            let mut hp = Biquad2::pair(&p.src_hp, &q.src_hp);
+            let mut lp = Biquad2::pair(&p.src_lp, &q.src_lp);
+            for c in 0..len {
+                let fw = &st[c].fw;
+                let x = F64x2::from_array([xs[0][c], xs[1][c]]);
+                let f = hp.run(x);
+                let x = x.add(f.sub(x).mul_s(fw[0]));
+                let f = lp.run(x);
+                let [a, b] = x.add(f.sub(x).mul_s(fw[1])).to_array();
+                (xs[0][c], xs[1][c]) = (a, b);
+                acc.pk_u = acc.pk_u.max((gs[c] * a).abs()).max((gs[c] * b).abs());
+            }
+            ((p.src_hp, q.src_hp), (p.src_lp, q.src_lp)) = (hp.split(), lp.split());
+        }
+
+        let mut hh = [[(0.0f64, 0.0f64); CHUNK]; 2];
+        let f = if self.aa == AA_OS2 { &self.f2 } else { &self.f4 };
+        for u in 0..2 {
+            if !run[u] {
+                continue;
+            }
+            let unit = &mut self.units[u];
+            match self.aa {
+                AA_OS2 | AA_OS4 => unit.osp.run(&self.curve, f, &xs[u][..len], &gs[..len], &mut hh[u][..len]),
+                AA_ADAA2 => adaa::run_pair2(&mut unit.a2, &mut unit.e2, &self.curve, &xs[u][..len], &gs[..len], &mut hh[u][..len]),
+                AA_ADAA => adaa::run_pair1(&mut unit.a1, &mut unit.e1, &self.curve, &xs[u][..len], &gs[..len], &mut hh[u][..len]),
+                _ => {
+                    for c in 0..len {
+                        let ctx = Ctx { curve: &self.curve, g: gs[c], aa: self.aa, fw: st[c].fw, f2: &self.f2, f4: &self.f4 };
+                        hh[u][c] = unit.kernel(&ctx, xs[u][c]);
+                    }
+                }
+            }
+        }
+
+        if both {
+            // Unit::post in lanes; the result replaces the kernel output
+            let [p, q] = &mut self.units;
+            let mut dc = DcBlock2::pair(&p.dc, &q.dc);
+            let mut hp = Biquad2::pair(&p.h_hp, &q.h_hp);
+            let mut lp = Biquad2::pair(&p.h_lp, &q.h_lp);
+            for c in 0..len {
+                let fw = &st[c].fw;
+                let he = F64x2::from_array([hh[0][c].1, hh[1][c].1]);
+                let h = F64x2::from_array([hh[0][c].0, hh[1][c].0]).add(dc.run(he).sub(he));
+                let f = hp.run(h);
+                let h = h.add(f.sub(h).mul_s(fw[2]));
+                let f = lp.run(h);
+                [hh[0][c].0, hh[1][c].0] = h.add(f.sub(h).mul_s(fw[3])).to_array();
+            }
+            dc.store(&mut p.dc, &mut q.dc);
+            ((p.h_hp, q.h_hp), (p.h_lp, q.h_lp)) = (hp.split(), lp.split());
+        }
+        for c in 0..len {
+            let s = st[c];
+            let mut h = [0.0; 2];
+            for u in 0..2 {
+                if both {
+                    h[u] = hh[u][c].0;
+                } else if run[u] {
+                    h[u] = self.units[u].post(&s.fw, hh[u][c].0, hh[u][c].1);
+                }
+            }
+            let (hl, hr) = if ms { (h[0] + h[1], h[0] - h[1]) } else { (h[0], h[1]) };
+            (left[c], right[c]) = self.finish(t, acc, s.dl, s.dr, hl, hr, s.mix, s.fade, s.trim);
+        }
+    }
+
     #[inline]
     fn smooth(cur: &mut f64, target: f64, k: f64) -> bool {
         let d = target - *cur;
@@ -616,7 +976,7 @@ impl Module for Harmonics {
         for u in self.units.iter_mut() {
             u.dc.set(DC_HZ, sr);
         }
-        for k in self.kin.iter_mut().chain(self.kout.iter_mut()) {
+        for k in [&mut self.kin, &mut self.kout] {
             k.set(sr);
         }
         self.reset();
@@ -628,7 +988,7 @@ impl Module for Harmonics {
         }
         self.dry = [[0.0; DRY_LEN]; 2];
         self.dry_pos = 0;
-        for k in self.kin.iter_mut().chain(self.kout.iter_mut()) {
+        for k in [&mut self.kin, &mut self.kout] {
             k.clear();
         }
         self.p_in = 0.0;
@@ -670,7 +1030,7 @@ impl Module for Harmonics {
                     for u in self.units.iter_mut() {
                         u.a1.reset();
                         u.a2.reset();
-                        u.os.reset();
+                        u.osp.reset();
                         u.reset_even();
                     }
                     self.fade = 0.0;
@@ -686,151 +1046,48 @@ impl Module for Harmonics {
 
     fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
         let n = left.len().min(right.len());
-        let rho_t = self.targets_rho();
-        let g_t = db_to_lin(self.drive_db);
-        let b_t = BIAS_MAX * self.bias_pct / 100.0;
-        let mix_t = self.mix;
-        let trim_t = db_to_lin(self.trim_db);
-        let f_t = self.freq_targets();
-        let k = self.k_smooth;
-        let d = latency_of(self.aa);
-        let fw_t = self.filter_weights();
-        let ag_lo = db_to_lin(-AG_RANGE_DB);
-        let ag_hi = db_to_lin(AG_RANGE_DB);
+        let t = Targets {
+            rho: self.targets_rho(),
+            g: db_to_lin(self.drive_db),
+            b: BIAS_MAX * self.bias_pct / 100.0,
+            mix: self.mix,
+            trim: db_to_lin(self.trim_db),
+            f: self.freq_targets(),
+            k: self.k_smooth,
+            d: latency_of(self.aa),
+            fw: self.filter_weights(),
+            ag_lo: db_to_lin(-AG_RANGE_DB),
+            ag_hi: db_to_lin(AG_RANGE_DB),
+        };
+        let mut acc = Acc::default();
 
-        let mut pk_in: f64 = 0.0;
-        let mut pk_out: f64 = 0.0;
-        let mut pk_u: f64 = 0.0;
-        let mut e_add = 0.0;
-        let mut e_dry = 0.0;
-
-        for i in 0..n {
-            // parameter smoothing and the curve of this sample
-            let mut moved = false;
-            for j in 0..4 {
-                moved |= Self::smooth2(&mut self.q_rho[j], &mut self.s_rho[j], rho_t[j], k);
-            }
-            Self::smooth2(&mut self.q_g, &mut self.s_g, g_t, k);
-            moved |= Self::smooth2(&mut self.q_b, &mut self.s_b, b_t, k);
-            Self::smooth2(&mut self.q_mix, &mut self.s_mix, mix_t, k);
-            Self::smooth2(&mut self.q_trim, &mut self.s_trim, trim_t, k);
-            for j in 0..4 {
-                Self::smooth2(&mut self.q_fw[j], &mut self.s_fw[j], fw_t[j], k);
-            }
-
-            // family / channel changes go through a short fade of the added signal
-            let pending = self.family != self.family_now || self.channels != self.channels_now;
-            if pending {
-                self.fade -= self.fade_step;
-                if self.fade <= 0.0 {
-                    self.fade = 0.0;
-                    if self.channels != self.channels_now {
-                        for u in self.units.iter_mut() {
-                            u.clear();
-                        }
-                    }
-                    self.family_now = self.family;
-                    self.channels_now = self.channels;
-                }
-            } else if self.fade < 1.0 {
-                self.fade = (self.fade + self.fade_step).min(1.0);
-            }
-            if moved || self.built_family != self.family_now {
-                self.rebuild_curve(false);
-            }
-
-            if self.filter_count == 0 {
-                let mut changed = false;
-                for j in 0..4 {
-                    changed |= Self::smooth(&mut self.s_freq[j], f_t[j], self.k_freq);
-                }
-                if changed {
-                    self.update_filters();
+        let mut pos = 0;
+        while pos < n {
+            let len = (n - pos).min(CHUNK);
+            if self.steady(&t) {
+                self.staged(&t, &mut acc, &mut left[pos..pos + len], &mut right[pos..pos + len]);
+            } else {
+                for i in pos..pos + len {
+                    (left[i], right[i]) = self.sample(&t, &mut acc, left[i], right[i]);
                 }
             }
-            self.filter_count = (self.filter_count + 1) % FILTER_EVERY;
-
-            // a non-finite input would stay in every filter state: treat it as silence
-            let l = if left[i].is_finite() { left[i] as f64 } else { 0.0 };
-            let r = if right[i].is_finite() { right[i] as f64 } else { 0.0 };
-            pk_in = pk_in.max(l.abs()).max(r.abs());
-
-            // dry, delayed by the latency
-            self.dry_pos = (self.dry_pos + 1) & (DRY_LEN - 1);
-            self.dry[0][self.dry_pos] = l;
-            self.dry[1][self.dry_pos] = r;
-            let rp = self.dry_pos.wrapping_sub(d) & (DRY_LEN - 1);
-            let dl = self.dry[0][rp];
-            let dr = self.dry[1][rp];
-
-            // the added signal
-            let ctx = Ctx {
-                curve: &self.curve,
-                g: self.s_g,
-                aa: self.aa,
-                fw: self.s_fw,
-                os2: &self.os2,
-                n2: self.n2,
-                os4: &self.os4,
-                n4: self.n4,
-            };
-            let (hl, hr) = match self.channels_now {
-                CH_MID_SIDE | CH_MID | CH_SIDE => {
-                    let m = 0.5 * (l + r);
-                    let s = 0.5 * (l - r);
-                    let (hm, um) = if self.channels_now != CH_SIDE { self.units[0].run(&ctx, m) } else { (0.0, 0.0) };
-                    let (hs, us) = if self.channels_now != CH_MID { self.units[1].run(&ctx, s) } else { (0.0, 0.0) };
-                    pk_u = pk_u.max(um).max(us);
-                    (hm + hs, hm - hs)
-                }
-                _ => {
-                    let (a, ua) = self.units[0].run(&ctx, l);
-                    let (b, ub) = self.units[1].run(&ctx, r);
-                    pk_u = pk_u.max(ua).max(ub);
-                    (a, b)
-                }
-            };
-            // raised-cosine fade: no slope step at either end
-            let w = self.s_mix * (0.5 - 0.5 * (std::f64::consts::PI * self.fade).cos());
-            let al = w * hl;
-            let ar = w * hr;
-            let ol = dl + al;
-            let or = dr + ar;
-            e_add += al * al + ar * ar;
-            e_dry += dl * dl + dr * dr;
-
-            // auto gain: K-weighted delayed input against the output, before the gain
-            let ki = (self.kin[0].run(dl), self.kin[1].run(dr));
-            let ko = (self.kout[0].run(ol), self.kout[1].run(or));
-            let kp = self.k_ag_pow;
-            self.p_in = ki.0 * ki.0 + ki.1 * ki.1 + kp * (self.p_in - (ki.0 * ki.0 + ki.1 * ki.1));
-            self.p_out = ko.0 * ko.0 + ko.1 * ko.1 + kp * (self.p_out - (ko.0 * ko.0 + ko.1 * ko.1));
-            if self.p_in > AG_GATE_MS && self.p_out > 1e-30 {
-                self.ag_target = (self.p_in / self.p_out).sqrt().clamp(ag_lo, ag_hi);
-            }
-            let ag_goal = if self.auto_gain { self.ag_target } else { 1.0 };
-            Self::smooth2(&mut self.q_ag, &mut self.s_ag, ag_goal, self.k_ag_gain);
-            let gain = self.s_ag * self.s_trim;
-
-            let (yl, yr) = if self.listen { (al * gain, ar * gain) } else { (ol * gain, or * gain) };
-            pk_out = pk_out.max(yl.abs()).max(yr.abs());
-            left[i] = yl as f32;
-            right[i] = yr as f32;
+            pos += len;
         }
 
         for u in self.units.iter_mut() {
             u.flush();
         }
-        for kw in self.kin.iter_mut().chain(self.kout.iter_mut()) {
+        for kw in [&mut self.kin, &mut self.kout] {
             kw.flush();
         }
 
         // read-outs
+        let Acc { pk_in, pk_out, pk_u, e_add, e_dry } = acc;
         let lv = |x: f64| if x > 1e-6 { ((20.0 * x.log10()) as f32).max(view::FLOOR_DB) } else { view::FLOOR_DB };
         let mut est = [view::FLOOR_DB as f64; 4];
         let mut thd = view::FLOOR_DB;
         if pk_u > 1e-6 {
-            let h = curve_harmonics(&self.curve, pk_u);
+            let h = harmonics_on(&self.dft, &self.curve, pk_u);
             est = levels_from(&h);
             if h[1] > 1e-300 {
                 let p: f64 = (2..6).map(|j| h[j] * h[j]).sum();

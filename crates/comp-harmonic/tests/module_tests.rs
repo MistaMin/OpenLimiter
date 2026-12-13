@@ -47,8 +47,8 @@ fn parameter_table_matches_the_original_order() {
     for (i, lo, hi, d) in expect {
         assert_eq!((p[i].min, p[i].max, p[i].default), (lo, hi, d), "{}", p[i].id);
     }
-    for i in idx::H2..=idx::H5 {
-        assert_eq!((p[i].min, p[i].max, p[i].default), (0.0, 100.0, 0.0));
+    for q in &p[idx::H2..=idx::H5] {
+        assert_eq!((q.min, q.max, q.default), (0.0, 100.0, 0.0));
     }
     for i in [idx::SC_ENABLED, idx::SC_LISTEN, idx::AUTO_RELEASE, idx::AUTO_ATTACK, idx::TRANSIENT_ENABLED, idx::AUTO_GAIN, idx::DELTA] {
         assert_eq!(p[i].kind, Kind::Toggle);

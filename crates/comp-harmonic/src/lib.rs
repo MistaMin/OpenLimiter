@@ -15,6 +15,7 @@
 
 pub mod dynamics;
 pub mod harmonics;
+pub mod lanes4;
 pub mod modes;
 pub mod resampler;
 pub mod util;
@@ -391,6 +392,8 @@ impl HarmonicCompressor {
         let os_len = self.multirate.upsample(l, r);
         let mut min_gain = 1.0f32;
         let mut det_peak = 0.0f32;
+        self.harmonics.set_amounts(h2, h3, h4, h5);
+        let harm_on = self.harmonics.active();
         {
             let (ol, or) = self.multirate.os_block();
             let modes = &mut self.modes;
@@ -405,24 +408,47 @@ impl HarmonicCompressor {
                 let (a, b) = (k[i0 as usize], k[i1 as usize]);
                 a + frac * (b - a)
             };
-            for s in 0..os_len {
-                let (raw0, raw1) = match (has_key, key) {
-                    (true, Some((kl, kr))) => (read_key(kl, s), read_key(kr, s)),
-                    _ => (ol[s], or[s]),
-                };
-                let sc0 = if sc_enabled { sc.process(0, raw0) } else { raw0 };
-                let sc1 = if sc_enabled { sc.process(1, raw1) } else { raw1 };
-                let det = jmax(jmax(0.0, sc0.abs()), sc1.abs());
-                det_peak = jmax(det_peak, det);
-                let gr = modes.process(mode, det);
-                min_gain = jmin(min_gain, gr);
-                if listen {
-                    ol[s] = sc0;
-                    or[s] = sc1;
-                } else {
-                    ol[s] = harm.process(ol[s] * gr * makeup, h2, h3, h4, h5, 0);
-                    or[s] = harm.process(or[s] * gr * makeup, h2, h3, h4, h5, 1);
+            // In chunks: the detector and the mode for each sample, then each channel's gain and
+            // harmonic stage as a pass (the channels and the detector do not feed each other).
+            let mut s0 = 0;
+            while s0 < os_len {
+                let s1 = (s0 + harmonics::CHUNK).min(os_len);
+                let mut gains = [0.0f32; harmonics::CHUNK];
+                let mut dets = [0.0f32; harmonics::CHUNK];
+                for s in s0..s1 {
+                    let (raw0, raw1) = match (has_key, key) {
+                        (true, Some((kl, kr))) => (read_key(kl, s), read_key(kr, s)),
+                        _ => (ol[s], or[s]),
+                    };
+                    let sc0 = if sc_enabled { sc.process(0, raw0) } else { raw0 };
+                    let sc1 = if sc_enabled { sc.process(1, raw1) } else { raw1 };
+                    let det = jmax(mag(sc0), mag(sc1));
+                    det_peak = jmax(det_peak, det);
+                    dets[s - s0] = det;
+                    if listen {
+                        ol[s] = sc0;
+                        or[s] = sc1;
+                    }
                 }
+                // the mode as one pass (it reads only the detector), then the deepest gain in order
+                modes.process_block(mode, &dets[..s1 - s0], &mut gains[..s1 - s0]);
+                for &gr in &gains[..s1 - s0] {
+                    min_gain = jmin(min_gain, gr);
+                }
+                if !listen {
+                    for (o, ch) in [(&mut ol[s0..s1], 0), (&mut or[s0..s1], 1)] {
+                        for (v, gr) in o.iter_mut().zip(&gains) {
+                            *v = *v * gr * makeup;
+                        }
+                        if harm_on {
+                            harm.run_block(o, ch);
+                        }
+                    }
+                }
+                s0 = s1;
+            }
+            if !listen && !harm_on && os_len > 0 {
+                harm.bypass([ol[os_len - 1], or[os_len - 1]]);
             }
         }
         self.block_reduction_db = -gain_to_db_floor(min_gain, -120.0);

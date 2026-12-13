@@ -4,6 +4,8 @@
 //! 1 kHz test tone's in-band harmonics). The peak of that signal in the 50 ms after a change
 //! must stay within 6 dB of the larger steady-state peak before or after it, or under
 //! -90 dBFS.
+// Test tables keep their natural shape; the sample index drives several buffers.
+#![allow(clippy::type_complexity, clippy::needless_range_loop)]
 
 mod common;
 

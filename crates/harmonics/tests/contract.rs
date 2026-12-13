@@ -1,4 +1,6 @@
 //! The module contract: null, latency, DC, auto gain, routing, parameters, read-outs.
+// The parameter index walks the table and the module together.
+#![allow(clippy::needless_range_loop)]
 
 mod common;
 

@@ -11,6 +11,18 @@ pub fn jmax(a: f32, b: f32) -> f32 {
     }
 }
 
+/// `|x|`, with 0 for every NaN (quiet or signalling, either sign): what `jmax(0.0, x.abs())` means.
+/// Tested before any maximum, so the compiler cannot turn a NaN-dropping select into a hardware
+/// maximum that returns NaN for a signalling NaN (aarch64 `fmaxnm`).
+#[inline]
+pub fn mag(x: f32) -> f32 {
+    if x.is_nan() {
+        0.0
+    } else {
+        x.abs()
+    }
+}
+
 /// `jmin(a, b)`: `b < a ? b : a`.
 #[inline]
 pub fn jmin(a: f32, b: f32) -> f32 {
@@ -141,6 +153,8 @@ impl Smoothed {
         self.target
     }
 
+    // The name of the original's smoother method; it is not an iterator.
+    #[allow(clippy::should_implement_trait)]
     #[inline]
     pub fn next(&mut self) -> f32 {
         if !self.is_smoothing() {

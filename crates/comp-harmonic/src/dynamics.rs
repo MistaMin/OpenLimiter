@@ -41,17 +41,22 @@ pub struct TransientDesigner {
     slow: f32,
     /// The gain applied to the last sample, dB.
     pub gain_db: f32,
+    /// The speed the coefficients below were computed for (`None` after `prepare`), and the
+    /// fast, medium and slow attack/release coefficients and the gain smoothing coefficient.
+    coef_speed: Option<u32>,
+    coefs: [f32; 7],
 }
 
 impl Default for TransientDesigner {
     fn default() -> Self {
-        Self { sr: 48000.0, fast: 0.0, med: 0.0, slow: 0.0, gain_db: 0.0 }
+        Self { sr: 48000.0, fast: 0.0, med: 0.0, slow: 0.0, gain_db: 0.0, coef_speed: None, coefs: [0.0; 7] }
     }
 }
 
 impl TransientDesigner {
     pub fn prepare(&mut self, sr: f64) {
         self.sr = sr.max(8000.0);
+        self.coef_speed = None;
         self.reset();
     }
 
@@ -77,14 +82,21 @@ impl TransientDesigner {
     /// Returns the extreme (largest magnitude) gain applied in the block, dB.
     pub fn process(&mut self, l: &mut [f32], r: &mut [f32], enabled: bool, attack_pct: f32, sustain_pct: f32, speed_ms: f32) -> f32 {
         let n = l.len().min(r.len());
-        let scale = clamp(speed_ms / 10.0, 0.05, 5.0);
-        let fast_att = self.coeff(0.35 * scale);
-        let fast_rel = self.coeff(11.0 * scale);
-        let med_att = self.coeff(14.0 * scale);
-        let med_rel = self.coeff(58.0 * scale);
-        let slow_att = self.coeff(24.0 * scale);
-        let slow_rel = self.coeff(320.0 * scale);
-        let smooth = self.coeff(0.6);
+        // A pure function of the speed and the rate: kept while neither changes.
+        if self.coef_speed != Some(speed_ms.to_bits()) {
+            let scale = clamp(speed_ms / 10.0, 0.05, 5.0);
+            self.coefs = [
+                self.coeff(0.35 * scale),
+                self.coeff(11.0 * scale),
+                self.coeff(14.0 * scale),
+                self.coeff(58.0 * scale),
+                self.coeff(24.0 * scale),
+                self.coeff(320.0 * scale),
+                self.coeff(0.6),
+            ];
+            self.coef_speed = Some(speed_ms.to_bits());
+        }
+        let [fast_att, fast_rel, med_att, med_rel, slow_att, slow_rel, smooth] = self.coefs;
         let att_amount = clamp(attack_pct * 0.01, -1.0, 1.0);
         let sus_amount = clamp(sustain_pct * 0.01, -1.0, 1.0);
         let mut extreme = 0.0f32;
@@ -133,7 +145,7 @@ pub struct KWeighting {
 
 impl KWeighting {
     pub fn design(sr: f64) -> Self {
-        let pi = 3.14159265358979323846f64;
+        let pi = std::f64::consts::PI;
         let mut c = KWeighting::default();
         {
             let f0 = 1681.974450955533;
@@ -259,18 +271,27 @@ impl LoudnessMatcher {
     }
 
     pub fn process(&mut self, reference: [&[f32]; 2], processed: [&[f32]; 2], n: usize) {
+        // The filter states and sums live in locals through the block (the same operations in the
+        // same order; the sums go back before a chunk is finished and come back after).
+        let c = self.coeffs;
+        let (mut rf, mut pf) = (self.ref_f, self.proc_f);
+        let (mut cr, mut cp) = (self.chunk_ref, self.chunk_proc);
         for s in 0..n {
             for ch in 0..2 {
-                let r = self.ref_f[ch].process(reference[ch][s], &self.coeffs);
-                let p = self.proc_f[ch].process(processed[ch][s], &self.coeffs);
-                self.chunk_ref += r * r;
-                self.chunk_proc += p * p;
+                let r = rf[ch].process(reference[ch][s], &c);
+                let p = pf[ch].process(processed[ch][s], &c);
+                cr += r * r;
+                cp += p * p;
             }
             self.chunk_fill += 1;
             if self.chunk_fill >= self.chunk_len {
+                (self.chunk_ref, self.chunk_proc) = (cr, cp);
                 self.finish_chunk();
+                (cr, cp) = (self.chunk_ref, self.chunk_proc);
             }
         }
+        (self.ref_f, self.proc_f) = (rf, pf);
+        (self.chunk_ref, self.chunk_proc) = (cr, cp);
     }
 
     fn finish_chunk(&mut self) {

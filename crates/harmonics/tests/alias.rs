@@ -6,6 +6,8 @@
 //! bin that is not DC or an in-band harmonic, in dBc. In-band error is the error power of the
 //! in-band harmonics (fundamental included) against the continuous-time curve's own harmonics
 //! (single-period DFT), after removing each method's own delay. Means are over the tones, in dB.
+// The harmonic or row index drives several tables at once.
+#![allow(clippy::needless_range_loop)]
 
 mod common;
 

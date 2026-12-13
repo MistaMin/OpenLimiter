@@ -113,7 +113,7 @@ pub fn run_mono(m: &mut Harmonics, x: &[f32]) -> Vec<f32> {
 /// A bin-exact frequency near `f` for an `n`-point FFT at `sr`, odd bin.
 pub fn bin_freq(f: f64, n: usize, sr: f64) -> (usize, f64) {
     let mut k = (f * n as f64 / sr).round() as usize;
-    if k % 2 == 0 {
+    if k.is_multiple_of(2) {
         k += 1;
     }
     (k, k as f64 * sr / n as f64)

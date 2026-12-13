@@ -112,7 +112,12 @@ pub fn compressor_slope(ratio: f32) -> f32 {
 /// Soft-knee gain change in dB (0 or negative for ratios above 1).
 #[inline]
 pub fn soft_knee_gr(input_db: f32, threshold_db: f32, ratio: f32, knee_db: f32) -> f32 {
-    let slope = compressor_slope(ratio);
+    soft_knee_gr_slope(input_db, threshold_db, compressor_slope(ratio), knee_db)
+}
+
+/// [`soft_knee_gr`] with `compressor_slope(ratio)` given.
+#[inline]
+fn soft_knee_gr_slope(input_db: f32, threshold_db: f32, slope: f32, knee_db: f32) -> f32 {
     let knee = jmax(0.0, knee_db);
     let over = input_db - threshold_db;
     if knee <= 0.0001 {
@@ -143,6 +148,8 @@ pub struct ClassAPeak {
     att: f32,
     rel: f32,
     tr: f32,
+    /// `compressor_slope(ratio)` of the block.
+    slope: f32,
     pub last_gr_db: f32,
 }
 
@@ -165,6 +172,7 @@ impl ClassAPeak {
         self.att = self.coeff(p.attack_ms);
         self.rel = self.coeff(p.release_ms);
         self.tr = self.coeff(1.5);
+        self.slope = compressor_slope(p.ratio);
     }
     #[inline]
     pub fn process(&mut self, x: f32) -> f32 {
@@ -172,7 +180,7 @@ impl ClassAPeak {
         self.tracker = self.tr * self.tracker + (1.0 - self.tr) * rect;
         let relief = jlimit(0.0, 3.0, (rect - self.tracker) * 6.0);
         let input_db = gain_to_db(rect + 1.0e-12);
-        let target = soft_knee_gr(input_db, self.p.threshold_db, self.p.ratio, self.p.knee_db) + relief;
+        let target = soft_knee_gr_slope(input_db, self.p.threshold_db, self.slope, self.p.knee_db) + relief;
         let rising = target < self.env_db;
         let mut rel = self.rel;
         let mut att = self.att;
@@ -214,7 +222,18 @@ pub struct HybridFfFb {
 /// The hybrid mode's reduction-only hard-knee gain computer.
 #[inline]
 fn hybrid_gr(level: f32, threshold_db: f32, ratio: f32) -> f32 {
-    let over = gain_to_db(level + 1.0e-12) - threshold_db;
+    hybrid_gr_from(gain_to_db(level + 1.0e-12), threshold_db, ratio)
+}
+
+/// [`hybrid_gr`] per sample: deterministic `log10`.
+#[inline]
+fn hybrid_gr_det(level: f32, threshold_db: f32, ratio: f32) -> f32 {
+    hybrid_gr_from(gain_to_db(level + 1.0e-12), threshold_db, ratio)
+}
+
+#[inline]
+fn hybrid_gr_from(level_db: f32, threshold_db: f32, ratio: f32) -> f32 {
+    let over = level_db - threshold_db;
     if over > 0.0 {
         jmin(0.0, -over * compressor_slope(ratio))
     } else {
@@ -243,7 +262,7 @@ impl HybridFfFb {
     }
     #[inline]
     pub fn process(&mut self, x: f32) -> f32 {
-        let target = hybrid_gr(x.abs(), self.p.threshold_db, self.p.ratio);
+        let target = hybrid_gr_det(x.abs(), self.p.threshold_db, self.p.ratio);
         let mut rel = self.rel;
         let mut att = self.att;
         if self.p.auto_release || self.p.auto_attack {
@@ -264,7 +283,7 @@ impl HybridFfFb {
         // Feedback path: the level after this gain, on the release time constant; it reaches the
         // gain from the next sample on.
         self.fb_db = self.rel * self.fb_db
-            + (1.0 - self.rel) * hybrid_gr(x.abs() * gain, self.p.threshold_db, self.p.ratio);
+            + (1.0 - self.rel) * hybrid_gr_det(x.abs() * gain, self.p.threshold_db, self.p.ratio);
         self.last_gr_db = blended;
         gain
     }
@@ -289,10 +308,13 @@ pub struct Optical {
     drive: f32,
     light_coeff: f32,
     limit: bool,
-    pub last_gr_db: f32,
 }
 
 impl Optical {
+    /// The gain of the last sample in dB (taken when read: the same value as per sample).
+    pub fn last_gr_db(&self) -> f32 {
+        gain_to_db_floor(self.gain, -120.0)
+    }
     fn coefficient(&self, seconds: f64) -> f32 {
         (-1.0 / (self.sr * seconds)).exp() as f32
     }
@@ -310,7 +332,6 @@ impl Optical {
         self.cell = [0.0; 3];
         self.light = 0.0;
         self.gain = 1.0;
-        self.last_gr_db = 0.0;
     }
     pub fn update(&mut self, p: &CompParams) {
         self.drive = db_to_gain(-p.threshold_db);
@@ -330,7 +351,6 @@ impl Optical {
         let state = OPT_WEIGHTS[0] * self.cell[0] + OPT_WEIGHTS[1] * self.cell[1] + OPT_WEIGHTS[2] * self.cell[2];
         let conductance = OPT_DARK + 0.001 * jmax(0.0, state).powf(0.9);
         self.gain = (1.0 + (OPT_R6 + r7) * OPT_DARK) / (1.0 + (OPT_R6 + r7) * conductance);
-        self.last_gr_db = gain_to_db_floor(self.gain, -120.0);
         self.gain
     }
 }
@@ -406,7 +426,6 @@ pub struct Circuit {
     attack: f32,
     release: f32,
     memory_coeff: f32,
-    pub last_gr_db: f32,
 }
 
 #[inline]
@@ -454,8 +473,11 @@ impl Circuit {
             attack: 0.0,
             release: 0.0,
             memory_coeff: 0.0,
-            last_gr_db: 0.0,
         }
+    }
+    /// The gain of the last sample in dB (taken when read: the same value as per sample).
+    pub fn last_gr_db(&self) -> f32 {
+        gain_to_db_floor(self.gain, -120.0)
     }
     fn coefficient(&self, ms: f32) -> f32 {
         (-1.0f32 / (self.sr as f32 * 0.001f32 * jmax(0.02, ms))).exp()
@@ -475,7 +497,6 @@ impl Circuit {
         self.env = 0.0;
         self.memory = 0.0;
         self.gain = 1.0;
-        self.last_gr_db = 0.0;
     }
     pub fn update(&mut self, p: &CompParams) {
         self.p = *p;
@@ -506,7 +527,6 @@ impl Circuit {
             CircuitKind::BusVca => circuit_feedback_gain(self.env, ratio, BUS_TRACKING),
             CircuitKind::DiodeBridge => circuit_feedback_gain(self.env, ratio, 1.0),
         };
-        self.last_gr_db = gain_to_db_floor(self.gain, -120.0);
         self.gain
     }
 }
@@ -524,6 +544,9 @@ pub struct Modes {
     pub fet: Circuit,
     pub optical: Optical,
     pub rms: RmsVca,
+    /// The arguments of the last [`Modes::update`]: updating is a pure function of them and of
+    /// the rate, so a repeat is skipped (cleared by [`Modes::prepare`]).
+    last: Option<(Mode, CompParams)>,
 }
 
 impl Default for Modes {
@@ -536,12 +559,14 @@ impl Default for Modes {
             fet: Circuit::new(CircuitKind::FastFet),
             optical: Optical::default(),
             rms: RmsVca::default(),
+            last: None,
         }
     }
 }
 
 impl Modes {
     pub fn prepare(&mut self, sr: f64) {
+        self.last = None;
         self.class_a.prepare(sr);
         self.hybrid.prepare(sr);
         self.bridge.prepare(sr);
@@ -560,6 +585,10 @@ impl Modes {
         self.rms.reset();
     }
     pub fn update(&mut self, mode: Mode, p: &CompParams) {
+        if self.last == Some((mode, *p)) {
+            return;
+        }
+        self.last = Some((mode, *p));
         match mode {
             Mode::ClassAPeak => self.class_a.update(p),
             Mode::HybridFfFb => self.hybrid.update(p),
@@ -582,14 +611,37 @@ impl Modes {
             Mode::RmsVca => self.rms.process(x),
         }
     }
+    /// [`Modes::process`] on each sample of `x` in turn, the gains to `out`. The mode's state
+    /// is copied to a local for the block and back after it (the same operations in the same
+    /// order; the state stays in registers instead of memory between samples).
+    pub fn process_block(&mut self, mode: Mode, x: &[f32], out: &mut [f32]) {
+        #[inline(always)]
+        fn each<T: Clone>(m: &mut T, x: &[f32], out: &mut [f32], f: impl Fn(&mut T, f32) -> f32) {
+            let mut s = m.clone();
+            for (o, &v) in out.iter_mut().zip(x) {
+                *o = f(&mut s, v);
+            }
+            *m = s;
+        }
+        match mode {
+            Mode::ClassAPeak => each(&mut self.class_a, x, out, ClassAPeak::process),
+            Mode::HybridFfFb => each(&mut self.hybrid, x, out, HybridFfFb::process),
+            Mode::DiodeBridge => each(&mut self.bridge, x, out, Circuit::process),
+            Mode::BusVca => each(&mut self.bus, x, out, Circuit::process),
+            Mode::FastFet => each(&mut self.fet, x, out, Circuit::process),
+            Mode::Optical => each(&mut self.optical, x, out, Optical::process),
+            Mode::RmsVca => each(&mut self.rms, x, out, RmsVca::process),
+        }
+    }
+
     pub fn last_gr_db(&self, mode: Mode) -> f32 {
         match mode {
             Mode::ClassAPeak => self.class_a.last_gr_db,
             Mode::HybridFfFb => self.hybrid.last_gr_db,
-            Mode::DiodeBridge => self.bridge.last_gr_db,
-            Mode::BusVca => self.bus.last_gr_db,
-            Mode::FastFet => self.fet.last_gr_db,
-            Mode::Optical => self.optical.last_gr_db,
+            Mode::DiodeBridge => self.bridge.last_gr_db(),
+            Mode::BusVca => self.bus.last_gr_db(),
+            Mode::FastFet => self.fet.last_gr_db(),
+            Mode::Optical => self.optical.last_gr_db(),
             Mode::RmsVca => self.rms.last_gr_db,
         }
     }
