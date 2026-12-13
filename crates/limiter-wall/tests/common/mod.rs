@@ -1,6 +1,7 @@
 //! Shared test harness: the measurement signals and the analysis of the measurement side,
 //! rebuilt from the Python in `measurements/scripts/` (the shared helper file's `env`, `up`,
 //! `cross` and `metrics`, the G job script's burst analysis, the H job script's `analyse`).
+#![allow(clippy::manual_repeat_n, clippy::manual_memcpy)]
 #![allow(dead_code)]
 
 pub mod composite;

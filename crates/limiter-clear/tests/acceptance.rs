@@ -7,6 +7,7 @@
 //! `measurements/`, "float_check/" the folder of that name.
 //!
 //! Run with `-- --nocapture --test-threads=1` to read the figures.
+#![allow(clippy::chunks_exact_to_as_chunks, clippy::manual_range_contains, clippy::manual_repeat_n, clippy::needless_range_loop, clippy::type_complexity)]
 
 mod common;
 

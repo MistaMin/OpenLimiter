@@ -1,6 +1,7 @@
 //! Tests beyond the acceptance table: latency, metering, safety under random settings,
 //! determinism, the sample-rate check of SPEC_LIMITERS.md 26, the peak-guard release figures of
 //! SPEC_LIMITERS.md 54.1 (reported), and the processing cost.
+#![allow(clippy::type_complexity)]
 
 mod common;
 

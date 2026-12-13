@@ -2,6 +2,7 @@
 //! selectable sample peak or true peak). No stored measurement exists for it; the test is the
 //! requirement itself: the reconstructed peak (ideal 8x band-limited reconstruction, the
 //! method (a) of G section 6) never exceeds the ceiling.
+#![allow(clippy::type_complexity)]
 
 mod common;
 use common::*;

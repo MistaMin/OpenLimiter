@@ -161,6 +161,9 @@ const GRD_TOP_WEIGHT: f64 = 1.0;
 const GRD_FLAT: usize = 16;
 /// Strict stage: length of its gain ramp in samples at 48 kHz.
 const GRD_RAMP_48K: f64 = 48.0;
+/// `process` works in chunks of this many samples: the input stage for all of them, then
+/// either the constant gain of a chunk in which nothing moves or sample by sample.
+const CHUNK: usize = 32;
 
 // ---------------------------------------------------------------------------------------
 // Small building blocks
@@ -257,13 +260,65 @@ fn erf(z: f64) -> f64 {
     }
 }
 
+/// erf of two values at once (the two channels), each to the bit what `erf` gives: the power
+/// series of both run side by side as two lanes, and a lane keeps its sum from the term at
+/// which `erf` would have stopped.
+#[cfg(target_arch = "aarch64")]
+#[inline]
+fn erf_pair(z: [f64; 2]) -> [f64; 2] {
+    use core::arch::aarch64::*;
+    if !(z[0].abs() < 3.0 && z[1].abs() < 3.0) {
+        return [erf(z[0]), erf(z[1])];
+    }
+    let mut out = [0.0f64; 2];
+    // SAFETY: NEON is part of every aarch64 target Rust builds for; the two memory accesses
+    // are to local arrays of exactly two doubles.
+    unsafe {
+        let zv = vld1q_f64(z.as_ptr());
+        let minus_z2 = vnegq_f64(vmulq_f64(zv, zv));
+        let tiny = vdupq_n_f64(1e-13);
+        let mut term = zv;
+        let mut sum = zv;
+        let mut live = vdupq_n_u64(u64::MAX);
+        let mut n = 0.0f64;
+        // Four terms between two looks at the stop: a lane that has stopped keeps its sum
+        // whatever is worked after it, and 80 is a multiple of four.
+        while n < 80.0 {
+            for _ in 0..4 {
+                n += 1.0;
+                term = vmulq_f64(term, vdivq_f64(minus_z2, vdupq_n_f64(n)));
+                let add = vdivq_f64(term, vdupq_n_f64(2.0 * n + 1.0));
+                sum = vbslq_f64(live, vaddq_f64(sum, add), sum);
+                live = vbicq_u64(live, vcltq_f64(vabsq_f64(add), tiny));
+            }
+            if vgetq_lane_u64::<0>(live) | vgetq_lane_u64::<1>(live) == 0 {
+                break;
+            }
+        }
+        vst1q_f64(out.as_mut_ptr(), vmulq_f64(sum, vdupq_n_f64(core::f64::consts::FRAC_2_SQRT_PI)));
+    }
+    out
+}
+
+#[cfg(not(target_arch = "aarch64"))]
+#[inline]
+fn erf_pair(z: [f64; 2]) -> [f64; 2] {
+    [erf(z[0]), erf(z[1])]
+}
+
 /// Audio delay line with history. Every sample is written twice, one buffer length apart, so
 /// the most recent samples are always available as one contiguous slice.
-#[derive(Default)]
 struct Ring {
+    /// Two halves of `mask + 1` samples each, from construction on.
     buf: Vec<f32>,
     mask: usize,
     pos: usize,
+}
+
+impl Default for Ring {
+    fn default() -> Self {
+        Ring { buf: vec![0.0; 4], mask: 1, pos: 0 }
+    }
 }
 
 impl Ring {
@@ -279,55 +334,128 @@ impl Ring {
         }
         self.pos = 0;
     }
-    #[inline]
+    #[inline(always)]
     fn push(&mut self, v: f32) {
         self.pos = (self.pos + 1) & self.mask;
-        if let Some(s) = self.buf.get_mut(self.pos) {
-            *s = v;
-        }
-        if let Some(s) = self.buf.get_mut(self.pos + self.mask + 1) {
-            *s = v;
+        // SAFETY: `buf` holds 2 * (mask + 1) samples and `pos <= mask`.
+        unsafe {
+            *self.buf.get_unchecked_mut(self.pos) = v;
+            *self.buf.get_unchecked_mut(self.pos + self.mask + 1) = v;
         }
     }
     /// `back` = 0 is the sample just pushed.
-    #[inline]
+    #[inline(always)]
     fn at(&self, back: usize) -> f32 {
-        self.buf.get(self.pos.wrapping_sub(back) & self.mask).copied().unwrap_or(0.0)
+        // SAFETY: `buf` holds more than `mask` samples and the index is taken `& mask`.
+        unsafe { *self.buf.get_unchecked(self.pos.wrapping_sub(back) & self.mask) }
     }
     /// `len` samples, oldest first, the last of them `back` samples before the newest.
     /// Empty when the request is longer than the history.
-    #[inline]
+    #[inline(always)]
     fn window(&self, len: usize, back: usize) -> &[f32] {
         let end = self.pos + self.mask + 2;
         if back + len > self.mask + 1 {
             return &[];
         }
-        self.buf.get(end - back - len..end - back).unwrap_or(&[])
+        // SAFETY: `end <= 2 * (mask + 1)`, the length of `buf`, and `back + len < end`.
+        unsafe { self.buf.get_unchecked(end - back - len..end - back) }
     }
 }
 
-#[inline]
-fn dot(a: &[f32], b: &[f32]) -> f32 {
-    // four accumulators so the compiler can vectorise without reordering concerns
-    let mut acc = [0.0f32; 4];
-    let mut ca = a.chunks_exact(4);
-    let mut cb = b.chunks_exact(4);
-    for (x, y) in (&mut ca).zip(&mut cb) {
-        acc[0] += x[0] * y[0];
-        acc[1] += x[1] * y[1];
-        acc[2] += x[2] * y[2];
-        acc[3] += x[3] * y[3];
+/// `P` kernel rows, laid out so that the sums of all of them over two windows (the two
+/// channels) are worked side by side. Every sum is the one the former one-row routine gave,
+/// to the bit: four partial sums over the taps 0, 4, 8 ..., 1, 5, 9 ... and so on, each in
+/// tap order, one more over the taps past the last whole four, then
+/// `p0 + p1 + p2 + p3 + rest`. A product and its addition stay two operations (never a fused
+/// multiply-add), and a lane does to its partial sum exactly what the scalar code did.
+#[derive(Default)]
+struct Bank<const P: usize> {
+    /// Per four taps, the rows.
+    quads: Vec<[[f32; 4]; P]>,
+    /// The taps past the last whole four, per tap the rows.
+    tail: Vec<[f32; P]>,
+}
+
+impl<const P: usize> Bank<P> {
+    /// Takes the rows (all of one length). Allocates: for `prepare` only.
+    #[allow(clippy::needless_range_loop)]
+    fn set(&mut self, rows: [&[f32]; P]) {
+        let taps = rows.iter().map(|r| r.len()).min().unwrap_or(0);
+        self.quads = vec![[[0.0; 4]; P]; taps / 4];
+        self.tail = vec![[0.0; P]; taps % 4];
+        for (p, row) in rows.iter().enumerate() {
+            for (i, v) in row.iter().take(taps).enumerate() {
+                if i / 4 < self.quads.len() {
+                    self.quads[i / 4][p][i % 4] = *v;
+                } else {
+                    self.tail[i % 4][p] = *v;
+                }
+            }
+        }
     }
-    let mut rest = 0.0f32;
-    for (x, y) in ca.remainder().iter().zip(cb.remainder().iter()) {
-        rest += x * y;
+
+    /// The sums of every row over `wl` and over `wr`. A window of another length than the
+    /// rows (the empty one of a ring without history) gives zeros, as the sum over nothing.
+    #[allow(clippy::needless_range_loop)]
+    #[inline(always)]
+    fn run(&self, wl: &[f32], wr: &[f32]) -> ([f32; P], [f32; P]) {
+        let whole = 4 * self.quads.len();
+        let mut out = ([0.0f32; P], [0.0f32; P]);
+        if wl.len() != whole + self.tail.len() || wr.len() != wl.len() {
+            return out;
+        }
+        let mut sl = [[0.0f32; 4]; P];
+        let mut sr = [[0.0f32; 4]; P];
+        #[cfg(target_arch = "aarch64")]
+        // SAFETY: NEON is part of every aarch64 target Rust builds for. Both windows hold
+        // `whole` samples or more (checked above), every row of `quads` holds four, and the
+        // stores go to local arrays of four.
+        unsafe {
+            use core::arch::aarch64::*;
+            let mut al = [vdupq_n_f32(0.0); P];
+            let mut ar = [vdupq_n_f32(0.0); P];
+            for (i, q) in self.quads.iter().enumerate() {
+                let xl = vld1q_f32(wl.as_ptr().add(4 * i));
+                let xr = vld1q_f32(wr.as_ptr().add(4 * i));
+                for p in 0..P {
+                    let h = vld1q_f32(q[p].as_ptr());
+                    al[p] = vaddq_f32(al[p], vmulq_f32(h, xl));
+                    ar[p] = vaddq_f32(ar[p], vmulq_f32(h, xr));
+                }
+            }
+            for p in 0..P {
+                vst1q_f32(sl[p].as_mut_ptr(), al[p]);
+                vst1q_f32(sr[p].as_mut_ptr(), ar[p]);
+            }
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        for (q, (xl, xr)) in self.quads.iter().zip(wl.as_chunks::<4>().0.iter().zip(wr.as_chunks::<4>().0.iter())) {
+            for p in 0..P {
+                for j in 0..4 {
+                    sl[p][j] += q[p][j] * xl[j];
+                    sr[p][j] += q[p][j] * xr[j];
+                }
+            }
+        }
+        let mut rest_l = [0.0f32; P];
+        let mut rest_r = [0.0f32; P];
+        for (t, (xl, xr)) in self.tail.iter().zip(wl[whole..].iter().zip(wr[whole..].iter())) {
+            for p in 0..P {
+                rest_l[p] += t[p] * xl;
+                rest_r[p] += t[p] * xr;
+            }
+        }
+        for p in 0..P {
+            out.0[p] = sl[p][0] + sl[p][1] + sl[p][2] + sl[p][3] + rest_l[p];
+            out.1[p] = sr[p][0] + sr[p][1] + sr[p][2] + sr[p][3] + rest_r[p];
+        }
+        out
     }
-    acc[0] + acc[1] + acc[2] + acc[3] + rest
 }
 
 /// Sliding minimum or maximum over the last `window` values (monotonic queue).
-#[derive(Default)]
 struct Wedge {
+    /// `val` and `idx` hold `mask + 1` entries each, from construction on.
     val: Vec<f64>,
     idx: Vec<usize>,
     mask: usize,
@@ -335,6 +463,12 @@ struct Wedge {
     tail: usize,
     n: usize,
     is_max: bool,
+}
+
+impl Default for Wedge {
+    fn default() -> Self {
+        Wedge { val: vec![1.0; 2], idx: vec![0; 2], mask: 1, head: 0, tail: 0, n: 0, is_max: false }
+    }
 }
 
 impl Wedge {
@@ -351,12 +485,15 @@ impl Wedge {
         self.tail = 0;
         self.n = 0;
     }
-    #[inline]
+    #[inline(always)]
     fn push(&mut self, v: f64, window: usize) -> f64 {
-        let window = window.clamp(1, self.mask);
+        let m = self.mask;
+        let window = window.clamp(1, m);
         self.n = self.n.wrapping_add(1);
+        // SAFETY (every block of this function): `val` and `idx` hold `mask + 1` entries and
+        // each index is taken `& mask`.
         while self.tail != self.head {
-            let last = self.val.get(self.tail.wrapping_sub(1) & self.mask).copied().unwrap_or(v);
+            let last = unsafe { *self.val.get_unchecked(self.tail.wrapping_sub(1) & m) };
             let drop = if self.is_max { last <= v } else { last >= v };
             if drop {
                 self.tail = self.tail.wrapping_sub(1);
@@ -364,27 +501,50 @@ impl Wedge {
                 break;
             }
         }
-        let t = self.tail & self.mask;
-        if let (Some(a), Some(b)) = (self.val.get_mut(t), self.idx.get_mut(t)) {
-            *a = v;
-            *b = self.n;
+        let t = self.tail & m;
+        unsafe {
+            *self.val.get_unchecked_mut(t) = v;
+            *self.idx.get_unchecked_mut(t) = self.n;
         }
         self.tail = self.tail.wrapping_add(1);
         while self.tail.wrapping_sub(self.head) > 1 {
-            let first = self.idx.get(self.head & self.mask).copied().unwrap_or(self.n);
+            let first = unsafe { *self.idx.get_unchecked(self.head & m) };
             if self.n.wrapping_sub(first) >= window {
                 self.head = self.head.wrapping_add(1);
             } else {
                 break;
             }
         }
-        self.val.get(self.head & self.mask).copied().unwrap_or(v)
+        unsafe { *self.val.get_unchecked(self.head & m) }
+    }
+    /// Holds nothing, or one value that is 1: a push of 1 then returns 1 and leaves it so.
+    #[inline]
+    fn resting(&self) -> bool {
+        match self.tail.wrapping_sub(self.head) {
+            0 => true,
+            // SAFETY: as in `push`.
+            1 => unsafe { *self.val.get_unchecked(self.head & self.mask) == 1.0 },
+            _ => false,
+        }
+    }
+    /// What `k` pushes of 1 do to a resting queue (`k` at least 1): the one entry is the
+    /// newest value.
+    #[inline]
+    fn coast(&mut self, k: usize) {
+        self.n = self.n.wrapping_add(k);
+        let t = self.head & self.mask;
+        // SAFETY: as in `push`.
+        unsafe {
+            *self.val.get_unchecked_mut(t) = 1.0;
+            *self.idx.get_unchecked_mut(t) = self.n;
+        }
+        self.tail = self.head.wrapping_add(1);
     }
 }
 
 /// Moving average with an exact running sum (the sum is rebuilt every `len` samples).
-#[derive(Default)]
 struct BoxAvg {
+    /// `mask + 1` values, from construction on.
     buf: Vec<f64>,
     mask: usize,
     pos: usize,
@@ -392,6 +552,17 @@ struct BoxAvg {
     run: f64,
     fresh: f64,
     count: usize,
+    /// How many of the newest pushes in a row had the newest value (to the bit).
+    same: usize,
+}
+
+/// `BoxAvg::same` of a cleared average: as if 1 had been pushed for ever.
+const STEADY: usize = usize::MAX / 2;
+
+impl Default for BoxAvg {
+    fn default() -> Self {
+        BoxAvg { buf: vec![1.0; 2], mask: 1, pos: 0, len: 1, run: 1.0, fresh: 0.0, count: 0, same: STEADY }
+    }
 }
 
 impl BoxAvg {
@@ -414,14 +585,19 @@ impl BoxAvg {
         self.run = self.len as f64;
         self.fresh = 0.0;
         self.count = 0;
+        self.same = STEADY;
     }
-    #[inline]
+    #[inline(always)]
     fn push(&mut self, v: f64) -> f64 {
+        // SAFETY (both blocks): `buf` holds `mask + 1` values and each index is taken `& mask`.
+        let newest = unsafe { *self.buf.get_unchecked(self.pos & self.mask) };
+        self.same = if v.to_bits() == newest.to_bits() { self.same.saturating_add(1) } else { 1 };
         self.pos = (self.pos + 1) & self.mask;
-        let old = self.buf.get(self.pos.wrapping_sub(self.len) & self.mask).copied().unwrap_or(1.0);
-        if let Some(s) = self.buf.get_mut(self.pos) {
-            *s = v;
-        }
+        let old = unsafe {
+            let old = *self.buf.get_unchecked(self.pos.wrapping_sub(self.len) & self.mask);
+            *self.buf.get_unchecked_mut(self.pos) = v;
+            old
+        };
         self.run += v - old;
         self.fresh += v;
         self.count += 1;
@@ -431,6 +607,50 @@ impl BoxAvg {
             self.count = 0;
         }
         self.run / self.len as f64
+    }
+    /// The mean no longer moves while `v` keeps coming: the newest `2 * len` pushes were all
+    /// `v`. Then every value a push reads is `v`, the running sum takes `v - v` (it keeps its
+    /// value: it is not zero), and each rebuild adds `len` times `v` to 0 in the same order
+    /// as the one before, which already was made of `v` alone.
+    #[inline]
+    fn frozen_at(&self, v: f64) -> bool {
+        // SAFETY: as in `push`.
+        let newest = unsafe { *self.buf.get_unchecked(self.pos & self.mask) };
+        self.same >= 2 * self.len && newest.to_bits() == v.to_bits()
+    }
+    /// What `push` returns while the average is frozen.
+    #[inline]
+    fn mean(&self) -> f64 {
+        self.run / self.len as f64
+    }
+    /// What `k` pushes of the newest value do to a frozen average.
+    #[inline]
+    fn coast(&mut self, k: usize) {
+        // SAFETY (both blocks): as in `push`.
+        let v = unsafe { *self.buf.get_unchecked(self.pos & self.mask) };
+        if self.same <= self.mask {
+            // not every slot of the ring holds `v` yet
+            for _ in 0..k {
+                self.pos = (self.pos + 1) & self.mask;
+                unsafe { *self.buf.get_unchecked_mut(self.pos) = v };
+            }
+        } else {
+            self.pos = (self.pos + k) & self.mask;
+        }
+        // `fresh` is the sum of the pushes since the last rebuild, added one at a time to 0
+        let total = self.count + k;
+        let after = total % self.len;
+        if v == 1.0 {
+            self.fresh = after as f64;
+        } else {
+            let (mut fresh, adds) = if total < self.len { (self.fresh, k) } else { (0.0, after) };
+            for _ in 0..adds {
+                fresh += v;
+            }
+            self.fresh = fresh;
+        }
+        self.count = after;
+        self.same = self.same.saturating_add(k);
     }
 }
 
@@ -461,10 +681,30 @@ struct EnvState {
     y2: f64,
     s1: f64,
     s2: f64,
+    /// The last argument and result of each of the two powers of the slow stage. Not state of
+    /// the envelope: a power of the same bits is the same bits, so it is not taken again while
+    /// its argument repeats (the look-ahead holds `qualified` for many samples).
+    raised: [f64; 2],
+    rooted: [f64; 2],
 }
 
 impl EnvState {
-    const REST: EnvState = EnvState { y1: 1.0, y2: 1.0, s1: 1.0, s2: 1.0 };
+    /// 1 to any power is 1, so the kept powers of the rest state hold for every exponent.
+    const REST: EnvState = EnvState { y1: 1.0, y2: 1.0, s1: 1.0, s2: 1.0, raised: [1.0; 2], rooted: [1.0; 2] };
+
+    /// Drops the kept powers (the exponent changed). The arguments are gains, never NaN.
+    fn forget(&mut self) {
+        self.raised = [f64::NAN; 2];
+        self.rooted = [f64::NAN; 2];
+    }
+
+    /// The four values of the envelope are the same bits.
+    fn same_as(&self, o: &EnvState) -> bool {
+        self.y1.to_bits() == o.y1.to_bits()
+            && self.y2.to_bits() == o.y2.to_bits()
+            && self.s1.to_bits() == o.s1.to_bits()
+            && self.s2.to_bits() == o.s2.to_bits()
+    }
 
     /// `held` is the look-ahead minimum of the required gain (<= 1); `qualified` is the
     /// largest `held` of the last `qualify` samples (only used in auto). Returns a gain that
@@ -489,7 +729,14 @@ impl EnvState {
         // Contour: power 1, equal poles (critically damped), linear charge.
         // Leveller: power below 1, a long inner and a short output pole, charge as a pole in
         // dB (a geometric step is a pole in dB whatever the power).
-        let q = if c.use_power { qualified.powf(c.power) } else { qualified };
+        let q = if c.use_power {
+            if qualified.to_bits() != self.raised[0].to_bits() {
+                self.raised = [qualified, qualified.powf(c.power)];
+            }
+            self.raised[1]
+        } else {
+            qualified
+        };
         if q < self.s1 {
             self.s1 = charge(self.s1, q, c.k_charge_in, c.geometric);
         } else {
@@ -500,7 +747,15 @@ impl EnvState {
             self.s2 = charge(self.s2, q, c.k_charge_out, c.geometric);
         }
         let slow = self.s2;
-        let slow = if c.use_power { slow.max(0.0).powf(c.inv_power) } else { slow };
+        let slow = if c.use_power {
+            let s = slow.max(0.0);
+            if s.to_bits() != self.rooted[0].to_bits() {
+                self.rooted = [s, s.powf(c.inv_power)];
+            }
+            self.rooted[1]
+        } else {
+            slow
+        };
         fast.min(slow)
     }
 }
@@ -525,8 +780,8 @@ struct Guard {
     hold: Wedge,
     top_hold: Wedge,
     ramp: BoxAvg,
-    kernel: Vec<[f32; GRD_TAPS]>,
-    low_pass: Vec<f32>,
+    kernel: Bank<GRD_PHASES>,
+    low_pass: Bank<1>,
     y1: f64,
     y2: f64,
     k_release: f64,
@@ -544,6 +799,7 @@ impl Guard {
         // window >= delay + FLAT + 2.
         self.delay = ramp + GRD_FLAT - 1;
         self.window = self.delay + GRD_FLAT + 2;
+        // (the last term also covers the chunk of samples `shape` runs behind `sense`)
         let history = GRD_HALF + GRD_TOP_SPAN + 1 + self.delay + GRD_TAPS + 4;
         self.l.alloc(history);
         self.r.alloc(history);
@@ -551,9 +807,9 @@ impl Guard {
         self.top_hold.alloc(2 * GRD_TOP_SPAN + 4, true);
         self.ramp.alloc(ramp);
         self.ramp.set_len(ramp);
-        self.kernel = vec![[0.0; GRD_TAPS]; GRD_PHASES];
+        let mut kernel = vec![[0.0f32; GRD_TAPS]; GRD_PHASES];
         let mut k = [0.0f64; GRD_TAPS];
-        for (p, row) in self.kernel.iter_mut().enumerate() {
+        for (p, row) in kernel.iter_mut().enumerate() {
             interp_kernel(&mut k, (p + 1) as f64 / (GRD_PHASES + 1) as f64, GRD_BETA);
             for (a, b) in row.iter_mut().zip(k.iter()) {
                 *a = *b as f32;
@@ -562,9 +818,14 @@ impl Guard {
         // Linear-phase low-pass, 2*HALF+1 taps, half amplitude at GRD_TOP_EDGE x the sample
         // rate. What it removes (the top of the band) is what the interpolator cannot see.
         let norm = bessel_i0(GRD_BETA);
-        self.low_pass = vec![0.0; 2 * GRD_HALF + 1];
+        let mut rows: [&[f32]; GRD_PHASES] = [&[]; GRD_PHASES];
+        for (r, row) in rows.iter_mut().zip(kernel.iter()) {
+            *r = &row[..];
+        }
+        self.kernel.set(rows);
+        let mut low_pass = vec![0.0f32; 2 * GRD_HALF + 1];
         let mut sum = 0.0;
-        for (i, c) in self.low_pass.iter_mut().enumerate() {
+        for (i, c) in low_pass.iter_mut().enumerate() {
             let t = i as f64 - GRD_HALF as f64;
             let x = 2.0 * GRD_TOP_EDGE * t;
             let sinc = if t == 0.0 { 1.0 } else { (core::f64::consts::PI * x).sin() / (core::f64::consts::PI * x) };
@@ -574,9 +835,10 @@ impl Guard {
             sum += v;
             *c = v as f32;
         }
-        for c in self.low_pass.iter_mut() {
+        for c in low_pass.iter_mut() {
             *c = (*c as f64 / sum) as f32;
         }
+        self.low_pass.set([low_pass.as_slice()]);
         self.clear();
     }
     fn clear(&mut self) {
@@ -591,25 +853,33 @@ impl Guard {
     fn latency(&self) -> usize {
         GRD_HALF + GRD_TOP_SPAN + 1 + self.delay
     }
-    #[inline]
-    fn tick(&mut self, l: f32, r: f32, limit: f64) -> (f32, f32, f64) {
+    /// First half of a sample: into the delay lines, and what the detectors see of it, the
+    /// top-of-band magnitude and the reconstructed peak. Nothing here branches on the audio,
+    /// so the sums of one sample run beside those of the next.
+    #[inline(always)]
+    fn sense(&mut self, l: f32, r: f32) -> (f64, f32) {
         self.l.push(l);
         self.r.push(r);
         // Top-of-band part of the sample HALF back: x - lowpass(x).
-        let ll = dot(&self.low_pass, self.l.window(2 * GRD_HALF + 1, 0));
-        let lr = dot(&self.low_pass, self.r.window(2 * GRD_HALF + 1, 0));
-        let top = (self.l.at(GRD_HALF) - ll).abs().max((self.r.at(GRD_HALF) - lr).abs()) as f64;
-        // Largest top-of-band sample within TOP_SPAN samples either side of the interval.
-        let top = self.top_hold.push(top, 2 * GRD_TOP_SPAN + 2);
+        let (ll, lr) = self.low_pass.run(self.l.window(2 * GRD_HALF + 1, 0), self.r.window(2 * GRD_HALF + 1, 0));
+        let top = (self.l.at(GRD_HALF) - ll[0]).abs().max((self.r.at(GRD_HALF) - lr[0]).abs()) as f64;
         // Interval between samples m and m+1, m = now - HALF - TOP_SPAN - 1.
         let shift = GRD_TOP_SPAN + 1;
         let mut peak = self.l.at(GRD_HALF + shift).abs().max(self.r.at(GRD_HALF + shift).abs());
         peak = peak.max(self.l.at(GRD_HALF + shift - 1).abs()).max(self.r.at(GRD_HALF + shift - 1).abs());
         // tap i multiplies x[m + i - (HALF-1)]: the TAPS samples ending `shift` back, oldest first
-        let (wl, wr) = (self.l.window(GRD_TAPS, shift), self.r.window(GRD_TAPS, shift));
-        for row in self.kernel.iter() {
-            peak = peak.max(dot(row, wl).abs()).max(dot(row, wr).abs());
+        let (dl, dr) = self.kernel.run(self.l.window(GRD_TAPS, shift), self.r.window(GRD_TAPS, shift));
+        for (a, b) in dl.iter().zip(dr.iter()) {
+            peak = peak.max(a.abs()).max(b.abs());
         }
+        (top, peak)
+    }
+    /// Second half, for the sample that went in `ahead` samples before the newest one: the
+    /// gain from what `sense` returned for it, and the delayed audio under that gain.
+    #[inline(always)]
+    fn shape(&mut self, top: f64, peak: f32, limit: f64, ahead: usize) -> (f32, f32, f64) {
+        // Largest top-of-band sample within TOP_SPAN samples either side of the interval.
+        let top = self.top_hold.push(top, 2 * GRD_TOP_SPAN + 2);
         // Upper estimate of the reconstructed peak: what the interpolator sees plus the
         // envelope of what it cannot see.
         let peak = peak as f64 + GRD_TOP_WEIGHT * top;
@@ -618,7 +888,7 @@ impl Guard {
         self.y1 = held.min(self.y1 + self.k_release * (1.0 - self.y1));
         self.y2 = self.y1.min(self.y2 + self.k_release * (self.y1 - self.y2));
         let g = self.ramp.push(self.y2);
-        let back = GRD_HALF + shift + self.delay;
+        let back = GRD_HALF + GRD_TOP_SPAN + 1 + self.delay + ahead;
         ((self.l.at(back) as f64 * g) as f32, (self.r.at(back) as f64 * g) as f32, g)
     }
 }
@@ -664,7 +934,14 @@ pub struct WallLimiter {
     ramp: BoxAvg,
     ramp_b: BoxAvg,
     env: EnvState,
-    det_kernel: [[f32; DET_TAPS]; DET_PHASES],
+    det_kernel: Bank<DET_PHASES>,
+    /// The detector's sums cannot pass their limit, and no sample passes the ceiling, while
+    /// every sample of the detector's window is at most this.
+    quiet: f64,
+    /// Upper bound of a detector sum for samples of magnitude 1 (see `prepare`).
+    det_reach: f64,
+    /// How many more samples the detector's window holds a sample over `quiet`.
+    det_hot: usize,
     prev_tp_need: f64,
     guard: Guard,
     meter_min_gain: f64,
@@ -707,7 +984,10 @@ impl Default for WallLimiter {
             ramp: BoxAvg::default(),
             ramp_b: BoxAvg::default(),
             env: EnvState::REST,
-            det_kernel: [[0.0; DET_TAPS]; DET_PHASES],
+            det_kernel: Bank::default(),
+            quiet: 0.0,
+            det_reach: 4.0,
+            det_hot: DET_TAPS,
             prev_tp_need: 1.0,
             guard: Guard::default(),
             meter_min_gain: 1.0,
@@ -757,6 +1037,10 @@ impl WallLimiter {
         }
         self.pre_gain = db_to_lin(gain_db);
         self.tp_limit = self.ceiling * db_to_lin(-CONTOUR_TP_MARGIN_DB);
+        // Samples already in the detector's window were held against the former level.
+        self.quiet = if p[P_STYLE] >= 0.5 { self.ceiling } else { self.ceiling.min(self.tp_limit / self.det_reach) };
+        self.det_hot = DET_TAPS;
+        self.env.forget();
 
         self.clip_on = p[P_SOFT_CLIP] >= 0.5;
         self.clip_curve = (p[P_SOFT_CLIP_CURVE].round() as usize).min(2);
@@ -812,7 +1096,7 @@ impl WallLimiter {
             // Contour: one moving average (linear ramp). Leveller: two in series whose
             // lengths add up to window + 1 (triangular weights over the same span), which
             // starts the ramp more gently (H section 3: gain 1 ms before a burst).
-            let first = if self.leveller { (window + 1) / 2 } else { window };
+            let first = if self.leveller { window.div_ceil(2) } else { window };
             self.ramp.set_len(first);
             self.ramp_b.set_len(window + 1 - first);
         }
@@ -833,6 +1117,7 @@ impl WallLimiter {
         self.ramp.clear();
         self.ramp_b.clear();
         self.env = EnvState::REST;
+        self.det_hot = 0;
         self.prev_tp_need = 1.0;
         self.guard.clear();
         self.meter_min_gain = 1.0;
@@ -865,31 +1150,118 @@ impl WallLimiter {
         }
     }
 
+    /// The soft clipper on both channels.
     #[inline]
-    fn tick(&mut self, l: f32, r: f32) -> (f32, f32) {
-        let mut xl = if l.is_finite() { l as f64 } else { 0.0 };
-        let mut xr = if r.is_finite() { r as f64 } else { 0.0 };
-        if self.clip_on {
-            xl = self.soft_clip(xl);
-            xr = self.soft_clip(xr);
+    fn soft_clip_pair(&self, l: f64, r: f64) -> (f64, f64) {
+        if self.clip_curve == 1 {
+            let s = self.clip_threshold * CONTINUOUS_SCALE;
+            let e = erf_pair([l / s, r / s]);
+            return (s * 0.886_226_925_452_758 * e[0], s * 0.886_226_925_452_758 * e[1]);
         }
-        xl = (xl * self.pre_gain).clamp(-1.0e6, 1.0e6);
-        xr = (xr * self.pre_gain).clamp(-1.0e6, 1.0e6);
-        self.in_l.push(xl as f32);
-        self.in_r.push(xr as f32);
+        (self.soft_clip(l), self.soft_clip(r))
+    }
 
-        // Required gain for the sample `det_half` back (linked: the larger channel decides).
+    /// Soft clip, gain and the safety clamp of one chunk: what goes into the delay lines.
+    /// Returns the largest magnitude.
+    #[inline]
+    fn condition(&self, l: &[f32], r: &[f32], xl: &mut [f32; CHUNK], xr: &mut [f32; CHUNK]) -> f32 {
+        let mut top = 0.0f32;
+        for ((l, r), (a, b)) in l.iter().zip(r.iter()).zip(xl.iter_mut().zip(xr.iter_mut())) {
+            let mut vl = if l.is_finite() { *l as f64 } else { 0.0 };
+            let mut vr = if r.is_finite() { *r as f64 } else { 0.0 };
+            if self.clip_on {
+                (vl, vr) = self.soft_clip_pair(vl, vr);
+            }
+            *a = (vl * self.pre_gain).clamp(-1.0e6, 1.0e6) as f32;
+            *b = (vr * self.pre_gain).clamp(-1.0e6, 1.0e6) as f32;
+            top = top.max(a.abs()).max(b.abs());
+        }
+        top
+    }
+
+    /// The gain of a chunk in which nothing moves, if this is one. The caller has seen that
+    /// no sample of the chunk is over `quiet`. Then, with no sample of the detector's window
+    /// over it either, every sample needs a gain of exactly 1; the look-ahead queues return
+    /// 1 for it (they hold nothing else); the envelope is a fixed point for that input (one
+    /// trial step leaves its four values as they are); and both averages have been fed their
+    /// present input for twice their length, so they return what they returned last. The
+    /// strict stage has a queue of exact detector values and is never skipped.
+    #[inline]
+    fn calm_gain(&mut self) -> Option<f64> {
+        if self.strict || self.det_hot != 0 || self.prev_tp_need != 1.0 || !self.hold.resting() {
+            return None;
+        }
+        if self.env_cfg.auto && !self.qual.resting() {
+            return None;
+        }
+        let mut env = self.env;
+        let e = env.step(&self.env_cfg, 1.0, 1.0);
+        if !env.same_as(&self.env) || !self.ramp.frozen_at(e) {
+            return None;
+        }
+        let first = self.ramp.mean();
+        if !self.ramp_b.frozen_at(first) {
+            return None;
+        }
+        self.env = env;
+        Some(self.ramp_b.mean())
+    }
+
+    /// A chunk of `calm_gain`: the audio goes through the delay line and the constant gain,
+    /// and every counter moves as the sample-by-sample path would have moved it.
+    #[inline]
+    fn coast(&mut self, g: f64, l: &mut [f32], r: &mut [f32], xl: &[f32; CHUNK], xr: &[f32; CHUNK]) {
+        let k = l.len();
+        self.hold.coast(k);
+        if self.env_cfg.auto {
+            self.qual.coast(k);
+        }
+        self.ramp.coast(k);
+        self.ramp_b.coast(k);
+        let c = self.ceiling;
+        for ((l, r), (a, b)) in l.iter_mut().zip(r.iter_mut()).zip(xl.iter().zip(xr.iter())) {
+            self.in_l.push(*a);
+            self.in_r.push(*b);
+            *l = (self.in_l.at(self.delay) as f64 * g).clamp(-c, c) as f32;
+            *r = (self.in_r.at(self.delay) as f64 * g).clamp(-c, c) as f32;
+        }
+        if g < self.meter_min_gain {
+            self.meter_min_gain = g;
+        }
+    }
+
+    /// The detectors of one sample from `condition`: into the delay lines, then the sample
+    /// peak and the reconstructed peak (0 where it cannot matter). Nothing here branches on
+    /// what the envelope does, so the sums of one sample run beside those of the next.
+    #[inline(always)]
+    fn detect(&mut self, xl: f32, xr: f32) -> (f32, f32) {
+        self.in_l.push(xl);
+        self.in_r.push(xr);
+        self.det_hot = if xl.abs().max(xr.abs()) as f64 > self.quiet { DET_TAPS } else { self.det_hot.saturating_sub(1) };
+        // The sample `det_half` back (linked: the larger channel decides).
         let half = self.det_half;
-        let sp = self.in_l.at(half).abs().max(self.in_r.at(half).abs()) as f64;
+        let sp = self.in_l.at(half).abs().max(self.in_r.at(half).abs());
+        // Reconstructed peak between this sample and the next, through the drooping
+        // interpolator (G sections 3 and 6). With every sample of its window at most `quiet`
+        // it cannot pass its limit, and 0 stands for it.
+        let mut tp = 0.0f32;
+        if !self.leveller && self.det_hot != 0 {
+            let (dl, dr) = self.det_kernel.run(self.in_l.window(DET_TAPS, 0), self.in_r.window(DET_TAPS, 0));
+            for (a, b) in dl.iter().zip(dr.iter()) {
+                tp = tp.max(a.abs()).max(b.abs());
+            }
+        }
+        (sp, tp)
+    }
+
+    /// The gain of one sample from what `detect` returned for it.
+    #[inline(always)]
+    fn gain(&mut self, sp: f32, tp: f32) -> f64 {
+        // Required gain for the sample `det_half` back.
+        let sp = sp as f64;
         let mut need = if sp > self.ceiling { (self.ceiling / sp).max(1.0e-9) } else { 1.0 };
         if !self.leveller {
-            // Reconstructed peak between this sample and the next, through the drooping
-            // interpolator, held 0.06 dB under the ceiling (G sections 3 and 6).
-            let mut tp = 0.0f32;
-            let (wl, wr) = (self.in_l.window(DET_TAPS, 0), self.in_r.window(DET_TAPS, 0));
-            for row in self.det_kernel.iter() {
-                tp = tp.max(dot(row, wl).abs()).max(dot(row, wr).abs());
-            }
+            // The reconstructed peak is held 0.06 dB under the ceiling.
             let tp = tp as f64;
             let tp_need = if tp > self.tp_limit { (self.tp_limit / tp).max(1.0e-9) } else { 1.0 };
             // The interval before this sample also touches it.
@@ -900,22 +1272,49 @@ impl WallLimiter {
         let held = self.hold.push(need, self.hold_window);
         let qualified = if self.env_cfg.auto { self.qual.push(held, self.env_cfg.qualify) } else { 1.0 };
         let e = self.env.step(&self.env_cfg, held, qualified);
-        let g = self.ramp_b.push(self.ramp.push(e));
+        self.ramp_b.push(self.ramp.push(e))
+    }
 
+    /// A chunk sample by sample, in passes: the detectors of every sample, then the gains,
+    /// then the delayed audio under them, then the two halves of the strict stage. Each
+    /// pass does for a sample exactly what one pass over everything did, in the same order
+    /// per sample; a later pass reads the delay lines as far back as the earlier one ran on.
+    #[inline]
+    #[allow(clippy::needless_range_loop)]
+    fn run(&mut self, l: &mut [f32], r: &mut [f32], xl: &mut [f32; CHUNK], xr: &mut [f32; CHUNK]) {
+        let k = l.len().min(r.len()).min(CHUNK);
+        let (mut sp, mut tp, mut g) = ([0.0f32; CHUNK], [0.0f32; CHUNK], [0.0f64; CHUNK]);
+        for i in 0..k {
+            (sp[i], tp[i]) = self.detect(xl[i], xr[i]);
+        }
+        for i in 0..k {
+            g[i] = self.gain(sp[i], tp[i]);
+        }
         let c = self.ceiling;
-        let mut ol = (self.in_l.at(self.delay) as f64 * g).clamp(-c, c) as f32;
-        let mut or = (self.in_r.at(self.delay) as f64 * g).clamp(-c, c) as f32;
-        let mut total = g;
+        for i in 0..k {
+            let back = self.delay + (k - 1 - i);
+            xl[i] = (self.in_l.at(back) as f64 * g[i]).clamp(-c, c) as f32;
+            xr[i] = (self.in_r.at(back) as f64 * g[i]).clamp(-c, c) as f32;
+        }
         if self.strict {
-            let (gl, gr, gg) = self.guard.tick(ol, or, self.guard_limit);
-            ol = gl;
-            or = gr;
-            total *= gg;
+            let mut top = [0.0f64; CHUNK];
+            for i in 0..k {
+                (top[i], sp[i]) = self.guard.sense(xl[i], xr[i]);
+            }
+            for i in 0..k {
+                let (a, b, gg) = self.guard.shape(top[i], sp[i], self.guard_limit, k - 1 - i);
+                xl[i] = a;
+                xr[i] = b;
+                g[i] *= gg;
+            }
         }
-        if total < self.meter_min_gain {
-            self.meter_min_gain = total;
+        l[..k].copy_from_slice(&xl[..k]);
+        r[..k].copy_from_slice(&xr[..k]);
+        for total in &g[..k] {
+            if *total < self.meter_min_gain {
+                self.meter_min_gain = *total;
+            }
         }
-        (ol, or)
     }
 }
 
@@ -931,8 +1330,8 @@ impl Module for WallLimiter {
         self.contour_delay = ((CONTOUR_DELAY_48K * sr / 48000.0).round() as usize).max(DET_HALF + 1);
         self.leveller_delay = ((LEVELLER_DELAY_48K * sr / 48000.0).round() as usize).max(1);
         let max_delay = self.contour_delay.max(self.leveller_delay);
-        self.in_l.alloc(max_delay + DET_TAPS + 4);
-        self.in_r.alloc(max_delay + DET_TAPS + 4);
+        self.in_l.alloc(max_delay + DET_TAPS + 4 + CHUNK);
+        self.in_r.alloc(max_delay + DET_TAPS + 4 + CHUNK);
         self.hold.alloc(max_delay + (0.005 * sr) as usize + 4, false);
         self.qual.alloc(self.max_qualify_samples() + 2, true);
         self.ramp.alloc(max_delay + 2);
@@ -947,7 +1346,8 @@ impl Module for WallLimiter {
             0.0
         };
         let mut base = [0.0f64; DET_TAPS - 2];
-        for (p, row) in self.det_kernel.iter_mut().enumerate() {
+        let mut det = [[0.0f32; DET_TAPS]; DET_PHASES];
+        for (p, row) in det.iter_mut().enumerate() {
             interp_kernel(&mut base, (p + 1) as f64 / (DET_PHASES + 1) as f64, 7.0);
             let mut wide = [0.0f64; DET_TAPS];
             for (i, b) in base.iter().enumerate() {
@@ -959,6 +1359,13 @@ impl Module for WallLimiter {
                 *o = *v as f32;
             }
         }
+        self.det_kernel.set([&det[0][..], &det[1][..], &det[2][..]]);
+        // A sum of the detector is at most the largest sample of its window times the sum of
+        // the magnitudes of its row, plus what 18 single-precision products and additions
+        // can round up: under 2^-19 of it (and under 2^-140 from products that underflow).
+        // 2^-16 covers both and the rounding of this bound itself.
+        let widest = det.iter().map(|row| row.iter().map(|v| v.abs() as f64).sum::<f64>()).fold(0.0, f64::max);
+        self.det_reach = widest * (1.0 + 1.0 / 65536.0);
         self.guard.prepare(sr);
         self.ready = true;
         self.update(true);
@@ -998,10 +1405,16 @@ impl Module for WallLimiter {
             return;
         }
         self.meter_min_gain = 1.0;
-        for (l, r) in left.iter_mut().zip(right.iter_mut()) {
-            let (a, b) = self.tick(*l, *r);
-            *l = a;
-            *r = b;
+        let n = left.len().min(right.len());
+        let (mut xl, mut xr) = ([0.0f32; CHUNK], [0.0f32; CHUNK]);
+        for (l, r) in left[..n].chunks_mut(CHUNK).zip(right[..n].chunks_mut(CHUNK)) {
+            let top = self.condition(l, r, &mut xl, &mut xr);
+            let calm = if top as f64 <= self.quiet { self.calm_gain() } else { None };
+            if let Some(g) = calm {
+                self.coast(g, l, r, &xl, &xr);
+            } else {
+                self.run(l, r, &mut xl, &mut xr);
+            }
         }
         let g = self.meter_min_gain.max(1e-10);
         self.meters.reduction_db = if g < 1.0 { (-20.0 * g.log10()) as f32 } else { 0.0 };

@@ -2,6 +2,7 @@
 //! section 2; the G params file's sections are cited per test; the numbers come from that
 //! file's tables and from `jobs_s0.json` and `step5.json` in the G measurement folder).
 //! Tolerances: 10 % or 0.3 ms on times, 0.1 dB on levels (brief section 7).
+#![allow(clippy::type_complexity, clippy::approx_constant, clippy::unnecessary_cast)]
 
 mod common;
 use common::*;

@@ -1,6 +1,7 @@
 //! Shared helpers for the acceptance tests: the analysis code of the measurement scripts
 //! (FFT-based Hilbert envelope, FFT oversampling, level read-outs) rewritten in Rust, and a
 //! runner that does what the measurement host did (block processing, latency compensated).
+#![allow(clippy::ptr_arg)]
 #![allow(dead_code)]
 
 pub mod reference;
