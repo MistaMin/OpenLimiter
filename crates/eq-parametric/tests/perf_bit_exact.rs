@@ -614,7 +614,8 @@ fn settled(sr: f64, preset_name: &str) -> ParametricEq {
     m
 }
 
-fn render(sr: f64, block: usize, preset_name: &str) -> u64 {
+/// One render, or `None` when the new kernel was taken a block early (see `render`).
+fn try_render(sr: f64, block: usize, preset_name: &str) -> Option<u64> {
     let mut m = settled(sr, preset_name);
     let n = (0.3 * sr) as usize;
     let x = signal(n, 41, sr);
@@ -635,6 +636,8 @@ fn render(sr: f64, block: usize, preset_name: &str) -> u64 {
         if let Some(before) = wait_after.take() {
             if !m.kernel_ready() {
                 wait_designs(&m, before);
+            } else if m.kernel_designs() > before {
+                return None;
             }
         }
         let mt = m.meters();
@@ -655,7 +658,22 @@ fn render(sr: f64, block: usize, preset_name: &str) -> u64 {
     h.f32s(&a);
     h.f32s(&b);
     h.u64(m.latency() as u64);
-    h.0
+    Some(h.0)
+}
+
+/// The digest of a render whose new kernel is taken at the block after the one that asked for
+/// it, which is what the reference digests pin. The block that asks wakes the worker and looks
+/// for a kernel at once; when the test's thread is held up between the two for longer than a
+/// design takes (a loaded machine), the kernel is there already and is taken a block early.
+/// The module is right either way, a host never knows the block; the render is made again.
+fn render(sr: f64, block: usize, preset_name: &str) -> u64 {
+    for _ in 0..100 {
+        if let Some(digest) = try_render(sr, block, preset_name) {
+            return digest;
+        }
+        println!("EARLY parametric/{sr}/{preset_name}/b{block}: the kernel came a block early, rendered again");
+    }
+    panic!("parametric/{sr}/{preset_name}/b{block}: the kernel came a block early 100 times running");
 }
 
 const PRESETS: [&str; 9] = ["idle", "lp_max", "zl32", "zl32_os_split", "natural", "mix_mode", "analog_zl", "kitchen", "ultra"];
