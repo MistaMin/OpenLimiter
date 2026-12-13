@@ -408,9 +408,11 @@ impl Dynamics {
         self.finish(&f, &m, s)
     }
 
-    /// Whether `advance` runs the followers over a non-empty slice (`start`, `finish`).
+    /// Whether `advance` runs the followers over a non-empty slice (`start`, `finish`). A NaN
+    /// rate runs them, as it always did: only a rate of zero or below is turned away.
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
     pub(crate) fn runs(&self) -> bool {
-        self.sample_rate > 0.0
+        !(self.sample_rate <= 0.0)
     }
 
     /// The followers as a slice starts.
