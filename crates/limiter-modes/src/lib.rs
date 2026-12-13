@@ -20,6 +20,8 @@
 //!
 //! Nothing in `process`, `set_param` or `reset` allocates, locks or panics.
 
+#![deny(unsafe_code)]
+
 /// `log10` and `exp` that give the same bits on every platform (a copy of the file the other
 /// dynamics crates carry). The two conversions made per sample use them; `configure` keeps
 /// the system's functions, so every setting-derived value is what it was.
@@ -127,6 +129,7 @@ fn pow2_at_least(n: usize) -> usize {
 /// does to its sum exactly what the single sum did, so every sum is the same bits. `sl` and
 /// `sr` hold the samples from 5 before the first position on.
 #[allow(clippy::needless_range_loop)]
+#[allow(unsafe_code)]
 mod rows {
     use super::{CHUNK, TP_TAPS};
 

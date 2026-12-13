@@ -19,6 +19,8 @@
 //! Everything is allocated in `prepare`. `process`, `set_param` and `reset` do not allocate,
 //! lock or panic: every buffer is a power of two indexed through a mask.
 
+#![deny(unsafe_code)]
+
 use olm_api::{Kind, Meters, Module, ParamDesc};
 
 pub const P_STYLE: usize = 0;
@@ -269,6 +271,7 @@ fn erf(z: f64) -> f64 {
 /// series of both run side by side as two lanes, and a lane keeps its sum from the term at
 /// which `erf` would have stopped.
 #[cfg(target_arch = "aarch64")]
+#[allow(unsafe_code)]
 #[inline]
 fn erf_pair(z: [f64; 2]) -> [f64; 2] {
     use core::arch::aarch64::*;
@@ -326,6 +329,9 @@ impl Default for Ring {
     }
 }
 
+// Unchecked accesses, each index in range by the mask its buffer was made for (the checked forms
+// cost 5 to 15 % of the whole module).
+#[allow(unsafe_code)]
 impl Ring {
     fn alloc(&mut self, min_len: usize) {
         let n = pow2_at_least(min_len);
@@ -402,6 +408,7 @@ impl<const P: usize> Bank<P> {
     /// The sums of every row over `wl` and over `wr`. A window of another length than the
     /// rows (the empty one of a ring without history) gives zeros, as the sum over nothing.
     #[allow(clippy::needless_range_loop)]
+    #[allow(unsafe_code)]
     #[inline(always)]
     fn run(&self, wl: &[f32], wr: &[f32]) -> ([f32; P], [f32; P]) {
         let whole = 4 * self.quads.len();
@@ -476,6 +483,7 @@ impl Default for Wedge {
     }
 }
 
+#[allow(unsafe_code)]
 impl Wedge {
     fn alloc(&mut self, max_window: usize, is_max: bool) {
         let n = pow2_at_least(max_window + 2);
@@ -495,9 +503,8 @@ impl Wedge {
         let m = self.mask;
         let window = window.clamp(1, m);
         self.n = self.n.wrapping_add(1);
-        // SAFETY (every block of this function): `val` and `idx` hold `mask + 1` entries and
-        // each index is taken `& mask`.
         while self.tail != self.head {
+            // SAFETY: `val` holds `mask + 1` entries and the index is taken `& mask`.
             let last = unsafe { *self.val.get_unchecked(self.tail.wrapping_sub(1) & m) };
             let drop = if self.is_max { last <= v } else { last >= v };
             if drop {
@@ -507,12 +514,14 @@ impl Wedge {
             }
         }
         let t = self.tail & m;
+        // SAFETY: `val` and `idx` hold `mask + 1` entries each and `t` is taken `& mask`.
         unsafe {
             *self.val.get_unchecked_mut(t) = v;
             *self.idx.get_unchecked_mut(t) = self.n;
         }
         self.tail = self.tail.wrapping_add(1);
         while self.tail.wrapping_sub(self.head) > 1 {
+            // SAFETY: `idx` holds `mask + 1` entries and the index is taken `& mask`.
             let first = unsafe { *self.idx.get_unchecked(self.head & m) };
             if self.n.wrapping_sub(first) >= window {
                 self.head = self.head.wrapping_add(1);
@@ -520,6 +529,7 @@ impl Wedge {
                 break;
             }
         }
+        // SAFETY: `val` holds `mask + 1` entries and the index is taken `& mask`.
         unsafe { *self.val.get_unchecked(self.head & m) }
     }
     /// Holds nothing, or one value that is 1: a push of 1 then returns 1 and leaves it so.
@@ -527,7 +537,7 @@ impl Wedge {
     fn resting(&self) -> bool {
         match self.tail.wrapping_sub(self.head) {
             0 => true,
-            // SAFETY: as in `push`.
+            // SAFETY: `val` holds `mask + 1` entries and the index is taken `& mask`.
             1 => unsafe { *self.val.get_unchecked(self.head & self.mask) == 1.0 },
             _ => false,
         }
@@ -538,7 +548,7 @@ impl Wedge {
     fn coast(&mut self, k: usize) {
         self.n = self.n.wrapping_add(k);
         let t = self.head & self.mask;
-        // SAFETY: as in `push`.
+        // SAFETY: `val` and `idx` hold `mask + 1` entries each and `t` is taken `& mask`.
         unsafe {
             *self.val.get_unchecked_mut(t) = 1.0;
             *self.idx.get_unchecked_mut(t) = self.n;
@@ -570,6 +580,7 @@ impl Default for BoxAvg {
     }
 }
 
+#[allow(unsafe_code)]
 impl BoxAvg {
     fn alloc(&mut self, max_len: usize) {
         let n = pow2_at_least(max_len + 2);
@@ -594,10 +605,11 @@ impl BoxAvg {
     }
     #[inline(always)]
     fn push(&mut self, v: f64) -> f64 {
-        // SAFETY (both blocks): `buf` holds `mask + 1` values and each index is taken `& mask`.
+        // SAFETY: `buf` holds `mask + 1` values and the index is taken `& mask`.
         let newest = unsafe { *self.buf.get_unchecked(self.pos & self.mask) };
         self.same = if v.to_bits() == newest.to_bits() { self.same.saturating_add(1) } else { 1 };
         self.pos = (self.pos + 1) & self.mask;
+        // SAFETY: `buf` holds `mask + 1` values; one index is taken `& mask`, `pos` just was.
         let old = unsafe {
             let old = *self.buf.get_unchecked(self.pos.wrapping_sub(self.len) & self.mask);
             *self.buf.get_unchecked_mut(self.pos) = v;
@@ -619,7 +631,7 @@ impl BoxAvg {
     /// as the one before, which already was made of `v` alone.
     #[inline]
     fn frozen_at(&self, v: f64) -> bool {
-        // SAFETY: as in `push`.
+        // SAFETY: `buf` holds `mask + 1` values and the index is taken `& mask`.
         let newest = unsafe { *self.buf.get_unchecked(self.pos & self.mask) };
         self.same >= 2 * self.len && newest.to_bits() == v.to_bits()
     }
@@ -631,12 +643,13 @@ impl BoxAvg {
     /// What `k` pushes of the newest value do to a frozen average.
     #[inline]
     fn coast(&mut self, k: usize) {
-        // SAFETY (both blocks): as in `push`.
+        // SAFETY: `buf` holds `mask + 1` values and the index is taken `& mask`.
         let v = unsafe { *self.buf.get_unchecked(self.pos & self.mask) };
         if self.same <= self.mask {
             // not every slot of the ring holds `v` yet
             for _ in 0..k {
                 self.pos = (self.pos + 1) & self.mask;
+                // SAFETY: `buf` holds `mask + 1` values and `pos` was just taken `& mask`.
                 unsafe { *self.buf.get_unchecked_mut(self.pos) = v };
             }
         } else {
@@ -1270,11 +1283,11 @@ impl WallLimiter {
         Some(self.ramp_b.mean())
     }
 
-    /// The first `k` samples of a chunk of `calm_gain`: the audio goes through the delay line
-    /// and the constant gain, and every counter moves as the sample-by-sample path would have
-    /// moved it.
+    /// A chunk of `calm_gain`: the audio goes through the delay line and the constant gain
+    /// into `l`, `r`, and every counter moves as the sample-by-sample path would have moved it.
     #[inline]
-    fn coast(&mut self, g: f64, k: usize, xl: &mut [f32; CHUNK], xr: &mut [f32; CHUNK]) {
+    fn coast(&mut self, g: f64, l: &mut [f32], r: &mut [f32], xl: &[f32; CHUNK], xr: &[f32; CHUNK]) {
+        let k = l.len();
         self.hold.coast(k);
         if self.env_cfg.auto {
             self.qual.coast(k);
@@ -1282,11 +1295,11 @@ impl WallLimiter {
         self.ramp.coast(k);
         self.ramp_b.coast(k);
         let c = self.ceiling;
-        for (a, b) in xl[..k].iter_mut().zip(xr[..k].iter_mut()) {
+        for ((l, r), (a, b)) in l.iter_mut().zip(r.iter_mut()).zip(xl.iter().zip(xr.iter())) {
             self.in_l.push(*a);
             self.in_r.push(*b);
-            *a = (self.in_l.at(self.delay) as f64 * g).clamp(-c, c) as f32;
-            *b = (self.in_r.at(self.delay) as f64 * g).clamp(-c, c) as f32;
+            *l = (self.in_l.at(self.delay) as f64 * g).clamp(-c, c) as f32;
+            *r = (self.in_r.at(self.delay) as f64 * g).clamp(-c, c) as f32;
         }
     }
 
@@ -1485,15 +1498,15 @@ impl Module for WallLimiter {
             let top = self.condition(l, r, &mut xl, &mut xr);
             let calm = if top as f64 <= self.quiet { self.calm_gain() } else { None };
             if let Some(c) = calm {
-                self.coast(c, k, &mut xl, &mut xr);
+                self.coast(c, l, r, &xl, &xr);
                 if !self.strict {
-                    l.copy_from_slice(&xl[..k]);
-                    r.copy_from_slice(&xr[..k]);
                     if c < self.meter_min_gain {
                         self.meter_min_gain = c;
                     }
                     continue;
                 }
+                xl[..k].copy_from_slice(l);
+                xr[..k].copy_from_slice(r);
                 g[..k].fill(c);
             } else {
                 self.run(k, &mut xl, &mut xr, &mut g);
