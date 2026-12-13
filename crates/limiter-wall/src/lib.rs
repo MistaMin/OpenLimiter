@@ -948,13 +948,21 @@ impl Guard {
     }
     /// `shape` for `k` samples each of which `sense` saw under the bound (so each needs a gain
     /// of exactly 1, see `prepare`), if the gain path rests: the hold queue holds nothing or
-    /// 1, the envelope is at 1 (a step towards 1 from 1 stays there), and the average has
-    /// been fed 1 for twice its length. Then the queue and the average move by `k` pushes of
-    /// 1 and the gain is what the average returned last. The top-of-band queue is fed as
-    /// `shape` feeds it.
+    /// 1, so it returns 1; one step of the envelope with that 1 leaves `y1` and `y2` as they
+    /// are, so every later step does too (at 1, or where the release stalls just under 1
+    /// after a reduction, its step rounding back to the same value); and the average has been
+    /// fed `y2` for twice its length. Then the queue and the average move by `k` pushes of 1
+    /// and of `y2`, and the gain is what the average returned last. The top-of-band queue is
+    /// fed as `shape` feeds it.
     #[inline]
     fn coast(&mut self, top: &[f64]) -> Option<f64> {
-        if !(self.hold.resting() && self.y1 == 1.0 && self.y2 == 1.0 && self.ramp.frozen_at(1.0)) {
+        if !self.hold.resting() {
+            return None;
+        }
+        // the step of `shape` with `held` = 1
+        let y1 = 1.0f64.min(self.y1 + self.k_release * (1.0 - self.y1));
+        let y2 = y1.min(self.y2 + self.k_release * (y1 - self.y2));
+        if y1.to_bits() != self.y1.to_bits() || y2.to_bits() != self.y2.to_bits() || !self.ramp.frozen_at(y2) {
             return None;
         }
         for t in top {
@@ -1758,6 +1766,46 @@ mod strict_bound_through_process {
                 let held = 2 * GRD_TOP_SPAN + 2;
                 assert_eq!(a.guard.top_hold.push(0.0, held).to_bits(), b.guard.top_hold.push(0.0, held).to_bits(), "queue");
             }
+        }
+    }
+
+    /// After a reduction the stage's release stalls just under 1 (its step rounds back to the
+    /// same value). Quiet chunks coast there too, and give what the stage that always works its
+    /// sums gives, through the quiet and the next reduction.
+    #[test]
+    fn coasts_where_the_release_stalls_after_a_reduction() {
+        for rate in [48_000.0f32, 384_000.0] {
+            let mut a = WallLimiter::new();
+            a.set_param(P_STRICT_TRUE_PEAK, 1.0);
+            a.set_param(P_CEILING, 0.0);
+            a.prepare(rate, 64);
+            let mut b = WallLimiter::new();
+            b.set_param(P_STRICT_TRUE_PEAK, 1.0);
+            b.set_param(P_CEILING, 0.0);
+            b.prepare(rate, 64);
+            b.guard.quiet = -1.0;
+            let per_second = rate as usize / 64;
+            let (mut n, mut reduced) = (0usize, 0.0f32);
+            for (blocks, amp) in [(per_second / 10, 0.99f32), (per_second, 0.01), (per_second / 10, 0.99), (3 * per_second / 2, 0.01)] {
+                for _ in 0..blocks {
+                    let mut l = [0.0f32; 64];
+                    for v in l.iter_mut() {
+                        *v = if (n + n / 160).is_multiple_of(2) { amp } else { -amp };
+                        n += 1;
+                    }
+                    let mut r = l.map(|v| -v);
+                    let (mut m, mut s) = (l, r);
+                    a.process(&mut l, &mut r);
+                    b.process(&mut m, &mut s);
+                    assert_eq!(l.map(f32::to_bits), m.map(f32::to_bits), "{rate}");
+                    assert_eq!(r.map(f32::to_bits), s.map(f32::to_bits), "{rate}");
+                    assert_eq!(a.meters().reduction_db.to_bits(), b.meters().reduction_db.to_bits(), "{rate}");
+                    reduced = reduced.max(a.meters().reduction_db);
+                }
+            }
+            // the stage reduced, its release stalled under 1, and the quiet chunks coast there
+            let stalled = a.guard.y1 < 1.0 && a.guard.coast(&[]).is_some();
+            assert!(reduced > 0.0 && stalled, "{rate}: {reduced} dB, 1 - y1 = {:e}", 1.0 - a.guard.y1);
         }
     }
 }

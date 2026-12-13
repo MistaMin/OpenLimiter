@@ -342,12 +342,17 @@ pub struct Cost {
 }
 
 /// A fresh module with `sets`, one second of warm-up, then `secs` of the programme signal at
-/// `gain`, block by block; the best of three passes.
+/// `gain`, block by block; the best of three passes. A negative gain stands for its magnitude
+/// after one reduction: two seconds of warm-up, the first 0.1 s of them the programme 12 dB up.
 pub fn measure<M: Module + Default>(sets: &[(usize, f32)], rate: f32, block: usize, secs: f64, gain: f32) -> Cost {
     let n = ((rate as f64 * secs) as usize / block).max(1) * block;
-    let warm = (rate as usize / block).max(1) * block;
-    let src_l = programme(rate, n + warm, 0x2545_f491, gain);
-    let src_r = programme(rate, n + warm, 0x1b87_3593, gain);
+    let warm = (rate as usize / block).max(1) * block * if gain < 0.0 { 2 } else { 1 };
+    let (gain, loud) = (gain.abs(), if gain < 0.0 { warm / 20 } else { 0 });
+    let mut src_l = programme(rate, n + warm, 0x2545_f491, gain);
+    let mut src_r = programme(rate, n + warm, 0x1b87_3593, gain);
+    for v in src_l[..loud].iter_mut().chain(src_r[..loud].iter_mut()) {
+        *v *= 4.0 / gain;
+    }
     let mut best = Cost { us: f64::INFINITY, cycles: f64::INFINITY, instructions: 0.0 };
     for _ in 0..3 {
         let mut m = M::default();

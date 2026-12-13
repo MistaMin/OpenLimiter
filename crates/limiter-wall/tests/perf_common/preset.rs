@@ -97,6 +97,12 @@ pub fn rows() -> Vec<Row<'static>> {
         ("idle quiet", Vec::new(), 0.1),
         ("heavy quiet", heavy(), 0.1),
         ("idle strict 50 dB down", vec![(m::P_STRICT_TRUE_PEAK, 1.0)], 0.003_162_277_7),
+        // the limiter on a short manual release, so that only the strict stage's release stalls
+        (
+            "strict 50 dB down after one reduction",
+            vec![(m::P_STRICT_TRUE_PEAK, 1.0), (m::P_AUTO_RELEASE, 0.0), (m::P_RELEASE, 10.0)],
+            -0.003_162_277_7,
+        ),
     ]
 }
 
