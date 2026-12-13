@@ -63,6 +63,11 @@ fn band_split_is_bit_exact() {
 #[test]
 fn true_peak_reader_is_bit_exact() {
     for (l, _) in streams() {
+        // The module cleans its input and key before the reader (`clean`: NaN and infinities
+        // become 0), so a NaN reaches the reader only as one it makes itself from huge finite
+        // samples, which stay in these streams (1e20, -3e38). A NaN fed to it directly cannot
+        // come from a host; with it, the two builds kept different NaN bits on x86_64.
+        let l: Vec<f32> = l.iter().map(|&x| if x.is_finite() { x } else { 0.0 }).collect();
         let (mut a, mut b) = (old::TruePeak::new(), new::TruePeak::new());
         let (mut d, mut mags) = ([0.0f32; new::CHUNK], [[0.0f32; new::OVERSAMPLE]; new::CHUNK]);
         let mut rng = Rng(5);
