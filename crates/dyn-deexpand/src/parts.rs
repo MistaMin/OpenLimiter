@@ -37,71 +37,91 @@ impl Delay {
     /// Stores `x` and returns the sample from `d` samples ago (`d = 0` returns `x`).
     #[inline]
     pub fn push(&mut self, x: f32, d: usize) -> f32 {
-        if self.buf.is_empty() {
+        let len = self.buf.len();
+        if len == 0 {
             return x;
         }
-        let m = self.mask;
-        self.buf[self.pos & m] = x;
-        let r = self.buf[(self.pos + m + 1 - (d & m)) & m];
-        self.pos = (self.pos + 1) & m;
+        // the mask comes from the length, so no index below can be out of range
+        let m = len - 1;
+        let p = self.pos & m;
+        self.buf[p] = x;
+        let r = self.buf[p.wrapping_sub(d) & m];
+        self.pos = (p + 1) & m;
         r
     }
 }
 
 // ---------------------------------------------------------------------------------------------
 
-/// Maximum over the last `window` values (monotonic queue in a ring).
+/// Maximum over the last `window` values.
+///
+/// What it returns is the largest value pushed from `start` on, where `start` only moves
+/// forward: to `count - window + 1` whenever that is further (the rule of a monotonic queue
+/// that drops entries older than the window, also while the window changes). The values of
+/// the window are kept as two stacks: an older part with, for each value, the largest from it
+/// to the end of that part, and a newer part with one running maximum. When the older part is
+/// used up the whole window becomes the older part (one pass, once a window). No step depends
+/// on how the values compare, so nothing is mispredicted on noisy levels.
+///
+/// The values must not be NaN and must not mix zeros of both signs (levels are magnitudes or
+/// roots, the limiter's are `-gain`): then every maximum is the bit pattern a queue returns.
 #[derive(Default)]
 pub struct SlideMax {
-    val: Vec<f64>,
-    idx: Vec<u64>,
-    mask: usize,
-    head: usize,
-    tail: usize,
-    n: u64,
+    /// The values by push count, and for the older part the largest from each to its end.
+    v: Vec<f64>,
+    suf: Vec<f64>,
+    /// Pushes so far; the oldest push still in the window; where the newer part begins.
+    n: usize,
+    start: usize,
+    split: usize,
+    /// The largest value of the newer part (-inf while it is empty).
+    back: f64,
 }
 
 impl SlideMax {
     pub fn alloc(&mut self, len: usize) {
         let len = len.max(4).next_power_of_two();
-        self.val = vec![0.0; len];
-        self.idx = vec![0; len];
-        self.mask = len - 1;
+        self.v = vec![0.0; len];
+        self.suf = vec![0.0; len];
         self.clear();
     }
 
     pub fn clear(&mut self) {
-        self.head = 0;
-        self.tail = 0;
         self.n = 0;
+        self.start = 0;
+        self.split = 0;
+        self.back = f64::NEG_INFINITY;
     }
 
     #[inline]
     pub fn push(&mut self, v: f64, window: usize) -> f64 {
-        if self.val.is_empty() || window <= 1 {
+        let (val, suf) = (&mut self.v[..], &mut self.suf[..]);
+        if val.is_empty() || suf.len() != val.len() || window <= 1 {
             return v;
         }
-        let m = self.mask;
-        let window = window.clamp(1, m.saturating_sub(1).max(1)) as u64;
-        while self.tail != self.head {
-            let b = (self.tail + m) & m;
-            if self.val[b] <= v {
-                self.tail = b;
-            } else {
-                break;
+        // the mask comes from the length, so no index below can be out of range
+        let m = val.len() - 1;
+        let window = window.clamp(1, m.saturating_sub(1).max(1));
+        let n = self.n;
+        val[n & m] = v;
+        let start = self.start.max((n + 1).saturating_sub(window));
+        self.start = start;
+        self.n = n + 1;
+        if start >= self.split {
+            let mut best = f64::NEG_INFINITY;
+            let mut j = n + 1;
+            while j > start {
+                j -= 1;
+                best = best.max(val[j & m]);
+                suf[j & m] = best;
             }
+            self.split = n + 1;
+            self.back = f64::NEG_INFINITY;
+            best
+        } else {
+            self.back = self.back.max(v);
+            suf[start & m].max(self.back)
         }
-        self.val[self.tail] = v;
-        self.idx[self.tail] = self.n;
-        self.tail = (self.tail + 1) & m;
-        while self.head != self.tail && self.idx[self.head] + window <= self.n {
-            self.head = (self.head + 1) & m;
-        }
-        self.n += 1;
-        if self.head == self.tail {
-            self.head = (self.tail + m) & m;
-        }
-        self.val[self.head]
     }
 }
 
@@ -143,12 +163,13 @@ impl Follower {
 
 // ---------------------------------------------------------------------------------------------
 
-/// Second-order Butterworth high- or low-pass (transposed direct form II, f64), or a wire.
+/// Second-order Butterworth high- or low-pass (transposed direct form II, f64), or a wire,
+/// for the two channels at once: one design, a state per channel, the channels side by side.
 #[derive(Clone, Copy, Default)]
 pub struct Biquad {
     b: [f64; 3],
     a: [f64; 2],
-    s: [f64; 2],
+    s: [[f64; 2]; 2],
     on: bool,
 }
 
@@ -169,24 +190,27 @@ impl Biquad {
         self.a = [-2.0 * cs / a0, (1.0 - alpha) / a0];
     }
 
-    pub fn clear(&mut self) {
-        self.s = [0.0; 2];
+    pub fn is_on(&self) -> bool {
+        self.on
     }
 
+    pub fn clear(&mut self) {
+        self.s = [[0.0; 2]; 2];
+    }
+
+    /// One sample of each channel. Each lane is the single-channel recursion, operation for
+    /// operation.
     #[inline]
-    pub fn run(&mut self, x: f64) -> f64 {
+    pub fn run(&mut self, x: [f64; 2]) -> [f64; 2] {
         if !self.on {
             return x;
         }
-        let y = self.b[0] * x + self.s[0];
-        self.s[0] = self.b[1] * x - self.a[0] * y + self.s[1];
-        self.s[1] = self.b[2] * x - self.a[1] * y;
-        if self.s[0].abs() < 1.0e-30 {
-            self.s[0] = 0.0;
-        }
-        if self.s[1].abs() < 1.0e-30 {
-            self.s[1] = 0.0;
-        }
+        let (b, a) = (self.b, self.a);
+        let [s0, s1] = self.s;
+        let y: [f64; 2] = std::array::from_fn(|c| b[0] * x[c] + s0[c]);
+        let n0: [f64; 2] = std::array::from_fn(|c| b[1] * x[c] - a[0] * y[c] + s1[c]);
+        let n1: [f64; 2] = std::array::from_fn(|c| b[2] * x[c] - a[1] * y[c]);
+        self.s = [n0.map(|v| if v.abs() < 1.0e-30 { 0.0 } else { v }), n1.map(|v| if v.abs() < 1.0e-30 { 0.0 } else { v })];
         y
     }
 }

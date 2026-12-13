@@ -1,3 +1,4 @@
+#![allow(clippy::needless_range_loop)]
 //! Module contract: no allocation on the audio path, block-size independence, every parameter
 //! at min / max / default finite and below +40 dBFS on noise, the parameter table.
 mod common;

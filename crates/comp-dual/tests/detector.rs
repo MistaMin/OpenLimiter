@@ -1,3 +1,4 @@
+#![allow(clippy::type_complexity, clippy::needless_range_loop, clippy::manual_range_contains)]
 //! Peak (true-peak) and RMS detector against the stored tables of spec sections 70.1 and 70.3.
 mod common;
 use common::*;

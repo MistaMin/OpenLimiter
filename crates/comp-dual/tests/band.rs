@@ -1,3 +1,4 @@
+#![allow(clippy::type_complexity, clippy::needless_range_loop)]
 //! Band split: only the selected band is reduced, band solo, make-up on the band.
 mod common;
 use common::*;

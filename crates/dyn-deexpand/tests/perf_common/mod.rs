@@ -394,3 +394,29 @@ pub fn speed_table<M: Module + Default>(unit: &str, rows: &[Row]) {
         std::fs::write(path, text).expect("write table");
     }
 }
+
+/// One row of a stage table: cycles and instructions of `f` per `units` (the best of three runs
+/// after one to warm up), printed and appended to `text`.
+pub fn stage(text: &mut String, name: &str, units: f64, mut f: impl FnMut()) {
+    f();
+    let mut best = (f64::INFINITY, 0.0);
+    for _ in 0..3 {
+        let c0 = counters();
+        f();
+        let c1 = counters();
+        let cycles = (c1.1 - c0.1) as f64 / units;
+        if cycles < best.0 {
+            best = (cycles, (c1.0 - c0.0) as f64 / units);
+        }
+    }
+    let line = format!("{name} | {:.1} | {:.1}\n", best.0, best.1);
+    print!("{line}");
+    text.push_str(&line);
+}
+
+/// Ends a stage table: with `PERF_STAGES_OUT=<file>` writes it there.
+pub fn stage_done(text: &str) {
+    if let Ok(path) = std::env::var("PERF_STAGES_OUT") {
+        std::fs::write(path, text).expect("write table");
+    }
+}

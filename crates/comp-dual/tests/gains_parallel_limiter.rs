@@ -1,3 +1,4 @@
+#![allow(clippy::type_complexity, clippy::needless_range_loop)]
 //! Gain laws, parallel mix laws and the safety limiter's three ceilings.
 mod common;
 use common::*;

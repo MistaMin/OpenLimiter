@@ -33,11 +33,16 @@
 //!
 //! [`Meters::reduction_db`] is always 0 (the module never reduces gain); the lift is in the
 //! [`view`] slots `GAIN` (signed, dB, positive = up).
-#![forbid(unsafe_code)]
+// unsafe code is allowed in one place only: the NEON form of the pair in `dmath`
+#![deny(unsafe_code)]
 
 use olm_api::{Kind, Meters, Module, ParamDesc};
 
-mod parts;
+#[doc(hidden)]
+pub mod dmath;
+/// The building blocks, open to the crate's own tests.
+#[doc(hidden)]
+pub mod parts;
 use parts::{one_pole, Biquad, Delay, Follower, SlideMax};
 
 /// Parameter smoothing time constant (threshold, ratio, range, floor, mix).
@@ -120,18 +125,19 @@ fn curve(level_db: f64, thr: f64, slope: f64, knee: f64, range: f64, floor: f64)
     c.min(range).min(level_db - floor).max(0.0)
 }
 
-#[inline]
-fn db_to_lin(db: f64) -> f64 {
-    (db * (std::f64::consts::LN_10 / 20.0)).exp()
+/// The level in dBFS of the two channels (`20 log10`, with the floor) by the deterministic
+/// `log10` (`dmath`): the same bits on every platform, not the system library's.
+#[inline(always)]
+fn level_db2(v: [f64; 2]) -> [f64; 2] {
+    // a lane at or under the floor is given 1 to work on; its result is not used
+    let l = dmath::log10x2([if v[0] > 1.0e-10 { v[0] } else { 1.0 }, if v[1] > 1.0e-10 { v[1] } else { 1.0 }]);
+    [if v[0] > 1.0e-10 { 20.0 * l[0] } else { FLOOR_DB }, if v[1] > 1.0e-10 { 20.0 * l[1] } else { FLOOR_DB }]
 }
 
-#[inline]
-fn lin_to_db(v: f64) -> f64 {
-    if v > 1.0e-10 {
-        20.0 * v.log10()
-    } else {
-        FLOOR_DB
-    }
+/// Decibels to a linear gain for the two channels by the deterministic `exp` (`dmath`).
+#[inline(always)]
+fn gain_lin2(db: [f64; 2]) -> [f64; 2] {
+    dmath::expx2([db[0] * (std::f64::consts::LN_10 / 20.0), db[1] * (std::f64::consts::LN_10 / 20.0)])
 }
 
 #[inline]
@@ -191,8 +197,8 @@ pub struct DeExpander {
     la_max: usize,
     link: f64,
 
-    hp: [Biquad; 2],
-    lp: [Biquad; 2],
+    hp: Biquad,
+    lp: Biquad,
     ms: [f64; 2],
     smax: [SlideMax; 2],
     fol: [Follower; 2],
@@ -225,8 +231,8 @@ impl Default for DeExpander {
             la: 0,
             la_max: 0,
             link: 1.0,
-            hp: [Biquad::default(); 2],
-            lp: [Biquad::default(); 2],
+            hp: Biquad::default(),
+            lp: Biquad::default(),
             ms: [0.0; 2],
             smax: [SlideMax::default(), SlideMax::default()],
             fol: [Follower::default(); 2],
@@ -278,10 +284,8 @@ impl DeExpander {
         self.link = (self.f(ix::STEREO_LINK) / 100.0).clamp(0.0, 1.0);
         let hp = self.v[ix::KEY_HIGH_PASS];
         let lp = self.v[ix::KEY_LOW_PASS];
-        for c in 0..2 {
-            self.hp[c].design(true, hp as f64, sr, hp > KEY_HP_OFF_HZ * 1.001);
-            self.lp[c].design(false, lp as f64, sr, lp < KEY_LP_OFF_HZ * 0.999 && (lp as f64) < 0.45 * sr);
-        }
+        self.hp.design(true, hp as f64, sr, hp > KEY_HP_OFF_HZ * 1.001);
+        self.lp.design(false, lp as f64, sr, lp < KEY_LP_OFF_HZ * 0.999 && (lp as f64) < 0.45 * sr);
     }
 
     fn snap(&mut self) {
@@ -311,17 +315,25 @@ impl DeExpander {
         let rms_mode = self.choice(ix::DETECTOR) == DET_RMS;
         let (ksm, knee, att, rel, hold, kwin, link, la) = (self.ksm, self.knee, self.attack, self.release, self.hold, self.kwin, self.link, self.la);
 
-        let mut gain_max = [f64::NEG_INFINITY; 2];
-        let mut det_max = [f64::NEG_INFINITY; 2];
+        let filtered = self.hp.is_on() || self.lp.is_on();
+        // a smoother at its target returns it untouched, so none is stepped while all rest
+        let moving = [self.thr, self.slope, self.range, self.floor, self.mix].iter().any(|s| s.v != s.t);
+        let (mut thr, mut slope, mut range, mut floor, mut mix) = (self.thr.v, self.slope.v, self.range.v, self.floor.v, self.mix.v);
 
-        for i in 0..n {
-            let thr = self.thr.step(ksm);
-            let slope = self.slope.step(ksm);
-            let range = self.range.step(ksm);
-            let floor = self.floor.step(ksm);
-            let mix = self.mix.step(ksm);
+        let mut gain_max = [f64::NEG_INFINITY, f64::NEG_INFINITY];
+        let mut lev_max = [0.0f64; 2];
+        let mut env_db = [FLOOR_DB, FLOOR_DB];
 
-            let x = [clean(left[i]), clean(right[i])];
+        for (i, (lo, ro)) in left[..n].iter_mut().zip(right[..n].iter_mut()).enumerate() {
+            if moving {
+                thr = self.thr.step(ksm);
+                slope = self.slope.step(ksm);
+                range = self.range.step(ksm);
+                floor = self.floor.step(ksm);
+                mix = self.mix.step(ksm);
+            }
+
+            let x = [clean(*lo), clean(*ro)];
             let d = match key {
                 Some((kl, kr)) if ext => [
                     clean(kl.get(i).copied().unwrap_or(0.0)) as f64,
@@ -330,39 +342,46 @@ impl DeExpander {
                 _ => [x[0] as f64, x[1] as f64],
             };
 
-            let mut e = [0.0f64; 2];
-            for c in 0..2 {
-                let k = self.lp[c].run(self.hp[c].run(d[c]));
-                let lev = if rms_mode {
-                    self.ms[c] += (k * k - self.ms[c]) * kwin;
-                    if self.ms[c] < 1.0e-30 {
-                        self.ms[c] = 0.0;
+            let k = if filtered { self.lp.run(self.hp.run(d)) } else { d };
+            let lev = if rms_mode {
+                for (ms, k) in self.ms.iter_mut().zip(k) {
+                    *ms += (k * k - *ms) * kwin;
+                    if *ms < 1.0e-30 {
+                        *ms = 0.0;
                     }
-                    self.ms[c].sqrt()
-                } else {
-                    k.abs()
-                };
-                det_max[c] = det_max[c].max(lin_to_db(lev));
-                let held = self.smax[c].push(lev, la + 1);
-                e[c] = lin_to_db(self.fol[c].step(held, att, rel, hold));
-            }
-            let emax = e[0].max(e[1]);
-            let mut g = [1.0f32; 2];
+                }
+                [self.ms[0].sqrt(), self.ms[1].sqrt()]
+            } else {
+                [k[0].abs(), k[1].abs()]
+            };
+            let mut level = [0.0f64; 2];
             for c in 0..2 {
-                let lev = e[c] + link * (emax - e[c]);
-                let gd = curve(lev, thr, slope, knee, range, floor);
-                gain_max[c] = gain_max[c].max(gd);
-                g[c] = (1.0 + mix * (db_to_lin(gd) - 1.0)) as f32;
+                // the read-out takes the level of the largest value: one conversion a block
+                lev_max[c] = lev_max[c].max(lev[c]);
+                let held = self.smax[c].push(lev[c], la + 1);
+                level[c] = self.fol[c].step(held, att, rel, hold);
             }
-            left[i] = self.dl[0].push(x[0], la) * g[0];
-            right[i] = self.dl[1].push(x[1], la) * g[1];
+            let e = level_db2(level);
+            let emax = e[0].max(e[1]);
+            let mut gd = [0.0f64; 2];
+            for c in 0..2 {
+                gd[c] = curve(e[c] + link * (emax - e[c]), thr, slope, knee, range, floor);
+                gain_max[c] = gain_max[c].max(gd[c]);
+            }
+            // no lift on either channel: exp(0) is exactly 1
+            let lin = if gd[0] == 0.0 && gd[1] == 0.0 { [1.0, 1.0] } else { gain_lin2(gd) };
+            *lo = self.dl[0].push(x[0], la) * (1.0 + mix * (lin[0] - 1.0)) as f32;
+            *ro = self.dl[1].push(x[1], la) * (1.0 + mix * (lin[1] - 1.0)) as f32;
+            env_db = e;
         }
 
         if n > 0 {
+            let det_db = level_db2(lev_max);
             for c in 0..2 {
                 self.view[view::GAIN + c] = gain_max[c] as f32;
-                self.view[view::DETECTOR + c] = det_max[c] as f32;
-                self.view[view::ENVELOPE + c] = lin_to_db(self.fol[c].level()) as f32;
+                self.view[view::DETECTOR + c] = det_db[c] as f32;
+                // the follower's level after the last sample, already converted there
+                self.view[view::ENVELOPE + c] = env_db[c] as f32;
             }
             self.view[view::THRESHOLD] = self.thr.v as f32;
             self.view[view::FLOOR] = self.floor.v as f32;
@@ -390,9 +409,9 @@ impl Module for DeExpander {
     }
 
     fn reset(&mut self) {
+        self.hp.clear();
+        self.lp.clear();
         for c in 0..2 {
-            self.hp[c].clear();
-            self.lp[c].clear();
             self.ms[c] = 0.0;
             self.smax[c].clear();
             self.fol[c] = Follower::default();

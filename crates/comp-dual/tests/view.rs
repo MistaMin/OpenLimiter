@@ -1,3 +1,4 @@
+#![allow(clippy::type_complexity, clippy::needless_range_loop)]
 //! The editor read-out (`view`): what it reports matches the static curve and the meters.
 mod common;
 use common::*;

@@ -1,3 +1,4 @@
+#![allow(clippy::type_complexity, clippy::needless_range_loop)]
 //! Channel sets, mid/side, external key, key link, latency, block independence, meters.
 mod common;
 use common::*;

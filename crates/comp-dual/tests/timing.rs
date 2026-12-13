@@ -1,3 +1,4 @@
+#![allow(clippy::type_complexity, clippy::needless_range_loop)]
 //! Attack, staged release, look-ahead and auto release against the stored timings and curves.
 //! Stimulus and metrics: `measurements/scripts/jobs2.py` and `jobs3.py` (see tests/common).
 mod common;

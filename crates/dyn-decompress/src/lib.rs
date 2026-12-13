@@ -28,11 +28,16 @@
 //!
 //! Upward gain is not a reduction, so [`Meters::reduction_db`] reports only what the ceiling
 //! limiter takes off; the upward gain is in the [`view`] slots `GAIN` (signed, dB).
-#![forbid(unsafe_code)]
+// unsafe code is allowed in one place only: the NEON form of the pair in `dmath`
+#![deny(unsafe_code)]
 
 use olm_api::{Kind, Meters, Module, ParamDesc};
 
-mod parts;
+#[doc(hidden)]
+pub mod dmath;
+/// The building blocks, open to the crate's own tests.
+#[doc(hidden)]
+pub mod parts;
 use parts::{one_pole, Biquad, Delay, Follower, Limiter, SlideMax};
 pub use parts::{OVERSAMPLE, TP_DELAY};
 
@@ -168,13 +173,19 @@ fn db_to_lin(db: f64) -> f64 {
     (db * (std::f64::consts::LN_10 / 20.0)).exp()
 }
 
-#[inline]
-fn lin_to_db(v: f64) -> f64 {
-    if v > 1.0e-10 {
-        20.0 * v.log10()
-    } else {
-        FLOOR_DB
-    }
+/// `lin_to_db` of the two channels by the deterministic `log10` (`dmath`): the same bits on
+/// every platform, not the system library's.
+#[inline(always)]
+fn level_db2(v: [f64; 2]) -> [f64; 2] {
+    // a lane at or under the floor is given 1 to work on; its result is not used
+    let l = dmath::log10x2([if v[0] > 1.0e-10 { v[0] } else { 1.0 }, if v[1] > 1.0e-10 { v[1] } else { 1.0 }]);
+    [if v[0] > 1.0e-10 { 20.0 * l[0] } else { FLOOR_DB }, if v[1] > 1.0e-10 { 20.0 * l[1] } else { FLOOR_DB }]
+}
+
+/// `db_to_lin` of the two channels by the deterministic `exp` (`dmath`).
+#[inline(always)]
+fn gain_lin2(db: [f64; 2]) -> [f64; 2] {
+    dmath::expx2([db[0] * (std::f64::consts::LN_10 / 20.0), db[1] * (std::f64::consts::LN_10 / 20.0)])
 }
 
 #[inline]
@@ -241,8 +252,8 @@ pub struct Decompressor {
     kmatch_ms: f64,
     kmatch_sm: f64,
 
-    hp: [Biquad; 2],
-    lp: [Biquad; 2],
+    hp: Biquad,
+    lp: Biquad,
     ms: [f64; 2],
     smax: [SlideMax; 2],
     fol: [Follower; 2],
@@ -285,8 +296,8 @@ impl Default for Decompressor {
             kmatch_pk: 0.0,
             kmatch_ms: 1.0,
             kmatch_sm: 1.0,
-            hp: [Biquad::default(); 2],
-            lp: [Biquad::default(); 2],
+            hp: Biquad::default(),
+            lp: Biquad::default(),
             ms: [0.0; 2],
             smax: [SlideMax::default(), SlideMax::default()],
             fol: [Follower::default(); 2],
@@ -359,10 +370,8 @@ impl Decompressor {
         self.kmatch_sm = one_pole(MATCH_SMOOTH_S, sr);
         let hp = self.v[ix::KEY_HIGH_PASS];
         let lp = self.v[ix::KEY_LOW_PASS];
-        for c in 0..2 {
-            self.hp[c].design(true, hp as f64, sr, hp > KEY_HP_OFF_HZ * 1.001);
-            self.lp[c].design(false, lp as f64, sr, lp < KEY_LP_OFF_HZ * 0.999 && (lp as f64) < 0.45 * sr);
-        }
+        self.hp.design(true, hp as f64, sr, hp > KEY_HP_OFF_HZ * 1.001);
+        self.lp.design(false, lp as f64, sr, lp < KEY_LP_OFF_HZ * 0.999 && (lp as f64) < 0.45 * sr);
     }
 
     fn snap(&mut self) {
@@ -397,21 +406,30 @@ impl Decompressor {
         let target = self.f(ix::MATCH_TARGET);
         let (ksm, knee, att, rel, kwin, link, la) = (self.ksm, self.knee, self.attack, self.release, self.kwin, self.link, self.la);
         let ceiling = self.ceiling;
+        // constants of the block, the same values the loop worked out per sample before
+        let gate = db_to_lin(2.0 * MATCH_GATE_DB);
+        let range_max = PARAMS[ix::RANGE].max as f64;
+        let filtered = self.hp.is_on() || self.lp.is_on();
+        // a smoother at its target returns it untouched, so none is stepped while all rest
+        let moving = [self.thr, self.slope, self.range, self.crest, self.mix, self.trim].iter().any(|s| s.v != s.t);
+        let (mut thr, mut slope, mut range, mut crest, mut mix, mut trim) = (self.thr.v, self.slope.v, self.range.v, self.crest.v, self.mix.v, self.trim.v as f32);
 
-        let mut gain_max = [f64::NEG_INFINITY; 2];
-        let mut det_max = [f64::NEG_INFINITY; 2];
+        let mut gain_max = [f64::NEG_INFINITY, f64::NEG_INFINITY];
+        let mut fast_max = [0.0f64; 2];
         let mut thr_last = [self.thr.v; 2];
-        let mut lim_min = 1.0f32;
+        let mut env_db = [FLOOR_DB, FLOOR_DB];
 
-        for i in 0..n {
-            let thr = self.thr.step(ksm);
-            let slope = self.slope.step(ksm);
-            let range = self.range.step(ksm);
-            let crest = self.crest.step(ksm);
-            let mix = self.mix.step(ksm);
-            let trim = self.trim.step(ksm) as f32;
+        for (i, (lo, ro)) in left[..n].iter_mut().zip(right[..n].iter_mut()).enumerate() {
+            if moving {
+                thr = self.thr.step(ksm);
+                slope = self.slope.step(ksm);
+                range = self.range.step(ksm);
+                crest = self.crest.step(ksm);
+                mix = self.mix.step(ksm);
+                trim = self.trim.step(ksm) as f32;
+            }
 
-            let x = [clean(left[i]), clean(right[i])];
+            let x = [clean(*lo), clean(*ro)];
 
             // Match: programme crest factor on the input (both channels).
             let pk_in = x[0].abs().max(x[1].abs()) as f64;
@@ -421,9 +439,12 @@ impl Decompressor {
             if self.m_ms < 1.0e-30 {
                 self.m_ms = 0.0;
             }
-            if self.m_ms > db_to_lin(2.0 * MATCH_GATE_DB) {
-                self.m_crest = lin_to_db(self.m_pk) - 10.0 * self.m_ms.log10();
-                let want = match_range_db(self.m_crest, target, PARAMS[ix::RANGE].max as f64);
+            if self.m_ms > gate {
+                // the peak (with the floor of `lin_to_db`) and the mean square, side by side
+                let loud = self.m_pk > 1.0e-10;
+                let l = dmath::log10x2([if loud { self.m_pk } else { 1.0 }, self.m_ms]);
+                self.m_crest = (if loud { 20.0 * l[0] } else { FLOOR_DB }) - 10.0 * l[1];
+                let want = match_range_db(self.m_crest, target, range_max);
                 self.m_range += (want - self.m_range) * self.kmatch_sm;
             }
 
@@ -435,51 +456,55 @@ impl Decompressor {
                 _ => [x[0] as f64, x[1] as f64],
             };
 
-            let mut e = [0.0f64; 2];
-            let mut body = [0.0f64; 2];
-            for c in 0..2 {
-                let k = self.lp[c].run(self.hp[c].run(d[c]));
-                self.ms[c] += (k * k - self.ms[c]) * kwin;
-                if self.ms[c] < 1.0e-30 {
-                    self.ms[c] = 0.0;
+            let k = if filtered { self.lp.run(self.hp.run(d)) } else { d };
+            for (ms, k) in self.ms.iter_mut().zip(k) {
+                *ms += (k * k - *ms) * kwin;
+                if *ms < 1.0e-30 {
+                    *ms = 0.0;
                 }
-                let rms = self.ms[c].sqrt();
-                let fast = if det == DET_RMS { rms } else { k.abs() };
-                det_max[c] = det_max[c].max(lin_to_db(fast));
-                let held = self.smax[c].push(fast, la + 1);
-                e[c] = lin_to_db(self.fol[c].step(held, att, rel, 0));
-                body[c] = lin_to_db(rms);
             }
+            // the root is read by the RMS detector and by the Transient body only
+            let rms = if det == DET_PEAK { [0.0; 2] } else { [self.ms[0].sqrt(), self.ms[1].sqrt()] };
+            let fast = if det == DET_RMS { rms } else { [k[0].abs(), k[1].abs()] };
+            let mut level = [0.0f64; 2];
+            for c in 0..2 {
+                // the read-out takes the level of the largest value: one conversion a block
+                fast_max[c] = fast_max[c].max(fast[c]);
+                let held = self.smax[c].push(fast[c], la + 1);
+                level[c] = self.fol[c].step(held, att, rel, 0);
+            }
+            let e = level_db2(level);
+            let body = if transient { level_db2(rms) } else { [0.0; 2] };
             let emax = e[0].max(e[1]);
             let bmax = body[0].max(body[1]);
             let range_eff = if match_on { range.min(self.m_range) } else { range };
 
-            let mut g = [1.0f32; 2];
+            let mut gd = [0.0f64; 2];
             for c in 0..2 {
                 let lev = e[c] + link * (emax - e[c]);
                 let t = if transient { transient_threshold_db(thr, body[c] + link * (bmax - body[c]), crest) } else { thr };
                 thr_last[c] = t;
-                let gd = curve(lev, t, slope, knee, range_eff);
-                gain_max[c] = gain_max[c].max(gd);
-                g[c] = (1.0 + mix * (db_to_lin(gd) - 1.0)) as f32 * trim;
+                gd[c] = curve(lev, t, slope, knee, range_eff);
+                gain_max[c] = gain_max[c].max(gd[c]);
             }
-
-            let yl = self.dl[0].push(x[0], la) * g[0];
-            let yr = self.dl[1].push(x[1], la) * g[1];
-            let (ol, or, gl) = self.lim.process(yl, yr, ceiling, true_peak, ceiling_on);
-            lim_min = lim_min.min(gl);
-            left[i] = ol;
-            right[i] = or;
+            // no gain on either channel: exp(0) is exactly 1
+            let lin = if gd[0] == 0.0 && gd[1] == 0.0 { [1.0, 1.0] } else { gain_lin2(gd) };
+            *lo = self.dl[0].push(x[0], la) * ((1.0 + mix * (lin[0] - 1.0)) as f32 * trim);
+            *ro = self.dl[1].push(x[1], la) * ((1.0 + mix * (lin[1] - 1.0)) as f32 * trim);
+            env_db = e;
         }
+        let lim_min = self.lim.process_block(&mut left[..n], &mut right[..n], ceiling, true_peak, ceiling_on);
 
-        let red = (-20.0 * (lim_min.max(1.0e-9) as f64).log10()).max(0.0) as f32;
+        let red = (-20.0 * dmath::log10(lim_min.max(1.0e-9) as f64)).max(0.0) as f32;
         self.meters = Meters { reduction_db: red, ..Meters::default() };
         if n > 0 {
+            let det_db = level_db2(fast_max);
             for c in 0..2 {
                 self.view[view::GAIN + c] = gain_max[c] as f32;
-                self.view[view::DETECTOR + c] = det_max[c] as f32;
+                self.view[view::DETECTOR + c] = det_db[c] as f32;
                 self.view[view::THRESHOLD + c] = thr_last[c] as f32;
-                self.view[view::ENVELOPE + c] = lin_to_db(self.fol[c].level()) as f32;
+                // the follower's level after the last sample, already converted there
+                self.view[view::ENVELOPE + c] = env_db[c] as f32;
             }
             self.view[view::CEILING] = red;
             self.view[view::MATCH_CREST] = self.m_crest as f32;
@@ -510,9 +535,9 @@ impl Module for Decompressor {
     }
 
     fn reset(&mut self) {
+        self.hp.clear();
+        self.lp.clear();
         for c in 0..2 {
-            self.hp[c].clear();
-            self.lp[c].clear();
             self.ms[c] = 0.0;
             self.smax[c].clear();
             self.fol[c] = Follower::default();

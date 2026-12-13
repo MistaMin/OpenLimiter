@@ -1,3 +1,4 @@
+#![allow(clippy::type_complexity, clippy::needless_range_loop)]
 //! Shared helpers for the acceptance tests: rendering through the module, the measurement
 //! code of `measurements/scripts/jobs2.py` re-expressed in Rust, and a small result table.
 #![allow(dead_code)]

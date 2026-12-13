@@ -1,3 +1,4 @@
+#![allow(clippy::type_complexity, clippy::needless_range_loop)]
 //! Static curve, knee, ratio table and auto make-up against the stored tables.
 mod common;
 use common::*;

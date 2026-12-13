@@ -14,12 +14,17 @@
 //!    -> band + remainder (or band alone = solo) -> parallel mix with the dry signal
 //!    -> [left/right] -> limiter gain -> safety limiter -> output gain -> out
 //! ```
-#![forbid(unsafe_code)]
+// unsafe code is allowed in one place only: the NEON form of the pair in `dmath`
+#![deny(unsafe_code)]
 
 use olm_api::{Kind, Meters, Module, ParamDesc};
 
-mod parts;
-use parts::{Delay, Follower, Limiter, SlideMax, Splitter, Timing, TruePeak, OVERSAMPLE, TP_DELAY};
+#[doc(hidden)]
+pub mod dmath;
+/// The building blocks, open to the crate's own tests.
+#[doc(hidden)]
+pub mod parts;
+use parts::{Delay, Follower, Limiter, SlideMax, Splitter, Timing, TruePeak, CHUNK, OVERSAMPLE, TP_DELAY};
 
 // ---------------------------------------------------------------------------------------------
 // Constants of the model (how each was found is in REPORT.md, "Model").
@@ -291,7 +296,8 @@ struct SetCoef {
 impl SetCoef {
     #[inline]
     fn gain_db(&self, level_lin: f64) -> f64 {
-        let l = 20.0 * level_lin.max(1.0e-12).log10();
+        // the deterministic `log10` (`dmath`): the same bits on every platform
+        let l = 20.0 * dmath::log10(level_lin.max(1.0e-12));
         static_gain_db(l, self.threshold, self.knee_h, self.ratio)
     }
 }
@@ -299,6 +305,38 @@ impl SetCoef {
 #[inline]
 fn db_to_lin(db: f64) -> f64 {
     (db * (std::f64::consts::LN_10 / 20.0)).exp()
+}
+
+/// A one-pole smoother at `x` stays there when it rests on its target `t`: `x + (t - x) * k`
+/// is `x` again (not for a negative zero, which the sum would make positive).
+#[inline]
+fn rests(x: f32, t: f32) -> bool {
+    x == t && (x != 0.0 || x.is_sign_positive())
+}
+
+/// Scratch of `run` for one piece of a block, per channel: the input and the key after gain
+/// and matrix, the band, the delayed input, the detector's input, the result, the detector's
+/// magnitudes, and delayed samples nobody reads.
+struct Work {
+    x: [[f32; CHUNK]; 2],
+    k: [[f32; CHUNK]; 2],
+    band: [[f32; CHUNK]; 2],
+    dry: [[f32; CHUNK]; 2],
+    det: [[f32; CHUNK]; 2],
+    y: [[f32; CHUNK]; 2],
+    mags: [[[f32; OVERSAMPLE]; CHUNK]; 2],
+    spare: [f32; CHUNK],
+    /// The followers' levels, the gains in dB and the gains.
+    p: [[f64; CHUNK]; 2],
+    g_db: [[f64; CHUNK]; 2],
+    lin: [[f64; CHUNK]; 2],
+}
+
+impl Work {
+    fn new() -> Self {
+        let z = [[0.0f32; CHUNK]; 2];
+        Self { x: z, k: z, band: z, dry: z, det: z, y: z, mags: [[[0.0; OVERSAMPLE]; CHUNK]; 2], spare: [0.0; CHUNK], p: [[0.0; CHUNK]; 2], g_db: [[0.0; CHUNK]; 2], lin: [[0.0; CHUNK]; 2] }
+    }
 }
 
 #[inline]
@@ -361,6 +399,7 @@ pub struct CompDual {
     dl_band: [Delay; 2],
     dl_dry: [Delay; 2],
     lim: Limiter,
+    work: Work,
     meters: Meters,
     /// The editor read-out of the last block (see [`view`]).
     view: [f32; view::LEN],
@@ -406,6 +445,7 @@ impl Default for CompDual {
             dl_band: [Delay::default(), Delay::default()],
             dl_dry: [Delay::default(), Delay::default()],
             lim: Limiter::default(),
+            work: Work::new(),
             meters: Meters::default(),
             view: [0.0; view::LEN],
         };
@@ -551,148 +591,235 @@ impl CompDual {
         let hold4 = self.hold4;
         let adelay = TP_DELAY + self.la;
         let ksm = self.ksm;
+        let split_on = self.split_on;
+        let filtered = [self.set[sidx[0]].ftype != FT_FULL, self.set[sidx[1]].ftype != FT_FULL];
+        let (krms, ceiling) = (self.krms, self.ceiling);
+        let (gin_t, gout_t, glim_t, mix_t, mk_t) = (self.gin_t, self.gout_t, self.glim_t, self.mix_t, [self.set[0].makeup, self.set[1].makeup]);
         let mut deepest = [0.0f64; 2];
         let mut lim_min = 1.0f32;
         let mut det_max = [0.0f64; 2];
-        let mut gain_min = [f64::INFINITY; 2];
+        let mut gain_min = [f64::INFINITY, f64::INFINITY];
+        let w = &mut self.work;
 
-        for i in 0..n {
-            self.gin += (self.gin_t - self.gin) * ksm;
-            self.gout += (self.gout_t - self.gout) * ksm;
-            self.glim += (self.glim_t - self.glim) * ksm;
-            self.mix += (self.mix_t - self.mix) * ksm;
-            self.mk[0] += (self.set[0].makeup - self.mk[0]) * ksm;
-            self.mk[1] += (self.set[1].makeup - self.mk[1]) * ksm;
+        // The block goes through in pieces of up to CHUNK samples, stage by stage. Every sample
+        // still meets the operations it met one sample at a time, in the same order; the stages
+        // without memory of their own output (band split, detector reconstruction) take four
+        // samples side by side.
+        let mut pos = 0;
+        while pos < n {
+            let m = (n - pos).min(CHUNK);
+            let (lo, ro) = (&mut left[pos..pos + m], &mut right[pos..pos + m]);
 
-            let mut x = [clean(left[i]) * self.gin, clean(right[i]) * self.gin];
-            let mut k = match key {
-                Some((kl, kr)) if ext => [
-                    clean(kl.get(i).copied().unwrap_or(0.0)),
-                    clean(kr.get(i).copied().unwrap_or(0.0)),
-                ],
-                _ => [0.0, 0.0],
-            };
-            if ms {
-                x = [0.5 * (x[0] + x[1]), 0.5 * (x[0] - x[1])];
-                k = [0.5 * (k[0] + k[1]), 0.5 * (k[0] - k[1])];
+            // 1. input gain and the mid/side matrix
+            let still = rests(self.gin, gin_t);
+            for i in 0..m {
+                if !still {
+                    self.gin += (gin_t - self.gin) * ksm;
+                }
+                let mut x = [clean(lo[i]) * self.gin, clean(ro[i]) * self.gin];
+                let mut k = match key {
+                    Some((kl, kr)) if ext => [
+                        clean(kl.get(pos + i).copied().unwrap_or(0.0)),
+                        clean(kr.get(pos + i).copied().unwrap_or(0.0)),
+                    ],
+                    _ => [0.0, 0.0],
+                };
+                if ms {
+                    x = [0.5 * (x[0] + x[1]), 0.5 * (x[0] - x[1])];
+                    k = [0.5 * (k[0] + k[1]), 0.5 * (k[0] - k[1])];
+                }
+                w.x[0][i] = x[0];
+                w.x[1][i] = x[1];
+                w.k[0][i] = k[0];
+                w.k[1][i] = k[1];
             }
 
-            let mut band = [0.0f32; 2];
-            let mut dry = [0.0f32; 2];
-            let mut level = [[0.0f32; OVERSAMPLE]; 2];
+            // 2. band split: the band, the input delayed beside it, and what the detector reads
             for c in 0..2 {
                 let s = sidx[c];
-                let filtered = self.set[s].ftype != FT_FULL;
-                let det;
-                if self.split_on {
-                    self.split[c].push(x[c]);
-                    dry[c] = self.split[c].delayed(d);
-                    band[c] = if filtered { self.split[c].fir(&self.taps[s], d, self.half[s]) } else { dry[c] };
-                    if ext {
-                        self.key_split[c].push(k[c]);
-                        det = if filtered && key_filter {
-                            self.key_split[c].fir(&self.taps[s], d, self.half[s])
-                        } else {
-                            self.key_split[c].delayed(d)
-                        };
+                if split_on {
+                    let at = self.split[c].push_block(&w.x[c][..m]);
+                    self.split[c].delayed_block(at, d, &mut w.dry[c][..m]);
+                    if filtered[c] {
+                        self.split[c].fir_block(at, &self.taps[s], d, self.half[s], &mut w.band[c][..m]);
                     } else {
-                        det = band[c];
+                        w.band[c] = w.dry[c];
+                    }
+                    if ext {
+                        let at = self.key_split[c].push_block(&w.k[c][..m]);
+                        if filtered[c] && key_filter {
+                            self.key_split[c].fir_block(at, &self.taps[s], d, self.half[s], &mut w.det[c][..m]);
+                        } else {
+                            self.key_split[c].delayed_block(at, d, &mut w.det[c][..m]);
+                        }
+                    } else {
+                        w.det[c] = w.band[c];
                     }
                 } else {
-                    dry[c] = x[c];
-                    band[c] = x[c];
-                    det = if ext { k[c] } else { x[c] };
+                    w.dry[c] = w.x[c];
+                    w.band[c] = w.x[c];
+                    w.det[c] = if ext { w.k[c] } else { w.x[c] };
                 }
-                let (_, mut mags) = self.tp[c].push(det);
+                // 3. the detector's 4x reconstruction
+                self.tp[c].block(&w.det[c][..m], &mut w.spare[..m], Some(&mut w.mags[c][..m]));
+            }
+
+            // 4. level, gain and mix. Four short loops instead of one long one: no sample
+            // waits for the whole chain of the sample before it, only for what truly carries
+            // over (the followers, the smoothers).
+            // 4a. detector level: RMS, look-ahead hold, follower
+            for i in 0..m {
+                let mut level = [w.mags[0][i], w.mags[1][i]];
                 if !peak_mode {
-                    // True RMS of the reconstructed signal: one pole on the square (70.1).
-                    let p = &mut self.pw[c];
-                    for m in mags.iter_mut() {
-                        *p += ((*m as f64) * (*m as f64) - *p) * self.krms;
-                        *m = (p.sqrt() * RMS_TRIM) as f32;
-                    }
-                    if *p < 1.0e-30 {
-                        *p = 0.0;
+                    // True RMS of the reconstructed signal: one pole on the square (70.1). The
+                    // four steps of the pole first, then their four roots.
+                    for (pw, lev) in self.pw.iter_mut().zip(level.iter_mut()) {
+                        let mut p = *pw;
+                        let mut ps = [0.0f64; OVERSAMPLE];
+                        for (o, v) in ps.iter_mut().zip(*lev) {
+                            p += ((v as f64) * (v as f64) - p) * krms;
+                            *o = p;
+                        }
+                        *lev = [
+                            (ps[0].sqrt() * RMS_TRIM) as f32,
+                            (ps[1].sqrt() * RMS_TRIM) as f32,
+                            (ps[2].sqrt() * RMS_TRIM) as f32,
+                            (ps[3].sqrt() * RMS_TRIM) as f32,
+                        ];
+                        *pw = if p < 1.0e-30 { 0.0 } else { p };
                     }
                 }
-                level[c] = mags;
-            }
-
-            let mut g_db = [0.0f64; 2];
-            if ganged {
-                let mut p = 0.0;
-                for j in 0..OVERSAMPLE {
-                    let held = self.smax[0].push(level[0][j].max(level[1][j]), hold4);
-                    p = self.fol[0].step(held as f64, &self.set[gset].timing);
-                }
-                let g = self.set[gset].gain_db(p);
-                g_db = [g, g];
-                det_max = [det_max[0].max(p), det_max[1].max(p)];
-            } else {
-                for c in 0..2 {
+                if ganged {
                     let mut p = 0.0;
-                    for j in 0..OVERSAMPLE {
-                        let held = self.smax[c].push(level[c][j], hold4);
-                        p = self.fol[c].step(held as f64, &self.set[c].timing);
+                    let (a, b) = (level[0], level[1]);
+                    for held in self.smax[0].push4([a[0].max(b[0]), a[1].max(b[1]), a[2].max(b[2]), a[3].max(b[3])], hold4) {
+                        p = self.fol[0].step(held as f64, &self.set[gset].timing);
                     }
-                    g_db[c] = self.set[c].gain_db(p);
-                    det_max[c] = det_max[c].max(p);
+                    w.p[0][i] = p;
+                    det_max = [det_max[0].max(p), det_max[1].max(p)];
+                } else {
+                    for c in 0..2 {
+                        let mut p = 0.0;
+                        for held in self.smax[c].push4(level[c], hold4) {
+                            p = self.fol[c].step(held as f64, &self.set[c].timing);
+                        }
+                        w.p[c][i] = p;
+                        det_max[c] = det_max[c].max(p);
+                    }
                 }
-                if link {
-                    let m = g_db[0].min(g_db[1]);
-                    g_db = [m, m];
+            }
+            // 4b. the static curve
+            for i in 0..m {
+                let mut g_db = [0.0f64; 2];
+                if ganged {
+                    let g = self.set[gset].gain_db(w.p[0][i]);
+                    g_db = [g, g];
+                } else {
+                    // the two levels in dB side by side (`SetCoef::gain_db` for each)
+                    let l = dmath::log10x2([w.p[0][i].max(1.0e-12), w.p[1][i].max(1.0e-12)]);
+                    for c in 0..2 {
+                        g_db[c] = static_gain_db(20.0 * l[c], self.set[c].threshold, self.set[c].knee_h, self.set[c].ratio);
+                    }
+                    if link {
+                        let m = g_db[0].min(g_db[1]);
+                        g_db = [m, m];
+                    }
+                }
+                for c in 0..2 {
+                    if -g_db[c] > deepest[c] {
+                        deepest[c] = -g_db[c];
+                    }
+                    gain_min[c] = gain_min[c].min(g_db[c]);
+                    w.g_db[c][i] = g_db[c];
+                }
+            }
+            // 4c. dB to gain. No gain on either channel: exp(0) is exactly 1; else both by the
+            // deterministic `exp`.
+            for i in 0..m {
+                let g_db = [w.g_db[0][i], w.g_db[1][i]];
+                let lin = if g_db[0] == 0.0 && g_db[1] == 0.0 {
+                    [1.0, 1.0]
+                } else {
+                    dmath::expx2([g_db[0] * (std::f64::consts::LN_10 / 20.0), g_db[1] * (std::f64::consts::LN_10 / 20.0)])
+                };
+                w.lin[0][i] = lin[0];
+                w.lin[1][i] = lin[1];
+            }
+            // 4d. gain on the band, make-up, band and remainder, parallel mix
+            let mix_still = rests(self.mix, mix_t);
+            let mk_still = [rests(self.mk[0], mk_t[0]), rests(self.mk[1], mk_t[1])];
+            for i in 0..m {
+                if !mix_still {
+                    self.mix += (mix_t - self.mix) * ksm;
+                }
+                for c in 0..2 {
+                    if !mk_still[c] {
+                        self.mk[c] += (mk_t[c] - self.mk[c]) * ksm;
+                    }
+                }
+                // the channel index reaches into seven arrays here
+                #[allow(clippy::needless_range_loop)]
+                for c in 0..2 {
+                    let g = w.lin[c][i] as f32 * self.mk[sidx[c]];
+                    let b = self.dl_band[c].push(w.band[c][i], adelay);
+                    let dr = self.dl_dry[c].push(w.dry[c][i], adelay);
+                    w.y[c][i] = if solo {
+                        // Band solo: the processed band alone, after make-up (sections 67, 67.1).
+                        b * g
+                    } else {
+                        let wet = b * g + (dr - b);
+                        match par {
+                            // Sum: dry at unity plus the compressed signal (section 69).
+                            1 => dr + wet,
+                            // Blend: 0 = dry, 100 = compressed (the sibling unit's mix control).
+                            2 => dr + (wet - dr) * self.mix,
+                            _ => wet,
+                        }
+                    };
                 }
             }
 
-            let mut y = [0.0f32; 2];
-            for c in 0..2 {
-                if -g_db[c] > deepest[c] {
-                    deepest[c] = -g_db[c];
+            // 5. back to left and right, the limiter's drive, the limiter
+            let still = rests(self.glim, glim_t);
+            for i in 0..m {
+                if !still {
+                    self.glim += (glim_t - self.glim) * ksm;
                 }
-                gain_min[c] = gain_min[c].min(g_db[c]);
-                let g = db_to_lin(g_db[c]) as f32 * self.mk[sidx[c]];
-                let b = self.dl_band[c].push(band[c], adelay);
-                let dr = self.dl_dry[c].push(dry[c], adelay);
-                y[c] = if solo {
-                    // Band solo: the processed band alone, after make-up (sections 67, 67.1).
-                    b * g
-                } else {
-                    let wet = b * g + (dr - b);
-                    match par {
-                        // Sum: dry at unity plus the compressed signal (section 69).
-                        1 => dr + wet,
-                        // Blend: 0 = dry, 100 = compressed (the sibling unit's mix control).
-                        2 => dr + (wet - dr) * self.mix,
-                        _ => wet,
-                    }
-                };
+                let mut y = [w.y[0][i], w.y[1][i]];
+                if ms {
+                    y = [y[0] + y[1], y[0] - y[1]];
+                }
+                w.y[0][i] = y[0] * self.glim;
+                w.y[1][i] = y[1] * self.glim;
             }
-            if ms {
-                y = [y[0] + y[1], y[0] - y[1]];
-            }
-            y[0] *= self.glim;
-            y[1] *= self.glim;
             if lim_on {
-                let (l, r, g) = self.lim.process(y[0], y[1], self.ceiling, true_peak);
-                y = [l, r];
+                let [yl, yr] = &mut w.y;
+                let g = self.lim.process_block(&mut yl[..m], &mut yr[..m], ceiling, true_peak);
                 if g < lim_min {
                     lim_min = g;
                 }
             }
             // Output gain comes after the limiter and is never limited (section 57).
-            left[i] = y[0] * self.gout;
-            right[i] = y[1] * self.gout;
+            let still = rests(self.gout, gout_t);
+            for i in 0..m {
+                if !still {
+                    self.gout += (gout_t - self.gout) * ksm;
+                }
+                lo[i] = w.y[0][i] * self.gout;
+                ro[i] = w.y[1][i] * self.gout;
+            }
+            pos += m;
         }
 
         let mut m = Meters::default();
         m.band_reduction_db[0] = deepest[0] as f32;
         m.band_reduction_db[1] = deepest[1] as f32;
-        m.band_reduction_db[2] = (-20.0 * (lim_min.max(1.0e-9) as f64).log10()).max(0.0) as f32;
+        m.band_reduction_db[2] = (-20.0 * dmath::log10(lim_min.max(1.0e-9) as f64)).max(0.0) as f32;
         m.reduction_db = m.band_reduction_db[0].max(m.band_reduction_db[1]);
         self.meters = m;
         if n > 0 {
             for c in 0..2 {
-                self.view[view::DETECTOR + c] = (20.0 * det_max[c].max(1.0e-6).log10()) as f32;
+                self.view[view::DETECTOR + c] = (20.0 * dmath::log10(det_max[c].max(1.0e-6))) as f32;
                 self.view[view::GAIN + c] = gain_min[c] as f32;
             }
             self.view[view::LIMIT] = m.band_reduction_db[2];
