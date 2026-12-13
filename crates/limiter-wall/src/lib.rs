@@ -331,7 +331,6 @@ impl Default for Ring {
 
 // Unchecked accesses, each index in range by the mask its buffer was made for (the checked forms
 // cost 5 to 15 % of the whole module).
-#[allow(unsafe_code)]
 impl Ring {
     fn alloc(&mut self, min_len: usize) {
         let n = pow2_at_least(min_len);
@@ -346,6 +345,7 @@ impl Ring {
         self.pos = 0;
     }
     #[inline(always)]
+    #[allow(unsafe_code)]
     fn push(&mut self, v: f32) {
         self.pos = (self.pos + 1) & self.mask;
         // SAFETY: `buf` holds 2 * (mask + 1) samples and `pos <= mask`.
@@ -356,6 +356,7 @@ impl Ring {
     }
     /// `back` = 0 is the sample just pushed.
     #[inline(always)]
+    #[allow(unsafe_code)]
     fn at(&self, back: usize) -> f32 {
         // SAFETY: `buf` holds more than `mask` samples and the index is taken `& mask`.
         unsafe { *self.buf.get_unchecked(self.pos.wrapping_sub(back) & self.mask) }
@@ -363,6 +364,7 @@ impl Ring {
     /// `len` samples, oldest first, the last of them `back` samples before the newest.
     /// Empty when the request is longer than the history.
     #[inline(always)]
+    #[allow(unsafe_code)]
     fn window(&self, len: usize, back: usize) -> &[f32] {
         let end = self.pos + self.mask + 2;
         if back + len > self.mask + 1 {
@@ -483,7 +485,6 @@ impl Default for Wedge {
     }
 }
 
-#[allow(unsafe_code)]
 impl Wedge {
     fn alloc(&mut self, max_window: usize, is_max: bool) {
         let n = pow2_at_least(max_window + 2);
@@ -499,6 +500,7 @@ impl Wedge {
         self.n = 0;
     }
     #[inline(always)]
+    #[allow(unsafe_code)]
     fn push(&mut self, v: f64, window: usize) -> f64 {
         let m = self.mask;
         let window = window.clamp(1, m);
@@ -534,6 +536,7 @@ impl Wedge {
     }
     /// Holds nothing, or one value that is 1: a push of 1 then returns 1 and leaves it so.
     #[inline]
+    #[allow(unsafe_code)]
     fn resting(&self) -> bool {
         match self.tail.wrapping_sub(self.head) {
             0 => true,
@@ -545,6 +548,7 @@ impl Wedge {
     /// What `k` pushes of 1 do to a resting queue (`k` at least 1): the one entry is the
     /// newest value.
     #[inline]
+    #[allow(unsafe_code)]
     fn coast(&mut self, k: usize) {
         self.n = self.n.wrapping_add(k);
         let t = self.head & self.mask;
@@ -580,7 +584,6 @@ impl Default for BoxAvg {
     }
 }
 
-#[allow(unsafe_code)]
 impl BoxAvg {
     fn alloc(&mut self, max_len: usize) {
         let n = pow2_at_least(max_len + 2);
@@ -604,6 +607,7 @@ impl BoxAvg {
         self.same = STEADY;
     }
     #[inline(always)]
+    #[allow(unsafe_code)]
     fn push(&mut self, v: f64) -> f64 {
         // SAFETY: `buf` holds `mask + 1` values and the index is taken `& mask`.
         let newest = unsafe { *self.buf.get_unchecked(self.pos & self.mask) };
@@ -630,6 +634,7 @@ impl BoxAvg {
     /// value: it is not zero), and each rebuild adds `len` times `v` to 0 in the same order
     /// as the one before, which already was made of `v` alone.
     #[inline]
+    #[allow(unsafe_code)]
     fn frozen_at(&self, v: f64) -> bool {
         // SAFETY: `buf` holds `mask + 1` values and the index is taken `& mask`.
         let newest = unsafe { *self.buf.get_unchecked(self.pos & self.mask) };
@@ -642,6 +647,7 @@ impl BoxAvg {
     }
     /// What `k` pushes of the newest value do to a frozen average.
     #[inline]
+    #[allow(unsafe_code)]
     fn coast(&mut self, k: usize) {
         // SAFETY: `buf` holds `mask + 1` values and the index is taken `& mask`.
         let v = unsafe { *self.buf.get_unchecked(self.pos & self.mask) };

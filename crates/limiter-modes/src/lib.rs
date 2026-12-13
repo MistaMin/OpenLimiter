@@ -147,8 +147,8 @@ mod rows {
         while i < count.min(CHUNK) {
             // SAFETY: NEON is part of every aarch64 target Rust builds for. `i` is a multiple
             // of 4 under CHUNK (itself one), so loads at `i + k`, `k` under 12, end at most
-            // at `CHUNK - 4 + 11 + 4`, the length of the inputs, and the stores at `i` end at
-            // most at CHUNK.
+            // at `CHUNK - 4 + 11 + 4` (75), inside the `SPAN` (79) samples of the inputs, and the
+            // stores at `i` end at most at CHUNK.
             unsafe {
                 let mut al = [vdupq_n_f32(0.0); 3];
                 let mut ar = [vdupq_n_f32(0.0); 3];
