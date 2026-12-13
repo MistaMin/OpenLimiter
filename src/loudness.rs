@@ -19,7 +19,8 @@
 //! a block before they reach `tp_max` and `sample_max`: a maximum of values that are never NaN or
 //! -0 (absolute values, a running maximum that starts at 0) does not depend on the order. The
 //! gated statistics skip histogram bins that were never filled: they hold +0.0, and adding +0.0 to
-//! a sum that is never -0 changes no bit.
+//! a sum that is never -0 changes no bit. Adds that can meet two NaNs keep the reference build's
+//! operand order (`add_first`), so the NaN that survives is the same too.
 
 pub const FLOOR: f32 = -200.0;
 const RING: usize = 30_008;
@@ -33,13 +34,48 @@ const CHUNK: usize = 64;
 const TP_TAPS: usize = 12;
 const TP_HIST: usize = TP_TAPS - 1;
 
+/// `a + b` with `a` as the first operand of the machine add, whatever the compiler would prefer:
+/// where both are NaN the result is `a`'s NaN (quieted). Plain `+` is commutative to the compiler,
+/// which then picks either NaN. Equal to `a + b` in every other bit.
+#[inline(always)]
+pub(crate) fn add_first(a: f64, b: f64) -> f64 {
+    #[cfg(target_arch = "aarch64")]
+    {
+        let r: f64;
+        // SAFETY: one scalar add on registers; no memory, stack or flags touched.
+        unsafe { core::arch::asm!("fadd {r:d}, {a:d}, {b:d}", r = lateout(vreg) r, a = in(vreg) a, b = in(vreg) b, options(pure, nomem, nostack, preserves_flags)) };
+        r
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        let mut r = a;
+        // SAFETY: one SSE2 scalar add on registers (SSE2 is part of every x86_64 target); no
+        // memory, stack or flags touched.
+        unsafe { core::arch::asm!("addsd {r}, {b}", r = inout(xmm_reg) r, b = in(xmm_reg) b, options(pure, nomem, nostack, preserves_flags)) };
+        r
+    }
+    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+    {
+        a + b
+    }
+}
+
+/// Where two NaNs meet in one of the meter's adds, the result is the NaN the reference build
+/// kept, and its code had reordered some adds: optimised, the biquads' `z1` took `z2` first on
+/// aarch64 and the sub-block sum took the frame's energy first; unoptimised on x86_64, the
+/// compound adds (`x += e`) took `e` first. Other unoptimised builds keep the source's order.
+const Z2_FIRST: bool = cfg!(all(not(debug_assertions), target_arch = "aarch64"));
+const ENERGY_FIRST: bool = cfg!(any(not(debug_assertions), target_arch = "x86_64"));
+const SQUARE_FIRST: bool = cfg!(all(debug_assertions, target_arch = "x86_64"));
+
 #[derive(Clone, Copy, Default)]
 struct Biquad { b0: f64, b1: f64, b2: f64, a1: f64, a2: f64, z1: f64, z2: f64 }
 
 impl Biquad {
     fn run(&mut self, x: f64) -> f64 {
-        let y = self.b0 * x + self.z1;
-        self.z1 = self.b1 * x - self.a1 * y + self.z2;
+        let y = add_first(self.b0 * x, self.z1);
+        let d = self.b1 * x - self.a1 * y;
+        self.z1 = if Z2_FIRST { add_first(self.z2, d) } else { add_first(d, self.z2) };
         self.z2 = self.b2 * x - self.a2 * y;
         y
     }
@@ -315,7 +351,7 @@ impl Loudness {
             let mut energy = 0.0;
             for (c, &x) in input.iter().enumerate().take(channels) {
                 let y = self.stage2[c].run(self.stage1[c].run(x));
-                energy += y * y;
+                energy = if SQUARE_FIRST { add_first(y * y, energy) } else { add_first(energy, y * y) };
                 if self.peaks {
                     self.sample_max = self.sample_max.max(x.abs());
                     // True peak: the four interpolated phases of the unweighted signal.
@@ -333,7 +369,7 @@ impl Loudness {
                 }
             }
             self.tp_pos = (self.tp_pos + 1) % 12;
-            self.sub_energy += energy;
+            self.sub_energy = if ENERGY_FIRST { add_first(energy, self.sub_energy) } else { add_first(self.sub_energy, energy) };
             self.samples += 1;
             if let Some((a, coef)) = avg.as_mut() {
                 let p = if stereo { energy } else { energy + energy };
@@ -405,8 +441,17 @@ impl Loudness {
 /// The stereo inner run on aarch64: both channels in the two lanes of one f64 vector.
 #[cfg(target_arch = "aarch64")]
 mod simd {
-    use super::{Loudness, CHUNK, TP_FIR, TP_HIST, TP_TAPS};
+    use super::{add_first, Loudness, CHUNK, ENERGY_FIRST, TP_FIR, TP_HIST, TP_TAPS, Z2_FIRST};
     use std::arch::aarch64::*;
+
+    /// `a + b` lane by lane with `a` as the first operand of the machine add (see `add_first`).
+    #[inline(always)]
+    unsafe fn add2(a: float64x2_t, b: float64x2_t) -> float64x2_t {
+        let r: float64x2_t;
+        // SAFETY: one vector add on registers; no memory, stack or flags touched.
+        unsafe { core::arch::asm!("fadd {r:v}.2d, {a:v}.2d, {b:v}.2d", r = lateout(vreg) r, a = in(vreg) a, b = in(vreg) b, options(pure, nomem, nostack, preserves_flags)) };
+        r
+    }
 
     /// `l` and `r` have the same length, at most `CHUNK`, inside one sub-block.
     #[target_feature(enable = "neon")]
@@ -447,15 +492,17 @@ mod simd {
         for j in 0..m {
             let x = vld1q_f64(base.add(2 * (first + j)));
             // Stage 1, then stage 2: y = b0 x + z1; z1 = b1 x - a1 y + z2; z2 = b2 x - a2 y.
-            let y = vaddq_f64(vmulq_f64(b10, x), z11);
-            z11 = vaddq_f64(vsubq_f64(vmulq_f64(b11, x), vmulq_f64(a11, y)), z12);
+            let y = add2(vmulq_f64(b10, x), z11);
+            let d = vsubq_f64(vmulq_f64(b11, x), vmulq_f64(a11, y));
+            z11 = if Z2_FIRST { add2(z12, d) } else { add2(d, z12) };
             z12 = vsubq_f64(vmulq_f64(b12, x), vmulq_f64(a12, y));
-            let w = vaddq_f64(vmulq_f64(b20, y), z21);
-            z21 = vaddq_f64(vsubq_f64(vmulq_f64(b21, y), vmulq_f64(a21, w)), z22);
+            let w = add2(vmulq_f64(b20, y), z21);
+            let d = vsubq_f64(vmulq_f64(b21, y), vmulq_f64(a21, w));
+            z21 = if Z2_FIRST { add2(z22, d) } else { add2(d, z22) };
             z22 = vsubq_f64(vmulq_f64(b22, y), vmulq_f64(a22, w));
             let sq = vmulq_f64(w, w);
-            let energy = vgetq_lane_f64::<0>(sq) + vgetq_lane_f64::<1>(sq);
-            sub += energy;
+            let energy = add_first(vgetq_lane_f64::<0>(sq), vgetq_lane_f64::<1>(sq));
+            sub = if ENERGY_FIRST { add_first(energy, sub) } else { add_first(sub, energy) };
             if have_avg {
                 avg_v += (energy - avg_v) * coef;
             }
