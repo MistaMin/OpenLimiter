@@ -69,7 +69,7 @@ fn key_filters_are_bit_exact() {
 
 /// Units in the last place between two floats of one sign (a large number otherwise).
 fn units(a: f32, b: f32) -> u64 {
-    if a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan()) {
+    if a.to_bits() == b.to_bits() {
         0
     } else if a.is_sign_negative() != b.is_sign_negative() || a.is_nan() || b.is_nan() {
         u64::MAX

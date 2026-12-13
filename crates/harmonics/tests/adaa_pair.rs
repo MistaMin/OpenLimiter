@@ -6,7 +6,7 @@ use harmonics::adaa::{self, Adaa2, EvenPart};
 use harmonics::curve::{ShapeCurve, FAMILY_POLY, FAMILY_SAT, FAMILY_TAPE};
 
 fn same(a: f64, b: f64) -> bool {
-    a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan())
+    a.to_bits() == b.to_bits()
 }
 
 /// A small deterministic generator (xorshift).

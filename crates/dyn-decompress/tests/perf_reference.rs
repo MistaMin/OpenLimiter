@@ -43,7 +43,7 @@ fn true_peak_reader_is_bit_exact() {
                     let (rd, rp) = a.push(l[pos + i], true);
                     assert_eq!(d[i].to_bits(), rd.to_bits(), "delayed sample {}", pos + i);
                     if ceiling == 0.0 {
-                        assert!(pk[i].to_bits() == rp.to_bits() || (pk[i].is_nan() && rp.is_nan()), "peak at {}: {} against {rp}", pos + i, pk[i]);
+                        assert!(pk[i].to_bits() == rp.to_bits(), "peak at {}: {} against {rp}", pos + i, pk[i]);
                     } else {
                         // what the limiter asks: is it above the ceiling, and if so its value
                         assert_eq!(pk[i] > ceiling, rp > ceiling, "peak at {} against the ceiling {ceiling}", pos + i);
@@ -125,7 +125,7 @@ fn limiter_is_bit_exact() {
 
 /// Units in the last place between two floats of one sign (a large number otherwise).
 fn units(a: f32, b: f32) -> u64 {
-    if a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan()) {
+    if a.to_bits() == b.to_bits() {
         0
     } else if a.is_sign_negative() != b.is_sign_negative() || a.is_nan() || b.is_nan() {
         u64::MAX

@@ -29,7 +29,7 @@ fn streams() -> Vec<(Vec<f32>, Vec<f32>)> {
 }
 
 fn same(a: f32, b: f32) -> bool {
-    a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan())
+    a.to_bits() == b.to_bits()
 }
 
 #[test]

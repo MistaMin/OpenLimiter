@@ -4,9 +4,10 @@
 //! subnormals, huge values) through the module with one setting, a block size (or a ragged
 //! sequence of sizes) and a schedule of parameter changes and resets, and folds the bits of every
 //! output sample, `meters()`, `view()` and `latency()` after every block into one 64-bit FNV-1a
-//! digest. NaN is folded as one canonical value (its payload is hardware-defined).
+//! digest. NaN is hashed as it is, sign and payload included (no canonical folding).
 //!
-//! Two files per target in `tests/perf_bit_exact/`:
+//! Two files per target and profile in `tests/perf_bit_exact/` (`-debug` for builds without
+//! optimisation: the reference build's NaN bits, and some of its maths, differ between the two):
 //! * `<arch>-<os>.txt`: the digests of the reference build, never edited by hand. They are recorded
 //!   by running this file on the reference sources (commit 99ce8de, whose audio code is 5334247's);
 //!   the second recording added a signalling NaN on one channel to the hostile signal.
@@ -67,7 +68,7 @@ impl Fnv {
         }
     }
     fn f(&mut self, v: f32) {
-        self.word(if v.is_nan() { 0x7fc0_0000 } else { v.to_bits() as u64 });
+        self.word(v.to_bits() as u64);
     }
 }
 
@@ -436,13 +437,17 @@ fn cases() -> Vec<Case> {
 }
 
 fn key() -> String {
-    format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS)
+    format!("{}-{}{}", std::env::consts::ARCH, std::env::consts::OS, if cfg!(debug_assertions) { "-debug" } else { "" })
 }
 
-#[cfg(all(target_arch = "aarch64", target_os = "macos"))]
+#[cfg(all(target_arch = "aarch64", target_os = "macos", not(debug_assertions)))]
 const GOLDEN: Option<(&str, &str)> = Some((include_str!("perf_bit_exact/aarch64-macos.txt"), include_str!("perf_bit_exact/aarch64-macos-ruled.txt")));
-#[cfg(all(target_arch = "x86_64", target_os = "macos"))]
+#[cfg(all(target_arch = "aarch64", target_os = "macos", debug_assertions))]
+const GOLDEN: Option<(&str, &str)> = Some((include_str!("perf_bit_exact/aarch64-macos-debug.txt"), include_str!("perf_bit_exact/aarch64-macos-debug-ruled.txt")));
+#[cfg(all(target_arch = "x86_64", target_os = "macos", not(debug_assertions)))]
 const GOLDEN: Option<(&str, &str)> = Some((include_str!("perf_bit_exact/x86_64-macos.txt"), include_str!("perf_bit_exact/x86_64-macos-ruled.txt")));
+#[cfg(all(target_arch = "x86_64", target_os = "macos", debug_assertions))]
+const GOLDEN: Option<(&str, &str)> = Some((include_str!("perf_bit_exact/x86_64-macos-debug.txt"), include_str!("perf_bit_exact/x86_64-macos-debug-ruled.txt")));
 #[cfg(not(any(all(target_arch = "aarch64", target_os = "macos"), all(target_arch = "x86_64", target_os = "macos"))))]
 const GOLDEN: Option<(&str, &str)> = None;
 
