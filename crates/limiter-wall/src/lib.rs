@@ -1692,3 +1692,69 @@ mod strict_bound {
         }
     }
 }
+
+#[cfg(test)]
+mod strict_bound_through_process {
+    use super::*;
+
+    fn unit() -> WallLimiter {
+        let mut w = WallLimiter::new();
+        w.set_param(P_STRICT_TRUE_PEAK, 1.0);
+        w.set_param(P_CEILING, 0.0);
+        w.prepare(48_000.0, 64);
+        w
+    }
+
+    /// Against the stage that always works its sums, through `process`: channels of different
+    /// level, a lower ceiling as the material turns quiet, and quiet bright material before a
+    /// loud dull one.
+    #[test]
+    fn one_sided_moved_and_coasted_material_changes_nothing() {
+        let (mut a, mut b) = (unit(), unit());
+        b.guard.quiet = -1.0;
+        // (seconds, bright or steady, level left, level right, ceiling in dB)
+        let script: [(f64, bool, f32, f32, f32); 8] = [
+            // quiet bright material from a fresh state: whole chunks coast
+            (0.2, true, 0.15, 0.15, 0.0),
+            (0.3, true, 0.0, 0.99, 0.0),
+            (0.3, true, 0.99, 0.0, 0.0),
+            (0.2, true, 0.2, 0.2, 0.0),
+            // one block of quiet: the limiter delay then holds nothing loud when the ceiling moves
+            (0.0014, true, 0.01, 0.01, 0.0),
+            (0.2, true, 0.01, 0.01, -12.0),
+            (2.0, true, 0.15, 0.15, 0.0),
+            (0.3, false, 0.99, 0.99, 0.0),
+        ];
+        let mut n = 0usize;
+        for (part, (secs, bright, left, right, ceiling)) in script.into_iter().enumerate() {
+            a.set_param(P_CEILING, ceiling);
+            b.set_param(P_CEILING, ceiling);
+            b.guard.quiet = -1.0;
+            for _ in 0..(secs * 750.0) as usize {
+                let mut l = [0.0f32; 64];
+                let mut r = [0.0f32; 64];
+                for i in 0..64 {
+                    let wave = if bright {
+                        if (n + n / 160).is_multiple_of(2) { 1.0 } else { -1.0 }
+                    } else {
+                        1.0
+                    };
+                    l[i] = left * wave;
+                    r[i] = -right * wave;
+                    n += 1;
+                }
+                let (mut m, mut s) = (l, r);
+                a.process(&mut l, &mut r);
+                b.process(&mut m, &mut s);
+                assert_eq!(l.map(f32::to_bits), m.map(f32::to_bits), "part {part}");
+                assert_eq!(r.map(f32::to_bits), s.map(f32::to_bits), "part {part}");
+                assert_eq!(a.meters().reduction_db.to_bits(), b.meters().reduction_db.to_bits(), "part {part}");
+            }
+            if part == 0 {
+                // the coasted chunks fed the top-of-band queue as the others do
+                let held = 2 * GRD_TOP_SPAN + 2;
+                assert_eq!(a.guard.top_hold.push(0.0, held).to_bits(), b.guard.top_hold.push(0.0, held).to_bits(), "queue");
+            }
+        }
+    }
+}
