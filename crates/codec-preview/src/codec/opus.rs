@@ -1,3 +1,4 @@
+#![allow(unsafe_code)] // calls into the codec library's C interface
 use super::{Backend, RATE};
 use crate::Stereo;
 use libopus_sys as ffi;

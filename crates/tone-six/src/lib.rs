@@ -9,7 +9,10 @@
 //! fades that band against its own input (10 ms out, switch, 10 ms in); switching the matrix or
 //! the whole EQ fades the module against its dry input. Nothing allocates after construction.
 
+#![deny(unsafe_code)]
+
 pub mod design;
+mod lanes;
 
 use design::{Cascade, Shape, Sos, SHAPE_LABELS};
 use olm_api::{Kind, Meters, Module, ParamDesc};
@@ -121,9 +124,8 @@ impl Glide {
             return;
         }
         let n = CONTROL_BLOCK as f64;
-        for k in 0..2 {
-            let (c, d) = (&self.cur[k], &t[k]);
-            self.inc[k] = [
+        for ((inc, c), d) in self.inc.iter_mut().zip(&self.cur).zip(t) {
+            *inc = [
                 (d.b[0] - c.b[0]) / n,
                 (d.b[1] - c.b[1]) / n,
                 (d.b[2] - c.b[2]) / n,
@@ -333,6 +335,12 @@ pub struct ToneSix {
     mid_side: bool,
     global_wet: f64,
     global_to: f64,
+    /// `log2` of every parameter value, taken when the value is set: the control update reads
+    /// the logarithms of frequencies and widths every control block.
+    logs: [f64; NPARAMS],
+    /// The last control update was a fixed point (see `fixed_point`) and nothing it reads has
+    /// changed since: the next ones change nothing and are skipped.
+    settled: bool,
 }
 
 impl Default for ToneSix {
@@ -351,7 +359,12 @@ impl Default for ToneSix {
             mid_side: false,
             global_wet: 1.0,
             global_to: 1.0,
+            logs: [0.0; NPARAMS],
+            settled: false,
         };
+        for (l, v) in m.logs.iter_mut().zip(m.values) {
+            *l = (v as f64).log2();
+        }
         m.set_rate(48000.0);
         m.reset();
         m
@@ -390,9 +403,9 @@ impl ToneSix {
         Target {
             on: p(F_ON) >= 0.5,
             shape: Shape::from_index(p(F_TYPE) as usize),
-            log_f: p(F_FREQ).log2(),
+            log_f: self.logs[band_param(set, band, F_FREQ)],
             gain: p(F_GAIN),
-            log_w: p(F_WIDTH).log2(),
+            log_w: self.logs[band_param(set, band, F_WIDTH)],
             depth: p(F_DEPTH),
         }
     }
@@ -491,7 +504,7 @@ impl ToneSix {
             }
             let lc = &mut self.low_cut[ch];
             let lc_on = self.values[P_LOW_CUT_ON] >= 0.5;
-            let lc_f = (self.values[P_LOW_CUT_FREQ] as f64).log2();
+            let lc_f = self.logs[P_LOW_CUT_FREQ];
             if lc.wet == 0.0 && lc.wet_to == 0.0 {
                 if lc.log_f != lc_f {
                     lc.log_f = lc_f;
@@ -507,6 +520,130 @@ impl ToneSix {
             if lc.dirty {
                 let glide = lc.wet != 0.0;
                 lc.design(fs, glide);
+            }
+        }
+    }
+
+    /// True when `control` would change nothing: every assignment it makes would store the
+    /// value already there and none of its branches that change state would be taken. The
+    /// conditions follow `control` line by line, with the same comparisons. Fades and the
+    /// global fade must also have reached their targets, so that a tick changes nothing
+    /// `control` reads either (a tick changes a band's state only while it sounds, which
+    /// `control` reads only for silent bands; glides and flushes are not read by `control`).
+    fn fixed_point(&self) -> bool {
+        let zero = |z: &[f64]| z.iter().all(|v| v.to_bits() == 0);
+        let eq_on = self.v(P_EQ_ON) >= 0.5;
+        let want_ms = self.matrix_target();
+        if self.global_wet == 0.0 && want_ms != self.mid_side {
+            return false;
+        }
+        let global_to: f64 = if eq_on && want_ms == self.mid_side { 1.0 } else { 0.0 };
+        if self.global_to.to_bits() != global_to.to_bits() || self.global_wet.to_bits() != self.global_to.to_bits() {
+            return false;
+        }
+        let silent = self.global_wet == 0.0 && self.global_to == 0.0;
+        let lc_on = self.values[P_LOW_CUT_ON] >= 0.5;
+        let lc_f = self.logs[P_LOW_CUT_FREQ];
+        for ch in 0..2 {
+            for b in 0..BANDS {
+                let t = self.target(ch, b);
+                let rt = &self.bands[ch][b];
+                let wet_to: f64 = if t.on { 1.0 } else { 0.0 };
+                if rt.dirty || rt.shape != t.shape || rt.wet_to.to_bits() != wet_to.to_bits() || rt.wet.to_bits() != rt.wet_to.to_bits() {
+                    return false;
+                }
+                if (silent || rt.idle()) && !zero(rt.z.as_flattened()) {
+                    return false;
+                }
+                if rt.idle() && (rt.log_f != t.log_f || rt.gain != t.gain || rt.log_w != t.log_w || rt.depth != t.depth) {
+                    return false;
+                }
+                let moves = [(rt.log_f, rt.mid[0], t.log_f), (rt.gain, rt.mid[1], t.gain), (rt.log_w, rt.mid[2], t.log_w), (rt.depth, rt.mid[3], t.depth)];
+                if moves.iter().any(|&(cur, mid, to)| mid != to || cur != mid) {
+                    return false;
+                }
+            }
+            let lc = &self.low_cut[ch];
+            let wet_to: f64 = if lc_on { 1.0 } else { 0.0 };
+            if lc.dirty || lc.wet_to.to_bits() != wet_to.to_bits() || lc.wet.to_bits() != lc.wet_to.to_bits() {
+                return false;
+            }
+            if (silent || (lc.wet == 0.0 && lc.wet_to == 0.0)) && !zero(&lc.z) {
+                return false;
+            }
+            if lc.wet == 0.0 && lc.wet_to == 0.0 && lc.log_f != lc_f {
+                return false;
+            }
+            if lc.mid != lc_f || lc.log_f != lc.mid {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// With the control settled, the sections a steady chain runs for the rest of a call, the
+    /// two channels in lanes, and the states they start from: `None` when a band or the low cut
+    /// fades, glides or flushes, or when the two channels run different section counts (then the
+    /// scalar ticks run).
+    fn steady(&self, secs: &mut [lanes::Sec; lanes::MAX], z: &mut [[[f64; 2]; 2]; lanes::MAX]) -> Option<usize> {
+        let mut n = 0;
+        let pair = |a: &design::Sos, b: &design::Sos| lanes::Sec {
+            b0: [a.b[0], b.b[0]],
+            b1: [a.b[1], b.b[1]],
+            b2: [a.b[2], b.b[2]],
+            a1: [a.a[1], b.a[1]],
+            a2: [a.a[2], b.a[2]],
+        };
+        let [l0, l1] = &self.low_cut;
+        if l0.wet != l1.wet || l0.wet_to != l1.wet_to || l0.wet != l0.wet_to {
+            return None;
+        }
+        if l0.wet != 0.0 {
+            if l0.wet != 1.0 || l0.glide.left != 0 || l1.glide.left != 0 {
+                return None;
+            }
+            secs[n] = pair(&l0.glide.cur[0], &l1.glide.cur[0]);
+            z[n] = [[l0.z[0], l1.z[0]], [l0.z[1], l1.z[1]]];
+            n += 1;
+        }
+        for b in 0..BANDS {
+            let (r0, r1) = (&self.bands[0][b], &self.bands[1][b]);
+            if r0.wet != r1.wet || r0.wet_to != r1.wet_to || r0.wet != r0.wet_to {
+                return None;
+            }
+            if r0.wet == 0.0 {
+                continue;
+            }
+            if r0.wet != 1.0 || r0.glide.left != 0 || r1.glide.left != 0 || r0.run_n != r1.run_n || r0.run_n > r0.casc.n || r1.run_n > r1.casc.n {
+                return None;
+            }
+            for k in 0..r0.run_n.min(2) {
+                secs[n] = pair(&r0.glide.cur[k], &r1.glide.cur[k]);
+                z[n] = [[r0.z[k][0], r1.z[k][0]], [r0.z[k][1], r1.z[k][1]]];
+                n += 1;
+            }
+        }
+        Some(n)
+    }
+
+    /// Writes the states `steady` read back after a lane run.
+    fn store_steady(&mut self, z: &[[[f64; 2]; 2]]) {
+        let mut n = 0;
+        if self.low_cut[0].wet != 0.0 {
+            for (ch, lc) in self.low_cut.iter_mut().enumerate() {
+                lc.z = [z[n][0][ch], z[n][1][ch]];
+            }
+            n += 1;
+        }
+        for b in 0..BANDS {
+            if self.bands[0][b].wet == 0.0 {
+                continue;
+            }
+            for k in 0..self.bands[0][b].run_n.min(2) {
+                for (ch, set) in self.bands.iter_mut().enumerate() {
+                    set[b].z[k] = [z[n][0][ch], z[n][1][ch]];
+                }
+                n += 1;
             }
         }
     }
@@ -530,6 +667,7 @@ impl Module for ToneSix {
 
     /// Clears every history and settles every smoother and fade on its target.
     fn reset(&mut self) {
+        self.settled = false;
         self.mid_side = self.matrix_target();
         self.global_to = if self.v(P_EQ_ON) >= 0.5 { 1.0 } else { 0.0 };
         self.global_wet = self.global_to;
@@ -564,6 +702,8 @@ impl Module for ToneSix {
             v = v.round();
         }
         self.values[index] = v;
+        self.logs[index] = (v as f64).log2();
+        self.settled = false;
     }
 
     fn latency(&self) -> usize {
@@ -573,16 +713,42 @@ impl Module for ToneSix {
     fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
         let n = left.len().min(right.len());
         let mut i = 0;
+        let mut finite_ahead = None;
         while i < n {
-            self.control();
+            // A settled control is a fixed point: running it changes nothing.
+            if !self.settled {
+                self.control();
+                self.settled = self.fixed_point();
+            }
             let end = (i + CONTROL_BLOCK).min(n);
             if self.global_wet == 0.0 && self.global_to == 0.0 {
+                if self.settled {
+                    break; // and stays off for the rest of the call
+                }
                 i = end; // whole EQ off: input passes untouched
                 continue;
             }
             if self.global_wet == 1.0 && self.global_to == 1.0 && self.chain_idle() {
+                if self.settled {
+                    break; // nothing ticks while idle, so it stays idle for the rest of the call
+                }
                 i = end; // everything flat: bit-exact pass-through
                 continue;
+            }
+            if self.settled {
+                // Every later control block of the call is the same no-op, and the fades are
+                // at rest (global_wet is 1 here, so the global fade gain is exactly 1).
+                let mut secs = [lanes::Sec::default(); lanes::MAX];
+                let mut z = [[[0.0; 2]; 2]; lanes::MAX];
+                // Lanes only on finite states and input: a NaN then comes out of the scalar code with its bits.
+                if let Some(count) = self.steady(&mut secs, &mut z).filter(|&count| {
+                    z[..count].iter().flatten().flatten().all(|v| v.is_finite())
+                        && *finite_ahead.get_or_insert_with(|| left[i..n].iter().chain(&right[i..n]).fold(true, |a, v| a & v.is_finite()))
+                }) {
+                    lanes::run(&secs[..count], &mut z[..count], &mut left[i..n], &mut right[i..n], self.mid_side);
+                    self.store_steady(&z[..count]);
+                    break;
+                }
             }
             let step = self.fade_step;
             for k in i..end {

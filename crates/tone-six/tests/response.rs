@@ -3,6 +3,8 @@
 
 mod common;
 #[path = "data/reference.rs"]
+// Generated tables: their digits are the generator's, not constants to name.
+#[allow(clippy::excessive_precision, clippy::approx_constant)]
 mod reference;
 
 use common::*;

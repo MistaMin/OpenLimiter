@@ -19,17 +19,7 @@ const BIN_LU: f64 = 0.01;
 const ABS_GATE: f64 = -70.0;
 const OFFSET: f64 = -0.691;
 
-#[derive(Clone, Copy, Default)]
-struct Biquad { b0: f64, b1: f64, b2: f64, a1: f64, a2: f64, z1: f64, z2: f64 }
-
-impl Biquad {
-    fn run(&mut self, x: f64) -> f64 {
-        let y = self.b0 * x + self.z1;
-        self.z1 = self.b1 * x - self.a1 * y + self.z2;
-        self.z2 = self.b2 * x - self.a2 * y;
-        y
-    }
-}
+use crate::lanes::{k_weight, Pair};
 
 /// Stage 1 (head shelf) and stage 2 (RLB high-pass). At 48 kHz these are the BS.1770 Table 1 and 2
 /// values; other rates keep the same frequency response through the analogue prototype.
@@ -52,7 +42,12 @@ pub fn k_weighting(sr: f64) -> ([f64; 5], [f64; 5]) {
     (s1, s2)
 }
 
-fn biquad(c: [f64; 5]) -> Biquad { Biquad { b0: c[0], b1: c[1], b2: c[2], a1: c[3], a2: c[4], z1: 0.0, z2: 0.0 } }
+
+/// The interpolator's table, for the lane test.
+#[cfg(test)]
+pub(crate) fn tp_fir() -> &'static [[f64; 4]; 12] {
+    &TP_FIR
+}
 
 /// BS.1770-5 Annex 2, 4x interpolating FIR, 12 taps per phase (rows are taps, columns are phases).
 const TP_FIR: [[f64; 4]; 12] = [
@@ -136,8 +131,8 @@ pub struct Loudness {
     sr: f64,
     /// The Equal loudness engines need only the K-weighted energy, not the 4x true peak.
     true_peak: bool,
-    stage1: [Biquad; 2],
-    stage2: [Biquad; 2],
+    stage1: Pair,
+    stage2: Pair,
     tp_hist: [[f64; 24]; 2],
     tp_pos: usize,
     tp_max: f64,
@@ -165,7 +160,7 @@ fn db(z: f64) -> f64 { if z < 1.0e-14 { FLOOR as f64 } else { OFFSET + 10.0 * z.
 impl Loudness {
     pub fn new(sample_rate: f64) -> Self {
         let mut l = Self {
-            sr: 48_000.0, true_peak: true, stage1: [Biquad::default(); 2], stage2: [Biquad::default(); 2],
+            sr: 48_000.0, true_peak: true, stage1: Pair::default(), stage2: Pair::default(),
             tp_hist: [[0.0; 24]; 2], tp_pos: 0, tp_max: 0.0, sample_max: 0.0,
             ring_e: vec![0.0; RING], ring_n: vec![0; RING], n_sub: 0, sub_energy: 0.0, sub_start: 0,
             samples: 0, edge: 48.0, win: [400, 3000, 10_000], win_e: [0.0; 3], win_n: [0; 3],
@@ -179,8 +174,8 @@ impl Loudness {
     pub fn set_sample_rate(&mut self, sample_rate: f64) {
         self.sr = sample_rate.clamp(8_000.0, 768_000.0);
         let (s1, s2) = k_weighting(self.sr);
-        self.stage1 = [biquad(s1); 2];
-        self.stage2 = [biquad(s2); 2];
+        self.stage1 = Pair::new(s1);
+        self.stage2 = Pair::new(s2);
         self.reset();
     }
 
@@ -206,10 +201,8 @@ impl Loudness {
     }
 
     pub fn reset(&mut self) {
-        for c in 0..2 {
-            self.stage1[c].z1 = 0.0; self.stage1[c].z2 = 0.0;
-            self.stage2[c].z1 = 0.0; self.stage2[c].z2 = 0.0;
-        }
+        self.stage1.z1 = [0.0; 2]; self.stage1.z2 = [0.0; 2];
+        self.stage2.z1 = [0.0; 2]; self.stage2.z2 = [0.0; 2];
         self.tp_hist = [[0.0; 24]; 2];
         self.tp_max = 0.0;
         self.sample_max = 0.0;
@@ -232,8 +225,37 @@ impl Loudness {
         let channels = if stereo { 2 } else { 1 };
         let input = [l as f64, r as f64];
         let mut energy = 0.0;
+        #[cfg(target_arch = "aarch64")]
+        {
+            // The channels are independent: their filters run side by side; the energy, the sample
+            // peak and the true peak take them in the order the one-channel-at-a-time loop did.
+            if stereo {
+                let y = k_weight(&mut self.stage1, &mut self.stage2, input);
+                energy += y[0] * y[0];
+                energy += y[1] * y[1];
+            } else {
+                let y = self.stage2.run(0, self.stage1.run(0, input[0]));
+                energy += y * y;
+            }
+            for &x in input.iter().take(channels) {
+                self.sample_max = self.sample_max.max(x.abs());
+            }
+            if self.true_peak {
+                // True peak: the four interpolated phases of the unweighted signal.
+                let pos = self.tp_pos;
+                for (h, &x) in self.tp_hist.iter_mut().zip(&input).take(channels) {
+                    h[pos] = x;
+                    h[pos + 12] = x;
+                }
+                let taps = [&self.tp_hist[0][pos + 1..pos + 13], &self.tp_hist[1][pos + 1..pos + 13]];
+                self.tp_max = self.tp_max.max(crate::lanes::true_peak(&TP_FIR, taps, channels));
+            }
+        }
+        // Elsewhere the reference's loop, as it was: with NaN or infinite input the build then
+        // picks the same NaN operands as the reference's (the lanes' order gave other NaN bits).
+        #[cfg(not(target_arch = "aarch64"))]
         for (c, &x) in input.iter().enumerate().take(channels) {
-            let y = self.stage2[c].run(self.stage1[c].run(x));
+            let y = self.stage2.run(c, self.stage1.run(c, x));
             energy += y * y;
             self.sample_max = self.sample_max.max(x.abs());
             if self.true_peak {
@@ -261,6 +283,57 @@ impl Loudness {
             self.push(e, n);
             self.edge = (self.n_sub + 1) as f64 * self.sr / 1000.0;
         }
+    }
+
+    /// `process(l, r, true)` for each frame in turn, with the per-sample state in registers.
+    pub fn run(&mut self, frames: &[[f32; 2]]) {
+        let (mut s1, mut s2) = (self.stage1, self.stage2);
+        let (mut tp_max, mut sample_max, mut tp_pos) = (self.tp_max, self.sample_max, self.tp_pos);
+        let (mut sub_energy, mut samples, mut edge) = (self.sub_energy, self.samples, self.edge);
+        for &[l, r] in frames {
+            let input = [l as f64, r as f64];
+            let mut energy = 0.0;
+            let y = k_weight(&mut s1, &mut s2, input);
+            energy += y[0] * y[0];
+            energy += y[1] * y[1];
+            sample_max = sample_max.max(input[0].abs());
+            sample_max = sample_max.max(input[1].abs());
+            if self.true_peak {
+                for (h, &x) in self.tp_hist.iter_mut().zip(&input) {
+                    h[tp_pos] = x;
+                    h[tp_pos + 12] = x;
+                }
+                let taps = [&self.tp_hist[0][tp_pos + 1..tp_pos + 13], &self.tp_hist[1][tp_pos + 1..tp_pos + 13]];
+                #[cfg(target_arch = "aarch64")]
+                {
+                    tp_max = tp_max.max(crate::lanes::true_peak(&TP_FIR, taps, 2));
+                }
+                #[cfg(not(target_arch = "aarch64"))]
+                for taps in taps {
+                    for p in 0..4 {
+                        let mut acc = 0.0;
+                        for (fir, tap) in TP_FIR.iter().zip(taps.iter()) {
+                            acc += fir[p] * tap;
+                        }
+                        tp_max = tp_max.max(acc.abs());
+                    }
+                }
+            }
+            // `(tp_pos + 1) % 12`
+            tp_pos = if tp_pos == 11 { 0 } else { tp_pos + 1 };
+            sub_energy += energy;
+            samples += 1;
+            if samples as f64 >= edge - 1.0e-9 {
+                let n = (samples - self.sub_start) as u32;
+                self.sub_start = samples;
+                let e = std::mem::take(&mut sub_energy);
+                self.push(e, n);
+                edge = (self.n_sub + 1) as f64 * self.sr / 1000.0;
+            }
+        }
+        (self.stage1, self.stage2) = (s1, s2);
+        (self.tp_max, self.sample_max, self.tp_pos) = (tp_max, sample_max, tp_pos);
+        (self.sub_energy, self.samples, self.edge) = (sub_energy, samples, edge);
     }
 
     pub fn process_interleaved(&mut self, samples: &[f32], channels: usize) {
@@ -325,6 +398,62 @@ impl Loudness {
 
 #[cfg(test)]
 mod tests {
+
+    /// `run` against `process` frame by frame: the whole state, bit for bit, after runs of every
+    /// length, with and without true peak, through silence, specials and many sub-blocks.
+    #[test]
+    fn run_matches_process_frame_by_frame() {
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 40) as f32 / (1u64 << 24) as f32 * 2.0 - 1.0
+        };
+        for (case, &rate) in [44_100.0, 48_000.0, 96_000.0, 22_050.0].iter().enumerate() {
+            for tp in [true, false] {
+                let (mut a, mut b) = (Loudness::new(rate), Loudness::new(rate));
+                a.set_true_peak(tp);
+                b.set_true_peak(tp);
+                let mut frames = Vec::new();
+                for i in 0..40_000usize {
+                    let x = match i % 9_000 {
+                        0..=99 => [0.0, -0.0],
+                        100 => [1.0, -1.0],
+                        101 => [1.0e-40, -1.0e-40],
+                        // two infinities in one true-peak window, late in the run (they stay in the state)
+                        8_990 if i > 30_000 => [f32::INFINITY, 1.0],
+                        8_995 if i > 30_000 => [-f32::INFINITY, f32::INFINITY],
+                        _ => [next() * 0.5, next() * 0.5],
+                    };
+                    frames.push(x);
+                }
+                let mut at = 0;
+                let mut len = 1 + case;
+                while at < frames.len() {
+                    let end = (at + len).min(frames.len());
+                    a.run(&frames[at..end]);
+                    for f in &frames[at..end] {
+                        b.process(f[0], f[1], true);
+                    }
+                    at = end;
+                    len = len * 3 % 97 + 1;
+                }
+                let state = |l: &Loudness| {
+                    let r = l.readings();
+                    let mut v: Vec<u64> = [r.momentary, r.short_term, r.sliding, r.integrated, r.range, r.true_peak]
+                        .iter()
+                        .map(|f| f.to_bits() as u64)
+                        .collect();
+                    v.extend([l.tp_max, l.sample_max, l.sub_energy, l.edge].map(f64::to_bits));
+                    v.extend([l.tp_pos as u64, l.samples, l.sub_start, l.n_sub]);
+                    v.extend(l.stage1.z1.iter().chain(&l.stage1.z2).chain(&l.stage2.z1).chain(&l.stage2.z2).map(|f| f.to_bits()));
+                    v
+                };
+                assert_eq!(state(&a), state(&b), "rate {rate} true peak {tp}");
+            }
+        }
+    }
     use super::*;
 
     const SR: f64 = 48_000.0;

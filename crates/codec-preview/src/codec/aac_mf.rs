@@ -1,3 +1,4 @@
+#![allow(unsafe_code)] // calls into the codec library's C interface
 //! Windows Media Foundation AAC-LC encode and decode, using the transforms that
 //! ship with Windows.
 //!

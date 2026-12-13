@@ -70,13 +70,7 @@ impl Bank {
             let (b0, a1, a2) = (self.b0[band], self.a1[band], self.a2[band]);
             let [z1, z2] = &mut self.state[band];
             let energy = &mut self.energy[band];
-            for lane in 0..4 {
-                let y = b0 * x[lane] + z1[lane];
-                z1[lane] = z2[lane] - a1 * y;
-                z2[lane] = -b0 * x[lane] - a2 * y;
-                // The small constant keeps a decaying average out of the denormals.
-                energy[lane] += self.average * (y * y + 1.0e-20 - energy[lane]);
-            }
+            crate::lanes::band(b0, a1, a2, self.average, &x, z1, z2, energy);
         }
     }
 

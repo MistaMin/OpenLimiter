@@ -1,3 +1,4 @@
+#![allow(unsafe_code)] // calls into the codec library's C interface
 //! AAC-LC encode and decode on Linux through `libfdk-aac`, opened at run time.
 //!
 //! The declarations below are ours: no `-sys` crate links the library at build

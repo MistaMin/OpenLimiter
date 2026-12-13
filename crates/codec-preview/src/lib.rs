@@ -1,7 +1,10 @@
 //! Latency-aligned streaming codec monitoring for a stereo module chain.
 
+#![deny(unsafe_code)]
+
 mod bands;
 mod codec;
+mod lanes;
 mod loudness;
 mod platform;
 mod resample;
@@ -292,6 +295,70 @@ impl CodecPreview {
             .map_or(0, |w| w.capacity)
             .saturating_add(left.len().min(right.len()).div_ceil(CHUNK));
         let mut send_stalled = false;
+        // The probe's bit of this block's codec and rate, and the delay line's slot of the
+        // first sample (`position % latency`), followed sample by sample.
+        let bit = codec::cell_bit(codec, bitrate);
+        let mut slot = (self.position % latency as u64) as usize;
+        // The meters' frames, run through them FEED at a time: no meter is read before the end
+        // of the block, and each sees its frames in the same order.
+        let feed_input = level_on && self.meters.is_some();
+        let feed_equal = enhanced && equal_on && self.meters.is_some();
+        let mut feed = Feed::default();
+        // Block form, the same bits: a call in which no position can be served by the codec (no
+        // worker, or every target `position - latency` before `generation_start`) and no meter or
+        // trim runs, not a bounce. Per sample the loop would only make the input finite, feed the
+        // worker's chunk and swap it through the delay line, with the delayed input as output
+        // (zeros before the line is full): here each over a run up to the next chunk or wrap.
+        if !meter_path
+            && !self.offline
+            && (worker.is_none() || self.position + frames as u64 <= self.generation_start + latency as u64)
+        {
+            let mut done = 0;
+            let mut buf = [[0.0f32; 2]; CHUNK];
+            while done < frames {
+                let mut n = (frames - done).min(latency - slot).min(CHUNK);
+                if worker.is_some() {
+                    n = n.min(CHUNK - self.input_len);
+                }
+                let (l, r) = (&mut left[done..done + n], &mut right[done..done + n]);
+                for ((b, &x), &y) in buf[..n].iter_mut().zip(l.iter()).zip(r.iter()) {
+                    *b = [finite(x), finite(y)];
+                }
+                if let Some(worker) = &mut worker {
+                    if self.input_len == 0 {
+                        self.input.position = self.position;
+                        self.input.generation = self.generation;
+                        self.input.codec = codec;
+                        self.input.bitrate = bitrate;
+                    }
+                    self.input.frames[self.input_len..self.input_len + n].copy_from_slice(&buf[..n]);
+                    self.input_len += n;
+                    if self.input_len == CHUNK {
+                        if worker.send(self.input, deadline) {
+                            self.readout.late = true;
+                        }
+                        self.input_len = 0;
+                    }
+                }
+                let zeros = (latency as u64).saturating_sub(self.position).min(n as u64) as usize;
+                let dry = &mut self.dry[slot..slot + n];
+                l[..zeros].fill(0.0);
+                r[..zeros].fill(0.0);
+                dry[..zeros].copy_from_slice(&buf[..zeros]);
+                for (((d, &b), l), r) in dry[zeros..].iter_mut().zip(&buf[zeros..n]).zip(&mut l[zeros..]).zip(&mut r[zeros..]) {
+                    *l = d[0];
+                    *r = d[1];
+                    *d = b;
+                }
+                self.position += n as u64;
+                slot += n;
+                if slot == latency {
+                    slot = 0;
+                }
+                done += n;
+            }
+            return;
+        }
         for (l, r) in left.iter_mut().zip(right.iter_mut()) {
             let frame = [finite(*l), finite(*r)];
             let (gain, trim) = if !meter_path {
@@ -301,12 +368,9 @@ impl CodecPreview {
             } else {
                 (block_gain, block_trim)
             };
-            if let Some(m) = &mut self.meters {
-                if level_on {
-                    m.input.process(frame[0], frame[1], true);
-                }
+            if feed_input {
+                feed.input[feed.len] = frame;
             }
-            let slot = (self.position % latency as u64) as usize;
             let ago = self.position.checked_sub(latency as u64);
             let dry = if ago.is_some() {
                 self.dry[slot]
@@ -338,7 +402,7 @@ impl CodecPreview {
                     .as_mut()
                     .filter(|_| target >= self.generation_start)
                     .and_then(|worker| {
-                        worker.read(generation, target, codec, bitrate, deadline, &mut budget)
+                        worker.read(generation, target, codec, bit, deadline, &mut budget)
                     });
                 if let Some(decoded) = decoded {
                     codec_frame = decoded.frame;
@@ -359,13 +423,16 @@ impl CodecPreview {
                 } else {
                     // Whether the codec owes a frame here. A codec that is not available on this
                     // machine owes none: the delayed input passes then, in a bounce as in real time.
-                    let expected = worker
-                        .as_ref()
-                        .is_some_and(|w| w.expects_output(codec, bitrate, generation));
-                    if target >= self.generation_start
+                    // Once the block is late, asking again changes nothing.
+                    let expected = self.offline
                         && worker
                             .as_ref()
-                            .is_some_and(|w| w.owes_output(codec, bitrate, generation))
+                            .is_some_and(|w| w.expects(codec, bit, generation));
+                    if !self.readout.late
+                        && target >= self.generation_start
+                        && worker
+                            .as_ref()
+                            .is_some_and(|w| w.owes(bit, generation))
                     {
                         self.readout.late = true;
                     }
@@ -386,19 +453,28 @@ impl CodecPreview {
                     2 => orig,
                     _ => cg,
                 };
-                if let Some(m) = &mut self.meters {
-                    if equal_on {
-                        m.codec.process(cg[0], cg[1], true);
-                        m.original.process(dg[0], dg[1], true);
-                    }
+                if feed_equal {
+                    feed.codec[feed.len] = cg;
+                    feed.original[feed.len] = dg;
                 }
             } else if original {
                 output = dry;
             }
             *l = output[0];
             *r = output[1];
+            if feed_input || feed_equal {
+                feed.len += 1;
+                if feed.len == FEED {
+                    feed.flush(&mut self.meters, feed_input, feed_equal);
+                }
+            }
             self.position += 1;
+            slot += 1;
+            if slot == latency {
+                slot = 0;
+            }
         }
+        feed.flush(&mut self.meters, feed_input, feed_equal);
         if meter_path {
             if let Some(m) = &mut self.meters {
                 m.read(level_on, equal_on);
@@ -619,6 +695,38 @@ pub(crate) fn bitrate_index(kbps: u32) -> usize {
     BITRATES_KBPS.iter().position(|&rate| rate == kbps).unwrap_or(3)
 }
 
+/// Frames of the block waiting for the meters.
+const FEED: usize = 64;
+
+struct Feed {
+    input: [[f32; 2]; FEED],
+    codec: [[f32; 2]; FEED],
+    original: [[f32; 2]; FEED],
+    len: usize,
+}
+
+impl Default for Feed {
+    fn default() -> Self {
+        Feed { input: [[0.0; 2]; FEED], codec: [[0.0; 2]; FEED], original: [[0.0; 2]; FEED], len: 0 }
+    }
+}
+
+impl Feed {
+    fn flush(&mut self, meters: &mut Option<platform::Engines>, input: bool, equal: bool) {
+        if let Some(m) = meters {
+            let n = self.len;
+            if input {
+                m.input.run(&self.input[..n]);
+            }
+            if equal {
+                m.codec.run(&self.codec[..n]);
+                m.original.run(&self.original[..n]);
+            }
+        }
+        self.len = 0;
+    }
+}
+
 fn finite(sample: f32) -> f32 {
     if sample.is_finite() {
         sample
@@ -671,7 +779,7 @@ mod tests {
                             module.generation,
                             target as u64,
                             0,
-                            BITRATE,
+                            codec::cell_bit(0, BITRATE),
                             Some(Instant::now() + OFFLINE_BUDGET),
                             &mut budget,
                         ).is_some(),

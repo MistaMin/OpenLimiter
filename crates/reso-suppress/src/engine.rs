@@ -6,8 +6,7 @@
 //! shaped spectrum passes untouched and the result does not depend on the input level. With no
 //! reduction the input is reconstructed after `latency()` samples. `process` never allocates.
 
-use eq_core::cx::C32;
-use eq_core::fft::Fft;
+use crate::fft::Fft;
 
 pub const DISPLAY_BANDS: usize = 120;
 pub const MAX_FOCUS: usize = 24;
@@ -83,11 +82,20 @@ pub struct Engine {
     detector_coef: f32,
     input: [Vec<f32>; 4],
     output: [Vec<f32>; 2],
-    frame: Vec<C32>,
-    spectrum: [Vec<C32>; 4],
+    /// The spectra (left, right, key left, key right; mid and side in mid/side mode) as real and
+    /// imaginary rows `fft_size` long, of which bins `0..bins` are used: the transform runs in
+    /// them, and the bins above are the mirror image of those below when the frame goes back.
+    re: [Vec<f32>; 4],
+    im: [Vec<f32>; 4],
+    /// The inverse transform's real output.
+    frame: Vec<f32>,
     focus_weight: Vec<f32>,
     focus_cached: [Focus; MAX_FOCUS],
     focus_cached_count: isize,
+    /// The centre and width region factor of every bin, for the centre and half width in
+    /// `region_key`.
+    region: Vec<f32>,
+    region_key: Option<(u32, u32)>,
     detector: [Vec<f32>; 2],
     level_db: [Vec<f32>; 2],
     wanted: [Vec<f32>; 2],
@@ -96,7 +104,8 @@ pub struct Engine {
     scratch: Vec<f32>,
     env_low: Vec<usize>,
     env_high: Vec<usize>,
-    bin_band: Vec<i32>,
+    /// The bins `1..bins` with a readout band, as runs of one band: (band, first bin, end bin).
+    band_runs: Vec<(usize, usize, usize)>,
     seen: u64,
     primed: bool,
     /// Length of the current run of exact digital silence, in samples.
@@ -134,7 +143,7 @@ impl Engine {
             env_low[k] = lo.clamp(1, bins as i64 - 1) as usize;
             env_high[k] = hi.clamp(1, bins as i64 - 1) as usize;
         }
-        let bin_band = (0..bins)
+        let bin_band: Vec<i32> = (0..bins)
             .map(|k| {
                 let hz = (k as f64 * sr / n as f64).max(1.0);
                 let pos = (hz / 20.0).ln() / 1000f64.ln() * (DISPLAY_BANDS - 1) as f64;
@@ -145,6 +154,7 @@ impl Engine {
                 }
             })
             .collect();
+        let band_runs = band_runs(&bin_band);
         let hop_seconds = (hop as f64 / sr) as f32;
         let mut e = Engine {
             sample_rate: sr,
@@ -159,11 +169,14 @@ impl Engine {
             detector_coef: (-hop_seconds / 0.02).exp(),
             input: std::array::from_fn(|_| vec![0.0; n]),
             output: std::array::from_fn(|_| vec![0.0; 2 * n]),
-            frame: vec![C32::ZERO; n],
-            spectrum: std::array::from_fn(|_| vec![C32::ZERO; n]),
+            re: std::array::from_fn(|_| vec![0.0; n]),
+            im: std::array::from_fn(|_| vec![0.0; n]),
+            frame: vec![0.0; n],
             focus_weight: vec![1.0; bins],
             focus_cached: [Focus { hz: 0.0, amount: 0.0, q: 0.0 }; MAX_FOCUS],
             focus_cached_count: -1,
+            region: vec![0.0; bins],
+            region_key: None,
             detector: std::array::from_fn(|_| vec![0.0; bins]),
             level_db: std::array::from_fn(|_| vec![-200.0; bins]),
             wanted: std::array::from_fn(|_| vec![0.0; bins]),
@@ -172,7 +185,7 @@ impl Engine {
             scratch: vec![0.0; bins],
             env_low,
             env_high,
-            bin_band,
+            band_runs,
             seen: 0,
             primed: false,
             silent: 0,
@@ -226,7 +239,8 @@ impl Engine {
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32], s: &Settings, key: Option<(&[f32], &[f32])>) {
         let n = left.len().min(right.len());
         let keyed = key.is_some();
-        let size = self.fft_size as u64;
+        let mask = self.fft_size - 1;
+        let hop_mask = self.hop - 1;
         let settle = Self::settle_samples_for(self.sample_rate, s.release_s);
         for i in 0..n {
             // A run of exact digital silence: the key pair counts too when there is a key. Once
@@ -254,7 +268,7 @@ impl Engine {
                 self.silent = 0;
                 self.settled = false;
             }
-            let slot = (self.seen % size) as usize;
+            let slot = self.seen as usize & mask;
             self.input[0][slot] = left[i];
             self.input[1][slot] = right[i];
             let (kl, kr) = match key {
@@ -264,7 +278,7 @@ impl Engine {
             self.input[2][slot] = kl;
             self.input[3][slot] = kr;
             self.seen += 1;
-            if self.seen.is_multiple_of(self.hop as u64) {
+            if self.seen as usize & hop_mask == 0 {
                 self.process_frame(keyed, s);
             }
             let emit = self.seen as i64 - 1 - self.latency() as i64;
@@ -278,7 +292,7 @@ impl Engine {
             return 0.0;
         }
         let ring = &mut self.output[ch];
-        let idx = (t as u64 % ring.len() as u64) as usize;
+        let idx = t as usize & (ring.len() - 1);
         let v = ring[idx];
         ring[idx] = 0.0;
         v
@@ -286,49 +300,92 @@ impl Engine {
 
     fn analyse(&mut self, ch: usize) {
         let n = self.fft_size;
+        let mask = n - 1;
         let start = self.seen as i64 - n as i64;
-        for i in 0..n {
-            let t = start + i as i64;
-            let x = if t >= 0 { self.input[ch][(t as u64 % n as u64) as usize] } else { 0.0 };
-            self.spectrum[ch][i] = C32::new(x * self.window[i], 0.0);
+        let (input, window) = (&self.input[ch][..n], &self.window[..n]);
+        let (re, im) = (&mut self.re[ch][..n], &mut self.im[ch][..n]);
+        // Slot `i` of the rows takes frame sample `rev[i]`, as eq-core's swaps leave it.
+        for ((r, i), &from) in re.iter_mut().zip(im.iter_mut()).zip(self.fft.rev()) {
+            let j = from as usize;
+            let t = start + j as i64;
+            let x = if t >= 0 { input[t as usize & mask] } else { 0.0 };
+            *r = x * window[j];
+            *i = 0.0;
         }
-        self.fft.forward(&mut self.spectrum[ch]);
+        self.fft.forward_rows(re, im);
     }
 
+    // `*r = product + *r` on purpose: the reference's operand order (it picks which of two NaNs
+    // survives), not `*r += product`.
+    #[allow(clippy::assign_op_pattern)]
     fn add_frame(&mut self, ch: usize) {
         let n = self.fft_size;
-        self.frame.copy_from_slice(&self.spectrum[ch]);
-        self.fft.inverse(&mut self.frame);
+        let bins = self.bins;
+        self.fft.inverse_real(&self.re[ch][..bins], &self.im[ch][..bins], &mut self.frame);
         let start = self.seen as i64 - n as i64;
         let ring = &mut self.output[ch];
-        let rs = ring.len() as u64;
-        for i in 0..n {
-            let t = start + i as i64;
-            if t < 0 {
-                continue;
+        let ring_mask = ring.len() - 1;
+        // `start` is a multiple of the hop (frames end on hops, the size is whole hops), so the
+        // hop position of `t = start + i` is that of `i`.
+        let hop_mask = self.hop - 1;
+        if start >= 0 {
+            // The ring is twice the frame: the frame's place in it wraps at most once.
+            let at = start as usize & ring_mask;
+            let first = (ring.len() - at).min(n);
+            // Product first, as the reference's `*r = product + *r`: the order decides which of two
+            // NaNs comes out.
+            let (low, high) = ring.split_at_mut(at);
+            let (head, tail) = (&mut high[..first], &mut low[..n - first]);
+            for (i, r) in head.iter_mut().chain(tail.iter_mut()).enumerate() {
+                *r = self.frame[i] * self.window[i] * self.hop_scale[i & hop_mask] + *r;
             }
-            ring[(t as u64 % rs) as usize] += self.frame[i].re * self.window[i] * self.hop_scale[(t as u64 % self.hop as u64) as usize];
+        } else {
+            for i in 0..n {
+                let t = start + i as i64;
+                if t < 0 {
+                    continue;
+                }
+                let r = &mut ring[t as usize & ring_mask];
+                *r = self.frame[i] * self.window[i] * self.hop_scale[i & hop_mask] + *r;
+            }
         }
     }
 
+    /// `l.add(r).scale(0.5)` and `l.sub(r).scale(0.5)` per bin.
     fn apply_mid_side(&mut self, a: usize, b: usize) {
-        for k in 0..self.bins {
-            let (l, r) = (self.spectrum[a][k], self.spectrum[b][k]);
-            self.spectrum[a][k] = l.add(r).scale(0.5);
-            self.spectrum[b][k] = l.sub(r).scale(0.5);
+        let bins = self.bins;
+        for rows in [&mut self.re, &mut self.im] {
+            let (x, y) = rows.split_at_mut(b);
+            for (l, r) in x[a][..bins].iter_mut().zip(y[0][..bins].iter_mut()) {
+                (*l, *r) = ((*l + *r) * 0.5, (*l - *r) * 0.5);
+            }
         }
     }
 
+    /// `m.add(s)` and `m.sub(s)` per bin (the mirror image above follows in `add_frame`).
     fn apply_left_right(&mut self) {
-        let n = self.fft_size;
-        for k in 0..self.bins {
-            let (m, s) = (self.spectrum[0][k], self.spectrum[1][k]);
-            self.spectrum[0][k] = m.add(s);
-            self.spectrum[1][k] = m.sub(s);
-            if k > 0 && k < n / 2 {
-                self.spectrum[0][n - k] = self.spectrum[0][k].conj();
-                self.spectrum[1][n - k] = self.spectrum[1][k].conj();
+        let bins = self.bins;
+        for rows in [&mut self.re, &mut self.im] {
+            let (x, y) = rows.split_at_mut(1);
+            for (m, s) in x[0][..bins].iter_mut().zip(y[0][..bins].iter_mut()) {
+                (*m, *s) = (*m + *s, *m - *s);
             }
+        }
+    }
+
+    /// The region factor of every bin for this centre and half width, worked out again only when
+    /// they change.
+    fn update_region(&mut self, centre: f32, half_width: f32) {
+        let key = (centre.to_bits(), half_width.to_bits());
+        if self.region_key == Some(key) {
+            return;
+        }
+        self.region_key = Some(key);
+        let n = self.fft_size;
+        for (k, region) in self.region.iter_mut().enumerate().skip(1) {
+            let hz = (k as f64 * self.sample_rate / n as f64) as f32;
+            let distance = (hz.max(1.0) / centre).log2().abs();
+            *region = if distance <= half_width { 1.0 } else { (1.0 - (distance - half_width) * 2.0).max(0.0) };
         }
     }
 
@@ -360,7 +417,6 @@ impl Engine {
     }
 
     fn process_frame(&mut self, keyed: bool, s: &Settings) {
-        let n = self.fft_size;
         let bins = self.bins;
         for ch in 0..2 {
             self.analyse(ch);
@@ -385,17 +441,32 @@ impl Engine {
         let half_width = s.width_octaves.max(0.05) * 0.5;
         let centre = s.centre_hz.clamp(20.0, 20000.0);
         let spread = 2f64.powf(0.5 * (0.4 + (0.03 - 0.4) * sharpness as f64)) - 1.0;
+        self.update_region(centre, half_width);
 
         for ch in 0..2 {
             let src = if keyed { 2 + ch } else { ch };
-            self.prefix[0] = 0.0;
-            for k in 0..bins {
-                let m = self.spectrum[src][k].abs() * self.magnitude_scale;
+            let (re, im) = (&self.re[src][..bins], &self.im[src][..bins]);
+            for ((p, &r), &i) in self.detector[ch][..bins].iter_mut().zip(re).zip(im) {
+                // `C32::abs`
+                let m = r.hypot(i) * self.magnitude_scale;
                 let inst = m * m;
-                let p = &mut self.detector[ch][k];
                 *p = if self.primed { inst + (*p - inst) * self.detector_coef } else { inst };
-                self.level_db[ch][k] = 10.0 * (*p + 1.0e-20).log10();
-                self.prefix[k + 1] = self.prefix[k] + self.level_db[ch][k] as f64;
+            }
+            if depth <= 0.0 {
+                // No bin is cut (`excess > 0.0 && depth > 0.0` never holds): every `cut` is +0,
+                // the averages of +0 are +0, so `wanted` is +0 throughout. The levels and the
+                // sums behind them are worked out anew every frame and used for nothing else.
+                self.wanted[ch].fill(0.0);
+                continue;
+            }
+            // `prefix[k + 1] = prefix[k] + x[k]` from `prefix[0] = 0.0`, the sum kept in a register.
+            self.prefix[0] = 0.0;
+            let mut sum = 0.0f64;
+            let levels = self.level_db[ch][..bins].iter_mut().zip(&self.detector[ch][..bins]);
+            for ((level, &p), prefix) in levels.zip(self.prefix[1..=bins].iter_mut()) {
+                *level = 10.0 * (p + 1.0e-20).log10();
+                sum += *level as f64;
+                *prefix = sum;
             }
             for k in 1..bins {
                 let (lo, hi) = (self.env_low[k], self.env_high[k]);
@@ -403,8 +474,11 @@ impl Engine {
             }
             self.scratch[0] = self.scratch[1];
             self.prefix[0] = 0.0;
-            for k in 0..bins {
-                self.prefix[k + 1] = self.prefix[k] + self.level_db[ch][k].min(self.scratch[k] + 2.0) as f64;
+            let mut sum = 0.0f64;
+            let levels = self.level_db[ch][..bins].iter().zip(&self.scratch[..bins]);
+            for ((&level, &around), prefix) in levels.zip(self.prefix[1..=bins].iter_mut()) {
+                sum += level.min(around + 2.0) as f64;
+                *prefix = sum;
             }
             self.wanted[ch][0] = 0.0;
             for k in 1..bins {
@@ -417,17 +491,17 @@ impl Engine {
                 let mut cut = 0.0f32;
                 if excess > 0.0 && depth > 0.0 {
                     cut = if s.hard { (ratio * excess).min(40.0) } else { ceiling * (ratio * excess / ceiling).tanh() };
-                    let hz = (k as f64 * self.sample_rate / n as f64) as f32;
-                    let distance = (hz.max(1.0) / centre).log2().abs();
-                    let region = if distance <= half_width { 1.0 } else { (1.0 - (distance - half_width) * 2.0).max(0.0) };
+                    let region = self.region[k];
                     let audible = ((level - s.floor_db) * 0.1).clamp(0.0, 1.0);
                     cut = (cut * region * audible * self.focus_weight[k]).min(40.0);
                 }
                 self.wanted[ch][k] = cut;
             }
             self.prefix[0] = 0.0;
-            for k in 0..bins {
-                self.prefix[k + 1] = self.prefix[k] + self.wanted[ch][k] as f64;
+            let mut sum = 0.0f64;
+            for (&w, prefix) in self.wanted[ch][..bins].iter().zip(self.prefix[1..=bins].iter_mut()) {
+                sum += w as f64;
+                *prefix = sum;
             }
             for k in 1..bins {
                 let reach = ((k as f64 * spread).round() as usize).max(1);
@@ -442,10 +516,11 @@ impl Engine {
 
         if s.link > 0.0 {
             let link = s.link.min(1.0);
-            for k in 1..bins {
-                let deeper = self.wanted[0][k].max(self.wanted[1][k]);
-                self.wanted[0][k] += (deeper - self.wanted[0][k]) * link;
-                self.wanted[1][k] += (deeper - self.wanted[1][k]) * link;
+            let (w0, w1) = self.wanted.split_at_mut(1);
+            for (a, b) in w0[0][1..bins].iter_mut().zip(w1[0][1..bins].iter_mut()) {
+                let deeper = a.max(*b);
+                *a += (deeper - *a) * link;
+                *b += (deeper - *b) * link;
             }
         }
 
@@ -454,22 +529,28 @@ impl Engine {
         let mix = s.mix.clamp(0.0, 1.0);
         let mut shown = [[0.0f32; DISPLAY_BANDS]; 2];
         for (ch, sh) in shown.iter_mut().enumerate() {
-            for k in 0..bins {
-                let target = self.wanted[ch][k];
-                let cur = &mut self.reduction[ch][k];
+            // Three passes over the bins, each bin's operations in their order: the follower, the
+            // cut gain (into `scratch`), the gain applied.
+            for (cur, &target) in self.reduction[ch][..bins].iter_mut().zip(&self.wanted[ch][..bins]) {
                 let coef = if target > *cur { attack_coef } else { release_coef };
                 *cur = target + (*cur - target) * coef;
-                let cut_gain = (-0.115129255 * *cur).exp();
+            }
+            for (g, &cur) in self.scratch[..bins].iter_mut().zip(&self.reduction[ch][..bins]) {
+                // `exp` of a zero of either sign is exactly 1.
+                *g = if cur == 0.0 { 1.0 } else { (-0.115129255 * cur).exp() };
+            }
+            let rows = self.re[ch][..bins].iter_mut().zip(self.im[ch][..bins].iter_mut());
+            for (&cut_gain, (re, im)) in self.scratch[..bins].iter().zip(rows) {
                 let gain = if s.delta { 1.0 - cut_gain } else { 1.0 + (cut_gain - 1.0) * mix };
-                self.spectrum[ch][k] = self.spectrum[ch][k].scale(gain);
-                if k > 0 && k < n / 2 {
-                    self.spectrum[ch][n - k] = self.spectrum[ch][k].conj();
-                }
-                let band = self.bin_band[k];
-                if band >= 0 {
-                    let b = band as usize;
-                    sh[b] = sh[b].max(*cur);
-                }
+                // `scale(gain)`; the bins above are their mirror image (see `add_frame`)
+                *re *= gain;
+                *im *= gain;
+            }
+            // `sh[band] = sh[band].max(cur)` bin by bin, the band's value held in a register over
+            // its run.
+            let cur = &self.reduction[ch];
+            for &(b, lo, hi) in &self.band_runs {
+                sh[b] = cur[lo..hi].iter().fold(sh[b], |m, &c| m.max(c));
             }
         }
         if s.mid_side {
@@ -479,20 +560,34 @@ impl Engine {
             self.add_frame(ch);
         }
         for (ch, sh) in shown.iter_mut().enumerate() {
+            // Bin by bin, a bin of the band before it changes nothing (an empty fill, the same
+            // `last`): the runs' first bins do all the work.
             let mut last = 0.0f32;
             let mut last_band: i32 = -1;
-            for k in 1..bins {
-                let band = self.bin_band[k];
-                if band < 0 {
-                    continue;
-                }
+            for &(b, _, _) in &self.band_runs {
+                let band = b as i32;
                 for fill in (last_band + 1)..band {
-                    sh[fill as usize] = last.max(sh[band as usize]);
+                    sh[fill as usize] = last.max(sh[b]);
                 }
-                last = sh[band as usize];
+                last = sh[b];
                 last_band = band;
             }
             self.display[ch] = *sh;
         }
     }
+}
+
+/// The bins `1..` with a readout band (`band >= 0`) as runs of one band, in bin order.
+fn band_runs(bin_band: &[i32]) -> Vec<(usize, usize, usize)> {
+    let mut runs: Vec<(usize, usize, usize)> = Vec::new();
+    for (k, &band) in bin_band.iter().enumerate().skip(1) {
+        if band < 0 {
+            continue;
+        }
+        match runs.last_mut() {
+            Some(last) if last.0 == band as usize && last.2 == k => last.2 = k + 1,
+            _ => runs.push((band as usize, k, k + 1)),
+        }
+    }
+    runs
 }

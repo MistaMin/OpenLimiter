@@ -14,8 +14,10 @@
 //! the key's own signal is heard through it. It needs the Sidechain switch on and a key.
 
 #![allow(clippy::excessive_precision)]
+#![deny(unsafe_code)]
 
 pub mod engine;
+mod fft;
 
 use engine::{display_band_hz, Engine, Focus, Settings, DISPLAY_BANDS};
 use olm_api::{Kind, Meters, Module, ParamDesc};

@@ -360,11 +360,24 @@ pub(super) fn aac_fdk_readback() -> u8 {
 }
 
 pub(super) fn known_cell(codec: usize, bitrate: u32) -> bool {
-    PROBE.known.load(std::sync::atomic::Ordering::Acquire) & (1 << cell(codec, bitrate)) != 0
+    known_bit(cell_bit(codec, bitrate))
 }
 
 pub(super) fn available_cell(codec: usize, bitrate: u32) -> bool {
-    PROBE.available.load(std::sync::atomic::Ordering::Acquire) & (1 << cell(codec, bitrate)) != 0
+    available_bit(cell_bit(codec, bitrate))
+}
+
+/// The probe's bit of a codec and rate: what `known_cell` and `available_cell` test.
+pub(super) fn cell_bit(codec: usize, bitrate: u32) -> u32 {
+    1 << cell(codec, bitrate)
+}
+
+pub(super) fn known_bit(bit: u32) -> bool {
+    PROBE.known.load(std::sync::atomic::Ordering::Acquire) & bit != 0
+}
+
+pub(super) fn available_bit(bit: u32) -> bool {
+    PROBE.available.load(std::sync::atomic::Ordering::Acquire) & bit != 0
 }
 
 /// The mask of a row with `rates` answered cells. The shift is only taken below the width of the

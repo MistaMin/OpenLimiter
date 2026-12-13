@@ -126,19 +126,23 @@ impl Worker {
     }
 
     pub(crate) fn expects_output(&self, codec: usize, bitrate: u32, generation: u64) -> bool {
+        self.expects(codec, codec::cell_bit(codec, bitrate), generation)
+    }
+
+    /// `expects_output` with the probe's bit of the codec and rate given (`codec::cell_bit`).
+    pub(crate) fn expects(&self, codec: usize, bit: u32, generation: u64) -> bool {
         codec::supported(codec)
             && self.shared.failed.load(Acquire) != generation
-            && codec::known_cell(codec, bitrate)
-            && codec::available_cell(codec, bitrate)
+            && codec::known_bit(bit)
+            && codec::available_bit(bit)
     }
 
     /// The codec and rate are known to be on this machine and this stream has not failed: a
     /// frame that does not come is late. While the worker is still finding out what the machine
-    /// has, nothing is late yet.
-    pub(crate) fn owes_output(&self, codec: usize, bitrate: u32, generation: u64) -> bool {
-        self.shared.failed.load(Acquire) != generation
-            && codec::known_cell(codec, bitrate)
-            && codec::available_cell(codec, bitrate)
+    /// has, nothing is late yet. `bit` is the probe's bit of the
+    /// codec and rate (`codec::cell_bit`).
+    pub(crate) fn owes(&self, bit: u32, generation: u64) -> bool {
+        self.shared.failed.load(Acquire) != generation && codec::known_bit(bit) && codec::available_bit(bit)
     }
 
     pub(crate) fn discard_stale(&mut self, generation: u64) {
@@ -163,7 +167,7 @@ impl Worker {
         generation: u64,
         position: u64,
         codec: usize,
-        bitrate: u32,
+        bit: u32,
         deadline: Option<Instant>,
         budget: &mut usize,
     ) -> Option<Decoded> {
@@ -186,7 +190,9 @@ impl Worker {
             if let Some(packet) = self.output.pop() {
                 *budget -= 1;
                 self.pending = Some(packet);
-            } else if !self.expects_output(codec, bitrate, generation) || !wait(deadline) {
+            } else if deadline.is_none() || !self.expects(codec, bit, generation) || !wait(deadline) {
+                // Without a deadline `wait` gives up at once: nothing is waited for whatever the
+                // codec's state, so it is not read.
                 return None;
             }
         }
