@@ -461,7 +461,13 @@ fn fir_run<const UP: bool>(taps: &[Tap], bufs: [&[f32]; 2], base: usize, n: usiz
     while k < n {
         let mut acc = 0.0f32;
         for &(p, back, h) in taps {
-            acc += h * bufs[p][base + k - back];
+            let p = h * bufs[p][base + k - back];
+            // the order of the lanes above (see there)
+            #[cfg(target_arch = "x86_64")]
+            let s = if UP || cfg!(debug_assertions) { crate::lanes4::add_first(p, acc) } else { crate::lanes4::add_first(acc, p) };
+            #[cfg(not(target_arch = "x86_64"))]
+            let s = crate::lanes4::add_first(acc, p);
+            acc = s;
         }
         put(k, acc);
         k += 1;
