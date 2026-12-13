@@ -13,7 +13,7 @@
 //! same up/down chain with nothing in between, so they match the wet path in magnitude and phase,
 //! not only in nominal delay.
 
-use crate::lanes4::{F32x4, Mask4};
+use crate::lanes4::{add_first, F32x4, Mask4};
 use std::f64::consts::PI;
 
 /// Oversampling factor choice.
@@ -322,12 +322,12 @@ fn allpass4(coef: &[F32x4], on: &[Mask4], state: &mut [F32x4], full: usize, mut 
     let (cf, cp) = coef.split_at(full);
     let (sf, sp) = state.split_at_mut(full);
     for (a, s) in cf.iter().zip(sf.iter_mut()) {
-        let y = a.mul(x).add(*s);
+        let y = a.mul(x).add_first(*s);
         *s = x.sub(a.mul(y));
         x = y;
     }
     for ((a, m), s) in cp.iter().zip(&on[full..]).zip(sp.iter_mut()) {
-        let y = a.mul(x).add(*s);
+        let y = a.mul(x).add_first(*s);
         let ns = x.sub(a.mul(y));
         *s = ns.pick(*m, *s);
         x = y.pick(*m, x);
@@ -380,9 +380,15 @@ impl IirStage {
             for i in 0..n {
                 let x = [input[0][2 * i], input[0][2 * i + 1], input[1][2 * i], input[1][2 * i + 1]];
                 let y = allpass4(c, m, s, full, F32x4::from_array(x)).to_array();
-                o0[i] = (dd[0] + y[0]) * 0.5;
+                // The reference's optimised build added `direct + delayed` (its source said the reverse,
+                // which its debug build kept on aarch64): where both are NaN, that picks which one is heard.
+                #[cfg(any(not(debug_assertions), target_arch = "x86_64"))]
+                let (v0, v1) = (add_first(y[0], dd[0]), add_first(y[2], dd[1]));
+                #[cfg(all(debug_assertions, not(target_arch = "x86_64")))]
+                let (v0, v1) = (dd[0] + y[0], dd[1] + y[2]);
+                o0[i] = v0 * 0.5;
                 dd[0] = y[1];
-                o1[i] = (dd[1] + y[2]) * 0.5;
+                o1[i] = v1 * 0.5;
                 dd[1] = y[3];
             }
         });
@@ -401,13 +407,21 @@ type Tap = (usize, usize, f32);
 /// on: output `k` reads `bufs[phase][base + k - back]`. Each output is one lane and keeps the
 /// scalar sum's order (newest tap first, as the taps are listed).
 #[inline(always)]
-fn fir_lanes<const V: usize>(taps: &[Tap], bufs: [&[f32]; 2], base: usize) -> [[f32; 4]; V] {
+fn fir_lanes<const V: usize, const UP: bool>(taps: &[Tap], bufs: [&[f32]; 2], base: usize) -> [[f32; 4]; V] {
     let mut acc = [F32x4::splat(0.0); V];
     for &(p, back, h) in taps {
         let hv = F32x4::splat(h);
         let src = &bufs[p][base - back..base - back + 4 * V];
         for (v, a) in acc.iter_mut().enumerate() {
-            *a = a.add(hv.mul(F32x4::load(&src[4 * v..])));
+            let p = hv.mul(F32x4::load(&src[4 * v..]));
+            // Where both are NaN the sum keeps the NaN the reference build kept: the running
+            // sum's on aarch64; on x86_64 the product's in the up stage and the sum's in the down
+            // stage (the order its two scalar loops were compiled in).
+            #[cfg(target_arch = "x86_64")]
+            let s = if UP || cfg!(debug_assertions) { p.add_first(*a) } else { a.add_first(p) };
+            #[cfg(not(target_arch = "x86_64"))]
+            let s = a.add(p);
+            *a = s;
         }
     }
     // a plain loop: `array::map` here was left out of line in some builds, inside the FIR loop
@@ -420,10 +434,10 @@ fn fir_lanes<const V: usize>(taps: &[Tap], bufs: [&[f32]; 2], base: usize) -> [[
 
 /// [`fir_lanes`] over `n` outputs from `base`, written by `put(k, value)`.
 #[inline(always)]
-fn fir_run(taps: &[Tap], bufs: [&[f32]; 2], base: usize, n: usize, mut put: impl FnMut(usize, f32)) {
+fn fir_run<const UP: bool>(taps: &[Tap], bufs: [&[f32]; 2], base: usize, n: usize, mut put: impl FnMut(usize, f32)) {
     let mut k = 0;
     while k + 32 <= n {
-        for (v, a) in fir_lanes::<8>(taps, bufs, base + k).iter().enumerate() {
+        for (v, a) in fir_lanes::<8, UP>(taps, bufs, base + k).iter().enumerate() {
             for (j, &y) in a.iter().enumerate() {
                 put(k + 4 * v + j, y);
             }
@@ -431,7 +445,7 @@ fn fir_run(taps: &[Tap], bufs: [&[f32]; 2], base: usize, n: usize, mut put: impl
         k += 32;
     }
     while k + 16 <= n {
-        for (v, a) in fir_lanes::<4>(taps, bufs, base + k).iter().enumerate() {
+        for (v, a) in fir_lanes::<4, UP>(taps, bufs, base + k).iter().enumerate() {
             for (j, &y) in a.iter().enumerate() {
                 put(k + 4 * v + j, y);
             }
@@ -439,7 +453,7 @@ fn fir_run(taps: &[Tap], bufs: [&[f32]; 2], base: usize, n: usize, mut put: impl
         k += 16;
     }
     while k + 4 <= n {
-        for (j, &y) in fir_lanes::<1>(taps, bufs, base + k)[0].iter().enumerate() {
+        for (j, &y) in fir_lanes::<1, UP>(taps, bufs, base + k)[0].iter().enumerate() {
             put(k + j, y);
         }
         k += 4;
@@ -513,7 +527,7 @@ impl FirStage {
             let n = chunk.len();
             buf[hh..hh + n].copy_from_slice(chunk);
             let o = &mut out[2 * c * FIR_CHUNK..2 * (c * FIR_CHUNK + n)];
-            fir_run(&self.up_taps, [buf.as_slice(), buf.as_slice()], hh, n, |k, y| o[2 * k] = y);
+            fir_run::<true>(&self.up_taps, [buf.as_slice(), buf.as_slice()], hh, n, |k, y| o[2 * k] = y);
             for k in 0..n {
                 o[2 * k + 1] = buf[hh + k - self.up_centre];
             }
@@ -531,7 +545,7 @@ impl FirStage {
                 e[hd + k] = inp[2 * k];
                 o[hd + k] = inp[2 * k + 1];
             }
-            fir_run(&self.down_taps, [e.as_slice(), o.as_slice()], hd, n, |k, y| oc[k] = y);
+            fir_run::<false>(&self.down_taps, [e.as_slice(), o.as_slice()], hd, n, |k, y| oc[k] = y);
             e.copy_within(n..n + hd, 0);
             o.copy_within(n..n + hd, 0);
         }

@@ -47,6 +47,12 @@ mod imp {
             // SAFETY: NEON is part of every aarch64 target.
             unsafe { Self(vaddq_f32(self.0, o.0)) }
         }
+        /// `self + o` where a NaN in both lanes must come from `self` as in the scalar code this
+        /// replaced: on aarch64 the NEON add gives that already (the strict tests check it).
+        #[inline(always)]
+        pub fn add_first(self, o: Self) -> Self {
+            self.add(o)
+        }
         #[inline(always)]
         pub fn sub(self, o: Self) -> Self {
             // SAFETY: NEON is part of every aarch64 target.
@@ -114,6 +120,11 @@ mod imp {
         pub fn add(self, o: Self) -> Self {
             self.zip(o, |a, b| a + b)
         }
+        /// `self + o` per lane with `self` first in each machine add (see [`super::add_first`]).
+        #[inline(always)]
+        pub fn add_first(self, o: Self) -> Self {
+            self.zip(o, super::add_first)
+        }
         #[inline(always)]
         pub fn sub(self, o: Self) -> Self {
             self.zip(o, |a, b| a - b)
@@ -141,3 +152,29 @@ mod imp {
 }
 
 pub use imp::{F32x4, Mask4};
+
+/// `a + b` with `a` as the first operand of the machine add, whatever the compiler would prefer:
+/// where both are NaN the result is `a`'s NaN (quieted). Plain `+` is commutative to the compiler,
+/// which then picks either NaN. Equal to `a + b` in every other bit.
+#[inline(always)]
+pub fn add_first(a: f32, b: f32) -> f32 {
+    #[cfg(target_arch = "aarch64")]
+    {
+        let r: f32;
+        // SAFETY: one scalar add on registers; no memory, stack or flags touched.
+        unsafe { core::arch::asm!("fadd {r:s}, {a:s}, {b:s}", r = lateout(vreg) r, a = in(vreg) a, b = in(vreg) b, options(pure, nomem, nostack, preserves_flags)) };
+        r
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        let mut r = a;
+        // SAFETY: one SSE scalar add on registers (SSE is part of every x86_64 target); no
+        // memory, stack or flags touched.
+        unsafe { core::arch::asm!("addss {r}, {b}", r = inout(xmm_reg) r, b = in(xmm_reg) b, options(pure, nomem, nostack, preserves_flags)) };
+        r
+    }
+    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+    {
+        a + b
+    }
+}
