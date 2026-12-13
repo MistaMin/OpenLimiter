@@ -277,7 +277,7 @@ fn decimate8(w: &[[f64; 2]; DWIN], hd: &[[f64; DW]; DWIN]) -> [F64x2; DW] {
     // head: the newest entries reach only the later outputs (output q: its first 4 q terms)
     for (q, dq) in d.iter_mut().enumerate().skip(1) {
         for j in (OS_TAPS..OS_TAPS + 4 * q).rev() {
-            *dq = dq.acc(F64x2::from_array(w[j]), hd[j][q]);
+            *dq = dq.acc_dec(F64x2::from_array(w[j]), hd[j][q]);
         }
     }
     // body: every output
@@ -285,13 +285,13 @@ fn decimate8(w: &[[f64; 2]; DWIN], hd: &[[f64; DW]; DWIN]) -> [F64x2; DW] {
         let v = F64x2::from_array(w[j]);
         let c = &hd[j];
         for q in 0..DW {
-            d[q] = d[q].acc(v, c[q]);
+            d[q] = d[q].acc_dec(v, c[q]);
         }
     }
     // tail: the oldest entries reach only the earlier outputs (output q: its last 4 (DW-1-q) terms)
     for (q, dq) in d.iter_mut().enumerate().take(DW - 1) {
         for j in (4 * q..4 * (DW - 1)).rev() {
-            *dq = dq.acc(F64x2::from_array(w[j]), hd[j][q]);
+            *dq = dq.acc_dec(F64x2::from_array(w[j]), hd[j][q]);
         }
     }
     d
@@ -424,7 +424,7 @@ impl Os {
             let mut d = [F64x2::zero(); 4];
             for (k, &hk) in h.iter().enumerate() {
                 for (q, dq) in d.iter_mut().enumerate() {
-                    *dq = dq.acc(F64x2::from_array(w[OS_TAPS - 1 - k + 4 * q]), hk);
+                    *dq = dq.acc_dec(F64x2::from_array(w[OS_TAPS - 1 - k + 4 * q]), hk);
                 }
             }
             for (q, dq) in d.iter().enumerate() {
@@ -436,7 +436,7 @@ impl Os {
             let Ok(w) = <&[[f64; 2]; OS_TAPS]>::try_from(&self.z[4 * i..4 * i + OS_TAPS]) else { return };
             let mut d = F64x2::zero();
             for (k, &hk) in h.iter().enumerate() {
-                d = d.acc(F64x2::from_array(w[OS_TAPS - 1 - k]), hk);
+                d = d.acc_dec(F64x2::from_array(w[OS_TAPS - 1 - k]), hk);
             }
             out[i] = d.to_array();
             i += 1;

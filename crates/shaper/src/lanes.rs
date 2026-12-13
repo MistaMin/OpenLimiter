@@ -83,6 +83,29 @@ mod imp {
         pub fn add(self, o: Self) -> Self {
             Self([self.0[0] + o.0[0], self.0[1] + o.0[1]])
         }
+        /// `self + o` with `self` as the first operand of the machine add, whatever the
+        /// compiler would prefer: where both are NaN the result is `self`'s NaN (quieted).
+        #[inline(always)]
+        pub fn add_first(self, o: Self) -> Self {
+            #[cfg(target_arch = "x86_64")]
+            {
+                use core::arch::x86_64::{_mm_loadu_pd, _mm_storeu_pd};
+                let mut r = [0.0f64; 2];
+                // SAFETY: SSE2 is part of every x86_64 target; the loads and the store read and
+                // write two f64 arrays of this function; the asm is one add on registers.
+                unsafe {
+                    let mut a = _mm_loadu_pd(self.0.as_ptr());
+                    let b = _mm_loadu_pd(o.0.as_ptr());
+                    core::arch::asm!("addpd {a}, {b}", a = inout(xmm_reg) a, b = in(xmm_reg) b, options(pure, nomem, nostack, preserves_flags));
+                    _mm_storeu_pd(r.as_mut_ptr(), a);
+                }
+                Self(r)
+            }
+            #[cfg(not(target_arch = "x86_64"))]
+            {
+                self.add(o)
+            }
+        }
         #[inline(always)]
         pub fn div(self, o: Self) -> Self {
             Self([self.0[0] / o.0[0], self.0[1] / o.0[1]])
@@ -101,10 +124,23 @@ impl F64x2 {
     pub fn zero() -> Self {
         Self::splat(0.0)
     }
-    /// `self + a * s`: the product rounded, then the sum rounded (never fused).
+    /// `self + a * s`: the product rounded, then the sum rounded (never fused). Where both are
+    /// NaN, the sum's NaN wins, as in the reference build's interpolator.
     #[inline(always)]
     pub fn acc(self, a: Self, s: f64) -> Self {
-        self.add(a.mul_s(s))
+        #[cfg(target_arch = "aarch64")]
+        return self.add(a.mul_s(s));
+        #[cfg(not(target_arch = "aarch64"))]
+        return self.add_first(a.mul_s(s));
+    }
+    /// [`Self::acc`] for the decimator: the reference's optimised x86_64 build added its
+    /// product first (its source order otherwise), so where both are NaN the product's wins there.
+    #[inline(always)]
+    pub fn acc_dec(self, a: Self, s: f64) -> Self {
+        #[cfg(target_arch = "aarch64")]
+        return self.add(a.mul_s(s));
+        #[cfg(not(target_arch = "aarch64"))]
+        return if cfg!(all(target_arch = "x86_64", not(debug_assertions))) { a.mul_s(s).add_first(self) } else { self.add_first(a.mul_s(s)) };
     }
 }
 
