@@ -21,7 +21,7 @@ mod shared;
 
 use chain::Chain;
 use limiter::{make_kernel, max_abs, true_peaks, Limiter, Settings, PHASES, TAPS};
-use loudness::Loudness;
+use loudness::{add_first, Loudness};
 use shared::{Entry, Loud, HIST_RATE, LOUD_RATE};
 use olm_api::{Kind, Meters, Module, ParamDesc};
 use std::sync::{Arc, LazyLock};
@@ -405,11 +405,17 @@ impl Taps {
             *slot = slot.max(p);
         }
         if point == 1 {
+            // Where the sum and the square are both NaN, the one the reference build kept: it
+            // added the square first, except in the optimised x86_64 stereo path and in
+            // unoptimised aarch64 builds (the source's `sum += square`).
+            let x86 = cfg!(target_arch = "x86_64");
+            let square_first = if cfg!(debug_assertions) { x86 } else { !(stereo && x86) };
+            let add = |sum: f64, sq: f64| if square_first { add_first(sq, sum) } else { add_first(sum, sq) };
             let [mut a, mut b] = self.sq;
             for (&l, &r) in left.iter().zip(right) {
-                a += f64::from(l) * f64::from(l);
+                a = add(a, f64::from(l) * f64::from(l));
                 let r = if stereo { r } else { l };
-                b += f64::from(r) * f64::from(r);
+                b = add(b, f64::from(r) * f64::from(r));
             }
             self.sq = [a, b];
         }
