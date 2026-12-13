@@ -1178,7 +1178,10 @@ impl WallLimiter {
         self.guard.k_release = pole(t.strict_release_ms, sr);
         self.guard_limit = self.ceiling * db_to_lin(-t.strict_margin_db);
         // Samples already in the strict stage's window were held against the former limit.
-        self.guard.quiet = self.guard_limit / self.guard.reach;
+        // The bound's proof (`Guard::prepare`) needs q * W * 2^-18 > 2^-142, a limit of about
+        // 2.2e-37 and up (3.6e-30 with flush-to-zero). The ceiling gives 0.0316 at least; only the
+        // fitting margin goes lower, and under 1e-20 every sum is worked (no magnitude is at most -1).
+        self.guard.quiet = if self.guard_limit >= 1.0e-20 { self.guard_limit / self.guard.reach } else { -1.0 };
         self.guard.hot = GRD_HOT;
         if structural {
             self.clear_state();
