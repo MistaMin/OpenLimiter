@@ -5,7 +5,13 @@
 //! residual r(x) = f(x) - slope * x only, so the linear part stays unaveraged: with all four
 //! harmonics at 0 % the stage returns its input bit for bit.
 
+use crate::lanes4::{add_first, add_first_f64};
 use std::sync::OnceLock;
+
+/// The reference's optimised x86_64 build added the rail stage's `mean + lin` and the DC
+/// blocker's `dc_r y1 + (ins - x1)`, against its source order (which the shaper stage, every
+/// aarch64 build and every unoptimised build kept): where both are NaN, that picks the NaN.
+const SWAPPED: bool = cfg!(all(target_arch = "x86_64", not(debug_assertions)));
 
 const RAIL_SIZE: usize = 4096;
 const RAIL_MAX: f64 = 8.0;
@@ -111,7 +117,7 @@ impl ZeroDelayResidual {
     }
 
     #[inline]
-    pub fn step(&mut self, x: f64, f: f64, big_f: f64, slope: f64) -> f64 {
+    pub fn step<const MEAN_FIRST: bool>(&mut self, x: f64, f: f64, big_f: f64, slope: f64) -> f64 {
         let (lin, r, fr) = Self::parts(x, f, big_f, slope);
         if !self.primed {
             self.x1 = x;
@@ -124,7 +130,7 @@ impl ZeroDelayResidual {
         self.x1 = x;
         self.fr1 = fr;
         self.r1 = r;
-        lin + mean
+        if MEAN_FIRST { add_first_f64(mean, lin) } else { add_first_f64(lin, mean) }
     }
 
     /// The linear part, the residual and the residual's antiderivative of a sample:
@@ -136,10 +142,12 @@ impl ZeroDelayResidual {
     }
 
     /// The averaged residual from the previous sample `(x1, fr1, r1)` to `(x, fr, r)`.
+    /// Adds of two values that can both be NaN keep the reference build's operand order
+    /// (`add_first*`), so the NaN that wins is the reference's.
     #[inline(always)]
     fn mean(x1: f64, fr1: f64, r1: f64, x: f64, fr: f64, r: f64) -> f64 {
         let dx = x - x1;
-        let mut mean = 0.5 * (r + r1);
+        let mut mean = 0.5 * add_first_f64(r, r1);
         let scale = max3(1.0, x.abs(), x1.abs());
         if dx.abs() > 1.0e-5 * scale {
             mean = (fr - fr1) / dx;
@@ -147,7 +155,7 @@ impl ZeroDelayResidual {
             let hi = if r < r1 { r1 } else { r };
             let tol = (hi - lo) + 1.0e-6 * (1.0 + r.abs());
             if !(mean >= lo - tol && mean <= hi + tol) {
-                mean = 0.5 * (r + r1);
+                mean = 0.5 * add_first_f64(r, r1);
             }
         }
         mean
@@ -349,18 +357,18 @@ impl Harmonics {
             x[s] = xd;
             (lin[s], r[s], fr[s]) = ZeroDelayResidual::parts(xd, p_val, p_int, w.slope);
         }
-        Self::means(&mut self.shaper[ch], &x[..n], &fr[..n], &r[..n], &mut lin[..n]);
+        Self::means::<false>(&mut self.shaper[ch], &x[..n], &fr[..n], &r[..n], &mut lin[..n]);
         // lin now holds the shaper output
         for s in 0..n {
             let v = lin[s];
             x[s] = v;
             (lin[s], r[s], fr[s]) = ZeroDelayResidual::parts(v, rail_limit(v), rail_limit_integral(self.rail, v), 1.0);
         }
-        Self::means(&mut self.rail_adaa[ch], &x[..n], &fr[..n], &r[..n], &mut lin[..n]);
+        Self::means::<SWAPPED>(&mut self.rail_adaa[ch], &x[..n], &fr[..n], &r[..n], &mut lin[..n]);
         let (mut x1, mut y1) = (self.dc_x1[ch], self.dc_y1[ch]);
         for s in 0..n {
             let ins = lin[s] as f32;
-            let out = ins - x1 + self.dc_r * y1;
+            let out = if SWAPPED { add_first(self.dc_r * y1, ins - x1) } else { add_first(ins - x1, self.dc_r * y1) };
             x1 = ins;
             y1 = out;
             if w.active {
@@ -374,11 +382,12 @@ impl Harmonics {
     /// Adds the averaged residuals of a primed stage to `lin`, sample by sample, and leaves the
     /// stage's state at the last sample.
     #[inline(always)]
-    fn means(st: &mut ZeroDelayResidual, x: &[f64], fr: &[f64], r: &[f64], lin: &mut [f64]) {
+    fn means<const MEAN_FIRST: bool>(st: &mut ZeroDelayResidual, x: &[f64], fr: &[f64], r: &[f64], lin: &mut [f64]) {
         let n = lin.len();
-        lin[0] += ZeroDelayResidual::mean(st.x1, st.fr1, st.r1, x[0], fr[0], r[0]);
+        let add = |l: f64, m: f64| if MEAN_FIRST { add_first_f64(m, l) } else { add_first_f64(l, m) };
+        lin[0] = add(lin[0], ZeroDelayResidual::mean(st.x1, st.fr1, st.r1, x[0], fr[0], r[0]));
         for s in 1..n {
-            lin[s] += ZeroDelayResidual::mean(x[s - 1], fr[s - 1], r[s - 1], x[s], fr[s], r[s]);
+            lin[s] = add(lin[s], ZeroDelayResidual::mean(x[s - 1], fr[s - 1], r[s - 1], x[s], fr[s], r[s]));
         }
         st.x1 = x[n - 1];
         st.fr1 = fr[n - 1];
@@ -420,12 +429,13 @@ impl Harmonics {
         let (g_val, g_int) = w.g(xd);
         let p_val = xd + g_val;
         let p_int = 0.5 * xd * xd + g_int;
-        let shaped = self.shaper[ch].step(xd, p_val, p_int, slope);
+        let shaped = self.shaper[ch].step::<false>(xd, p_val, p_int, slope);
         // Kept primed while the harmonics are off so automation transitions are click-free.
         let limited =
-            self.rail_adaa[ch].step(shaped, rail_limit(shaped), rail_limit_integral(self.rail, shaped), 1.0);
+            self.rail_adaa[ch].step::<SWAPPED>(shaped, rail_limit(shaped), rail_limit_integral(self.rail, shaped), 1.0);
         let ins = limited as f32;
-        let out = ins - self.dc_x1[ch] + self.dc_r * self.dc_y1[ch];
+        let (d, m) = (ins - self.dc_x1[ch], self.dc_r * self.dc_y1[ch]);
+        let out = if SWAPPED { add_first(m, d) } else { add_first(d, m) };
         self.dc_x1[ch] = ins;
         self.dc_y1[ch] = out;
         if active {
