@@ -90,7 +90,14 @@ pub fn suite() -> Suite {
 
 /// The rows of the speed table.
 pub fn rows() -> Vec<Row<'static>> {
-    vec![("idle", Vec::new(), 1.0), ("heavy", heavy(), 1.0), ("contour", contour(), 1.0), ("idle quiet", Vec::new(), 0.1), ("heavy quiet", heavy(), 0.1)]
+    vec![
+        ("idle", Vec::new(), 1.0),
+        ("heavy", heavy(), 1.0),
+        ("contour", contour(), 1.0),
+        ("idle quiet", Vec::new(), 0.1),
+        ("heavy quiet", heavy(), 0.1),
+        ("idle strict 50 dB down", vec![(m::P_STRICT_TRUE_PEAK, 1.0)], 0.003_162_277_7),
+    ]
 }
 
 /// Rows that add one stage at a time, for the cost of each stage by difference.
@@ -172,5 +179,24 @@ pub fn cases(s: &Suite) -> Vec<Case> {
             out.push(c);
         }
     }
+    // Round 3: the strict stage on material under, at and over the bound below which its kernel
+    // sums are not worked, at every rate it is prepared for; the last case moves the ceiling
+    // (and with it the bound) while it plays.
+    let strict = [(m::P_STRICT_TRUE_PEAK, 1.0)];
+    let leveller = [(m::P_STRICT_TRUE_PEAK, 1.0), (m::P_STYLE, 1.0), (m::P_CEILING, -3.0)];
+    let rates = [22_050.0, 44_100.0, 48_000.0, 96_000.0, 192_000.0, 384_000.0];
+    for (k, sig) in [Sig::Faint, Sig::Edge, Sig::Hot, Sig::Quiet].into_iter().enumerate() {
+        for (j, rate) in rates.into_iter().enumerate() {
+            let calls = if (k + j) % 3 == 2 { Calls::Ragged } else { Calls::Fixed(BLOCKS[(k + 2 * j) % 5]) };
+            let preset: &[(usize, f32)] = if j % 2 == 0 { &strict } else { &leveller };
+            let mut c = case(&format!("strict-{sig:?}-{rate}"), rate, calls, preset, sig);
+            c.secs = if rate > 100_000.0 { 0.05 } else { 0.2 };
+            out.push(c);
+        }
+    }
+    let mut c = case("strict-Edge-moves", 48_000.0, Calls::Fixed(64), &strict, Sig::Edge);
+    c.secs = 0.5;
+    c.events = vec![(0.1, Ev::Set(m::P_CEILING, -12.0)), (0.2, Ev::Set(m::P_CEILING, -0.2)), (0.3, Ev::Reset), (0.4, Ev::Set(m::P_CEILING, -1.0))];
+    out.push(c);
     out
 }

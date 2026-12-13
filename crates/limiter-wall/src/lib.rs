@@ -161,6 +161,11 @@ const GRD_TOP_WEIGHT: f64 = 1.0;
 const GRD_FLAT: usize = 16;
 /// Strict stage: length of its gain ramp in samples at 48 kHz.
 const GRD_RAMP_48K: f64 = 48.0;
+/// Strict stage: how many of the newest samples bear on one estimate. `shape` compares, for
+/// the sample `sense` saw last, its reconstructed peak (kernel window: the samples 33 to 160
+/// back) plus the largest top-of-band value of the last `2 * TOP_SPAN + 2` senses, each of
+/// which reads the 129 samples back from its own: 65 + 128 + 1 samples in all.
+const GRD_HOT: usize = 2 * GRD_TOP_SPAN + 2 * GRD_HALF + 2;
 /// `process` works in chunks of this many samples: the input stage for all of them, then
 /// either the constant gain of a chunk in which nothing moves or sample by sample.
 const CHUNK: usize = 32;
@@ -782,6 +787,13 @@ struct Guard {
     ramp: BoxAvg,
     kernel: Bank<GRD_PHASES>,
     low_pass: Bank<1>,
+    /// While no sample of the last `GRD_HOT` is over this, the estimate `shape` compares with
+    /// the limit cannot pass it, so its kernel sums are not worked (see `prepare`).
+    quiet: f64,
+    /// The limit over `quiet` (see `prepare`).
+    reach: f64,
+    /// How many more samples the last `GRD_HOT` hold one over `quiet`.
+    hot: usize,
     y1: f64,
     y2: f64,
     k_release: f64,
@@ -839,6 +851,29 @@ impl Guard {
             *c = (*c as f64 / sum) as f32;
         }
         self.low_pass.set([low_pass.as_slice()]);
+        // The bound under which `sense` leaves out the kernel sums. With every sample of the
+        // last GRD_HOT at most q in magnitude:
+        // - a kernel sum is at most q * K, K the largest sum of magnitudes of a row: the exact
+        //   sum is at most q * K, and 128 single-precision products and at most 36 additions
+        //   deep (four partial sums of 32, then five terms) round it up by under 37 * 2^-24 of
+        //   q * K < 2^-18 of it, plus at most 128 * 2^-150 from products that underflow;
+        // - a sample of the window (the two in the peak) is at most q <= q * W, W = max(K, 1);
+        // - a top-of-band value is |x_c - low-pass|: exactly x_c (1 - c) less the other taps'
+        //   products, c the middle tap, so at most q * T, T = |1 - c| + L - |c|, L the sum of
+        //   magnitudes of the low-pass; its sum rounds by under 2^-18 of q * L and the
+        //   difference by 2^-24;
+        // so the estimate (peak as f64 + top, one more rounding of 2^-53) is under
+        // q * ((W + T) (1 + 2^-17) + (W + L) 2^-17) as long as q * W * 2^-18 > 2^-142, true
+        // for every limit the ceiling allows. With reach = (W + T) (1 + 2^-14) + (W + L) 2^-14,
+        // q = limit / reach (each sum and product here rounds by 2^-53) leaves the estimate
+        // under the limit by more than 2^-17 of it: `peak > limit` is false, and the need is
+        // exactly 1, whatever the kernel sums are. `sense` then returns 0 for the peak, which
+        // gives that same need. Held by the unit tests below at every rate.
+        let widest = kernel.iter().map(|row| row.iter().map(|v| v.abs() as f64).sum::<f64>()).fold(1.0, f64::max);
+        let low = low_pass.iter().map(|v| v.abs() as f64).sum::<f64>();
+        let mid = low_pass[GRD_HALF].abs() as f64;
+        let top = (1.0 - low_pass[GRD_HALF] as f64).abs() + (low - mid);
+        self.reach = (widest + top) * (1.0 + 1.0 / 16384.0) + (widest + low) / 16384.0;
         self.clear();
     }
     fn clear(&mut self) {
@@ -847,6 +882,7 @@ impl Guard {
         self.hold.clear();
         self.top_hold.clear();
         self.ramp.clear();
+        self.hot = 0;
         self.y1 = 1.0;
         self.y2 = 1.0;
     }
@@ -854,15 +890,21 @@ impl Guard {
         GRD_HALF + GRD_TOP_SPAN + 1 + self.delay
     }
     /// First half of a sample: into the delay lines, and what the detectors see of it, the
-    /// top-of-band magnitude and the reconstructed peak. Nothing here branches on the audio,
-    /// so the sums of one sample run beside those of the next.
+    /// top-of-band magnitude and the reconstructed peak (0 where it cannot matter). Nothing
+    /// here branches on the audio but the bound, which holds for long runs, so the sums of
+    /// one sample run beside those of the next.
     #[inline(always)]
     fn sense(&mut self, l: f32, r: f32) -> (f64, f32) {
         self.l.push(l);
         self.r.push(r);
+        // (the input is finite: the limiter's output, clamped to the ceiling)
+        self.hot = if l.abs().max(r.abs()) as f64 <= self.quiet { self.hot.saturating_sub(1) } else { GRD_HOT };
         // Top-of-band part of the sample HALF back: x - lowpass(x).
         let (ll, lr) = self.low_pass.run(self.l.window(2 * GRD_HALF + 1, 0), self.r.window(2 * GRD_HALF + 1, 0));
         let top = (self.l.at(GRD_HALF) - ll[0]).abs().max((self.r.at(GRD_HALF) - lr[0]).abs()) as f64;
+        if self.hot == 0 {
+            return (top, 0.0);
+        }
         // Interval between samples m and m+1, m = now - HALF - TOP_SPAN - 1.
         let shift = GRD_TOP_SPAN + 1;
         let mut peak = self.l.at(GRD_HALF + shift).abs().max(self.r.at(GRD_HALF + shift).abs());
@@ -890,6 +932,24 @@ impl Guard {
         let g = self.ramp.push(self.y2);
         let back = GRD_HALF + GRD_TOP_SPAN + 1 + self.delay + ahead;
         ((self.l.at(back) as f64 * g) as f32, (self.r.at(back) as f64 * g) as f32, g)
+    }
+    /// `shape` for `k` samples each of which `sense` saw under the bound (so each needs a gain
+    /// of exactly 1, see `prepare`), if the gain path rests: the hold queue holds nothing or
+    /// 1, the envelope is at 1 (a step towards 1 from 1 stays there), and the average has
+    /// been fed 1 for twice its length. Then the queue and the average move by `k` pushes of
+    /// 1 and the gain is what the average returned last. The top-of-band queue is fed as
+    /// `shape` feeds it.
+    #[inline]
+    fn coast(&mut self, top: &[f64]) -> Option<f64> {
+        if !(self.hold.resting() && self.y1 == 1.0 && self.y2 == 1.0 && self.ramp.frozen_at(1.0)) {
+            return None;
+        }
+        for t in top {
+            self.top_hold.push(*t, 2 * GRD_TOP_SPAN + 2);
+        }
+        self.hold.coast(top.len());
+        self.ramp.coast(top.len());
+        Some(self.ramp.mean())
     }
 }
 
@@ -1104,6 +1164,9 @@ impl WallLimiter {
         self.hold_window = self.window + extra;
         self.guard.k_release = pole(t.strict_release_ms, sr);
         self.guard_limit = self.ceiling * db_to_lin(-t.strict_margin_db);
+        // Samples already in the strict stage's window were held against the former limit.
+        self.guard.quiet = self.guard_limit / self.guard.reach;
+        self.guard.hot = GRD_HOT;
         if structural {
             self.clear_state();
         }
@@ -1185,10 +1248,10 @@ impl WallLimiter {
     /// 1 for it (they hold nothing else); the envelope is a fixed point for that input (one
     /// trial step leaves its four values as they are); and both averages have been fed their
     /// present input for twice their length, so they return what they returned last. The
-    /// strict stage has a queue of exact detector values and is never skipped.
+    /// strict stage is not part of this: it runs on the chunk's output either way.
     #[inline]
     fn calm_gain(&mut self) -> Option<f64> {
-        if self.strict || self.det_hot != 0 || self.prev_tp_need != 1.0 || !self.hold.resting() {
+        if self.det_hot != 0 || self.prev_tp_need != 1.0 || !self.hold.resting() {
             return None;
         }
         if self.env_cfg.auto && !self.qual.resting() {
@@ -1207,11 +1270,11 @@ impl WallLimiter {
         Some(self.ramp_b.mean())
     }
 
-    /// A chunk of `calm_gain`: the audio goes through the delay line and the constant gain,
-    /// and every counter moves as the sample-by-sample path would have moved it.
+    /// The first `k` samples of a chunk of `calm_gain`: the audio goes through the delay line
+    /// and the constant gain, and every counter moves as the sample-by-sample path would have
+    /// moved it.
     #[inline]
-    fn coast(&mut self, g: f64, l: &mut [f32], r: &mut [f32], xl: &[f32; CHUNK], xr: &[f32; CHUNK]) {
-        let k = l.len();
+    fn coast(&mut self, g: f64, k: usize, xl: &mut [f32; CHUNK], xr: &mut [f32; CHUNK]) {
         self.hold.coast(k);
         if self.env_cfg.auto {
             self.qual.coast(k);
@@ -1219,14 +1282,11 @@ impl WallLimiter {
         self.ramp.coast(k);
         self.ramp_b.coast(k);
         let c = self.ceiling;
-        for ((l, r), (a, b)) in l.iter_mut().zip(r.iter_mut()).zip(xl.iter().zip(xr.iter())) {
+        for (a, b) in xl[..k].iter_mut().zip(xr[..k].iter_mut()) {
             self.in_l.push(*a);
             self.in_r.push(*b);
-            *l = (self.in_l.at(self.delay) as f64 * g).clamp(-c, c) as f32;
-            *r = (self.in_r.at(self.delay) as f64 * g).clamp(-c, c) as f32;
-        }
-        if g < self.meter_min_gain {
-            self.meter_min_gain = g;
+            *a = (self.in_l.at(self.delay) as f64 * g).clamp(-c, c) as f32;
+            *b = (self.in_r.at(self.delay) as f64 * g).clamp(-c, c) as f32;
         }
     }
 
@@ -1275,15 +1335,15 @@ impl WallLimiter {
         self.ramp_b.push(self.ramp.push(e))
     }
 
-    /// A chunk sample by sample, in passes: the detectors of every sample, then the gains,
-    /// then the delayed audio under them, then the two halves of the strict stage. Each
-    /// pass does for a sample exactly what one pass over everything did, in the same order
-    /// per sample; a later pass reads the delay lines as far back as the earlier one ran on.
+    /// The first `k` samples of a chunk sample by sample, in passes: the detectors of every
+    /// sample, then the gains, then the delayed audio under them (into `xl`, `xr`, the gains
+    /// into `g`). Each pass does for a sample exactly what one pass over everything did, in
+    /// the same order per sample; a later pass reads the delay lines as far back as the
+    /// earlier one ran on.
     #[inline]
     #[allow(clippy::needless_range_loop)]
-    fn run(&mut self, l: &mut [f32], r: &mut [f32], xl: &mut [f32; CHUNK], xr: &mut [f32; CHUNK]) {
-        let k = l.len().min(r.len()).min(CHUNK);
-        let (mut sp, mut tp, mut g) = ([0.0f32; CHUNK], [0.0f32; CHUNK], [0.0f64; CHUNK]);
+    fn run(&mut self, k: usize, xl: &mut [f32; CHUNK], xr: &mut [f32; CHUNK], g: &mut [f64; CHUNK]) {
+        let (mut sp, mut tp) = ([0.0f32; CHUNK], [0.0f32; CHUNK]);
         for i in 0..k {
             (sp[i], tp[i]) = self.detect(xl[i], xr[i]);
         }
@@ -1296,24 +1356,36 @@ impl WallLimiter {
             xl[i] = (self.in_l.at(back) as f64 * g[i]).clamp(-c, c) as f32;
             xr[i] = (self.in_r.at(back) as f64 * g[i]).clamp(-c, c) as f32;
         }
-        if self.strict {
-            let mut top = [0.0f64; CHUNK];
-            for i in 0..k {
-                (top[i], sp[i]) = self.guard.sense(xl[i], xr[i]);
-            }
-            for i in 0..k {
-                let (a, b, gg) = self.guard.shape(top[i], sp[i], self.guard_limit, k - 1 - i);
-                xl[i] = a;
-                xr[i] = b;
-                g[i] *= gg;
+    }
+
+    /// The two halves of the strict stage on the first `k` samples of the limiter's output,
+    /// in place; its gains multiply `g`.
+    #[inline]
+    #[allow(clippy::needless_range_loop)]
+    fn strict_pass(&mut self, k: usize, xl: &mut [f32; CHUNK], xr: &mut [f32; CHUNK], g: &mut [f64; CHUNK]) {
+        let (mut top, mut peak) = ([0.0f64; CHUNK], [0.0f32; CHUNK]);
+        let mut under = 0;
+        for i in 0..k {
+            (top[i], peak[i]) = self.guard.sense(xl[i], xr[i]);
+            under += (self.guard.hot == 0) as usize;
+        }
+        if under == k {
+            if let Some(gg) = self.guard.coast(&top[..k]) {
+                let base = GRD_HALF + GRD_TOP_SPAN + 1 + self.guard.delay;
+                for i in 0..k {
+                    let back = base + (k - 1 - i);
+                    xl[i] = (self.guard.l.at(back) as f64 * gg) as f32;
+                    xr[i] = (self.guard.r.at(back) as f64 * gg) as f32;
+                    g[i] *= gg;
+                }
+                return;
             }
         }
-        l[..k].copy_from_slice(&xl[..k]);
-        r[..k].copy_from_slice(&xr[..k]);
-        for total in &g[..k] {
-            if *total < self.meter_min_gain {
-                self.meter_min_gain = *total;
-            }
+        for i in 0..k {
+            let (a, b, gg) = self.guard.shape(top[i], peak[i], self.guard_limit, k - 1 - i);
+            xl[i] = a;
+            xr[i] = b;
+            g[i] *= gg;
         }
     }
 }
@@ -1407,13 +1479,34 @@ impl Module for WallLimiter {
         self.meter_min_gain = 1.0;
         let n = left.len().min(right.len());
         let (mut xl, mut xr) = ([0.0f32; CHUNK], [0.0f32; CHUNK]);
+        let mut g = [0.0f64; CHUNK];
         for (l, r) in left[..n].chunks_mut(CHUNK).zip(right[..n].chunks_mut(CHUNK)) {
+            let k = l.len();
             let top = self.condition(l, r, &mut xl, &mut xr);
             let calm = if top as f64 <= self.quiet { self.calm_gain() } else { None };
-            if let Some(g) = calm {
-                self.coast(g, l, r, &xl, &xr);
+            if let Some(c) = calm {
+                self.coast(c, k, &mut xl, &mut xr);
+                if !self.strict {
+                    l.copy_from_slice(&xl[..k]);
+                    r.copy_from_slice(&xr[..k]);
+                    if c < self.meter_min_gain {
+                        self.meter_min_gain = c;
+                    }
+                    continue;
+                }
+                g[..k].fill(c);
             } else {
-                self.run(l, r, &mut xl, &mut xr);
+                self.run(k, &mut xl, &mut xr, &mut g);
+            }
+            if self.strict {
+                self.strict_pass(k, &mut xl, &mut xr, &mut g);
+            }
+            l.copy_from_slice(&xl[..k]);
+            r.copy_from_slice(&xr[..k]);
+            for total in &g[..k] {
+                if *total < self.meter_min_gain {
+                    self.meter_min_gain = *total;
+                }
             }
         }
         let g = self.meter_min_gain.max(1e-10);
@@ -1422,5 +1515,167 @@ impl Module for WallLimiter {
 
     fn meters(&self) -> Meters {
         self.meters
+    }
+}
+
+#[cfg(test)]
+mod strict_bound {
+    //! The bound under which the strict stage leaves out its kernel sums (`Guard::prepare`).
+    use super::*;
+
+    const RATES: [f32; 9] = [22_050.0, 44_100.0, 48_000.0, 88_200.0, 96_000.0, 176_400.0, 192_000.0, 352_800.0, 384_000.0];
+
+    fn strict(rate: f32, ceiling: f32) -> WallLimiter {
+        let mut w = WallLimiter::new();
+        w.set_param(P_STRICT_TRUE_PEAK, 1.0);
+        w.set_param(P_CEILING, ceiling);
+        w.prepare(rate, 512);
+        w
+    }
+
+    /// Tap `i` of row `p`.
+    fn tap<const P: usize>(b: &Bank<P>, p: usize, i: usize) -> f32 {
+        let whole = 4 * b.quads.len();
+        if i < whole {
+            b.quads[i / 4][p][i % 4]
+        } else {
+            b.tail[i - whole][p]
+        }
+    }
+
+    /// The largest single at most `q`.
+    fn under(q: f64) -> f32 {
+        let f = q as f32;
+        if f as f64 > q {
+            f32::from_bits(f.to_bits() - 1)
+        } else {
+            f
+        }
+    }
+
+    fn sign(v: f32) -> f32 {
+        if v < 0.0 {
+            -1.0
+        } else {
+            1.0
+        }
+    }
+
+    /// At the edge of the bound, both signs, every rate and row of the stage's 8x interpolator,
+    /// three ceilings: the largest kernel sum and the largest top-of-band value the window
+    /// can give (every tap adding with one sign) stay under the limit together.
+    #[test]
+    fn estimate_stays_under_the_limit_at_the_edge_of_the_bound() {
+        for rate in RATES {
+            for ceiling in [0.0, -0.2, -30.0] {
+                let w = strict(rate, ceiling);
+                let g = &w.guard;
+                let (limit, q) = (w.guard_limit, g.quiet);
+                assert!(q > 0.0 && q < limit, "{rate} {ceiling}: bound {q} limit {limit}");
+                let qf = under(q);
+                let mut biggest = 0.0f32;
+                let mut widest = 0.0f64;
+                for p in 0..GRD_PHASES {
+                    widest = widest.max((0..GRD_TAPS).map(|i| tap(&g.kernel, p, i).abs() as f64).sum());
+                    for s in [1.0f32, -1.0] {
+                        let mut wl = [0.0f32; GRD_TAPS];
+                        let mut wr = [0.0f32; GRD_TAPS];
+                        for i in 0..GRD_TAPS {
+                            wl[i] = s * qf * sign(tap(&g.kernel, p, i));
+                            wr[i] = -wl[i];
+                        }
+                        let (dl, dr) = g.kernel.run(&wl, &wr);
+                        assert!(dl[p].abs() > 0.99 * qf, "{rate}: the pattern does not reach row {p}");
+                        for k in 0..GRD_PHASES {
+                            biggest = biggest.max(dl[k].abs()).max(dr[k].abs());
+                        }
+                    }
+                }
+                let n = 2 * GRD_HALF + 1;
+                let mut top = 0.0f32;
+                for s in [1.0f32, -1.0] {
+                    let mut wl = [0.0f32; 2 * GRD_HALF + 1];
+                    let mut wr = [0.0f32; 2 * GRD_HALF + 1];
+                    for i in 0..n {
+                        // the sample in the middle against the rest: x - low-pass(x) at its largest
+                        wl[i] = if i == GRD_HALF { s * qf } else { -s * qf * sign(tap(&g.low_pass, 0, i)) };
+                        wr[i] = -wl[i];
+                    }
+                    let (ll, lr) = g.low_pass.run(&wl, &wr);
+                    top = top.max((wl[GRD_HALF] - ll[0]).abs()).max((wr[GRD_HALF] - lr[0]).abs());
+                }
+                // the parts of the proof, then the whole
+                assert!((biggest as f64) <= q * widest * (1.0 + 1.0 / 65536.0), "{rate}: kernel sum {biggest} over its part");
+                let low: f64 = (0..n).map(|i| tap(&g.low_pass, 0, i).abs() as f64).sum();
+                let mid = tap(&g.low_pass, 0, GRD_HALF) as f64;
+                let reach = (1.0 - mid).abs() + low - mid.abs();
+                assert!((top as f64) <= q * (reach + low / 65536.0), "{rate}: top {top} over its part");
+                let estimate = biggest as f64 + top as f64;
+                assert!(estimate <= limit, "{rate} {ceiling}: estimate {estimate} over the limit {limit}");
+                // and not far under it: the bound leaves out no more than it must
+                assert!(estimate > 0.9 * limit, "{rate} {ceiling}: estimate {estimate} far under the limit {limit}");
+            }
+        }
+    }
+
+    /// One sample bears on the estimates of exactly the `GRD_HOT` senses from its own on
+    /// (through the kernel sums, the peak, the low-pass and the top-of-band queue), so the
+    /// bound's count of samples over it covers every sample an estimate reads.
+    #[test]
+    fn one_sample_reaches_as_far_as_the_count() {
+        for rate in [22_050.0, 48_000.0, 384_000.0] {
+            let mut w = strict(rate, -0.2);
+            w.guard.quiet = -1.0;
+            let mut last = 0;
+            for n in 0..2 * GRD_HOT {
+                let x = if n == 0 { 1.0 } else { 0.0 };
+                let (top, peak) = w.guard.sense(x, -x);
+                let held = w.guard.top_hold.push(top, 2 * GRD_TOP_SPAN + 2);
+                if peak as f64 + held != 0.0 {
+                    last = n;
+                }
+            }
+            assert_eq!(last + 1, GRD_HOT, "{rate}");
+        }
+    }
+
+    /// The stage with the bound against the stage that always works its sums, sample by
+    /// sample, on the worst-case pattern at the bound with louder band-edge bursts at every
+    /// distance from it: the same output and gain to the bit, and both paths taken.
+    #[test]
+    fn leaving_out_the_sums_changes_nothing() {
+        for rate in [22_050.0, 48_000.0, 384_000.0] {
+            let (mut a, mut b) = (strict(rate, -0.2), strict(rate, -0.2));
+            b.guard.quiet = -1.0;
+            let (limit, qf) = (a.guard_limit, under(a.guard.quiet));
+            let (mut skipped, mut reduced) = (0, 0);
+            let mut burst = 0usize;
+            for i in 0..6000usize {
+                let flip = i / 160;
+                let mut v = if (i + flip) % 2 == 0 { qf } else { -qf };
+                // a burst of 6 band-edge samples every 230, at a distance from the flips that
+                // moves by 7 each time, its level stepping from half the limit to the limit
+                if i % 230 < 6 {
+                    if i % 230 == 0 {
+                        burst += 1;
+                    }
+                    let amp = limit * (0.5 + 0.125 * (burst % 5) as f64);
+                    v = if i % 2 == 0 { amp as f32 } else { -amp as f32 };
+                }
+                let x = if i % 230 == 200 + burst % 29 { qf } else { v };
+                let (ta, pa) = a.guard.sense(x, -x);
+                let (tb, pb) = b.guard.sense(x, -x);
+                if a.guard.hot == 0 {
+                    skipped += 1;
+                }
+                let ya = a.guard.shape(ta, pa, limit, 0);
+                let yb = b.guard.shape(tb, pb, limit, 0);
+                assert_eq!((ya.0.to_bits(), ya.1.to_bits(), ya.2.to_bits()), (yb.0.to_bits(), yb.1.to_bits(), yb.2.to_bits()), "{rate}: sample {i}");
+                if yb.2 < 1.0 {
+                    reduced += 1;
+                }
+            }
+            assert!(skipped > 500 && reduced > 500, "{rate}: {skipped} samples without the sums, {reduced} reduced");
+        }
     }
 }

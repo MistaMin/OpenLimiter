@@ -61,6 +61,13 @@ pub enum Sig {
     NotFinite,
     /// Program, then silence, then program again.
     Settle,
+    /// Program 50 dB down.
+    Faint,
+    /// The worst case of an interpolator, rising slowly from 34 dB down to 6 dB down: the sign
+    /// pattern of a band-edge tone with one phase flip every 160 samples (every tap of a
+    /// windowed-sinc row then adds with the same sign at the flip), inverted on the right
+    /// channel, with a single louder sample at a moving distance after every third flip.
+    Edge,
 }
 
 /// A parabola per half period of a wrapping 32-bit phase: a tone without the maths library.
@@ -110,6 +117,15 @@ pub fn signal(kind: Sig, n: usize, rate: f64, seed: u64) -> (Vec<f32>, Vec<f32>)
                 } else {
                     (a, b)
                 }
+            }
+            Sig::Faint => (0.003_162_277_7 * a, 0.003_162_277_7 * b),
+            Sig::Edge => {
+                let (flip, j) = (i / 160, i % 160);
+                let level = 0.02 * 25.0f64.powf(i as f64 / n.max(1) as f64);
+                let sign = if (i + flip) % 2 == 0 { 1.0 } else { -1.0 };
+                let spike = flip % 3 == 0 && j == 100 + 13 * (flip / 3 % 5);
+                let v = if spike { 1.5 * level + 0.2 } else { level * sign };
+                (v, -v)
             }
         };
         l[i] = a as f32;
