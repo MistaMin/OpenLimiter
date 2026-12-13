@@ -578,7 +578,10 @@ impl OpenLimiter {
             monitor.feed_input(l, r);
             let key = key.map(|[kl, kr]| [&kl[start..start + n], &kr[start..start + n]]);
             if let Some([kl, kr]) = key {
-                let p = if std::ptr::eq(kl, kr) { max_abs(kl) } else { max_abs(kl).max(max_abs(kr)) };
+                // One value at a time, left then right, as the reference build: a signalling NaN
+                // in the key becomes a NaN that the next `max` passes over, so the peak depends on
+                // the order, and a vector maximum gives another.
+                let p = kl.iter().chain(kr).fold(0.0f32, |m, x| m.max(x.abs()));
                 self.shared.raise_key(p);
             }
             let watched: [_; shared::WATCHES] = std::array::from_fn(|ch| self.shared.watched_on(ch));
