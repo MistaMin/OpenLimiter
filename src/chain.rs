@@ -20,6 +20,10 @@ pub struct Slot {
     pub count: usize,
     on: bool,
     position: f32,
+    /// The module's latency as last asked, kept while nothing has changed the module.
+    /// `latency` reads only the module's own fields, and they change only in calls that take
+    /// it `&mut`, each of which goes through the chain and clears this.
+    known_latency: Option<usize>,
 }
 
 impl Slot {
@@ -29,6 +33,11 @@ impl Slot {
 
     pub fn position_index(&self) -> usize {
         self.base + self.count + 1
+    }
+
+    /// Whether the slot is switched on (in the audio path).
+    pub fn is_on(&self) -> bool {
+        self.on
     }
 }
 
@@ -130,7 +139,7 @@ impl Chain {
             .enumerate()
             .map(|(i, (key, label, module))| {
                 let count = module.params().len();
-                let slot = Slot { key, label, module, base, count, on: i == 0, position: (i + 1) as f32 };
+                let slot = Slot { key, label, module, base, count, on: i == 0, position: (i + 1) as f32, known_latency: None };
                 base += count + 2;
                 slot
             })
@@ -177,6 +186,7 @@ impl Chain {
     pub fn set(&mut self, index: usize, value: f32) -> bool {
         let Some(i) = self.slots.iter().position(|s| index >= s.base && index < s.base + s.count + 2) else { return false };
         let slot = &mut self.slots[i];
+        slot.known_latency = None;
         match index - slot.base {
             local if local < slot.count => slot.module.set_param(local, value),
             local if local == slot.count => {
@@ -207,6 +217,7 @@ impl Chain {
         self.tap = std::array::from_fn(|_| std::array::from_fn(|_| vec![0.0; self.max_block]));
         self.view = std::array::from_fn(|_| vec![0.0; crate::shared::VIEW_LEN]);
         for slot in &mut self.slots {
+            slot.known_latency = None;
             slot.module.prepare(sample_rate, self.max_block);
         }
     }
@@ -216,6 +227,7 @@ impl Chain {
         self.key_pos = 0;
         self.key_valid = 0;
         for slot in &mut self.slots {
+            slot.known_latency = None;
             slot.module.reset();
         }
     }
@@ -224,6 +236,7 @@ impl Chain {
     /// Audio thread: no module may allocate here.
     pub fn reset_loudness(&mut self) {
         for slot in &mut self.slots {
+            slot.known_latency = None;
             slot.module.reset_loudness();
         }
     }
@@ -247,6 +260,13 @@ impl Chain {
         &self.view[ch][..self.view_len[ch]]
     }
 
+    /// The latency of a slot that is off (`None` when it is on or out of range). Asks the module
+    /// only when something changed it since the last time.
+    pub fn off_latency(&mut self, slot: usize) -> Option<usize> {
+        let s = self.slots.get_mut(slot).filter(|s| !s.on)?;
+        Some(*s.known_latency.get_or_insert_with(|| s.module.latency()))
+    }
+
     /// One slot's meters and latency.
     pub fn slot_meters(&self, slot: usize) -> Option<(olm_api::Meters, usize, bool)> {
         self.slots.get(slot).map(|s| (s.module.meters(), s.module.latency(), s.on))
@@ -256,12 +276,14 @@ impl Chain {
     /// The host's session for the modules' bytes: every module gets the same handle.
     pub fn set_session(&mut self, session: std::sync::Arc<dyn olm_api::SessionData>) {
         for slot in &mut self.slots {
+            slot.known_latency = None;
             slot.module.set_session(std::sync::Arc::clone(&session));
         }
     }
 
     pub fn set_offline(&mut self, offline: bool) {
         for slot in &mut self.slots {
+            slot.known_latency = None;
             slot.module.set_offline(offline);
         }
     }
@@ -343,18 +365,21 @@ impl Chain {
                         tap[1][..n].copy_from_slice(r);
                     }
                 }
+                slot.known_latency = None;
                 slot.module.set_transport(self.playing, self.position.saturating_sub(delay as i64));
                 // A delay that cannot fit would read overwritten input. Treat it as no key.
                 if key.is_some() && delay <= capacity - n {
                     let missing = (delay + n).saturating_sub(self.key_valid).min(n);
                     let first_key = self.key_pos.wrapping_sub(delay);
-                    for c in 0..2 {
-                        let ring = &self.key_ring[c];
-                        let buf = &mut self.key_buf[c][..n];
+                    // The ring from `first_key + missing` on, in up to two runs (it may wrap).
+                    let from = first_key.wrapping_add(missing) & mask;
+                    let len = n - missing;
+                    let first = len.min(capacity - from);
+                    for (ring, buf) in self.key_ring.iter().zip(self.key_buf.iter_mut()) {
+                        let buf = &mut buf[..n];
                         buf[..missing].fill(0.0);
-                        for (j, out) in buf.iter_mut().enumerate().skip(missing) {
-                            *out = ring[first_key.wrapping_add(j) & mask];
-                        }
+                        buf[missing..missing + first].copy_from_slice(&ring[from..from + first]);
+                        buf[missing + first..].copy_from_slice(&ring[..len - first]);
                     }
                     let [kl, kr] = &self.key_buf;
                     slot.module.process_keyed(l, r, &kl[..n], &kr[..n]);

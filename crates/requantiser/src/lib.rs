@@ -113,6 +113,38 @@ impl Channel {
     }
 }
 
+/// `(sum coef[k] * a[k], sum coef[k] * b[k])`, each from 0.0 in the order k = 0, 1, ...
+#[cfg(target_arch = "aarch64")]
+fn feedback2(coef: &[f64], a: &[f64], b: &[f64]) -> (f64, f64) {
+    // SAFETY: NEON is part of every aarch64 target Rust builds for; the kernel reads within the slices.
+    unsafe { simd::feedback2(coef, a, b) }
+}
+
+/// `(sum coef[k] * a[k], sum coef[k] * b[k])`, each from 0.0 in the order k = 0, 1, ...
+#[cfg(not(target_arch = "aarch64"))]
+fn feedback2(coef: &[f64], a: &[f64], b: &[f64]) -> (f64, f64) {
+    let dot = |h: &[f64]| coef.iter().zip(h).fold(0.0, |fb, (c, e)| fb + c * e);
+    (dot(a), dot(b))
+}
+
+#[cfg(target_arch = "aarch64")]
+mod simd {
+    use std::arch::aarch64::*;
+
+    /// `(sum coef[k] * a[k], sum coef[k] * b[k])`, each from 0.0 in the order k = 0, 1, ...
+    #[target_feature(enable = "neon")]
+    pub(super) unsafe fn feedback2(coef: &[f64], a: &[f64], b: &[f64]) -> (f64, f64) {
+        let n = coef.len().min(a.len()).min(b.len());
+        let (pa, pb) = (a.as_ptr(), b.as_ptr());
+        let mut acc = vdupq_n_f64(0.0);
+        for (k, &c) in coef[..n].iter().enumerate() {
+            let h = vcombine_f64(vld1_f64(pa.add(k)), vld1_f64(pb.add(k)));
+            acc = vaddq_f64(acc, vmulq_n_f64(h, c));
+        }
+        (vgetq_lane_f64::<0>(acc), vgetq_lane_f64::<1>(acc))
+    }
+}
+
 const SEEDS: [u64; 2] = [0x9E37_79B9_7F4A_7C15, 0xD1B5_4A32_D192_ED03];
 
 /// Dither and word-length reduction module.
@@ -307,22 +339,26 @@ impl Requantiser {
         self.blanked
     }
 
+    /// Both channels' error feedback `sum c_k e[n-1-k]`, each added in the order k = 0, 1, ...
+    /// from 0.0. Each sum is one chain of dependent adds, so on aarch64 the two channels run in
+    /// the two lanes of one vector (a multiply, then an add: never a fused multiply-add).
     #[inline]
-    fn quantise(&mut self, c: usize, x: f64) -> f64 {
+    fn feedback(&self) -> (f64, f64) {
+        let nt = self.ntaps;
+        let [a, b] = &self.ch;
+        feedback2(&self.coef[..nt], &a.hist[a.pos..a.pos + nt], &b.hist[b.pos..b.pos + nt])
+    }
+
+    /// `fb` is the channel's error feedback (`feedback`), taken before either channel's push.
+    #[inline]
+    fn quantise(&mut self, c: usize, x: f64, fb: f64) -> f64 {
         let q = self.q;
         let inv_q = self.inv_q;
-        let nt = self.ntaps;
         let amount = self.amount;
         let peak = self.peak_limit;
         let keep = self.keep_exact;
-        let coef = &self.coef;
         let chn = &mut self.ch[c];
 
-        let mut fb = 0.0;
-        let h = &chn.hist[chn.pos..chn.pos + nt];
-        for (a, b) in coef[..nt].iter().zip(h) {
-            fb += a * b;
-        }
         let v = x + fb;
         if !v.is_finite() {
             chn.push(0.0);
@@ -437,7 +473,13 @@ impl Module for Requantiser {
                 xl = self.ch[0].dc(xl, r);
                 xr = self.ch[1].dc(xr, r);
             }
-            let (yl, yr) = if self.blanked { (0.0, 0.0) } else { (self.quantise(0, xl), self.quantise(1, xr)) };
+            let (yl, yr) = if self.blanked {
+                (0.0, 0.0)
+            } else {
+                // Each channel's feedback reads only its own errors, so both are taken first.
+                let (fl, fr) = self.feedback();
+                (self.quantise(0, xl, fl), self.quantise(1, xr, fr))
+            };
             self.note_bits(yl);
             self.note_bits(yr);
             left[i] = yl as f32;

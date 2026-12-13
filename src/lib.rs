@@ -20,7 +20,7 @@ mod monitor;
 mod shared;
 
 use chain::Chain;
-use limiter::{make_kernel, true_peak, Limiter, Settings, PHASES, TAPS};
+use limiter::{make_kernel, max_abs, true_peaks, Limiter, Settings, PHASES, TAPS};
 use loudness::Loudness;
 use shared::{Entry, Loud, HIST_RATE, LOUD_RATE};
 use olm_api::{Kind, Meters, Module, ParamDesc};
@@ -338,13 +338,20 @@ struct Taps {
 }
 
 const RING_HOPS: usize = 1024;
+/// Frames per run of the inter-sample peak meter (its window and peaks sit on the stack).
+const TP_CHUNK: usize = 64;
 
 impl Taps {
     fn new(sample_rate: f32) -> Self {
         Self {
             kernel: make_kernel(),
             window: [[[0.0; TAPS]; 2]; 2],
-            loud_in: Loudness::new(sample_rate as f64),
+            loud_in: {
+                // Only the output's true peak is shown: the input meter measures loudness alone.
+                let mut l = Loudness::new(sample_rate as f64);
+                l.set_peaks(false);
+                l
+            },
             loud_out: Loudness::new(sample_rate as f64),
             loud_len: (sample_rate / LOUD_RATE).round().max(1.0) as usize,
             loud_count: 0,
@@ -373,26 +380,41 @@ impl Taps {
     }
 
     /// Measures one point (0 input, 1 output) over a chunk; returns its inter-sample peak.
-    fn measure(&mut self, point: usize, left: &[f32], right: &[f32], stereo: bool) -> f32 {
+    /// `avg` goes to the loudness meter (`Loudness::process_block`).
+    fn measure(&mut self, point: usize, left: &[f32], right: &[f32], stereo: bool, avg: Option<(&mut f64, f64)>) -> f32 {
+        let n = left.len().min(right.len());
+        let (left, right) = (&left[..n], &right[..n]);
         let mut top = 0.0f32;
-        for (&l, &r) in left.iter().zip(right) {
-            for (c, v) in [l, r].into_iter().enumerate().take(if stereo { 2 } else { 1 }) {
-                let w = &mut self.window[point][c];
-                w.rotate_left(1);
-                w[TAPS - 1] = v;
-                let p = true_peak(&self.kernel, w);
-                top = top.max(p);
-                let slot = if point == 0 { &mut self.peaks.0[c] } else { &mut self.peaks.1[c] };
-                *slot = slot.max(p);
+        for c in 0..if stereo { 2 } else { 1 } {
+            let w = &mut self.window[point][c];
+            // The peaks are absolute values and the maxima start at 0, so a maximum over the
+            // chunk first gives the same as one frame at a time.
+            let mut buf = [0.0f32; TP_CHUNK + TAPS - 1];
+            let mut peaks = [0.0f32; TP_CHUNK];
+            let mut p = 0.0f32;
+            for chunk in [left, right][c].chunks(TP_CHUNK) {
+                let len = chunk.len() + TAPS - 1;
+                buf[..TAPS - 1].copy_from_slice(&w[1..]);
+                buf[TAPS - 1..len].copy_from_slice(chunk);
+                true_peaks(&self.kernel, &buf[..len], &mut peaks[..chunk.len()]);
+                p = p.max(max_abs(&peaks[..chunk.len()]));
+                w.copy_from_slice(&buf[len - TAPS..len]);
             }
-            if point == 1 {
-                self.sq[0] += f64::from(l) * f64::from(l);
-                let r = if stereo { r } else { l };
-                self.sq[1] += f64::from(r) * f64::from(r);
-            }
-            let meter = if point == 0 { &mut self.loud_in } else { &mut self.loud_out };
-            meter.process(l, if stereo { r } else { 0.0 }, stereo);
+            top = top.max(p);
+            let slot = if point == 0 { &mut self.peaks.0[c] } else { &mut self.peaks.1[c] };
+            *slot = slot.max(p);
         }
+        if point == 1 {
+            let [mut a, mut b] = self.sq;
+            for (&l, &r) in left.iter().zip(right) {
+                a += f64::from(l) * f64::from(l);
+                let r = if stereo { r } else { l };
+                b += f64::from(r) * f64::from(r);
+            }
+            self.sq = [a, b];
+        }
+        let meter = if point == 0 { &mut self.loud_in } else { &mut self.loud_out };
+        meter.process_block(left, right, stereo, avg);
         top
     }
 }
@@ -512,10 +534,22 @@ impl OpenLimiter {
                     r
                 }
             };
-            monitor.feed_raw(l, r);
+            // With the input gain at exactly 1 the input meter hears the raw input, and when its
+            // K-weighting is the Autogain stage's to the bit, it measures for both.
+            let share_raw = stereo && self.gain == [1.0; 2] && self.gain_target == [1.0; 2] && monitor.shares_raw(&taps.loud_in);
+            if !share_raw {
+                monitor.feed_raw(l, r);
+            }
             // Input gain, gliding to a new value and exact once there.
             for (c, buf) in [&mut *l, &mut *r].into_iter().enumerate() {
                 let target = self.gain_target[c];
+                if self.gain[c] == target {
+                    let g = target;
+                    if g != 1.0 {
+                        buf.iter_mut().for_each(|s| *s *= g);
+                    }
+                    continue;
+                }
                 for s in buf.iter_mut() {
                     let g = &mut self.gain[c];
                     if *g != target {
@@ -531,11 +565,14 @@ impl OpenLimiter {
                     }
                 }
             }
-            let top_in = taps.measure(0, l, r, stereo);
+            let top_in = taps.measure(0, l, r, stereo, if share_raw { Some(monitor.raw_avg()) } else { None });
+            if share_raw {
+                monitor.adopt_raw(&taps.loud_in);
+            }
             monitor.feed_input(l, r);
             let key = key.map(|[kl, kr]| [&kl[start..start + n], &kr[start..start + n]]);
             if let Some([kl, kr]) = key {
-                let p = kl.iter().chain(kr.iter()).fold(0.0f32, |m, x| m.max(x.abs()));
+                let p = if std::ptr::eq(kl, kr) { max_abs(kl) } else { max_abs(kl).max(max_abs(kr)) };
                 self.shared.raise_key(p);
             }
             let watched: [_; shared::WATCHES] = std::array::from_fn(|ch| self.shared.watched_on(ch));
@@ -543,7 +580,12 @@ impl OpenLimiter {
                 self.chain.set_watch(ch, slot);
             }
             self.chain.process_keyed(l, Some(&mut *r), key);
+            // A slot that is off raises its meters by 0, which they never sit under: nothing to do
+            // but tell its latency, once after the last chunk.
             for i in 0..self.chain.slots().len() {
+                if !self.chain.slots()[i].is_on() {
+                    continue;
+                }
                 if let Some((m, latency, on)) = self.chain.slot_meters(i) {
                     self.shared.raise_slot_gr(i, if on { m.reduction_db.max(0.0) } else { 0.0 });
                     self.shared.set_slot_latency(i, latency);
@@ -562,9 +604,16 @@ impl OpenLimiter {
             }
             let reduction = self.chain.reduction_db();
             self.dither.process(l, r);
-            let top_out = taps.measure(1, l, r, stereo);
+            // The output meter measures for Autogain too when their K-weighting is the same to the bit.
+            let share_out = stereo && monitor.shares_out(&taps.loud_out);
+            let top_out = taps.measure(1, l, r, stereo, if share_out { Some(monitor.out_avg()) } else { None });
             self.shared.push_out(l, if stereo { &*r } else { &*l });
-            monitor.process(l, r, latency);
+            if share_out {
+                monitor.adopt_out(&taps.loud_out);
+                monitor.process_fed(l, r, latency);
+            } else {
+                monitor.process(l, r, latency);
+            }
 
             taps.hop = (taps.hop.0.max(top_in), taps.hop.1.max(top_out), taps.hop.2.max(reduction));
             taps.hop_count += n;
@@ -597,6 +646,13 @@ impl OpenLimiter {
             }
             start += n;
         }
+        if frames > 0 {
+            for i in 0..self.chain.slots().len() {
+                if let Some(latency) = self.chain.off_latency(i) {
+                    self.shared.set_slot_latency(i, latency);
+                }
+            }
+        }
         // The kit and some hosts run without flush-to-zero: an f64 result too small for f32 lands
         // as a denormal (Shaper after the multiband compressor, soak seed 8).
         zero_abnormal(left, rest, frames);
@@ -617,6 +673,63 @@ impl OpenLimiter {
 
     fn publish_timing(&self) {
         self.shared.set_timing(self.latency(), self.sample_rate);
+    }
+}
+
+/// For the bit-exactness test (`tests/perf_core_bit_exact.rs`) only: the editor's view of the
+/// audio thread, as raw bits. It takes the meters it reads, as the editor does.
+#[doc(hidden)]
+impl OpenLimiter {
+    pub fn probe_published(&self, full: bool, out: &mut Vec<u32>) {
+        let s = &self.shared;
+        let l = s.loud();
+        let loud = [l.momentary_in, l.momentary_out, l.short_in, l.short_out, l.integrated, l.integrated_in, l.range, l.true_peak];
+        out.extend(loud.map(f32::to_bits));
+        out.extend([s.loud_head() as u32, s.head() as u32, s.out_head() as u32]);
+        let e = s.entry(s.head().wrapping_sub(1));
+        out.extend([e.input, e.output, e.gain, e.ms[0], e.ms[1]].map(f32::to_bits));
+        let (pi, po) = s.take_peaks();
+        out.extend([pi[0], pi[1], po[0], po[1]].map(f32::to_bits));
+        for ch in [0, 1] {
+            for slot in 0..self.chain.slots().len() {
+                let (gr, lat) = s.take_slot_on(ch, slot);
+                out.extend([gr.to_bits(), lat, s.take_slot_lift_on(ch, slot).to_bits()]);
+            }
+            let (present, key) = s.take_key_on(ch);
+            out.extend([present as u32, key.to_bits()]);
+        }
+        let (lat, rate) = s.timing();
+        out.extend([s.autogain_db().to_bits(), s.take_soft_clip() as u32, lat, rate.to_bits(), self.latency() as u32]);
+        if full {
+            for i in 0..shared::LOUD_HIST {
+                let (a, b) = s.loud_entry(i);
+                out.extend([a.to_bits(), b.to_bits()]);
+            }
+            for i in 0..shared::HIST {
+                let e = s.entry(i);
+                out.extend([e.input, e.output, e.gain, e.ms[0], e.ms[1]].map(f32::to_bits));
+            }
+            let mut buf = vec![0.0f32; shared::OUT_LEN];
+            s.out_latest(&mut buf);
+            out.extend(buf.iter().map(|v| v.to_bits()));
+            for c in 0..6 {
+                s.read_tap_on(0, c, &mut buf);
+                out.extend(buf.iter().map(|v| v.to_bits()));
+            }
+            for slot in 0..self.chain.slots().len() {
+                let n = s.view_on(0, slot, &mut buf);
+                out.push(n as u32);
+                out.extend(buf[..n].iter().map(|v| v.to_bits()));
+            }
+        }
+    }
+
+    pub fn probe_request_loud_reset(&self) {
+        self.shared.request_loud_reset();
+    }
+
+    pub fn probe_watch(&self, ch: usize, slot: Option<usize>) {
+        self.shared.watch_on(ch, slot);
     }
 }
 
@@ -793,10 +906,18 @@ openplugin::targets::export_ara!("https://opengrid.studio/plugins/openlimiter");
 /// Every sample that is not a normal float (NaN, infinity, denormal, zero) becomes +0; normal
 /// samples pass bit for bit, so the sound does not change.
 fn zero_abnormal(left: &mut [f32], rest: &mut [&mut [f32]], frames: usize) {
-    for s in left.iter_mut().chain(rest.iter_mut().flat_map(|c| c.iter_mut().take(frames))) {
-        if !s.is_normal() {
-            *s = 0.0;
+    // `is_normal` on the bits (exponent neither all zeros nor all ones), so the loop vectorises.
+    let fix = |c: &mut [f32]| {
+        for s in c {
+            let bits = s.to_bits();
+            let e = bits & 0x7f80_0000;
+            *s = f32::from_bits(if e == 0 || e == 0x7f80_0000 { 0 } else { bits });
         }
+    };
+    fix(left);
+    for c in rest.iter_mut() {
+        let n = frames.min(c.len());
+        fix(&mut c[..n]);
     }
 }
 
