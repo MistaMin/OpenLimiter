@@ -118,6 +118,11 @@ pub struct ParametricEq {
     /// `states()` as of the last `set_param` (they depend on `values` alone).
     states_cache: [BandState; BANDS],
     states_fresh: bool,
+    /// The last `head` latched nothing and left the band engine in charge of the audio: with
+    /// the same values it would do the same again.
+    steady: bool,
+    /// The auto gain factor of the last `head`.
+    comp: Option<f32>,
     host_rate: f64,
     rate: f64,
     prepared: bool,
@@ -155,6 +160,8 @@ impl Default for ParametricEq {
             values: PARAMS.iter().map(|p| p.default).collect(),
             states_cache: std::array::from_fn(BandState::new),
             states_fresh: false,
+            steady: false,
+            comp: None,
             host_rate: 48000.0,
             rate: 48000.0,
             prepared: false,
@@ -385,6 +392,7 @@ impl ParametricEq {
         self.g.bypass.set_current_and_target(if bypassed { 0.0 } else { 1.0 });
         self.was_bypassed = bypassed;
         self.primed = false;
+        self.steady = false;
         self.kernel_wait = 0;
         self.engine.split_engaged = false;
         self.meters = [0.0, 0.0, 0.5];
@@ -440,19 +448,36 @@ impl ParametricEq {
 
     fn core(&mut self, l: &mut [f32], r: &mut [f32]) {
         let n = l.len();
+        // No value was set since a `head` that latched nothing, and the band engine is settled:
+        // `head` would find every target equal, the same latency and the same auto gain.
+        let idle = self.states_fresh && self.steady && self.engine.settled();
         let params = self.fresh_states();
         let solo = any_solo(&params);
-        self.engine.set_smoother_targets(&params, solo);
+        let (linear, order, causal, comp) = if idle { (false, self.latched.order, false, self.comp) } else { self.head(&params, solo, n) };
+        let mut off = 0;
+        while off < n {
+            let count = CHUNK.min(n - off);
+            self.segment(&params, solo, linear, order, causal, comp, &mut l[off..off + count], &mut r[off..off + count]);
+            off += count;
+        }
+        self.fade.apply(l, r);
+    }
+
+    /// The control work of a block: targets, the latency latch, the kernel hand-over and the
+    /// auto gain. Returns `(linear, order, causal, comp)` for the block's segments.
+    fn head(&mut self, params: &[BandState; BANDS], solo: bool, n: usize) -> (bool, u32, bool, Option<f32>) {
+        self.engine.set_smoother_targets(params, solo);
         self.g.output.set_target(self.v(P_OUTPUT_GAIN));
         self.g.width.set_target(self.v(P_STEREO_WIDTH));
         self.g.side.set_target(side_to_linear(self.v(P_SIDE_GAIN)));
         self.g.pan.set_target((self.v(P_OUTPUT_PAN) / 100.0).clamp(-1.0, 1.0));
         self.g.bypass.set_target(if self.v(P_BYPASS) > 0.5 { 0.0 } else { 1.0 });
         self.engine.set_ultra(self.v(P_ULTRA_PRECISION) > 0.5);
-        self.engine.update_split_flags(&params);
+        self.engine.update_split_flags(params);
 
-        let wanted = self.wanted_config(&params);
+        let wanted = self.wanted_config(params);
         let mut latched_now = false;
+        let mut steady = false;
         let was_primed = self.primed;
         if !self.primed {
             self.primed = true;
@@ -470,6 +495,7 @@ impl ParametricEq {
                 self.fade.pending = false;
             }
             self.latched = wanted;
+            steady = true;
         }
         let mode = self.latched.mode;
         let linear = mode != 0;
@@ -484,7 +510,7 @@ impl ParametricEq {
             self.kernel_wait = (0.5 * self.rate) as i64;
         }
         if linear {
-            let req = self.request(&params, solo);
+            let req = self.request(params, solo);
             if let Some(lp) = self.lp.as_mut() {
                 lp.submit(&req);
                 lp.poll(order, causal);
@@ -528,14 +554,11 @@ impl ParametricEq {
         }
         self.reported = latency;
 
-        let comp = if self.v(P_AUTO_GAIN) > 0.5 { Some(self.auto_gain_compensation(&params, solo)) } else { None };
-        let mut off = 0;
-        while off < n {
-            let count = CHUNK.min(n - off);
-            self.segment(&params, solo, linear, order, causal, comp, &mut l[off..off + count], &mut r[off..off + count]);
-            off += count;
-        }
-        self.fade.apply(l, r);
+        let comp = if self.v(P_AUTO_GAIN) > 0.5 { Some(self.auto_gain_compensation(params, solo)) } else { None };
+        // The kernel modes hand filters over from a worker in here, so they never count as steady.
+        self.steady = steady && !linear;
+        self.comp = comp;
+        (linear, order, causal, comp)
     }
 
     fn latch(&mut self, c: LatencyConfig) {
@@ -619,7 +642,8 @@ impl ParametricEq {
             }
             let io = SplitIo { trans_l: &mut tl[..n], trans_r: &mut tr[..n], tonal_l: &mut sl[..n], tonal_r: &mut sr[..n], solo: self.values[P_SPLIT_SOLO] as u8 };
             self.engine.process_segment(params, l, r, Some(io), false, &mut |_, _, _, _, _| {});
-        } else {
+        } else if !self.engine.process_settled(l, r) {
+            // (`process_settled` runs on idle blocks only: a `head` unsettles the engine.)
             self.engine.process_segment(params, l, r, None, false, &mut |_, _, _, _, _| {});
         }
         self.split_active = self.engine.split_engaged && self.engine.any_split_bands && !linear;

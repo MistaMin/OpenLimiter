@@ -193,9 +193,13 @@ pub struct SplitIo<'a> {
 }
 
 pub struct ZlEngine {
-    pub bands: [EqBand; BANDS],
-    pub tail: [EqBand; BANDS],
-    pub smoothers: [BandSmoother; BANDS],
+    bands: [EqBand; BANDS],
+    tail: [EqBand; BANDS],
+    smoothers: [BandSmoother; BANDS],
+    /// The last `process_segment` ramped nothing, redesigned nothing and split nothing, so the
+    /// same calls again would change nothing. Every method that writes what those calls read
+    /// clears it, and the three arrays above are private: nothing else can make it stale.
+    settled: bool,
     /// Per band, `ln` of the last clamped frequency and Q: `(bits, value)`.
     ln_memo: [[(u32, f32); 2]; BANDS],
     was_dry: [bool; BANDS],
@@ -215,6 +219,7 @@ impl Default for ZlEngine {
             bands: std::array::from_fn(|_| EqBand::default()),
             tail: std::array::from_fn(|_| EqBand::default()),
             smoothers: [BandSmoother::default(); BANDS],
+            settled: false,
             ln_memo: [[(u32::MAX, 0.0); 2]; BANDS],
             was_dry: [true; BANDS],
             tail_was_dry: [true; BANDS],
@@ -383,6 +388,7 @@ fn ln_of(memo: &mut (u32, f32), x: f32) -> f32 {
 
 impl ZlEngine {
     pub fn prepare(&mut self, sample_rate: f64) {
+        self.settled = false;
         self.sample_rate = sample_rate;
         for b in self.bands.iter_mut().chain(self.tail.iter_mut()) {
             b.prepare(sample_rate);
@@ -409,18 +415,21 @@ impl ZlEngine {
     }
 
     pub fn set_ultra(&mut self, on: bool) {
+        self.settled = false;
         for b in self.bands.iter_mut().chain(self.tail.iter_mut()) {
             b.set_ultra(on);
         }
     }
 
     pub fn set_digital_plus(&mut self, steps: usize) {
+        self.settled = false;
         for b in self.bands.iter_mut().chain(self.tail.iter_mut()) {
             b.set_digital_plus(steps);
         }
     }
 
     pub fn update_split_flags(&mut self, params: &[BandState; BANDS]) {
+        self.settled = false;
         let mut any = false;
         for i in 0..BANDS {
             self.split_flags[i] = params[i].split_on && params[i].active;
@@ -431,6 +440,7 @@ impl ZlEngine {
 
     /// Jumps every smoother to its target (prepare, settled bypass).
     pub fn snap_smoothers(&mut self, params: &[BandState; BANDS], any_solo: bool) {
+        self.settled = false;
         let sr = self.sample_rate;
         for i in 0..BANDS {
             let b = &params[i];
@@ -452,6 +462,7 @@ impl ZlEngine {
     }
 
     pub fn set_smoother_targets(&mut self, params: &[BandState; BANDS], any_solo: bool) {
+        self.settled = false;
         let sr = self.sample_rate;
         for i in 0..BANDS {
             let b = &params[i];
@@ -493,6 +504,7 @@ impl ZlEngine {
 
     /// Installs every band's design, at the targets (`use_targets`) or at the smoothed values.
     pub fn apply_band_targets(&mut self, params: &[BandState; BANDS], offsets: &[f32; BANDS], use_targets: bool) {
+        self.settled = false;
         self.update_split_flags(params);
         let sr = self.sample_rate;
         for i in 0..BANDS {
@@ -514,6 +526,7 @@ impl ZlEngine {
 
     /// Settled bypass: jump to targets and install them, without processing.
     pub fn settle(&mut self, params: &[BandState; BANDS], any_solo: bool) {
+        self.settled = false;
         for i in 0..BANDS {
             let b = &params[i];
             let s = &mut self.smoothers[i];
@@ -531,9 +544,33 @@ impl ZlEngine {
     }
 
     pub fn skip_smoothers(&mut self, n: usize) {
+        self.settled = false;
         for s in self.smoothers.iter_mut() {
             s.skip(n);
         }
+    }
+
+    /// True while a block can go through `process_settled`.
+    pub fn settled(&self) -> bool {
+        self.settled && !self.any_split_bands && !self.split_engaged
+    }
+
+    /// `process_segment` without a split or dynamics, for a caller that has set nothing since
+    /// its last `process_segment` and would repeat its calls with the same arguments. While
+    /// `settled()` those calls find every target equal, nothing to ramp and every design
+    /// installed, so only the audio runs. Returns false, with nothing done, when not settled.
+    pub fn process_settled(&mut self, left: &mut [f32], right: &mut [f32]) -> bool {
+        if !self.settled() {
+            return false;
+        }
+        let n = left.len().min(right.len()).min(CHUNK);
+        let mut mixes = [SliceMix::default(); BANDS];
+        for i in 0..BANDS {
+            let w = self.smoothers[i].wet.current();
+            mixes[i] = SliceMix { start: w, end: w };
+        }
+        run_chain(&mut self.bands, &mut self.was_dry, &mut left[..n], &mut right[..n], &mixes);
+        true
     }
 
     fn process_bands(&mut self, left: &mut [f32], right: &mut [f32], mixes: &[SliceMix; BANDS], split: &mut Option<SplitIo<'_>>, pos: usize) {
@@ -571,6 +608,7 @@ impl ZlEngine {
         dynamics: &mut dyn FnMut(usize, usize, &[f32; BANDS], &[f32; BANDS], &mut [f32; BANDS]),
     ) {
         let n = left.len().min(right.len()).min(CHUNK);
+        self.settled = false;
         for i in 0..BANDS {
             self.bands[i].set_pan(params[i].pan);
             if self.bands[i].stereo_mode() != params[i].stereo {
@@ -580,6 +618,7 @@ impl ZlEngine {
         }
         if !self.modulating() && !any_dynamic {
             self.skip_smoothers(n);
+            let designs = self.design_updates;
             self.apply_band_targets(params, &[0.0; BANDS], true);
             let mut mixes = [SliceMix::default(); BANDS];
             for i in 0..BANDS {
@@ -587,6 +626,8 @@ impl ZlEngine {
                 mixes[i] = SliceMix { start: w, end: w };
             }
             self.process_bands(&mut left[..n], &mut right[..n], &mixes, &mut split, 0);
+            // The second band bank is designed only while a band is split, and then this is false.
+            self.settled = self.design_updates == designs && split.is_none() && !self.any_split_bands && !self.split_engaged;
             return;
         }
         let mut pos = 0;

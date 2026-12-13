@@ -108,6 +108,9 @@ pub struct DynamicEq {
     /// `states()` as of the last `set_param` (they depend on `values` alone).
     states_cache: [BandState; BANDS],
     states_fresh: bool,
+    /// The last block's look-ahead check switched nothing: with the same values it would do
+    /// the same again.
+    steady: bool,
     sample_rate: f64,
     prepared: bool,
     engine: Box<ZlEngine>,
@@ -130,6 +133,7 @@ impl Default for DynamicEq {
             values: PARAMS.iter().map(|p| p.default).collect(),
             states_cache: std::array::from_fn(BandState::new),
             states_fresh: false,
+            steady: false,
             sample_rate: 48000.0,
             prepared: false,
             engine: Box::default(),
@@ -279,29 +283,36 @@ impl DynamicEq {
         zero_non_finite(right);
         let key = key.filter(|(a, b)| a.len() >= n && b.len() >= n);
 
+        // No value was set since a block that switched nothing, and the band engine is settled:
+        // the targets and the look-ahead check below would change nothing.
+        let idle = self.states_fresh && self.steady && self.engine.settled();
         let params = self.fresh_states();
         let solo = any_solo(&params);
-        self.engine.set_smoother_targets(&params, solo);
+        if !idle {
+            self.engine.set_smoother_targets(&params, solo);
 
-        let wanted = self.wanted_lookahead(&params, solo);
-        let mut switched = false;
-        if !self.primed {
-            self.primed = true;
-            self.lookahead = wanted;
-        } else if wanted != self.lookahead {
-            if !self.fade.pending {
-                self.fade.pending = true;
-            } else if self.fade.ready_to_switch() {
+            let wanted = self.wanted_lookahead(&params, solo);
+            let mut switched = false;
+            self.steady = false;
+            if !self.primed {
+                self.primed = true;
                 self.lookahead = wanted;
-                switched = true;
+            } else if wanted != self.lookahead {
+                if !self.fade.pending {
+                    self.fade.pending = true;
+                } else if self.fade.ready_to_switch() {
+                    self.lookahead = wanted;
+                    switched = true;
+                }
+            } else {
+                self.fade.pending = false;
+                self.steady = true;
             }
-        } else {
-            self.fade.pending = false;
-        }
-        if switched {
-            self.fade.switched(self.lookahead);
-            if let Some(d) = self.delay.as_mut() {
-                d.clear();
+            if switched {
+                self.fade.switched(self.lookahead);
+                if let Some(d) = self.delay.as_mut() {
+                    d.clear();
+                }
             }
         }
 
@@ -436,7 +447,10 @@ impl DynamicEq {
                 applied_gain[i] = g;
             });
         };
-        self.engine.process_segment(params, left, right, None, any_dynamic, &mut advance);
+        if !self.engine.process_settled(left, right) {
+            // (`process_settled` runs on idle blocks only: setting the targets unsettles the engine.)
+            self.engine.process_segment(params, left, right, None, any_dynamic, &mut advance);
+        }
         if !any_dynamic {
             self.applied_gain = [0.0; BANDS];
         }
@@ -462,6 +476,7 @@ impl Module for DynamicEq {
         self.engine.apply_band_targets(&params, &[0.0; BANDS], true);
         self.lookahead = self.wanted_lookahead(&params, solo);
         self.primed = true;
+        self.steady = false;
         self.applied_gain = [0.0; BANDS];
         self.prepared = true;
     }
