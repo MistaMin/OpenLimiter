@@ -156,7 +156,7 @@ fn sample(case: &Case, rng: &mut Rng, frame: usize, ch: usize) -> f32 {
         }
         _ => 0.9 * (std::f32::consts::TAU * (20.0 + 8000.0 * (t % 0.13)) * t).sin(),
     } * case.level;
-    if case.huge && (frame % 4801 < 9 || frame % 4801 == 2400 || (frame * 31 + ch * 17) % 997 == 0) {
+    if case.huge && (frame % 4801 < 9 || frame % 4801 == 2400 || (frame * 31 + ch * 17).is_multiple_of(997)) {
         v = HUGE[(frame * 7 + ch * 3) % HUGE.len()];
     }
     if case.abnormal {
