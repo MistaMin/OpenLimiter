@@ -573,7 +573,7 @@ pub fn huge_audio(seed: u64) -> (u64, u64) {
         let h = rng.bits();
         if every == 0 {
             *v = (*v * big).clamp(-f32::MAX, f32::MAX);
-        } else if h % every == 0 {
+        } else if h.is_multiple_of(every) {
             *v = if h & (1 << 40) == 0 { big } else { -big };
         }
     }
@@ -584,7 +584,7 @@ pub fn huge_audio(seed: u64) -> (u64, u64) {
         m.set_param(at(id), 1.0);
     }
     for (i, d) in table.iter().enumerate() {
-        if (d.id.starts_with("supp") || d.id.starts_with("drumRestore")) && !d.id.ends_with("On") && !d.id.ends_with("Key") && rng.bits() % 3 == 0 {
+        if (d.id.starts_with("supp") || d.id.starts_with("drumRestore")) && !d.id.ends_with("On") && !d.id.ends_with("Key") && rng.bits().is_multiple_of(3) {
             m.set_param(i, huge_value(&mut rng, d.min, d.max));
         }
     }
