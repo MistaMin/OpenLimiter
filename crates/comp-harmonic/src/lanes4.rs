@@ -165,16 +165,16 @@ pub fn add_first_f64(a: f64, b: f64) -> f64 {
     #[cfg(target_arch = "aarch64")]
     {
         let r: f64;
-        // SAFETY: one scalar add on registers; no memory, stack or flags touched.
-        unsafe { core::arch::asm!("fadd {r:d}, {a:d}, {b:d}", r = lateout(vreg) r, a = in(vreg) a, b = in(vreg) b, options(pure, nomem, nostack, preserves_flags)) };
+        // SAFETY: one scalar add on registers; no memory or stack touched.
+        unsafe { core::arch::asm!("fadd {r:d}, {a:d}, {b:d}", r = lateout(vreg) r, a = in(vreg) a, b = in(vreg) b, options(pure, nomem, nostack)) };
         r
     }
     #[cfg(target_arch = "x86_64")]
     {
         let mut r = a;
         // SAFETY: one SSE2 scalar add on registers (SSE2 is part of every x86_64 target); no
-        // memory, stack or flags touched.
-        unsafe { core::arch::asm!("addsd {r}, {b}", r = inout(xmm_reg) r, b = in(xmm_reg) b, options(pure, nomem, nostack, preserves_flags)) };
+        // memory or stack touched.
+        unsafe { core::arch::asm!("addsd {r}, {b}", r = inout(xmm_reg) r, b = in(xmm_reg) b, options(pure, nomem, nostack)) };
         r
     }
     #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
@@ -216,16 +216,16 @@ pub fn add_first(a: f32, b: f32) -> f32 {
     #[cfg(target_arch = "aarch64")]
     {
         let r: f32;
-        // SAFETY: one scalar add on registers; no memory, stack or flags touched.
-        unsafe { core::arch::asm!("fadd {r:s}, {a:s}, {b:s}", r = lateout(vreg) r, a = in(vreg) a, b = in(vreg) b, options(pure, nomem, nostack, preserves_flags)) };
+        // SAFETY: one scalar add on registers; no memory or stack touched.
+        unsafe { core::arch::asm!("fadd {r:s}, {a:s}, {b:s}", r = lateout(vreg) r, a = in(vreg) a, b = in(vreg) b, options(pure, nomem, nostack)) };
         r
     }
     #[cfg(target_arch = "x86_64")]
     {
         let mut r = a;
         // SAFETY: one SSE scalar add on registers (SSE is part of every x86_64 target); no
-        // memory, stack or flags touched.
-        unsafe { core::arch::asm!("addss {r}, {b}", r = inout(xmm_reg) r, b = in(xmm_reg) b, options(pure, nomem, nostack, preserves_flags)) };
+        // memory or stack touched.
+        unsafe { core::arch::asm!("addss {r}, {b}", r = inout(xmm_reg) r, b = in(xmm_reg) b, options(pure, nomem, nostack)) };
         r
     }
     #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]

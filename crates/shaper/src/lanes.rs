@@ -96,7 +96,7 @@ mod imp {
                 unsafe {
                     let mut a = _mm_loadu_pd(self.0.as_ptr());
                     let b = _mm_loadu_pd(o.0.as_ptr());
-                    core::arch::asm!("addpd {a}, {b}", a = inout(xmm_reg) a, b = in(xmm_reg) b, options(pure, nomem, nostack, preserves_flags));
+                    core::arch::asm!("addpd {a}, {b}", a = inout(xmm_reg) a, b = in(xmm_reg) b, options(pure, nomem, nostack));
                     _mm_storeu_pd(r.as_mut_ptr(), a);
                 }
                 Self(r)
@@ -153,8 +153,8 @@ pub fn mix_add(d: f64, p: f64) -> f64 {
     {
         let mut r = p;
         // SAFETY: one SSE2 scalar add on registers (SSE2 is part of every x86_64 target); no
-        // memory, stack or flags touched.
-        unsafe { core::arch::asm!("addsd {r}, {d}", r = inout(xmm_reg) r, d = in(xmm_reg) d, options(pure, nomem, nostack, preserves_flags)) };
+        // memory or stack touched.
+        unsafe { core::arch::asm!("addsd {r}, {d}", r = inout(xmm_reg) r, d = in(xmm_reg) d, options(pure, nomem, nostack)) };
         r
     }
     #[cfg(not(target_arch = "x86_64"))]
