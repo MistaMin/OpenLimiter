@@ -157,6 +157,15 @@ pub fn cases() -> Vec<Case> {
         c.events = events;
         out.push(c);
     }
+    // a stem rests, something changes meanwhile, and it is read again (the rest site)
+    let mut c = case("rest-latency", 48_000.0, Calls::Fixed(512), Stems::Analysed, &[]);
+    c.secs = 0.6;
+    c.events = vec![(0.1, Ev::Seek(-1_000_000)), (0.2, Ev::Set("drumClipOn", 1.0)), (0.35, Ev::Seek(0))];
+    out.push(c);
+    let mut c = case("rest-chain", 48_000.0, Calls::Fixed(64), Stems::Analysed, &tool("bassOverOn"));
+    c.secs = 0.8;
+    c.events = vec![(0.1, Ev::Seek(-1_000_000)), (0.2, Ev::Set("bassOverOn", 0.0)), (0.5, Ev::Seek(0)), (0.6, Ev::Set("bassOverOn", 1.0))];
+    out.push(c);
     out
 }
 
