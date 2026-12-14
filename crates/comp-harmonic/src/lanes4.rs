@@ -48,7 +48,8 @@ mod imp {
             unsafe { Self(vaddq_f32(self.0, o.0)) }
         }
         /// `self + o` where a NaN in both lanes must come from `self` as in the scalar code this
-        /// replaced: on aarch64 the NEON add gives that already (the strict tests check it).
+        /// replaced: on aarch64 the NEON add gives that already (the strict tests check it),
+        /// except where `o`'s is signalling and `self`'s quiet, as with the scalar add.
         #[inline(always)]
         pub fn add_first(self, o: Self) -> Self {
             self.add(o)
@@ -154,8 +155,10 @@ mod imp {
 pub use imp::{F32x4, Mask4};
 
 /// `a + b` with `a` as the first operand of the machine add, whatever the compiler would prefer:
-/// where both are NaN the result is `a`'s NaN (quieted). Plain `+` is commutative to the compiler,
-/// which then picks either NaN. Equal to `a + b` in every other bit.
+/// where both are NaN the result is `a`'s NaN (quieted), except on aarch64 where `b` is a
+/// signalling NaN and `a` a quiet one: `fadd` then returns `b`'s (quieted), as the reference's
+/// adds, the same instruction, do. Plain `+` is commutative to the compiler, which then picks
+/// either NaN. Equal to `a + b` in every other bit.
 /// [`add_first`] for `f64`.
 #[inline(always)]
 pub fn add_first_f64(a: f64, b: f64) -> f64 {

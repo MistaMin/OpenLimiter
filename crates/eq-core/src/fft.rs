@@ -240,8 +240,9 @@ mod neon {
     use core::arch::aarch64::*;
 
     /// `a + b` per lane with `a` as the first operand of the machine add, whatever the compiler
-    /// would prefer: where both are NaN the result is `a`'s NaN (quieted). Equal to
-    /// `vaddq_f32(a, b)` in every other bit.
+    /// would prefer: where both are NaN the result is `a`'s NaN (quieted), except where `b`'s
+    /// is signalling and `a`'s quiet: then `b`'s (quieted), as the reference's `fadd` does too.
+    /// Equal to `vaddq_f32(a, b)` in every other bit.
     #[inline(always)]
     unsafe fn add_first(a: float32x4_t, b: float32x4_t) -> float32x4_t {
         let r: float32x4_t;

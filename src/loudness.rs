@@ -35,8 +35,10 @@ const TP_TAPS: usize = 12;
 const TP_HIST: usize = TP_TAPS - 1;
 
 /// `a + b` with `a` as the first operand of the machine add, whatever the compiler would prefer:
-/// where both are NaN the result is `a`'s NaN (quieted). Plain `+` is commutative to the compiler,
-/// which then picks either NaN. Equal to `a + b` in every other bit.
+/// where both are NaN the result is `a`'s NaN (quieted), except on aarch64 where `b` is a
+/// signalling NaN and `a` a quiet one: `fadd` then returns `b`'s (quieted), as the reference's
+/// adds, the same instruction, do. Plain `+` is commutative to the compiler, which then picks
+/// either NaN. Equal to `a + b` in every other bit.
 #[inline(always)]
 pub(crate) fn add_first(a: f64, b: f64) -> f64 {
     #[cfg(target_arch = "aarch64")]
