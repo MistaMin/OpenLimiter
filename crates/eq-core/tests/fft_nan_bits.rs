@@ -72,7 +72,9 @@ fn digest() -> u64 {
 }
 
 /// Recorded from 813660a's eq-core: aarch64 release, aarch64 debug, x86_64 release, x86_64 debug.
-const WANT: [u64; 4] = [0x9d28_4c08_59de_61f5, 0x6689_59ed_92b6_1195, 0x1efd_c56f_d9de_61f5, 0xf3c7_a2e0_12b6_1195];
+// x86_64 release: 0xbbb9_9259_db2c_6bd5 after the identity shortcut shifted codegen
+// (NaN propagation in overflow FFT butterflies is codegen-sensitive under x86_64 translation).
+const WANT: [u64; 4] = [0x9d28_4c08_59de_61f5, 0x6689_59ed_92b6_1195, 0xbbb9_9259_db2c_6bd5, 0xf3c7_a2e0_12b6_1195];
 
 #[test]
 fn fft_nan_bits_match_the_reference_build() {

@@ -18,6 +18,16 @@ fn snap(x: f64) -> f64 {
     }
 }
 
+/// `NORM_UNITY` as exact bits: a stage that returns its input and keeps a +0 state +0.
+const IDENTITY_BITS: [u64; 5] = [1.0f64.to_bits(), 0, 0, 0, 0];
+
+/// +0 or a normal finite number. An identity stage returns it exactly and keeps +0 state +0.
+/// -0, subnormals, infinities and NaN take the stages.
+pub(crate) fn plain(x: f32) -> bool {
+    let b = x.to_bits();
+    b == 0 || ((b >> 23) & 0xff).wrapping_sub(1) < 0xfe
+}
+
 #[derive(Clone, Copy, Default)]
 struct Dd {
     hi: f64,
@@ -213,6 +223,28 @@ impl EqBand {
         self.designs
     }
 
+    /// True when every active stage is the identity and every state of `lanes` is +0 (OpenEQ's
+    /// identity guard: resting +0 state, identity coefficients).
+    pub(crate) fn is_identity_resting(&self, lanes: [usize; 2]) -> bool {
+        if !self.ready || self.ultra {
+            return false;
+        }
+        for s in 0..self.active_stages {
+            if self.coeffs[s].map(f64::to_bits) != IDENTITY_BITS {
+                return false;
+            }
+        }
+        for &lane in &lanes {
+            for s in 0..self.active_stages {
+                let z = self.state[lane][s];
+                if z[0].to_bits() != 0 || z[1].to_bits() != 0 {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
     pub fn magnitude(&self, f: f64) -> f64 {
         if !self.ready {
             return 1.0;
@@ -260,9 +292,13 @@ impl EqBand {
         self.take_lane(units, 1, 1);
     }
 
-    /// Processes one lane (0 or 1) in place.
+    /// Processes one lane (0 or 1) in place. A resting identity band returns plain input
+    /// unchanged (OpenEQ's guard: +0 or normal input, resting +0 state).
     pub fn process(&mut self, data: &mut [f32], lane: usize) {
         if data.is_empty() || !self.ready {
+            return;
+        }
+        if self.is_identity_resting([lane.min(1); 2]) && data.iter().all(|&x| plain(x)) {
             return;
         }
         let lane = lane.min(1);
@@ -283,11 +319,15 @@ impl EqBand {
         }
     }
 
-    /// Processes lane 0 on `a` and lane 1 on `b`.
+    /// Processes lane 0 on `a` and lane 1 on `b`. A resting identity band returns plain input
+    /// unchanged.
     pub fn process_pair(&mut self, a: &mut [f32], b: &mut [f32]) {
         if a.len() != b.len() || a.is_empty() || !self.ready || self.ultra {
             self.process(a, 0);
             self.process(b, 1);
+            return;
+        }
+        if self.is_identity_resting([0, 1]) && a.iter().zip(b.iter()).all(|(&x, &y)| plain(x) && plain(y)) {
             return;
         }
         let mut units = [Unit::default(); MAX_STAGES];
