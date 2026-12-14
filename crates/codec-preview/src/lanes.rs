@@ -227,4 +227,16 @@ mod tests {
             }
         }
     }
+
+    /// A phase that comes out NaN must not hide the phase beside it.
+    #[cfg(target_arch = "aarch64")]
+    #[test]
+    fn true_peak_passes_over_a_nan_phase() {
+        // one tap at +inf: phase 0 is +inf, the other three are 0 * inf = NaN
+        let mut fir = [[0.0f64; 4]; 12];
+        fir[0] = [1.0, 0.0, 0.0, 0.0];
+        let mut row = [0.0f64; 12];
+        row[0] = f64::INFINITY;
+        assert_eq!(true_peak(&fir, [&row, &row], 1), f64::INFINITY);
+    }
 }

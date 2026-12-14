@@ -545,6 +545,75 @@ mod tests {
             assert!(producer.push(packet(2, (index * CHUNK) as u64)).is_ok());
         }
     }
+    // The block form takes a call in which the codec can serve no position. These hold it to the
+    // edges of the per-sample loop. A test that needs an answer of the probe takes a codec and
+    // rate of its own: the answers are shared by all tests.
+
+    /// The first position a stream can serve comes from the codec, in a call that starts before it.
+    #[test]
+    fn the_block_form_stops_before_the_first_decoded_position() {
+        crate::codec::test_mark(0, 64, true);
+        let (mut module, _unread, mut producer) = stalled_module(64);
+        module.set_param(crate::P_BITRATE, 1.0);
+        let frames = [Decoded { frame: [0.5; 2], peak: 0.5 }; CHUNK];
+        assert!(producer.push(Output { generation: module.generation, position: 0, frames }).is_ok());
+        let (mut left, mut right) = ([0.25f32; 1025], [0.25f32; 1025]);
+        module.process(&mut left, &mut right);
+        assert_eq!((left[1023], left[1024], right[1024]), (0.0, 0.5, 0.5));
+    }
+
+    #[test]
+    fn a_block_form_chunk_carries_its_streams_stamp() {
+        crate::codec::test_mark(3, 192, true);
+        let (mut module, mut unread, _producer) = stalled_module(64);
+        module.set_param(crate::P_CODEC, 3.0);
+        module.set_param(crate::P_BITRATE, 5.0);
+        module.process(&mut [0.25; 256], &mut [0.25; 256]);
+        for position in [0, CHUNK as u64] {
+            let sent = unread.pop().unwrap();
+            assert_eq!((sent.position, sent.generation, sent.codec, sent.bitrate), (position, module.generation, 3, 192));
+        }
+    }
+
+    #[test]
+    fn a_full_input_ring_is_late_in_the_block_form() {
+        crate::codec::test_mark(0, 256, true);
+        let (mut module, _unread, _producer) = stalled_module(2);
+        module.set_param(crate::P_BITRATE, 6.0);
+        module.process(&mut [0.25; 1024], &mut [0.25; 1024]);
+        let mut view = [0.0; VIEW_LEN];
+        module.view(&mut view);
+        assert_eq!(view[VIEW_WORKER_LATE], 1.0);
+    }
+
+    #[test]
+    fn a_reset_is_silent_until_the_delay_line_has_filled_again() {
+        let (mut module, _unread, _producer) = stalled_module(64);
+        module.process(&mut [0.25; 2048], &mut [0.25; 2048]);
+        module.reset();
+        let (mut left, mut right) = ([0.5f32; 1024], [0.5f32; 1024]);
+        module.process(&mut left, &mut right);
+        assert!(left.iter().chain(&right).all(|&sample| sample == 0.0));
+    }
+
+    /// A new stream inside a bounce still owes every frame: silence, counted as missed, not the
+    /// block form's delayed input.
+    #[test]
+    fn a_restart_inside_a_bounce_is_silent_and_counted() {
+        crate::codec::test_mark(0, 192, true);
+        crate::codec::test_mark(0, 320, true);
+        let (mut module, _unread, _producer) = stalled_module(64);
+        module.set_param(crate::P_BITRATE, 5.0);
+        module.set_offline(true);
+        module.process(&mut [0.25; 1024], &mut [0.25; 1024]);
+        module.set_param(crate::P_BITRATE, 7.0);
+        let (mut left, mut right) = ([0.25f32; 500], [0.25f32; 500]);
+        module.process(&mut left, &mut right);
+        let mut view = [0.0; VIEW_LEN];
+        module.view(&mut view);
+        assert_eq!((left[0], right[499], view[crate::VIEW_OFFLINE_MISSED_FRAMES]), (0.0, 0.0, 500.0));
+    }
+
     #[test]
     fn measure_one_input_gap_and_reprime() {
         for rate in [44_100, 48_000, 384_000] {

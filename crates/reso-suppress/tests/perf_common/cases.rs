@@ -17,6 +17,11 @@ pub fn cases() -> Vec<Case> {
         out.push(case(&format!("{pn}-22050-b64"), EDGE_RATES[0], Calls::Fixed(64), &preset, Sig::Tones));
         out.push(case(&format!("{pn}-384000-b512"), EDGE_RATES[1], Calls::Fixed(512), &preset, Sig::Tones));
     }
+    // Two overlapping frames' NaNs of both signs: the operand order of the overlap-add decides.
+    // Release only: a debug build of the reference had the other order (release is what ships).
+    if !cfg!(debug_assertions) {
+        out.push(case("overlap-nan", 48_000.0, Calls::Fixed(512), &[], Sig::Spikes));
+    }
     // depth 1 % on its own, hard and Mid/Side heavy with huge samples (they overflow the transform)
     out.push(case("depth1", 48_000.0, Calls::Fixed(64), &[(P_DEPTH, 1.0)], Sig::Tones));
     let mut c = case("heavy-ms-Huge", 48_000.0, Calls::Ragged, &[(P_DEPTH, 100.0), (P_HARD, 1.0), (P_MID_SIDE, 1.0), (P_MIX, 90.0)], Sig::Huge);

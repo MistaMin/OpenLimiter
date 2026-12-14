@@ -71,6 +71,10 @@ pub enum Sig {
     Settle,
     /// A sine sweep with a few strong steady tones over it (resonances to find).
     Tones,
+    /// A signalling NaN and +inf in the first three right samples, the programme after.
+    Poison,
+    /// The programme, then -0.0 from the middle on.
+    ZeroTail,
 }
 
 /// A parabola per half period of a wrapping 32-bit phase: a tone without the maths library.
@@ -105,7 +109,14 @@ pub fn signal(kind: Sig, n: usize, rate: f64, seed: u64) -> (Vec<f32>, Vec<f32>)
         let b = env * (0.45 * wave(p1) - 0.25 * wave(p2) + 0.2 * nr);
         let hi = 0.5 * wave(p3);
         let (a, b) = match kind {
-            Sig::Program | Sig::NotFinite | Sig::Huge => (a, b),
+            Sig::Program | Sig::NotFinite | Sig::Huge | Sig::Poison => (a, b),
+            Sig::ZeroTail => {
+                if i < n / 2 {
+                    (a, b)
+                } else {
+                    (-0.0, -0.0)
+                }
+            }
             Sig::Hot => (2.0 * a + hi, 1.6 * b - hi),
             Sig::Quiet => (0.02 * a, 0.02 * b),
             Sig::Silence => {
@@ -159,6 +170,10 @@ pub fn signal(kind: Sig, n: usize, rate: f64, seed: u64) -> (Vec<f32>, Vec<f32>)
                 }
             }
         }
+    }
+    if kind == Sig::Poison {
+        r[0] = f32::from_bits(0x7fa3_ba5b);
+        r[2] = f32::INFINITY;
     }
     if kind == Sig::Huge {
         // Six of ±MAX within 48 samples on the left, three of +MAX within 200 on the right.
