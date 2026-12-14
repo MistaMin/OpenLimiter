@@ -184,10 +184,10 @@ pub fn hostile_key(n: usize, rate: f64, seed: u64) -> (Vec<f32>, Vec<f32>) {
     let fixed = [f32::INFINITY, f32::NEG_INFINITY, f32::MAX, -f32::MAX, 1.0e-40, -1.0e-45, -0.0];
     for i in 0..n {
         let b = rng.bits();
-        if b % 53 == 0 {
+        if b.is_multiple_of(53) {
             l[i] = if b & 0x100 != 0 { nan(&mut rng) } else { fixed[(b >> 9) as usize % fixed.len()] };
         }
-        if (b >> 20) % 61 == 0 {
+        if (b >> 20).is_multiple_of(61) {
             r[i] = if b & 0x200 != 0 { nan(&mut rng) } else { fixed[(b >> 12) as usize % fixed.len()] };
         }
     }

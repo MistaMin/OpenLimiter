@@ -35,18 +35,18 @@ fn random_case(seed: u64) -> Case {
     let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
     let table = StemMaster::default().params();
     let rate = pick(&mut rng, &[44_100.0, 48_000.0, 48_000.0, 96_000.0, 22_050.0, 88_200.0, 192_000.0, 384_000.0, 8_000.0, f32::NAN, 0.0, 30_000.0]);
-    let calls = if rng.bits() % 4 == 0 { Calls::Ragged } else { Calls::Fixed(pick(&mut rng, &[1, 16, 64, 64, 100, 512, 512, 1024, 4096])) };
+    let calls = if rng.bits().is_multiple_of(4) { Calls::Ragged } else { Calls::Fixed(pick(&mut rng, &[1, 16, 64, 64, 100, 512, 512, 1024, 4096])) };
     let stems = if rng.bits() % 10 < 7 { Stems::Analysed } else { Stems::None };
     let mut c = case(&format!("fuzz-{seed}"), rate, calls, stems, &[]);
     c.secs = 0.08 + 0.12 * (0.5 + 0.5 * rng.next());
-    if rng.bits() % 4 == 0 {
+    if rng.bits().is_multiple_of(4) {
         c.max_block = pick(&mut rng, &[1, 33, 256, 700]);
     }
-    let resets = rng.bits() % 3 == 0;
+    let resets = rng.bits().is_multiple_of(3);
     let allowed = |id: &str| !matches!(id, "peqOn" | "drumSoneOn" | "voxSoneOn");
     let _ = resets;
     for on in TOOLS.iter().filter(|on| allowed(on)) {
-        if rng.bits() % 3 == 0 {
+        if rng.bits().is_multiple_of(3) {
             c.sets.extend(tool(on));
         }
     }
@@ -64,7 +64,7 @@ fn random_case(seed: u64) -> Case {
     for _ in 0..rng.bits() % 7 {
         t += c.secs / 8.0 * (0.5 + 0.5 * rng.next());
         let ev = match rng.bits() % 9 {
-            0 | 1 | 2 => {
+            0..=2 => {
                 let (id, v) = param(&mut rng);
                 Ev::Set(id, v)
             }
@@ -78,7 +78,7 @@ fn random_case(seed: u64) -> Case {
             4 if resets => Ev::Reset,
             5 => Ev::Seek((rng.bits() % 30_000) as i64 - 2_000),
             6 => Ev::Stop((rng.bits() % 5) as usize),
-            7 => Ev::ZeroLatency(rng.bits() % 2 == 0),
+            7 => Ev::ZeroLatency(rng.bits().is_multiple_of(2)),
             _ => continue,
         };
         c.events.push((t, ev));
@@ -93,7 +93,7 @@ fn random_case(seed: u64) -> Case {
     if c.stems == Stems::Analysed && matches!(c.sig, Sig::Subnormal | Sig::Silence | Sig::Other) {
         c.sig = Sig::Program;
     }
-    if rng.bits() % 5 == 0 {
+    if rng.bits().is_multiple_of(5) {
         c.start = -((rng.bits() % 3000) as i64);
     }
     c
