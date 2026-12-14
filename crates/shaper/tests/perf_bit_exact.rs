@@ -4,7 +4,8 @@
 //! subnormals, huge values) through the module with one setting, a block size (or a ragged
 //! sequence of sizes) and a schedule of parameter changes and resets, and folds the bits of every
 //! output sample, `meters()`, `view()` and `latency()` after every block into one 64-bit FNV-1a
-//! digest. NaN is hashed as it is, sign and payload included (no canonical folding).
+//! digest. NaN is hashed as it is, sign and payload included (no canonical folding), except in
+//! x86_64 debug builds, where every NaN hashes as one (`Fnv::f`).
 //!
 //! Two files per target and profile in `tests/perf_bit_exact/` (`-debug` for builds without
 //! optimisation: the reference build's NaN bits, and some of its maths, differ between the two):
@@ -12,7 +13,8 @@
 //!   by running this file on the reference sources (commit 99ce8de, whose audio code is 5334247's);
 //!   the second recording added a signalling NaN on one channel to the hostile signal and the
 //!   cases `tralone-*` (transient shaper alone), `idledrive-*`, `idleos0*-*` and `idlemoves-*`. The third added
-//!   `mix50-48000-hostile` (hostile input with the mix between dry and wet).
+//!   `mix50-48000-hostile` (hostile input with the mix between dry and wet). `x86_64-macos-debug.txt`
+//!   was recorded again with NaN folded as `Fnv::f` does there.
 //! * `<arch>-<os>-ruled.txt`: the cases whose output was changed on purpose by an owner ruling,
 //!   with their new digests. Empty: since Round 3 the module calls the system `tanh`, `log10` and
 //!   `exp` again, so every case is exact and may never appear there.
@@ -66,6 +68,9 @@ impl Fnv {
         }
     }
     fn f(&mut self, v: f32) {
+        // Coordinator's ruling (F6, 2026-12-14): release binds; in x86_64 debug a NaN equals any NaN.
+        #[cfg(all(debug_assertions, target_arch = "x86_64"))]
+        let v = if v.is_nan() { f32::NAN } else { v };
         self.word(v.to_bits() as u64);
     }
 }
