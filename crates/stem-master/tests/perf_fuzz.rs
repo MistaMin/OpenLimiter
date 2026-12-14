@@ -129,6 +129,15 @@ fn fuzz() {
         if std::env::var_os("PERF_FUZZ_SHOW").is_some() {
             println!("{c:?}");
         }
+        // Hostile audio can fail the model's analysis, and the harness then stops the case: in
+        // the hostile mode that is a line of its own, to be the same on both builds.
+        if std::env::var_os("PERF_FUZZ_HOSTILE").is_some() {
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| digest(&c))) {
+                Ok((a, b)) => text.push_str(&format!("{} {a:016x} {b:016x}\n", c.name)),
+                Err(_) => text.push_str(&format!("{} stopped\n", c.name)),
+            }
+            continue;
+        }
         let (a, b) = digest(&c);
         text.push_str(&format!("{} {a:016x} {b:016x}\n", c.name));
     }
