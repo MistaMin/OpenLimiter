@@ -5,7 +5,9 @@
 //! residual r(x) = f(x) - slope * x only, so the linear part stays unaveraged: with all four
 //! harmonics at 0 % the stage returns its input bit for bit.
 
-use crate::lanes4::{add_first, add_first_f64, add_first_into};
+use crate::lanes4::{add_first, add_first_f64};
+#[cfg(target_arch = "aarch64")]
+use crate::lanes4::add_first_into;
 use std::sync::OnceLock;
 
 /// The reference's optimised x86_64 build added the rail stage's `mean + lin` and the DC
@@ -398,27 +400,39 @@ impl Harmonics {
     }
 
     /// Adds the averaged residuals of a primed stage to `lin`, sample by sample, and leaves the
-    /// stage's state at the last sample. The two adds whose NaN must be the reference's run as
-    /// separate ordered passes ([`add_first_into`]), so the mean loop has no inline asm and vectorises.
+    /// stage's state at the last sample. On aarch64 the two adds whose NaN must be the reference's
+    /// run as separate ordered passes (`add_first_into`), so the mean loop vectorises; elsewhere the
+    /// reference's single loop is kept.
     #[inline(always)]
     fn means<const MEAN_FIRST: bool>(st: &mut ZeroDelayResidual, x: &[f64], fr: &[f64], r: &[f64], lin: &mut [f64]) {
         let n = lin.len();
-        // sum[s] = add_first_f64(r[s], r[s - 1]), with st.r1 before the first sample
-        let mut sum = [0.0f64; CHUNK];
-        let sum = &mut sum[..n];
-        sum.copy_from_slice(&r[..n]);
-        sum[0] = add_first_f64(r[0], st.r1);
-        add_first_into::<true>(&mut sum[1..], &r[..n - 1]);
-        let mut m = [0.0f64; CHUNK];
-        let m = &mut m[..n];
-        m[0] = ZeroDelayResidual::mean_sum(st.x1, st.fr1, st.r1, x[0], fr[0], r[0], sum[0]);
-        for s in 1..n {
-            m[s] = ZeroDelayResidual::mean_sum(x[s - 1], fr[s - 1], r[s - 1], x[s], fr[s], r[s], sum[s]);
+        #[cfg(not(target_arch = "aarch64"))]
+        {
+            let add = |l: f64, m: f64| if MEAN_FIRST { add_first_f64(m, l) } else { add_first_f64(l, m) };
+            lin[0] = add(lin[0], ZeroDelayResidual::mean(st.x1, st.fr1, st.r1, x[0], fr[0], r[0]));
+            for s in 1..n {
+                lin[s] = add(lin[s], ZeroDelayResidual::mean(x[s - 1], fr[s - 1], r[s - 1], x[s], fr[s], r[s]));
+            }
         }
-        if MEAN_FIRST {
-            add_first_into::<false>(lin, m);
-        } else {
-            add_first_into::<true>(lin, m);
+        #[cfg(target_arch = "aarch64")]
+        {
+            // sum[s] = add_first_f64(r[s], r[s - 1]), with st.r1 before the first sample
+            let mut sum = [0.0f64; CHUNK];
+            let sum = &mut sum[..n];
+            sum.copy_from_slice(&r[..n]);
+            sum[0] = add_first_f64(r[0], st.r1);
+            add_first_into::<true>(&mut sum[1..], &r[..n - 1]);
+            let mut m = [0.0f64; CHUNK];
+            let m = &mut m[..n];
+            m[0] = ZeroDelayResidual::mean_sum(st.x1, st.fr1, st.r1, x[0], fr[0], r[0], sum[0]);
+            for s in 1..n {
+                m[s] = ZeroDelayResidual::mean_sum(x[s - 1], fr[s - 1], r[s - 1], x[s], fr[s], r[s], sum[s]);
+            }
+            if MEAN_FIRST {
+                add_first_into::<false>(lin, m);
+            } else {
+                add_first_into::<true>(lin, m);
+            }
         }
         st.x1 = x[n - 1];
         st.fr1 = fr[n - 1];

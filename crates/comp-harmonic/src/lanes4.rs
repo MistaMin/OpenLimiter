@@ -48,11 +48,14 @@ mod imp {
             unsafe { Self(vaddq_f32(self.0, o.0)) }
         }
         /// `self + o` where a NaN in both lanes must come from `self` as in the scalar code this
-        /// replaced: on aarch64 the NEON add gives that already (the strict tests check it),
-        /// except where `o`'s is signalling and `self`'s quiet, as with the scalar add.
+        /// replaced. One NEON add in asm, so the compiler cannot swap the operands (in release it
+        /// does when `self.add(o)` and `o.add(self)` meet); the hardware gives the scalar add's bits.
         #[inline(always)]
         pub fn add_first(self, o: Self) -> Self {
-            self.add(o)
+            let r: float32x4_t;
+            // SAFETY: one NEON add on registers; no memory or stack touched by the asm.
+            unsafe { core::arch::asm!("fadd {r:v}.4s, {a:v}.4s, {b:v}.4s", r = lateout(vreg) r, a = in(vreg) self.0, b = in(vreg) o.0, options(pure, nomem, nostack)) };
+            Self(r)
         }
         #[inline(always)]
         pub fn sub(self, o: Self) -> Self {
@@ -124,7 +127,25 @@ mod imp {
         /// `self + o` per lane with `self` first in each machine add (see [`super::add_first`]).
         #[inline(always)]
         pub fn add_first(self, o: Self) -> Self {
-            self.zip(o, super::add_first)
+            #[cfg(target_arch = "x86_64")]
+            {
+                use core::arch::x86_64::{_mm_loadu_ps, _mm_storeu_ps};
+                let mut r = [0.0f32; 4];
+                // SAFETY: `self.0`, `o.0` and `r` each hold four f32, read and written unaligned; SSE is
+                // part of every x86_64 target. One packed add on registers with `self` the first operand
+                // in every lane; no memory or stack touched by the asm.
+                unsafe {
+                    let mut a = _mm_loadu_ps(self.0.as_ptr());
+                    let b = _mm_loadu_ps(o.0.as_ptr());
+                    core::arch::asm!("addps {a}, {b}", a = inout(xmm_reg) a, b = in(xmm_reg) b, options(pure, nomem, nostack));
+                    _mm_storeu_ps(r.as_mut_ptr(), a);
+                }
+                Self(r)
+            }
+            #[cfg(not(target_arch = "x86_64"))]
+            {
+                self.zip(o, super::add_first)
+            }
         }
         #[inline(always)]
         pub fn sub(self, o: Self) -> Self {
