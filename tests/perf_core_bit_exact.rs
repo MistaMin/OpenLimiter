@@ -2,7 +2,8 @@
 //! 5334247 (before the speed work). Each group plays a set of cases (rates, block sizes, bus
 //! layouts, parameters, abnormal input, editor requests) and hashes every output sample, the
 //! latency and the editor's readings after every block; the digests below were taken in a release build
-//! on macOS arm64 from the unchanged engine (they follow the platform's libm and default NaN). A changed digest means a changed bit somewhere: never update one to pass.
+//! on macOS arm64 from the unchanged engine, and for the NaN groups on macOS x86_64 too (`GOLDEN_X86`)
+//! (they follow the platform's libm and default NaN). A changed digest means a changed bit somewhere: never update one to pass.
 
 use openlimiter::OpenLimiter;
 use openplugin::prelude::*;
@@ -400,19 +401,36 @@ const GOLDEN: &[(&str, u64)] = &[
     // GOLDEN-END
 ];
 
+/// The groups that guard NaN bits on macOS x86_64 too (the meter's and the output square sums'
+/// pinned adds act there), recorded from the engine at 813660a in an x86_64 release build
+/// (Rosetta 2), two runs with the same values.
+const GOLDEN_X86: &[(&str, u64)] = &[
+    ("nankey", 0x0b64cb972cee58c5),
+    ("hugemain", 0x38ef7013f8be53df),
+];
+
 fn golden(name: &str) -> u64 {
     GOLDEN.iter().find(|(n, _)| *n == name).map(|(_, d)| *d).unwrap_or_else(|| panic!("no golden digest for {name}"))
 }
 
 fn check(name: &str, cases: &[Case]) {
-    // The digests were taken in a release build on macOS arm64. They follow the platform's libm
-    // and default NaN, so they hold there only.
-    if cfg!(debug_assertions) || !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        eprintln!("{name}: the digests hold for release builds on macOS arm64 only");
+    // The digests were taken in release builds on macOS: every group on arm64, the NaN groups on
+    // x86_64. They follow the platform's libm and default NaN, so they hold there only.
+    let want = if cfg!(debug_assertions) || !cfg!(target_os = "macos") {
+        None
+    } else if cfg!(target_arch = "aarch64") {
+        Some(golden(name))
+    } else if cfg!(target_arch = "x86_64") {
+        GOLDEN_X86.iter().find(|(n, _)| *n == name).map(|(_, d)| *d)
+    } else {
+        None
+    };
+    let Some(want) = want else {
+        eprintln!("{name}: the digests hold for release builds on macOS arm64 (every group) and x86_64 (nankey, hugemain) only");
         return;
-    }
+    };
     let got = group_digest(cases);
-    assert_eq!(got, golden(name), "{name}: the engine's output or readings changed (digest {got:#018x})");
+    assert_eq!(got, want, "{name}: the engine's output or readings changed (digest {got:#018x})");
 }
 
 /// Slots whose module reads the sidechain key.
