@@ -570,18 +570,42 @@ impl Delay {
             None => (self.blend, self.now) = (1.0, Some(delay)),
         }
         let now = self.now.unwrap_or(delay);
-        for sample in samples {
+        let mut rest = samples;
+        // A crossfade sample by sample, until only `now` is heard.
+        while self.blend < 1.0 {
+            let Some((sample, tail)) = rest.split_first_mut() else { return };
             self.buffer[self.write & mask] = *sample;
             let late = self.buffer[self.write.wrapping_sub(now) & mask];
-            *sample = if self.blend < 1.0 {
-                self.blend = (self.blend + step).min(1.0);
-                let old = self.buffer[self.write.wrapping_sub(self.from) & mask];
-                old + (late - old) * self.blend
-            } else {
-                late
-            };
+            self.blend = (self.blend + step).min(1.0);
+            let old = self.buffer[self.write.wrapping_sub(self.from) & mask];
+            *sample = old + (late - old) * self.blend;
             self.write = self.write.wrapping_add(1);
+            rest = tail;
         }
+        // Then the block goes into the ring whole, and comes out `now` samples late: a sample
+        // read is one written before it or in this block, never one this block overwrote,
+        // because the block and the delay fit in the ring together.
+        let (n, len) = (rest.len(), self.buffer.len());
+        if n + now > len {
+            for sample in rest {
+                self.buffer[self.write & mask] = *sample;
+                *sample = self.buffer[self.write.wrapping_sub(now) & mask];
+                self.write = self.write.wrapping_add(1);
+            }
+            return;
+        }
+        let at = self.write & mask;
+        let first = (len - at).min(n);
+        self.buffer[at..at + first].copy_from_slice(&rest[..first]);
+        self.buffer[..n - first].copy_from_slice(&rest[first..]);
+        // With no delay the block is its own output.
+        if now > 0 {
+            let at = self.write.wrapping_sub(now) & mask;
+            let first = (len - at).min(n);
+            rest[..first].copy_from_slice(&self.buffer[at..at + first]);
+            rest[first..].copy_from_slice(&self.buffer[..n - first]);
+        }
+        self.write = self.write.wrapping_add(n);
     }
 
     /// Empties the line; the next delay asked for applies from its first sample.
@@ -1991,4 +2015,84 @@ pub(crate) fn checked_path(model: &model_install::Model) -> Option<PathBuf> {
 pub(crate) fn load_checked(model: &model_install::Model, path: &Path) -> Result<stems::Model, stems::Error> {
     let bytes = if installed_path(model).as_deref() == Some(path) { model_install::load_installed(model) } else { model_install::load_file(model, path) };
     stems::Model::load_bytes(&bytes.map_err(|e| stems::Error::Model(format!("{}: {e:?}", path.display())))?)
+}
+
+#[cfg(test)]
+mod delay_tests {
+    use super::Delay;
+
+    /// The delay line as it was, one sample at a time (813660a).
+    fn reference(line: &mut Delay, samples: &mut [f32], delay: usize, step: f32) {
+        let mask = line.buffer.len().wrapping_sub(1);
+        if line.buffer.is_empty() || delay > mask {
+            return;
+        }
+        match line.now {
+            Some(now) if now != delay && line.blend >= 1.0 => (line.from, line.blend, line.now) = (now, 0.0, Some(delay)),
+            Some(_) => {}
+            None => (line.blend, line.now) = (1.0, Some(delay)),
+        }
+        let now = line.now.unwrap_or(delay);
+        for sample in samples {
+            line.buffer[line.write & mask] = *sample;
+            let late = line.buffer[line.write.wrapping_sub(now) & mask];
+            *sample = if line.blend < 1.0 {
+                line.blend = (line.blend + step).min(1.0);
+                let old = line.buffer[line.write.wrapping_sub(line.from) & mask];
+                old + (late - old) * line.blend
+            } else {
+                late
+            };
+            line.write = line.write.wrapping_add(1);
+        }
+    }
+
+    /// Random delays, crossfades, blocks longer than the ring leaves room for, clears and
+    /// hostile values: the block form gives the per-sample form's bits and state.
+    #[test]
+    fn block_form_matches_the_per_sample_line() {
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for len in [64usize, 1 << 15] {
+            let (mut a, mut b) = (Delay { buffer: vec![0.0; len], ..Delay::default() }, Delay { buffer: vec![0.0; len], ..Delay::default() });
+            for _ in 0..3000 {
+                let n = match next() % 4 {
+                    0 => (next() % 4) as usize,
+                    1 => (next() % 70) as usize,
+                    2 => (next() % 600) as usize,
+                    _ => (next() % 5000) as usize,
+                };
+                let delay = match next() % 5 {
+                    0 => 0,
+                    1 => (next() % 8) as usize,
+                    2 => len - 1 - (next() % 3) as usize,
+                    3 => len + (next() % 3) as usize,
+                    _ => (next() % len as u64) as usize,
+                };
+                let step = [1.0 / 240.0, 0.37, 2.0, 1.0e-3][(next() % 4) as usize];
+                let x: Vec<f32> = (0..n).map(|_| match next() % 50 {
+                    0 => f32::from_bits(0x7f80_0001 | (next() as u32 & 0x803f_ffff)),
+                    1 => f32::INFINITY,
+                    2 => -0.0,
+                    3 => 1.0e-42,
+                    _ => (next() % 2001) as f32 / 1000.0 - 1.0,
+                }).collect();
+                let (mut ya, mut yb) = (x.clone(), x);
+                a.process(&mut ya, delay, step);
+                reference(&mut b, &mut yb, delay, step);
+                assert!(ya.iter().zip(&yb).all(|(p, q)| p.to_bits() == q.to_bits()), "len {len} n {n} delay {delay}");
+                assert_eq!((a.write, a.now, a.from, a.blend.to_bits()), (b.write, b.now, b.from, b.blend.to_bits()));
+                assert!(a.buffer.iter().zip(&b.buffer).all(|(p, q)| p.to_bits() == q.to_bits()));
+                if next() % 97 == 0 {
+                    a.clear();
+                    b.clear();
+                }
+            }
+        }
+    }
 }
