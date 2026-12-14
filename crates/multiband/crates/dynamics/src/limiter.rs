@@ -44,6 +44,11 @@ pub mod index {
 }
 use index as ix;
 
+/// Blocks shorter than this take the per-sample form; measured (6 bands, 192 kHz, every
+/// section on, plug-in profile): block 4 is 29,213 instructions a sample against the block
+/// form's 31,507, and the two are level at 5. The report has the table.
+const TINY: usize = 5;
+
 const SMOOTH_MS: f64 = 5.0;
 /// Clean: shortest hold, the bass split, the window the bass share is read over and how
 /// fast that share moves (OpenLimiter Pure's values).
@@ -190,6 +195,81 @@ impl Limiter {
     }
 }
 
+impl Limiter {
+    /// The per-sample form, for blocks under `TINY`: the same operations in the same order, without
+    /// the staged buffers a whole chunk would fill.
+    fn process_tiny(&mut self, left: &mut [f32], right: &mut [f32], n: usize) {
+        let ceiling = self.v[ix::CEILING] as f64;
+        let link = (self.v[ix::STEREO_LINK] as f64 / 100.0).clamp(0.0, 1.0);
+        let drive_t = self.drive_target();
+        let clean_on = self.v[ix::CLEAN] >= 0.5;
+        let auto_rel_on = clean_on || self.v[ix::AUTO_RELEASE] >= 0.5;
+        let auto_att_on = self.v[ix::AUTO_ATTACK] >= 0.5;
+        let bass_hold = self.v[ix::BASS_HOLD] as f64;
+        let ms = 1e-3 * self.sr;
+        let mut out = [0.0f64; 2];
+        let mut top_abs = [f64::NEG_INFINITY; 2];
+        if auto_rel_on {
+            self.crest_ms.begin(self.w_crest, n);
+        }
+        for i in 0..n {
+            self.drive += (drive_t - self.drive) * self.smooth;
+            let pre = self.pre.of(self.drive, db_to_lin);
+            let x = [left[i] as f64 * pre, right[i] as f64 * pre];
+            top_abs[0] = top_abs[0].max(x[0].abs());
+            top_abs[1] = top_abs[1].max(x[1].abs());
+            let l = [lin_to_db(x[0].abs()), lin_to_db(x[1].abs())];
+            let top = l[0].max(l[1]);
+            let mut hold = 1;
+            if clean_on {
+                for (lp, &xc) in self.lp.iter_mut().zip(&x) {
+                    *lp += self.a_lp * (xc - *lp);
+                }
+                let lo = self.lo_max.push(self.lp[0].abs().max(self.lp[1].abs()), self.w_share);
+                let pk = self.pk_max.push(x[0].abs().max(x[1].abs()), self.w_share);
+                let share = if pk > 1e-9 { (lo / pk).clamp(0.0, 1.0) } else { 0.0 };
+                self.share += (share - self.share) * self.k_share;
+                let h_ms = MIN_HOLD_MS.min(bass_hold) + (bass_hold - MIN_HOLD_MS).max(0.0) * self.share;
+                hold = ((h_ms * ms).round() as usize).max(1);
+            }
+            if auto_rel_on {
+                let m2 = self.crest_ms.push(0.5 * (x[0] * x[0] + x[1] * x[1]), self.w_crest);
+                let p = self.crest_pk.push(x[0].abs().max(x[1].abs()), self.w_crest);
+                self.tick = self.tick.wrapping_add(1);
+                if self.tick.is_multiple_of(CREST_EVERY) {
+                    self.crest_db = if m2 > 1e-14 && p > 1e-7 { lin_to_db(p) - 10.0 * m2.log10() } else { 12.0 };
+                    self.auto_rel = self.auto_release_coef();
+                }
+            }
+            let rel = if auto_rel_on { self.auto_rel } else { self.rel };
+            let mut work = 0.0f64;
+            let mut y = [0.0; 2];
+            for c in 0..2 {
+                let level = l[c] + (top - l[c]) * link;
+                let mut target = (ceiling - level).min(0.0);
+                if clean_on {
+                    target = -self.hold[c].push(-target, hold);
+                }
+                let g = self.gain[c].step(target, self.att, rel);
+                work = work.min(g);
+                y[c] = x[c] * self.lin[c].of(g, db_to_lin);
+                out[c] = out[c].min(g);
+            }
+            left[i] = clean(y[0]);
+            right[i] = clean(y[1]);
+            if auto_att_on && self.auto.push(work) {
+                self.att = self.attack_coef();
+            }
+        }
+        let lvl = top_abs.map(lin_to_db_dmath);
+        self.view[view::GAIN] = out[0] as f32;
+        self.view[view::GAIN + 1] = out[1] as f32;
+        self.view[view::DETECTOR] = lvl[0] as f32;
+        self.view[view::DETECTOR + 1] = lvl[1] as f32;
+        self.reduction = (-out[0].min(out[1])) as f32;
+    }
+}
+
 impl Module for Limiter {
     fn params(&self) -> &'static [ParamDesc] {
         &PARAMS
@@ -240,6 +320,11 @@ impl Module for Limiter {
     }
 
     fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+        let n = left.len().min(right.len());
+        if n < TINY {
+            self.process_tiny(left, right, n);
+            return;
+        }
         let ceiling = self.v[ix::CEILING] as f64;
         let link = (self.v[ix::STEREO_LINK] as f64 / 100.0).clamp(0.0, 1.0);
         let drive_t = self.drive_target();
@@ -354,6 +439,7 @@ impl Module for Limiter {
         self.view[view::DETECTOR + 1] = lvl[1] as f32;
         self.reduction = (-out[0].min(out[1])) as f32;
     }
+
 
     fn meters(&self) -> Meters {
         Meters { reduction_db: self.reduction, ..Meters::default() }

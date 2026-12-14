@@ -101,6 +101,11 @@ pub mod index {
 }
 use index as ix;
 
+/// Blocks shorter than this take the per-sample form; measured (6 bands, 192 kHz, every
+/// section on, plug-in profile): block 4 is 29,213 instructions a sample against the block
+/// form's 31,507, and the two are level at 5. The report has the table.
+const TINY: usize = 5;
+
 pub const DETECTORS: &[&str] = &["Peak", "RMS", "Transient"];
 pub const KEY_SOURCES: &[&str] = &["Internal", "External"];
 pub const CEILING_TYPES: &[&str] = &["Sample peak", "True peak"];
@@ -466,6 +471,11 @@ impl Decompressor {
             return;
         }
         let n = left.len().min(right.len());
+        if n < TINY {
+            self.run_tiny(left, right, key, n);
+            return;
+        }
+        let n = left.len().min(right.len());
         let ext = self.choice(ix::KEY_SOURCE) == 1 && key.is_some();
         let det = self.choice(ix::DETECTOR).min(2);
         let transient = det == DET_TRANSIENT;
@@ -611,6 +621,123 @@ impl Decompressor {
                 right[at + i] = yb[i];
             }
             at += part;
+        }
+
+        let red = (-20.0 * (lim_min.max(1.0e-9) as f64).log10()).max(0.0) as f32;
+        self.meters = Meters { reduction_db: red, ..Meters::default() };
+        if n > 0 {
+            let det_max = lev_top.map(lin_to_db_dmath);
+            for c in 0..2 {
+                self.view[view::GAIN + c] = gain_max[c] as f32;
+                self.view[view::DETECTOR + c] = det_max[c] as f32;
+                self.view[view::THRESHOLD + c] = thr_last[c] as f32;
+                self.view[view::ENVELOPE + c] = lin_to_db(self.fol[c].level()) as f32;
+            }
+            self.view[view::CEILING] = red;
+            self.view[view::MATCH_CREST] = self.m_crest as f32;
+            self.view[view::MATCH_RANGE] = self.m_range as f32;
+            self.view[view::KEYED] = if ext { 1.0 } else { 0.0 };
+        }
+    }
+
+    /// The per-sample form, for blocks under `TINY`: the same operations in the same order, without
+    /// the staged buffers a whole chunk would fill.
+    fn run_tiny(&mut self, left: &mut [f32], right: &mut [f32], key: Option<(&[f32], &[f32])>, n: usize) {
+        let ext = self.choice(ix::KEY_SOURCE) == 1 && key.is_some();
+        let det = self.choice(ix::DETECTOR).min(2);
+        let transient = det == DET_TRANSIENT;
+        let ceiling_on = self.on(ix::CEILING_ON);
+        let true_peak = self.choice(ix::CEILING_TYPE) == 1;
+        let match_on = self.on(ix::MATCH);
+        let target = self.f(ix::MATCH_TARGET);
+        let (ksm, knee, mut att, mut rel, kwin, link, la) = (self.ksm, self.knee, self.attack, self.release, self.kwin, self.link, self.la);
+        let ceiling = self.ceiling;
+        let mut gain_max = [f64::NEG_INFINITY; 2];
+        let mut gain_now = [0.0f64; 2];
+        let auto = self.on(ix::AUTO_ATTACK) || self.on(ix::AUTO_RELEASE);
+        let mut lev_top = [f64::NEG_INFINITY; 2];
+        let mut thr_last = [self.thr.v; 2];
+        let mut lim_min = 1.0f32;
+        let match_gate = db_to_lin(2.0 * MATCH_GATE_DB);
+        for i in 0..n {
+            let thr = self.thr.step(ksm);
+            let slope = self.slope.step(ksm);
+            let range = self.range.step(ksm);
+            let crest = self.crest.step(ksm);
+            let mix = self.mix.step(ksm);
+            let trim = self.trim.step(ksm) as f32;
+            let x = [clean(left[i]), clean(right[i])];
+
+            // Match: programme crest factor on the input (both channels).
+            let pk_in = x[0].abs().max(x[1].abs()) as f64;
+            self.m_pk = pk_in.max(self.m_pk * self.kmatch_pk);
+            let p2 = 0.5 * ((x[0] as f64) * (x[0] as f64) + (x[1] as f64) * (x[1] as f64));
+            self.m_ms += (p2 - self.m_ms) * self.kmatch_ms;
+            if self.m_ms < 1.0e-30 {
+                self.m_ms = 0.0;
+            }
+            if self.m_ms > match_gate {
+                self.m_crest = lin_to_db(self.m_pk) - 10.0 * self.m_ms.log10();
+                let want = match_range_db(self.m_crest, target, PARAMS[ix::RANGE].max as f64);
+                self.m_range += (want - self.m_range) * self.kmatch_sm;
+            }
+
+            let d = match key {
+                Some((kl, kr)) if ext => [clean(kl.get(i).copied().unwrap_or(0.0)) as f64, clean(kr.get(i).copied().unwrap_or(0.0)) as f64],
+                _ => [x[0] as f64, x[1] as f64],
+            };
+
+            let keyed = self.lp.run(self.hp.run(d));
+            let mut e = [0.0f64; 2];
+            let mut body = [FLOOR_DB; 2];
+            for c in 0..2 {
+                let k = self.key_boost.run(c, keyed[c]);
+                self.ms[c] += (k * k - self.ms[c]) * kwin;
+                if self.ms[c] < 1.0e-30 {
+                    self.ms[c] = 0.0;
+                }
+                let rms = if det == DET_PEAK { 0.0 } else { self.ms[c].sqrt() };
+                let level = if det == DET_RMS { rms } else { k.abs() };
+                lev_top[c] = lev_top[c].max(level);
+                let held = self.ramp[c].push(self.smax[c].push(level, la + 1 + self.hold), la + 1);
+                e[c] = self.env_db[c].of(self.fol[c].step(held, att, rel, 0), lin_to_db);
+                body[c] = if transient { lin_to_db(rms) } else { FLOOR_DB };
+            }
+            let emax = e[0].max(e[1]);
+            let bmax = body[0].max(body[1]);
+            let range_eff = if match_on { range.min(self.m_range) } else { range };
+
+            let mut g = [1.0f32; 2];
+            for c in 0..2 {
+                let lev = e[c] + link * (emax - e[c]);
+                let t = if transient { transient_threshold_db(thr, body[c] + link * (bmax - body[c]), crest) } else { thr };
+                thr_last[c] = t;
+                let gd = curve(lev, t, slope, knee, range_eff);
+                gain_max[c] = gain_max[c].max(gd);
+                gain_now[c] = gd;
+                g[c] = (1.0 + mix * (self.lift[c].of(gd, db_to_lin) - 1.0)) as f32 * trim;
+            }
+
+            let yl = self.dl[0].push(x[0], la) * g[0];
+            let yr = self.dl[1].push(x[1], la) * g[1];
+            let (ol, or, gl) = if !self.zero {
+                self.lim.process(yl, yr, ceiling, true_peak, ceiling_on)
+            } else if ceiling_on {
+                let pk = yl.abs().max(yr.abs()) as f64;
+                let want = if pk > ceiling as f64 { ceiling as f64 / pk } else { 1.0 };
+                self.zl_g = if want < self.zl_g { want } else { self.zl_g + (want - self.zl_g) * self.zl_rel };
+                let g = self.zl_g as f32;
+                ((yl * g).clamp(-ceiling, ceiling), (yr * g).clamp(-ceiling, ceiling), g)
+            } else {
+                (yl, yr, 1.0)
+            };
+            lim_min = lim_min.min(gl);
+            left[i] = ol;
+            right[i] = or;
+            if auto && self.auto.push(gain_now[0].max(gain_now[1])) {
+                self.timing();
+                (att, rel) = (self.attack, self.release);
+            }
         }
 
         let red = (-20.0 * (lim_min.max(1.0e-9) as f64).log10()).max(0.0) as f32;

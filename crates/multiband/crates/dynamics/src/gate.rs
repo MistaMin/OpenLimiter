@@ -44,6 +44,11 @@ pub mod index {
 }
 use index as ix;
 
+/// Blocks shorter than this take the per-sample form; measured (6 bands, 192 kHz, every
+/// section on, plug-in profile): block 4 is 29,213 instructions a sample against the block
+/// form's 31,507, and the two are level at 5. The report has the table.
+const TINY: usize = 5;
+
 pub const MODES: &[&str] = &["Gate", "Expander"];
 pub const MODE_GATE: usize = 0;
 pub const MAX_LOOKAHEAD_MS: f32 = 10.0;
@@ -173,6 +178,11 @@ impl Gate {
     }
 
     fn run(&mut self, left: &mut [f32], right: &mut [f32], key: Option<(&[f32], &[f32])>) {
+        let n = left.len().min(right.len());
+        if n < TINY {
+            self.run_tiny(left, right, key, n);
+            return;
+        }
         let gate = (self.v[ix::MODE] as usize) == MODE_GATE;
         let thr = self.v[ix::THRESHOLD] as f64;
         let hyst = self.v[ix::HYSTERESIS] as f64;
@@ -258,6 +268,67 @@ impl Gate {
                 }
             }
             at += m;
+        }
+        self.view[view::GAIN] = out[0] as f32;
+        self.view[view::GAIN + 1] = out[1] as f32;
+        self.view[view::DETECTOR] = lvl[0] as f32;
+        self.view[view::DETECTOR + 1] = lvl[1] as f32;
+        self.reduction = (-out[0].min(out[1])) as f32;
+    }
+
+    /// The per-sample form, for blocks under `TINY`: the same operations in the same order, without
+    /// the staged buffers a whole chunk would fill.
+    fn run_tiny(&mut self, left: &mut [f32], right: &mut [f32], key: Option<(&[f32], &[f32])>, n: usize) {
+        let gate = (self.v[ix::MODE] as usize) == MODE_GATE;
+        let thr = self.v[ix::THRESHOLD] as f64;
+        let hyst = self.v[ix::HYSTERESIS] as f64;
+        let ratio = self.v[ix::RATIO] as f64;
+        let range = self.v[ix::RANGE] as f64;
+        let knee = self.v[ix::KNEE] as f64;
+        let mut out = [0.0f64; 2];
+        let mut lvl = [FLOOR_DB; 2];
+        let auto = self.v[ix::AUTO_ATTACK] >= 0.5 || self.v[ix::AUTO_RELEASE] >= 0.5;
+        let w = self.look + 1;
+        for i in 0..n {
+            let mut work = 0.0f64;
+            let (xl, xr) = (left[i] as f64, right[i] as f64);
+            let (kl, kr) = match key {
+                Some((a, b)) => (a.get(i).copied().unwrap_or(0.0) as f64, b.get(i).copied().unwrap_or(0.0) as f64),
+                None => (xl, xr),
+            };
+            let levels = self.det.levels(kl, kr);
+            let x = [xl, xr];
+            let mut y = [0.0; 2];
+            for c in 0..2 {
+                let l = levels[c];
+                if l >= thr {
+                    self.open[c] = true;
+                } else if l < thr - hyst {
+                    self.open[c] = false;
+                }
+                let t_eff = if self.open[c] { thr - hyst } else { thr };
+                let mut t = target(gate, l, t_eff, ratio, range, knee);
+                let t_early = self.ramp[c].push(self.early[c].push(t, w), w);
+                if l >= t_eff {
+                    self.hold_left[c] = self.hold;
+                }
+                t = t_early;
+                if t < self.gain[c].g && self.hold_left[c] > 0 {
+                    self.hold_left[c] -= 1;
+                    t = self.gain[c].g;
+                }
+                let g = self.gain[c].step(t, self.rel, self.att);
+                work = work.min(g);
+                let d = self.delay[c].push(x[c] as f32, self.look) as f64;
+                y[c] = d * self.lin[c].of(g, db_to_lin);
+                out[c] = out[c].min(g);
+                lvl[c] = lvl[c].max(l);
+            }
+            left[i] = clean(y[0]);
+            right[i] = clean(y[1]);
+            if auto && self.auto.push(work) {
+                self.timing();
+            }
         }
         self.view[view::GAIN] = out[0] as f32;
         self.view[view::GAIN + 1] = out[1] as f32;

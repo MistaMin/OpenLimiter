@@ -114,6 +114,27 @@ impl Detector {
             (*a, *b) = (*a + (top - *a) * self.link, *b + (top - *b) * self.link);
         }
     }
+
+    /// The same levels for one key sample pair (the per-sample form of `levels_block`).
+    pub fn levels(&mut self, kl: f64, kr: f64) -> [f64; 2] {
+        let mut l = [0.0; 2];
+        for (c, k) in [kl, kr].into_iter().enumerate() {
+            let k = if k.is_finite() { k } else { 0.0 };
+            let v = self.boost.run(c, self.lp[c].run(self.hp[c].run(k)));
+            let a = if self.rms {
+                self.ms[c] += (v * v - self.ms[c]) * self.rms_coef;
+                if self.ms[c] < 1e-30 {
+                    self.ms[c] = 0.0;
+                }
+                self.ms[c].sqrt()
+            } else {
+                v.abs()
+            };
+            l[c] = self.db[c].of(self.hold[c].push(a, self.hold_len), lin_to_db);
+        }
+        let top = l[0].max(l[1]);
+        [l[0] + (top - l[0]) * self.link, l[1] + (top - l[1]) * self.link]
+    }
 }
 
 /// One-pole on the gain in dB with separate coefficients for falling and rising gain.

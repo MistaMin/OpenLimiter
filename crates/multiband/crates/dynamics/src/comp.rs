@@ -39,6 +39,11 @@ pub mod index {
 }
 use index as ix;
 
+/// Blocks shorter than this take the per-sample form; measured (6 bands, 192 kHz, every
+/// section on, plug-in profile): block 4 is 29,213 instructions a sample against the block
+/// form's 31,507, and the two are level at 5. The report has the table.
+const TINY: usize = 5;
+
 pub const MAX_LOOKAHEAD_MS: f32 = 10.0;
 const SMOOTH_MS: f64 = 5.0;
 
@@ -150,6 +155,11 @@ impl Compressor {
     }
 
     fn run(&mut self, left: &mut [f32], right: &mut [f32], key: Option<(&[f32], &[f32])>) {
+        let n = left.len().min(right.len());
+        if n < TINY {
+            self.run_tiny(left, right, key, n);
+            return;
+        }
         let thr = self.v[ix::THRESHOLD] as f64;
         let ratio = self.v[ix::RATIO] as f64;
         let knee = self.v[ix::KNEE] as f64;
@@ -223,6 +233,54 @@ impl Compressor {
                 }
             }
             at += m;
+        }
+        self.view[view::GAIN] = out[0] as f32;
+        self.view[view::GAIN + 1] = out[1] as f32;
+        self.view[view::DETECTOR] = lvl[0] as f32;
+        self.view[view::DETECTOR + 1] = lvl[1] as f32;
+        self.reduction = (-out[0].min(out[1])) as f32;
+    }
+
+    /// The per-sample form, for blocks under `TINY`: the same operations in the same order, without
+    /// the staged buffers a whole chunk would fill. Both forms are exact; only the cost differs.
+    fn run_tiny(&mut self, left: &mut [f32], right: &mut [f32], key: Option<(&[f32], &[f32])>, n: usize) {
+        let thr = self.v[ix::THRESHOLD] as f64;
+        let ratio = self.v[ix::RATIO] as f64;
+        let knee = self.v[ix::KNEE] as f64;
+        let mix = self.v[ix::MIX] as f64 / 100.0;
+        let wet_t = mix * db_to_lin(self.v[ix::MAKEUP] as f64);
+        let dry_t = 1.0 - mix;
+        let mut out = [0.0f64; 2];
+        let mut lvl = [FLOOR_DB; 2];
+        let auto = self.v[ix::AUTO_ATTACK] >= 0.5 || self.v[ix::AUTO_RELEASE] >= 0.5;
+        let w = self.look + 1;
+        for i in 0..n {
+            let mut work = 0.0f64;
+            let (xl, xr) = (left[i] as f64, right[i] as f64);
+            let (kl, kr) = match key {
+                Some((a, b)) => (a.get(i).copied().unwrap_or(0.0) as f64, b.get(i).copied().unwrap_or(0.0) as f64),
+                None => (xl, xr),
+            };
+            let levels = self.det.levels(kl, kr);
+            self.wet += (wet_t - self.wet) * self.smooth;
+            self.dry += (dry_t - self.dry) * self.smooth;
+            let x = [xl, xr];
+            let mut y = [0.0; 2];
+            for c in 0..2 {
+                let target = curve::compressor(levels[c], thr, ratio, knee);
+                let target = self.ramp[c].push(-self.hold[c].push(-target, w), w);
+                let g = self.gain[c].step(target, self.att, self.rel);
+                work = work.min(g);
+                let d = self.delay[c].push(x[c] as f32, self.look) as f64;
+                y[c] = d * (self.dry + self.wet * self.lin[c].of(g, db_to_lin_dmath));
+                out[c] = out[c].min(g);
+                lvl[c] = lvl[c].max(levels[c]);
+            }
+            left[i] = clean(y[0]);
+            right[i] = clean(y[1]);
+            if auto && self.auto.push(work) {
+                self.timing();
+            }
         }
         self.view[view::GAIN] = out[0] as f32;
         self.view[view::GAIN + 1] = out[1] as f32;

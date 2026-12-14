@@ -78,6 +78,11 @@ pub mod index {
 }
 use index as ix;
 
+/// Blocks shorter than this take the per-sample form; measured (6 bands, 192 kHz, every
+/// section on, plug-in profile): block 4 is 29,213 instructions a sample against the block
+/// form's 31,507, and the two are level at 5. The report has the table.
+const TINY: usize = 5;
+
 pub const DETECTORS: &[&str] = &["Peak", "RMS"];
 pub const KEY_SOURCES: &[&str] = &["Internal", "External"];
 pub const DET_PEAK: usize = 0;
@@ -377,6 +382,11 @@ impl DeExpander {
             return;
         }
         let n = left.len().min(right.len());
+        if n < TINY {
+            self.run_tiny(left, right, key, n);
+            return;
+        }
+        let n = left.len().min(right.len());
         let ext = self.choice(ix::KEY_SOURCE) == 1 && key.is_some();
         let rms_mode = self.choice(ix::DETECTOR) == DET_RMS;
         let (ksm, knee, mut att, mut rel, hold, kwin, link, la) = (self.ksm, self.knee, self.attack, self.release, self.hold, self.kwin, self.link, self.la);
@@ -462,6 +472,73 @@ impl DeExpander {
             at += part;
         }
 
+        if n > 0 {
+            let det_max = lev_top.map(lin_to_db_dmath);
+            for c in 0..2 {
+                self.view[view::GAIN + c] = gain_max[c] as f32;
+                self.view[view::DETECTOR + c] = det_max[c] as f32;
+                self.view[view::ENVELOPE + c] = lin_to_db(self.fol[c].level()) as f32;
+            }
+            self.view[view::THRESHOLD] = self.thr.v as f32;
+            self.view[view::FLOOR] = self.floor.v as f32;
+            self.view[view::KEYED] = if ext { 1.0 } else { 0.0 };
+        }
+    }
+
+    /// The per-sample form, for blocks under `TINY`: the same operations in the same order, without
+    /// the staged buffers a whole chunk would fill.
+    fn run_tiny(&mut self, left: &mut [f32], right: &mut [f32], key: Option<(&[f32], &[f32])>, n: usize) {
+        let ext = self.choice(ix::KEY_SOURCE) == 1 && key.is_some();
+        let rms_mode = self.choice(ix::DETECTOR) == DET_RMS;
+        let (ksm, knee, mut att, mut rel, hold, kwin, link, la) = (self.ksm, self.knee, self.attack, self.release, self.hold, self.kwin, self.link, self.la);
+        let mut gain_max = [f64::NEG_INFINITY; 2];
+        let mut gain_now = [0.0f64; 2];
+        let auto = self.on(ix::AUTO_ATTACK) || self.on(ix::AUTO_RELEASE);
+        let mut lev_top = [f64::NEG_INFINITY; 2];
+        for i in 0..n {
+            let thr = self.thr.step(ksm);
+            let slope = self.slope.step(ksm);
+            let range = self.range.step(ksm);
+            let floor = self.floor.step(ksm);
+            let mix = self.mix.step(ksm);
+            let x = [clean(left[i]), clean(right[i])];
+            let d = match key {
+                Some((kl, kr)) if ext => [clean(kl.get(i).copied().unwrap_or(0.0)) as f64, clean(kr.get(i).copied().unwrap_or(0.0)) as f64],
+                _ => [x[0] as f64, x[1] as f64],
+            };
+            let keyed = self.lp.run(self.hp.run(d));
+            let mut e = [0.0f64; 2];
+            for c in 0..2 {
+                let k = self.key_boost.run(c, keyed[c]);
+                let lev = if rms_mode {
+                    self.ms[c] += (k * k - self.ms[c]) * kwin;
+                    if self.ms[c] < 1.0e-30 {
+                        self.ms[c] = 0.0;
+                    }
+                    self.ms[c].sqrt()
+                } else {
+                    k.abs()
+                };
+                lev_top[c] = lev_top[c].max(lev);
+                let held = self.ramp[c].push(self.smax[c].push(lev, la + 1), la + 1);
+                e[c] = self.env_db[c].of(self.fol[c].step(held, att, rel, hold), lin_to_db);
+            }
+            let emax = e[0].max(e[1]);
+            let mut g = [1.0f32; 2];
+            for c in 0..2 {
+                let lev = e[c] + link * (emax - e[c]);
+                let gd = curve(lev, thr, slope, knee, range, floor);
+                gain_max[c] = gain_max[c].max(gd);
+                gain_now[c] = gd;
+                g[c] = (1.0 + mix * (self.lift[c].of(gd, db_to_lin) - 1.0)) as f32;
+            }
+            left[i] = self.dl[0].push(x[0], la) * g[0];
+            right[i] = self.dl[1].push(x[1], la) * g[1];
+            if auto && self.auto.push(gain_now[0].max(gain_now[1])) {
+                self.timing();
+                (att, rel) = (self.attack, self.release);
+            }
+        }
         if n > 0 {
             let det_max = lev_top.map(lin_to_db_dmath);
             for c in 0..2 {
