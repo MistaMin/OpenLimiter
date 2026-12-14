@@ -2303,6 +2303,22 @@ mod block_max_tests {
         }
     }
 
+    /// `clear` forgets the running maximum's sample too: the module's reset restarts the counter,
+    /// so the first NaN goal after it can come at the very count the last run stopped at.
+    #[test]
+    fn clear_forgets_the_running_maximum() {
+        let hold = 16;
+        let mut bm = BlockMax::with_window(hold as usize);
+        let run = |bm: &mut BlockMax, goals: &[f32]| {
+            let mut rows: Vec<[f32; LANES]> = goals.iter().map(|&g| [g; LANES]).collect();
+            bm.run::<{ 2 * BANDS }>(&mut rows, 0, hold);
+            rows[rows.len() - 1][0]
+        };
+        run(&mut bm, &[9.0, f32::NAN, 1.0]);
+        bm.clear();
+        assert_eq!(run(&mut bm, &[1.0, 1.0, 1.0, f32::NAN]), 1.0);
+    }
+
     /// The block maximum under many NaNs, against the queue, bits and all: NaNs on half the rows,
     /// in runs up to three windows long, or at the edges of the segments (first and last
     /// position, so also at the window's start and at the newest row), with both zeros, +inf and

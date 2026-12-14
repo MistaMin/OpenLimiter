@@ -625,9 +625,12 @@ fn reset_after_blocks_of_either_form_is_fresh() {
             let (tail_l, tail_r) = program((0.2 * sr) as usize, sr, 0x7A11_0003);
             let mut fresh = make(sr, values);
             let mut outs = Vec::new();
-            for m in [&mut m, &mut fresh] {
+            // the fresh module takes the block cut after the first sound: one object that skips a
+            // clear inside a single block would do so in both, and the two would still agree
+            for (m, cut) in [(&mut m, 0), (&mut fresh, sound_l.len())] {
                 let (mut l, mut r) = (block_l.clone(), block_r.clone());
-                m.process(&mut l, &mut r);
+                m.process(&mut l[..cut], &mut r[..cut]);
+                m.process(&mut l[cut..], &mut r[cut..]);
                 let (mut tl, mut tr) = (tail_l.clone(), tail_r.clone());
                 process_blocks(m, &mut tl, &mut tr, 0);
                 outs.push([l, r, tl, tr]);
