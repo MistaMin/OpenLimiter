@@ -1086,7 +1086,7 @@ fn text_is_whole_apart_and_readable() {
                 }
             }
             // Text on a ring: any point of the text box within the ring's stroke (plus 1 pt) and
-            // inside the arc's sweep.
+            // inside the ring's sweep.
             let tau = std::f32::consts::TAU;
             for (x0, y0, x1, y1, s, size) in &texts {
                 if s.trim().is_empty() {
