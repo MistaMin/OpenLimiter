@@ -3,7 +3,7 @@
 //! recursion, and Digital+ phase-compensating all-passes. Never allocates.
 
 use crate::pipe::{self, F64x2, Unit, KMAX};
-use crate::response::{design_band, digital_plus_all_pass, normalize, Norm, MAX_STAGES, NORM_UNITY};
+use crate::response::{design_band, normalize, DigitalPlusGrid, Norm, MAX_STAGES, NORM_UNITY};
 use crate::types::*;
 
 pub const CHUNK: usize = 512;
@@ -57,6 +57,7 @@ pub struct EqBand {
     dd_state: [[[Dd; 2]; MAX_STAGES]; 2],
     ultra: bool,
     digital_plus: usize,
+    digital_plus_grid: Box<DigitalPlusGrid>,
     ready: bool,
     applied_type: FilterType,
     applied_frequency: f32,
@@ -79,6 +80,7 @@ impl Default for EqBand {
             dd_state: [[[Dd::default(); 2]; MAX_STAGES]; 2],
             ultra: false,
             digital_plus: 0,
+            digital_plus_grid: Box::default(),
             ready: false,
             applied_type: FilterType::Bell,
             applied_frequency: -1.0,
@@ -133,15 +135,10 @@ impl EqBand {
                 if to_write >= MAX_STAGES {
                     break;
                 }
-                let mut existing = [(0.0f64, 0.0f64); MAX_STAGES];
-                let mut ec = 0;
-                for _ in 0..self.digital_plus {
-                    if to_write >= MAX_STAGES {
-                        break;
-                    }
-                    let (d1, d2) = digital_plus_all_pass(&d.raw[i], d.frequency, self.sample_rate, 0.5, 2.0, &existing[..ec]);
-                    existing[ec] = (d1, d2);
-                    ec += 1;
+                let steps = self.digital_plus.min(MAX_STAGES - to_write);
+                let mut all_passes = [(0.0f64, 0.0f64); MAX_STAGES];
+                self.digital_plus_grid.all_passes(&d.raw[i], d.frequency, self.sample_rate, &mut all_passes[..steps]);
+                for &(d1, d2) in &all_passes[..steps] {
                     d.raw[to_write] = [d2, d1, 1.0, 1.0, d1, d2];
                     to_write += 1;
                 }
