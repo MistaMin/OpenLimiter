@@ -20,7 +20,7 @@ fn only_optical_is_pipelined() {
             }
             m.prepare(48_000.0, 512);
             block(&mut m);
-            assert_eq!(m.last_block_pipelined(), mode == 5, "mode {mode} os {os} h3 {h3} listen {listen}");
+            assert_eq!(m.last_block_pipelined(), mode == 5 && listen == 0.0, "mode {mode} os {os} h3 {h3} listen {listen}");
         }
     }
 }

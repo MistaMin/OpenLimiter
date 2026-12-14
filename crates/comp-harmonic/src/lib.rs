@@ -476,7 +476,7 @@ impl HarmonicCompressor {
                         finite &= al[j].is_finite() & ar[j].is_finite();
                     }
                     if finite {
-                        ran_pipe = true;
+                        ran_pipe |= side_n > 0;
                         modes.optical_block_with(&dets[..s1 - s0], &mut gains[..s1 - s0], side_n, |j| {
                             if harm_on {
                                 pl[j] = harm.run(al[j], 0);
