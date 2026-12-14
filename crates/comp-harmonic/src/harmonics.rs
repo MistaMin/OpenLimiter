@@ -5,7 +5,7 @@
 //! residual r(x) = f(x) - slope * x only, so the linear part stays unaveraged: with all four
 //! harmonics at 0 % the stage returns its input bit for bit.
 
-use crate::lanes4::{add_first, add_first_f64};
+use crate::lanes4::{add_first, add_first_f64, add_first_into};
 use std::sync::OnceLock;
 
 /// The reference's optimised x86_64 build added the rail stage's `mean + lin` and the DC
@@ -146,8 +146,15 @@ impl ZeroDelayResidual {
     /// (`add_first*`), so the NaN that wins is the reference's.
     #[inline(always)]
     fn mean(x1: f64, fr1: f64, r1: f64, x: f64, fr: f64, r: f64) -> f64 {
+        Self::mean_sum(x1, fr1, r1, x, fr, r, add_first_f64(r, r1))
+    }
+
+    /// [`Self::mean`] with its pinned add `sum = add_first_f64(r, r1)` done by the caller.
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    fn mean_sum(x1: f64, fr1: f64, r1: f64, x: f64, fr: f64, r: f64, sum: f64) -> f64 {
         let dx = x - x1;
-        let mut mean = 0.5 * add_first_f64(r, r1);
+        let mut mean = 0.5 * sum;
         let scale = max3(1.0, x.abs(), x1.abs());
         if dx.abs() > 1.0e-5 * scale {
             mean = (fr - fr1) / dx;
@@ -155,7 +162,7 @@ impl ZeroDelayResidual {
             let hi = if r < r1 { r1 } else { r };
             let tol = (hi - lo) + 1.0e-6 * (1.0 + r.abs());
             if !(mean >= lo - tol && mean <= hi + tol) {
-                mean = 0.5 * add_first_f64(r, r1);
+                mean = 0.5 * sum;
             }
         }
         mean
@@ -391,14 +398,27 @@ impl Harmonics {
     }
 
     /// Adds the averaged residuals of a primed stage to `lin`, sample by sample, and leaves the
-    /// stage's state at the last sample.
+    /// stage's state at the last sample. The two adds whose NaN must be the reference's run as
+    /// separate ordered passes ([`add_first_into`]), so the mean loop has no inline asm and vectorises.
     #[inline(always)]
     fn means<const MEAN_FIRST: bool>(st: &mut ZeroDelayResidual, x: &[f64], fr: &[f64], r: &[f64], lin: &mut [f64]) {
         let n = lin.len();
-        let add = |l: f64, m: f64| if MEAN_FIRST { add_first_f64(m, l) } else { add_first_f64(l, m) };
-        lin[0] = add(lin[0], ZeroDelayResidual::mean(st.x1, st.fr1, st.r1, x[0], fr[0], r[0]));
+        // sum[s] = add_first_f64(r[s], r[s - 1]), with st.r1 before the first sample
+        let mut sum = [0.0f64; CHUNK];
+        let sum = &mut sum[..n];
+        sum.copy_from_slice(&r[..n]);
+        sum[0] = add_first_f64(r[0], st.r1);
+        add_first_into::<true>(&mut sum[1..], &r[..n - 1]);
+        let mut m = [0.0f64; CHUNK];
+        let m = &mut m[..n];
+        m[0] = ZeroDelayResidual::mean_sum(st.x1, st.fr1, st.r1, x[0], fr[0], r[0], sum[0]);
         for s in 1..n {
-            lin[s] = add(lin[s], ZeroDelayResidual::mean(x[s - 1], fr[s - 1], r[s - 1], x[s], fr[s], r[s]));
+            m[s] = ZeroDelayResidual::mean_sum(x[s - 1], fr[s - 1], r[s - 1], x[s], fr[s], r[s], sum[s]);
+        }
+        if MEAN_FIRST {
+            add_first_into::<false>(lin, m);
+        } else {
+            add_first_into::<true>(lin, m);
         }
         st.x1 = x[n - 1];
         st.fr1 = fr[n - 1];
