@@ -144,6 +144,25 @@ impl F64x2 {
     }
 }
 
+/// The mix stage's `d + p` (dry plus the weighted difference). On x86_64 the product `p` is the
+/// machine add's first operand in every profile, as the reference's optimised x86_64 build ordered
+/// it: where both are NaN, `p`'s NaN survives. Elsewhere plain `d + p`, as written.
+#[inline(always)]
+pub fn mix_add(d: f64, p: f64) -> f64 {
+    #[cfg(target_arch = "x86_64")]
+    {
+        let mut r = p;
+        // SAFETY: one SSE2 scalar add on registers (SSE2 is part of every x86_64 target); no
+        // memory, stack or flags touched.
+        unsafe { core::arch::asm!("addsd {r}, {d}", r = inout(xmm_reg) r, d = in(xmm_reg) d, options(pure, nomem, nostack, preserves_flags)) };
+        r
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        d + p
+    }
+}
+
 /// Slots of the dry ring to write, and the slots `OS_LATENCY` older to read, for one idle run.
 pub type RingRun<'a> = (&'a mut [[f64; 2]], &'a [[f64; 2]]);
 

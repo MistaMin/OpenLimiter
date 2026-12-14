@@ -852,7 +852,7 @@ impl Module for Shaper {
                 } else if m == 1.0 {
                     (wl, wr)
                 } else {
-                    (dl + m * (wl - dl), dr + m * (wr - dr))
+                    (lanes::mix_add(dl, m * (wl - dl)), lanes::mix_add(dr, m * (wr - dr)))
                 };
                 pk_out = pk_out.max(ol.abs()).max(or.abs());
                 left[pos + c] = ol as f32;

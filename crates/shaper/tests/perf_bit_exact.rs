@@ -11,7 +11,8 @@
 //! * `<arch>-<os>.txt`: the digests of the reference build, never edited by hand. They are recorded
 //!   by running this file on the reference sources (commit 99ce8de, whose audio code is 5334247's);
 //!   the second recording added a signalling NaN on one channel to the hostile signal and the
-//!   cases `tralone-*` (transient shaper alone), `idledrive-*`, `idleos0*-*` and `idlemoves-*`.
+//!   cases `tralone-*` (transient shaper alone), `idledrive-*`, `idleos0*-*` and `idlemoves-*`. The third added
+//!   `mix50-48000-hostile` (hostile input with the mix between dry and wet).
 //! * `<arch>-<os>-ruled.txt`: the cases whose output was changed on purpose by an owner ruling,
 //!   with their new digests. Empty: since Round 3 the module calls the system `tanh`, `log10` and
 //!   `exp` again, so every case is exact and may never appear there.
@@ -271,6 +272,9 @@ fn cases() -> Vec<Case> {
         let sets = vec![(P_CURVE, CURVE_QUAD_2DB as f32), (P_THRESHOLD, -6.0), (P_MIX, mix)];
         out.push(case(format!("quadmix{mix}-48000-ragged"), 48_000.0, 0, 0.1, sets, vec![], Sig::Mix));
     }
+    // Hostile input with the mix between dry and wet: both mix adds meet two NaNs.
+    let sets = vec![(P_CURVE, CURVE_DENSE_MEDIUM as f32), (P_THRESHOLD, -6.0), (P_MIX, 50.0)];
+    out.push(case("mix50-48000-hostile".into(), 48_000.0, 0, 0.1, sets, vec![], Sig::Hostile));
     for rate in RATES {
         let up = vec![(P_CURVE, CURVE_QUAD_6DB as f32), (P_UPWARD, 6.0), (P_UPWARD_THRESHOLD, -20.0)];
         out.push(case(format!("upward-{}-64", rate as u32), rate, 64, 0.2, up.clone(), vec![], Sig::Mix));

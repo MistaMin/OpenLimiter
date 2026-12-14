@@ -127,6 +127,7 @@ mix50-48000-ragged b60e66a9486dcbf8
 quadmix50-48000-ragged e26782fc2fe8c83b
 mix100-48000-ragged 500110e0189eaa97
 quadmix100-48000-ragged 5b20a86f0d177be7
+mix50-48000-hostile 80120fe0de441aa5
 upward-44100-64 cc14c7f16a165f39
 upward-44100-settle f82a953c1002f18c
 transient-44100-64 6624d026dd56eff8
