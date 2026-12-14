@@ -19,6 +19,10 @@ pub struct Delay {
     buf: Vec<f32>,
     mask: usize,
     pos: usize,
+    /// Samples stored since the ring was last zeroed, up to its length: the slots before them
+    /// read as 0 (`begin`). `clear` zeroes the whole ring, as 5334247 does, so that the first
+    /// block after a reset has nothing to zero.
+    valid: usize,
 }
 
 impl Delay {
@@ -26,12 +30,13 @@ impl Delay {
         let len = len.max(2).next_power_of_two();
         self.buf = vec![0.0; len];
         self.mask = len - 1;
-        self.pos = 0;
+        self.clear();
     }
 
     pub fn clear(&mut self) {
-        self.buf.iter_mut().for_each(|v| *v = 0.0);
+        self.buf.fill(0.0);
         self.pos = 0;
+        self.valid = self.buf.len();
     }
 
     /// Stores `x` and returns the sample from `d` samples ago (`d = 0` returns `x`).
@@ -46,64 +51,31 @@ impl Delay {
         self.pos = (self.pos + 1) & m;
         r
     }
+
+    /// Before `n` calls of `push` with the delay `d`: zeroes the slots they read that were not
+    /// stored since `clear` (at most `n`), and counts the `n` as stored. A ring that is full
+    /// costs one comparison.
+    #[inline]
+    pub fn begin(&mut self, d: usize, n: usize) {
+        let len = self.buf.len();
+        if self.valid >= len {
+            return;
+        }
+        let m = self.mask;
+        let d = d & m;
+        // Push `i` reads the slot `d - i` behind `pos`: stored since `clear` when that is at
+        // most `valid`, or in this block when it is not behind `pos` at all.
+        for i in 0..d.saturating_sub(self.valid).min(n) {
+            self.buf[(self.pos + len - d + i) & m] = 0.0;
+        }
+        self.valid = (self.valid + n).min(len);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
 
-/// Maximum over the last `window` values (monotonic queue in a ring).
-#[derive(Default)]
-pub struct SlideMax {
-    val: Vec<f64>,
-    idx: Vec<u64>,
-    mask: usize,
-    head: usize,
-    tail: usize,
-    n: u64,
-}
-
-impl SlideMax {
-    pub fn alloc(&mut self, len: usize) {
-        let len = len.max(4).next_power_of_two();
-        self.val = vec![0.0; len];
-        self.idx = vec![0; len];
-        self.mask = len - 1;
-        self.clear();
-    }
-
-    pub fn clear(&mut self) {
-        self.head = 0;
-        self.tail = 0;
-        self.n = 0;
-    }
-
-    #[inline]
-    pub fn push(&mut self, v: f64, window: usize) -> f64 {
-        if self.val.is_empty() || window <= 1 {
-            return v;
-        }
-        let m = self.mask;
-        let window = window.clamp(1, m.saturating_sub(1).max(1)) as u64;
-        while self.tail != self.head {
-            let b = (self.tail + m) & m;
-            if self.val[b] <= v {
-                self.tail = b;
-            } else {
-                break;
-            }
-        }
-        self.val[self.tail] = v;
-        self.idx[self.tail] = self.n;
-        self.tail = (self.tail + 1) & m;
-        while self.head != self.tail && self.idx[self.head] + window <= self.n {
-            self.head = (self.head + 1) & m;
-        }
-        self.n += 1;
-        if self.head == self.tail {
-            self.head = (self.tail + m) & m;
-        }
-        self.val[self.head]
-    }
-}
+/// Maximum over the last `window` values: the dynamics crate's.
+pub use dynamics::parts::{SlideMax, CHUNK};
 
 // ---------------------------------------------------------------------------------------------
 
@@ -148,7 +120,8 @@ impl Follower {
 pub struct Biquad {
     b: [f64; 3],
     a: [f64; 2],
-    s: [f64; 2],
+    /// The two states, each for both channels side by side.
+    s: [[f64; 2]; 2],
     on: bool,
 }
 
@@ -170,23 +143,22 @@ impl Biquad {
     }
 
     pub fn clear(&mut self) {
-        self.s = [0.0; 2];
+        self.s = [[0.0; 2]; 2];
     }
 
+    /// One sample of each channel, side by side: each lane is the single-channel recursion,
+    /// operation for operation.
     #[inline]
-    pub fn run(&mut self, x: f64) -> f64 {
+    pub fn run(&mut self, x: [f64; 2]) -> [f64; 2] {
         if !self.on {
             return x;
         }
-        let y = self.b[0] * x + self.s[0];
-        self.s[0] = self.b[1] * x - self.a[0] * y + self.s[1];
-        self.s[1] = self.b[2] * x - self.a[1] * y;
-        if self.s[0].abs() < 1.0e-30 {
-            self.s[0] = 0.0;
-        }
-        if self.s[1].abs() < 1.0e-30 {
-            self.s[1] = 0.0;
-        }
+        let (b, a, [s0, s1]) = (self.b, self.a, self.s);
+        let y: [f64; 2] = std::array::from_fn(|c| b[0] * x[c] + s0[c]);
+        let n0: [f64; 2] = std::array::from_fn(|c| b[1] * x[c] - a[0] * y[c] + s1[c]);
+        let n1: [f64; 2] = std::array::from_fn(|c| b[2] * x[c] - a[1] * y[c]);
+        let flush = |v: f64| if v.abs() < 1.0e-30 { 0.0 } else { v };
+        self.s = [n0.map(flush), n1.map(flush)];
         y
     }
 }
@@ -205,6 +177,11 @@ pub struct BoxAvg {
     len: usize,
     sum: f64,
     turn: usize,
+    /// Values stored since the history was last set, up to the ring's length: the slots before
+    /// them read as `base` (`begin`). `clear` and `fill` write the whole ring, as 5334247 does,
+    /// so that the first block after a reset has nothing to write.
+    filled: usize,
+    base: f64,
 }
 
 impl BoxAvg {
@@ -216,11 +193,36 @@ impl BoxAvg {
     }
 
     pub fn clear(&mut self) {
-        self.buf.iter_mut().for_each(|v| *v = 0.0);
+        self.buf.fill(0.0);
+        self.filled = self.buf.len();
+        self.base = 0.0;
         self.pos = 0;
         self.len = 0;
         self.sum = 0.0;
         self.turn = 0;
+    }
+
+    /// Before `n` calls of `push` with the window `len`: writes `base` into the slots they read
+    /// that were not stored since the history was set, and counts the `n` as stored. A ring
+    /// that is full costs one comparison.
+    #[inline]
+    pub fn begin(&mut self, len: usize, n: usize) {
+        let cap = self.buf.len();
+        if self.filled >= cap {
+            return;
+        }
+        let m = self.mask;
+        let len = len.min(m);
+        if len > 1 {
+            // Push `i` reads the slot `len - i` behind `pos`; the first push of a new window
+            // adds up all `len - 1` slots behind `pos` (a sum by ring turn comes only after a
+            // full turn of pushes, when nothing is unstored).
+            let newest = if len != self.len { self.filled + 1 } else { (len - n.min(len)).max(self.filled) + 1 };
+            for k in newest..=len {
+                self.buf[(self.pos + cap - k) & m] = self.base;
+            }
+        }
+        self.filled = (self.filled + n).min(cap);
     }
 
     #[inline]

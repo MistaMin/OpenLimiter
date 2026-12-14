@@ -40,6 +40,10 @@ pub struct Delay {
     buf: Vec<f32>,
     mask: usize,
     pos: usize,
+    /// Samples stored since the ring was last zeroed, up to its length: the slots before them
+    /// read as 0 (`begin`). `clear` zeroes the whole ring, as 5334247 does, so that the first
+    /// block after a reset has nothing to zero.
+    valid: usize,
 }
 
 impl Delay {
@@ -47,12 +51,13 @@ impl Delay {
         let len = len.max(2).next_power_of_two();
         self.buf = vec![0.0; len];
         self.mask = len - 1;
-        self.pos = 0;
+        self.clear();
     }
 
     pub fn clear(&mut self) {
-        self.buf.iter_mut().for_each(|v| *v = 0.0);
+        self.buf.fill(0.0);
         self.pos = 0;
+        self.valid = self.buf.len();
     }
 
     /// Stores `x` and returns the sample from `d` samples ago (`d = 0` returns `x`).
@@ -67,64 +72,31 @@ impl Delay {
         self.pos = (self.pos + 1) & m;
         r
     }
+
+    /// Before `n` calls of `push` with the delay `d`: zeroes the slots they read that were not
+    /// stored since `clear` (at most `n`), and counts the `n` as stored. A ring that is full
+    /// costs one comparison.
+    #[inline]
+    pub fn begin(&mut self, d: usize, n: usize) {
+        let len = self.buf.len();
+        if self.valid >= len {
+            return;
+        }
+        let m = self.mask;
+        let d = d & m;
+        // Push `i` reads the slot `d - i` behind `pos`: stored since `clear` when that is at
+        // most `valid`, or in this block when it is not behind `pos` at all.
+        for i in 0..d.saturating_sub(self.valid).min(n) {
+            self.buf[(self.pos + len - d + i) & m] = 0.0;
+        }
+        self.valid = (self.valid + n).min(len);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
 
-/// Maximum over the last `window` values (monotonic queue in a ring).
-#[derive(Default)]
-pub struct SlideMax {
-    val: Vec<f64>,
-    idx: Vec<u64>,
-    mask: usize,
-    head: usize,
-    tail: usize,
-    n: u64,
-}
-
-impl SlideMax {
-    pub fn alloc(&mut self, len: usize) {
-        let len = len.max(4).next_power_of_two();
-        self.val = vec![0.0; len];
-        self.idx = vec![0; len];
-        self.mask = len - 1;
-        self.clear();
-    }
-
-    pub fn clear(&mut self) {
-        self.head = 0;
-        self.tail = 0;
-        self.n = 0;
-    }
-
-    #[inline]
-    pub fn push(&mut self, v: f64, window: usize) -> f64 {
-        if self.val.is_empty() || window <= 1 {
-            return v;
-        }
-        let m = self.mask;
-        let window = window.clamp(1, m.saturating_sub(1).max(1)) as u64;
-        while self.tail != self.head {
-            let b = (self.tail + m) & m;
-            if self.val[b] <= v {
-                self.tail = b;
-            } else {
-                break;
-            }
-        }
-        self.val[self.tail] = v;
-        self.idx[self.tail] = self.n;
-        self.tail = (self.tail + 1) & m;
-        while self.head != self.tail && self.idx[self.head] + window <= self.n {
-            self.head = (self.head + 1) & m;
-        }
-        self.n += 1;
-        if self.head == self.tail {
-            self.head = (self.tail + m) & m;
-        }
-        self.val[self.head]
-    }
-}
+/// Maximum over the last `window` values: the dynamics crate's.
+pub use dynamics::parts::{SlideMax, CHUNK};
 
 // ---------------------------------------------------------------------------------------------
 
@@ -169,7 +141,8 @@ impl Follower {
 pub struct Biquad {
     b: [f64; 3],
     a: [f64; 2],
-    s: [f64; 2],
+    /// The two states, each for both channels side by side.
+    s: [[f64; 2]; 2],
     on: bool,
 }
 
@@ -191,23 +164,22 @@ impl Biquad {
     }
 
     pub fn clear(&mut self) {
-        self.s = [0.0; 2];
+        self.s = [[0.0; 2]; 2];
     }
 
+    /// One sample of each channel, side by side: each lane is the single-channel recursion,
+    /// operation for operation.
     #[inline]
-    pub fn run(&mut self, x: f64) -> f64 {
+    pub fn run(&mut self, x: [f64; 2]) -> [f64; 2] {
         if !self.on {
             return x;
         }
-        let y = self.b[0] * x + self.s[0];
-        self.s[0] = self.b[1] * x - self.a[0] * y + self.s[1];
-        self.s[1] = self.b[2] * x - self.a[1] * y;
-        if self.s[0].abs() < 1.0e-30 {
-            self.s[0] = 0.0;
-        }
-        if self.s[1].abs() < 1.0e-30 {
-            self.s[1] = 0.0;
-        }
+        let (b, a, [s0, s1]) = (self.b, self.a, self.s);
+        let y: [f64; 2] = std::array::from_fn(|c| b[0] * x[c] + s0[c]);
+        let n0: [f64; 2] = std::array::from_fn(|c| b[1] * x[c] - a[0] * y[c] + s1[c]);
+        let n1: [f64; 2] = std::array::from_fn(|c| b[2] * x[c] - a[1] * y[c]);
+        let flush = |v: f64| if v.abs() < 1.0e-30 { 0.0 } else { v };
+        self.s = [n0.map(flush), n1.map(flush)];
         y
     }
 }
@@ -219,6 +191,10 @@ impl Biquad {
 /// next sample.
 pub struct TruePeak {
     h: [[f32; TP_TAPS]; OVERSAMPLE - 1],
+    /// `h` by tap, the phases side by side (and a zero, for whole lanes).
+    ht: [[f32; 8]; TP_TAPS],
+    /// The largest sum of a phase's tap magnitudes, with a margin for 64 roundings.
+    reach: f64,
     buf: [f32; 2 * TP_TAPS],
     pos: usize,
 }
@@ -249,7 +225,15 @@ impl TruePeak {
                 *o = (*t / sum) as f32;
             }
         }
-        Self { h, buf: [0.0; 2 * TP_TAPS], pos: 0 }
+        let mut ht = [[0.0f32; 8]; TP_TAPS];
+        for (p, row) in h.iter().enumerate() {
+            for (j, &v) in row.iter().enumerate() {
+                ht[j][p] = v;
+            }
+        }
+        // Each step rounds by at most 2^-24 of its size: 64 of them are under 4e-6.
+        let reach = h.iter().map(|row| row.iter().map(|v| v.abs() as f64).sum::<f64>()).fold(0.0, f64::max) * (1.0 + 1.0e-4);
+        Self { h, ht, reach, buf: [0.0; 2 * TP_TAPS], pos: 0 }
     }
 
     pub fn clear(&mut self) {
@@ -279,6 +263,119 @@ impl TruePeak {
         }
         (d, pk)
     }
+
+    /// `push` for each sample of `x` in turn: the delayed samples into `d`, the largest
+    /// magnitudes into `pk`. Eight samples' 64-tap sums run side by side (`rows`), each lane
+    /// `push`'s sum in `push`'s order, so each lane is `push`'s value to the last bit. When no
+    /// reconstructed value of a group of eight can reach `below` (the largest magnitude it
+    /// reads times the largest sum of tap magnitudes, with a margin for the rounding of 64
+    /// steps, is under it), its sums are not taken and `pk` is the sample's own magnitude: that
+    /// is over `below` exactly when the full peak is, and is the full peak then.
+    pub fn push_block(&mut self, x: &[f32], true_peak: bool, below: f32, d: &mut [f32], pk: &mut [f32]) {
+        let len = x.len().min(CHUNK);
+        // The 63 samples before the part, oldest first, then the part, then lanes' spare room.
+        let mut lin = [0.0f32; TP_TAPS - 1 + CHUNK + 3];
+        lin[..TP_TAPS - 1].copy_from_slice(&self.buf[self.pos + 1..self.pos + TP_TAPS]);
+        lin[TP_TAPS - 1..TP_TAPS - 1 + len].copy_from_slice(&x[..len]);
+        for &v in &x[..len] {
+            let p = self.pos;
+            self.buf[p] = v;
+            self.buf[p + TP_TAPS] = v;
+            self.pos = (p + 1) & (TP_TAPS - 1);
+        }
+        for (i, (d, pk)) in d[..len].iter_mut().zip(&mut pk[..len]).enumerate() {
+            *d = lin[i + TP_TAPS - 1 - TP_DELAY];
+            *pk = d.abs();
+        }
+        if !true_peak {
+            return;
+        }
+        let mut sums = [[0.0f32; 8]; rows::PHASES];
+        for i0 in (0..len).step_by(8) {
+            let Ok(x) = <&[f32; rows::SPAN]>::try_from(&lin[i0..i0 + rows::SPAN]) else {
+                break;
+            };
+            let (mut top, mut nan) = (0.0f32, false);
+            for v in &x[..TP_TAPS - 1 + (len - i0).min(8)] {
+                top = top.max(v.abs());
+                nan |= v.is_nan();
+            }
+            if !nan && (top as f64) * self.reach + 1.0e-30 < below as f64 {
+                continue;
+            }
+            rows::run(&self.ht, x, &mut sums);
+            for (l, pk) in pk[i0..len.min(i0 + 8)].iter_mut().enumerate() {
+                for sum in &sums {
+                    *pk = pk.max(sum[l].abs());
+                }
+            }
+        }
+    }
+}
+
+/// The seven phase sums of the true-peak reader for eight neighbouring samples, as lanes: lane
+/// `l` of phase `p` is `push`'s sum for sample `l`, one chain over the 64 taps in tap order,
+/// product then addition (never fused), so every sum is the same bits. Eight samples make
+/// fourteen independent chains, enough to keep the adders busy.
+mod rows {
+    use super::{OVERSAMPLE, TP_TAPS};
+
+    pub const PHASES: usize = OVERSAMPLE - 1;
+    /// Samples read for eight sums: the 63 before the first and the eight.
+    pub const SPAN: usize = TP_TAPS - 1 + 8;
+    /// Phase sums by phase, then sample.
+    pub type Sums = [[f32; 8]; PHASES];
+
+    #[cfg(target_arch = "aarch64")]
+    #[inline]
+    #[allow(unsafe_code)]
+    pub fn run(ht: &[[f32; 8]; TP_TAPS], x: &[f32; SPAN], out: &mut Sums) {
+        use core::arch::aarch64::*;
+        // SAFETY: NEON is part of every aarch64 target Rust builds for. The loads of `x` start
+        // at `j` and `j + 4` for `j` under 64 and read four values: they end at most at 71, the
+        // length of `x`. The loads of a tap row read its eight values; each store writes the
+        // eight values of one row of `out`.
+        unsafe {
+            let mut a = [vdupq_n_f32(0.0); PHASES];
+            let mut b = [vdupq_n_f32(0.0); PHASES];
+            for (j, h) in ht.iter().enumerate() {
+                let xa = vld1q_f32(x.as_ptr().add(j));
+                let xb = vld1q_f32(x.as_ptr().add(j + 4));
+                let h0 = vld1q_f32(h.as_ptr());
+                let h1 = vld1q_f32(h.as_ptr().add(4));
+                macro_rules! phase {
+                    ($p:literal, $h:ident, $lane:literal) => {
+                        a[$p] = vaddq_f32(a[$p], vmulq_laneq_f32::<$lane>(xa, $h));
+                        b[$p] = vaddq_f32(b[$p], vmulq_laneq_f32::<$lane>(xb, $h));
+                    };
+                }
+                phase!(0, h0, 0);
+                phase!(1, h0, 1);
+                phase!(2, h0, 2);
+                phase!(3, h0, 3);
+                phase!(4, h1, 0);
+                phase!(5, h1, 1);
+                phase!(6, h1, 2);
+            }
+            for p in 0..PHASES {
+                vst1q_f32(out[p].as_mut_ptr(), a[p]);
+                vst1q_f32(out[p].as_mut_ptr().add(4), b[p]);
+            }
+        }
+    }
+
+    #[cfg(not(target_arch = "aarch64"))]
+    #[inline]
+    pub fn run(ht: &[[f32; 8]; TP_TAPS], x: &[f32; SPAN], out: &mut Sums) {
+        *out = [[0.0; 8]; PHASES];
+        for (j, h) in ht.iter().enumerate() {
+            for (acc, &h) in out.iter_mut().zip(h) {
+                for (l, a) in acc.iter_mut().enumerate() {
+                    *a += x[j + l] * h;
+                }
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -298,6 +395,9 @@ pub struct Limiter {
     ring: Vec<f64>,
     mask: usize,
     pos: usize,
+    /// Gains stored since the ring was last set to 1, up to its length: the slots before them
+    /// read as 1 (`begin`). `clear` sets the whole ring, as 5334247 does.
+    valid: usize,
     sum: f64,
     rel: f64,
     w: usize,
@@ -325,11 +425,29 @@ impl Limiter {
         self.dl[0].clear();
         self.dl[1].clear();
         self.smin.clear();
-        self.ring.iter_mut().for_each(|v| *v = 1.0);
+        self.ring.fill(1.0);
         self.pos = 0;
+        self.valid = self.ring.len();
         self.sum = self.w as f64;
         self.rel = 1.0;
         self.ones = u32::MAX;
+    }
+
+    /// Before `n` calls of `process`: writes 1 into the slots of the gain ring they read that
+    /// were not stored since `clear`, and the same for the delay lines (see `Delay::begin`).
+    #[inline]
+    pub fn begin(&mut self, n: usize) {
+        self.dl[0].begin(self.w.wrapping_sub(1), n);
+        self.dl[1].begin(self.w.wrapping_sub(1), n);
+        let len = self.ring.len();
+        if self.valid >= len {
+            return;
+        }
+        // Call `i` reads the slot `w - i` behind `pos`, before it stores.
+        for i in 0..self.w.saturating_sub(self.valid).min(n) {
+            self.ring[(self.pos + len - self.w + i) & self.mask] = 1.0;
+        }
+        self.valid = (self.valid + n).min(len);
     }
 
     /// Samples of delay through the limiter.
@@ -373,6 +491,51 @@ impl Limiter {
         }
         (yl, yr, g)
     }
+
+    /// `process` for each pair of `l`/`r` in turn, in place, the gains applied into `g`: the
+    /// true-peak readers and the window's minimum by blocks, the release and the average
+    /// sample by sample as `process` has them.
+    pub fn process_block(&mut self, l: &mut [f32], r: &mut [f32], g: &mut [f32], ceiling: f32, true_peak: bool, on: bool) {
+        let n = l.len().min(r.len()).min(g.len()).min(CHUNK);
+        if self.ring.is_empty() {
+            g[..n].fill(1.0);
+            return;
+        }
+        let tp = true_peak && on;
+        let (mut dl, mut pa, mut dr, mut pb) = ([0.0f32; CHUNK], [0.0f32; CHUNK], [0.0f32; CHUNK], [0.0f32; CHUNK]);
+        self.tp[0].push_block(&l[..n], tp, ceiling, &mut dl[..n], &mut pa[..n]);
+        self.tp[1].push_block(&r[..n], tp, ceiling, &mut dr[..n], &mut pb[..n]);
+        let mut t = [0.0f64; CHUNK];
+        for ((t, &pa), &pb) in t[..n].iter_mut().zip(&pa[..n]).zip(&pb[..n]) {
+            let pk = pa.max(pb);
+            *t = -(if on && pk > ceiling { (ceiling / pk) as f64 } else { 1.0 });
+        }
+        self.smin.push_block(&mut t[..n], self.w + 1);
+        for i in 0..n {
+            let m = -t[i];
+            self.rel = m.min(self.rel + (1.0 - self.rel) * self.krel);
+            let old = self.ring[(self.pos + self.mask + 1 - self.w) & self.mask];
+            self.ring[self.pos & self.mask] = self.rel;
+            self.pos = (self.pos + 1) & self.mask;
+            self.sum += self.rel - old;
+            if self.rel == 1.0 {
+                self.ones = self.ones.saturating_add(1);
+                if self.ones as usize >= self.w {
+                    self.sum = self.w as f64;
+                }
+            } else {
+                self.ones = 0;
+            }
+            let gain = ((self.sum / self.w as f64) as f32).clamp(0.0, 1.0);
+            let mut yl = self.dl[0].push(dl[i], self.w - 1) * gain;
+            let mut yr = self.dl[1].push(dr[i], self.w - 1) * gain;
+            if on {
+                yl = yl.clamp(-ceiling, ceiling);
+                yr = yr.clamp(-ceiling, ceiling);
+            }
+            (l[i], r[i], g[i]) = (yl, yr, gain);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -389,6 +552,11 @@ pub struct BoxAvg {
     len: usize,
     sum: f64,
     turn: usize,
+    /// Values stored since the history was last set, up to the ring's length: the slots before
+    /// them read as `base` (`begin`). `clear` and `fill` write the whole ring, as 5334247 does,
+    /// so that the first block after a reset has nothing to write.
+    filled: usize,
+    base: f64,
 }
 
 impl BoxAvg {
@@ -400,11 +568,36 @@ impl BoxAvg {
     }
 
     pub fn clear(&mut self) {
-        self.buf.iter_mut().for_each(|v| *v = 0.0);
+        self.buf.fill(0.0);
+        self.filled = self.buf.len();
+        self.base = 0.0;
         self.pos = 0;
         self.len = 0;
         self.sum = 0.0;
         self.turn = 0;
+    }
+
+    /// Before `n` calls of `push` with the window `len`: writes `base` into the slots they read
+    /// that were not stored since the history was set, and counts the `n` as stored. A ring
+    /// that is full costs one comparison.
+    #[inline]
+    pub fn begin(&mut self, len: usize, n: usize) {
+        let cap = self.buf.len();
+        if self.filled >= cap {
+            return;
+        }
+        let m = self.mask;
+        let len = len.min(m);
+        if len > 1 {
+            // Push `i` reads the slot `len - i` behind `pos`; the first push of a new window
+            // adds up all `len - 1` slots behind `pos` (a sum by ring turn comes only after a
+            // full turn of pushes, when nothing is unstored).
+            let newest = if len != self.len { self.filled + 1 } else { (len - n.min(len)).max(self.filled) + 1 };
+            for k in newest..=len {
+                self.buf[(self.pos + cap - k) & m] = self.base;
+            }
+        }
+        self.filled = (self.filled + n).min(cap);
     }
 
     #[inline]

@@ -15,7 +15,7 @@ use crate::curve;
 use crate::keyboost;
 use crate::detector::{Detector, GainFollower, DETECTORS, KEY_HP_OFF_HZ, KEY_LP_OFF_HZ, KEY_SOURCES};
 use crate::auto::AutoTime;
-use crate::parts::{one_pole, BoxAvg, Delay, SlideMax};
+use crate::parts::{one_pole, BoxAvg, Delay, SlideMax, CHUNK};
 use crate::{clean, db_to_lin, view, FLOOR_DB};
 
 pub mod index {
@@ -103,6 +103,7 @@ pub struct Gate {
     rel: f64,
     view: [f32; view::LEN],
     reduction: f32,
+    lin: [crate::Kept; 2],
 }
 
 impl Default for Gate {
@@ -125,6 +126,7 @@ impl Default for Gate {
             rel: 1.0,
             view: [0.0; view::LEN],
             reduction: 0.0,
+            lin: Default::default(),
         };
         s.update();
         s.reset();
@@ -136,6 +138,13 @@ impl Gate {
     /// Takes over `other`'s detector and gain state, so that a module started again for a
     /// zero-latency stand-in goes on with the gain `other` has now instead of from rest.
     /// The look-ahead lines stay as they are (the detector's level hold is taken over). Never allocates.
+    /// The level holds of `group` (the same gate in each path) share their pages:
+    /// `adopt_state` then shares the window instead of copying it. Main thread only.
+    pub fn link_pages(group: &mut [&mut Gate]) {
+        let mut detectors: Vec<&mut Detector> = group.iter_mut().map(|s| &mut s.det).collect();
+        Detector::link(&mut detectors);
+    }
+
     pub fn adopt_state(&mut self, other: &Self) {
         self.det.adopt(&other.det);
         self.gain = other.gain;
@@ -174,48 +183,81 @@ impl Gate {
         let mut lvl = [FLOOR_DB; 2];
         let auto = self.v[ix::AUTO_ATTACK] >= 0.5 || self.v[ix::AUTO_RELEASE] >= 0.5;
         let n = left.len().min(right.len());
-        for i in 0..n {
-            let mut work = 0.0f64;
-            let (xl, xr) = (left[i] as f64, right[i] as f64);
-            let (kl, kr) = match key {
-                Some((a, b)) => (a.get(i).copied().unwrap_or(0.0) as f64, b.get(i).copied().unwrap_or(0.0) as f64),
-                None => (xl, xr),
-            };
-            let levels = self.det.levels(kl, kr);
-            let x = [xl, xr];
-            let mut y = [0.0; 2];
+        for c in 0..2 {
+            self.ramp[c].begin(self.look + 1, n);
+            self.delay[c].begin(self.look, n);
+        }
+        // Stage by stage over parts of the block: levels, targets with their look-ahead, then
+        // the gain and the audio sample by sample (the gain's timing may change on any sample).
+        let mut at = 0;
+        while at < n {
+            let m = (n - at).min(CHUNK);
+            let mut k = [[0.0f64; CHUNK]; 2];
+            for (c, (k, x)) in k.iter_mut().zip([&*left, &*right]).enumerate() {
+                match key {
+                    Some(key) => {
+                        let key = if c == 0 { key.0 } else { key.1 };
+                        for (i, k) in k[..m].iter_mut().enumerate() {
+                            *k = key.get(at + i).copied().unwrap_or(0.0) as f64;
+                        }
+                    }
+                    None => {
+                        for (k, &x) in k[..m].iter_mut().zip(&x[at..at + m]) {
+                            *k = x as f64;
+                        }
+                    }
+                }
+            }
+            let mut levels = [[0.0f64; CHUNK]; 2];
+            self.det.levels_block(&k, m, &mut levels);
+            let w = self.look + 1;
+            let mut early = [[0.0f64; CHUNK]; 2];
+            let mut over = [[false; CHUNK]; 2];
             for c in 0..2 {
-                let l = levels[c];
-                // Hysteresis: the threshold in use drops by `hyst` while open.
-                if l >= thr {
-                    self.open[c] = true;
-                } else if l < thr - hyst {
-                    self.open[c] = false;
+                for ((t, over), &l) in early[c][..m].iter_mut().zip(&mut over[c][..m]).zip(&levels[c][..m]) {
+                    // Hysteresis: the threshold in use drops by `hyst` while open.
+                    if l >= thr {
+                        self.open[c] = true;
+                    } else if l < thr - hyst {
+                        self.open[c] = false;
+                    }
+                    let t_eff = if self.open[c] { thr - hyst } else { thr };
+                    *t = target(gate, l, t_eff, ratio, range, knee);
+                    *over = l >= t_eff;
+                    lvl[c] = lvl[c].max(l);
                 }
-                let t_eff = if self.open[c] { thr - hyst } else { thr };
-                let mut t = target(gate, l, t_eff, ratio, range, knee);
-                let t_early = self.ramp[c].push(self.early[c].push(t, self.look + 1), self.look + 1);
-                if l >= t_eff {
-                    self.hold_left[c] = self.hold;
+                self.early[c].push_block(&mut early[c][..m], w);
+                for t in &mut early[c][..m] {
+                    *t = self.ramp[c].push(*t, w);
                 }
-                t = t_early;
-                // Hold: the gain may rise but not fall until the hold runs out.
-                if t < self.gain[c].g && self.hold_left[c] > 0 {
-                    self.hold_left[c] -= 1;
-                    t = self.gain[c].g;
-                }
-                let g = self.gain[c].step(t, self.rel, self.att);
-                work = work.min(g);
-                let d = self.delay[c].push(x[c] as f32, self.look) as f64;
-                y[c] = d * db_to_lin(g);
-                out[c] = out[c].min(g);
-                lvl[c] = lvl[c].max(l);
             }
-            left[i] = clean(y[0]);
-            right[i] = clean(y[1]);
-            if auto && self.auto.push(work) {
-                self.timing();
+            for i in 0..m {
+                let mut work = 0.0f64;
+                let x = [left[at + i], right[at + i]];
+                let mut y = [0.0; 2];
+                for c in 0..2 {
+                    if over[c][i] {
+                        self.hold_left[c] = self.hold;
+                    }
+                    let mut t = early[c][i];
+                    // Hold: the gain may rise but not fall until the hold runs out.
+                    if t < self.gain[c].g && self.hold_left[c] > 0 {
+                        self.hold_left[c] -= 1;
+                        t = self.gain[c].g;
+                    }
+                    let g = self.gain[c].step(t, self.rel, self.att);
+                    work = work.min(g);
+                    let d = self.delay[c].push(x[c], self.look) as f64;
+                    y[c] = d * self.lin[c].of(g, db_to_lin);
+                    out[c] = out[c].min(g);
+                }
+                left[at + i] = clean(y[0]);
+                right[at + i] = clean(y[1]);
+                if auto && self.auto.push(work) {
+                    self.timing();
+                }
             }
+            at += m;
         }
         self.view[view::GAIN] = out[0] as f32;
         self.view[view::GAIN + 1] = out[1] as f32;

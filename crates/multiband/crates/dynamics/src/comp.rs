@@ -12,8 +12,8 @@ use crate::curve;
 use crate::keyboost;
 use crate::detector::{Detector, GainFollower, DETECTORS, KEY_HP_OFF_HZ, KEY_LP_OFF_HZ, KEY_SOURCES};
 use crate::auto::AutoTime;
-use crate::parts::{one_pole, BoxAvg, Delay, SlideMax};
-use crate::{clean, db_to_lin, view, FLOOR_DB};
+use crate::parts::{one_pole, BoxAvg, Delay, SlideMax, CHUNK};
+use crate::{clean, db_to_lin, db_to_lin_dmath, view, FLOOR_DB};
 
 pub mod index {
     pub const THRESHOLD: usize = 0;
@@ -83,6 +83,7 @@ pub struct Compressor {
     dry: f64,
     view: [f32; view::LEN],
     reduction: f32,
+    lin: [crate::Kept; 2],
 }
 
 impl Default for Compressor {
@@ -105,6 +106,7 @@ impl Default for Compressor {
             dry: 0.0,
             view: [0.0; view::LEN],
             reduction: 0.0,
+            lin: Default::default(),
         };
         s.update();
         s
@@ -115,6 +117,13 @@ impl Compressor {
     /// Takes over `other`'s detector and gain state, so that a module started again for a
     /// zero-latency stand-in goes on with the gain `other` has now instead of from rest.
     /// The look-ahead lines stay as they are (the detector's level hold is taken over). Never allocates.
+    /// The level holds of `group` (the same compressor in each path) share their pages:
+    /// `adopt_state` then shares the window instead of copying it. Main thread only.
+    pub fn link_pages(group: &mut [&mut Compressor]) {
+        let mut detectors: Vec<&mut Detector> = group.iter_mut().map(|s| &mut s.det).collect();
+        Detector::link(&mut detectors);
+    }
+
     pub fn adopt_state(&mut self, other: &Self) {
         self.det.adopt(&other.det);
         self.gain = other.gain;
@@ -151,37 +160,69 @@ impl Compressor {
         let mut lvl = [FLOOR_DB; 2];
         let auto = self.v[ix::AUTO_ATTACK] >= 0.5 || self.v[ix::AUTO_RELEASE] >= 0.5;
         let n = left.len().min(right.len());
-        for i in 0..n {
-            let mut work = 0.0f64;
-            let (xl, xr) = (left[i] as f64, right[i] as f64);
-            let (kl, kr) = match key {
-                Some((a, b)) => (a.get(i).copied().unwrap_or(0.0) as f64, b.get(i).copied().unwrap_or(0.0) as f64),
-                None => (xl, xr),
-            };
-            let levels = self.det.levels(kl, kr);
-            self.wet += (wet_t - self.wet) * self.smooth;
-            self.dry += (dry_t - self.dry) * self.smooth;
-            let x = [xl, xr];
-            let mut y = [0.0; 2];
+        for c in 0..2 {
+            self.ramp[c].begin(self.look + 1, n);
+            self.delay[c].begin(self.look, n);
+        }
+        // Stage by stage over parts of the block: levels, targets with their look-ahead, then
+        // the gain and the audio sample by sample (the gain's timing may change on any sample).
+        let mut at = 0;
+        while at < n {
+            let m = (n - at).min(CHUNK);
+            let mut k = [[0.0f64; CHUNK]; 2];
+            for (c, (k, x)) in k.iter_mut().zip([&*left, &*right]).enumerate() {
+                match key {
+                    Some(key) => {
+                        let key = if c == 0 { key.0 } else { key.1 };
+                        for (i, k) in k[..m].iter_mut().enumerate() {
+                            *k = key.get(at + i).copied().unwrap_or(0.0) as f64;
+                        }
+                    }
+                    None => {
+                        for (k, &x) in k[..m].iter_mut().zip(&x[at..at + m]) {
+                            *k = x as f64;
+                        }
+                    }
+                }
+            }
+            let mut levels = [[0.0f64; CHUNK]; 2];
+            self.det.levels_block(&k, m, &mut levels);
+            let w = self.look + 1;
+            let mut target = [[0.0f64; CHUNK]; 2];
             for c in 0..2 {
-                let target = curve::compressor(levels[c], thr, ratio, knee);
+                let t = &mut target[c][..m];
+                for (t, &l) in t.iter_mut().zip(&levels[c][..m]) {
+                    *t = -curve::compressor(l, thr, ratio, knee);
+                    lvl[c] = lvl[c].max(l);
+                }
                 // Look-ahead: hold the deepest target over the window, then ramp to it in a
                 // straight line that lands on the onset sample. The gain is already there when
                 // the transient arrives, without having to jump.
-                let w = self.look + 1;
-                let target = self.ramp[c].push(-self.hold[c].push(-target, w), w);
-                let g = self.gain[c].step(target, self.att, self.rel);
-                work = work.min(g);
-                let d = self.delay[c].push(x[c] as f32, self.look) as f64;
-                y[c] = d * (self.dry + self.wet * db_to_lin(g));
-                out[c] = out[c].min(g);
-                lvl[c] = lvl[c].max(levels[c]);
+                self.hold[c].push_block(t, w);
+                for t in t.iter_mut() {
+                    *t = self.ramp[c].push(-*t, w);
+                }
             }
-            left[i] = clean(y[0]);
-            right[i] = clean(y[1]);
-            if auto && self.auto.push(work) {
-                self.timing();
+            for i in 0..m {
+                let mut work = 0.0f64;
+                self.wet += (wet_t - self.wet) * self.smooth;
+                self.dry += (dry_t - self.dry) * self.smooth;
+                let x = [left[at + i], right[at + i]];
+                let mut y = [0.0; 2];
+                for c in 0..2 {
+                    let g = self.gain[c].step(target[c][i], self.att, self.rel);
+                    work = work.min(g);
+                    let d = self.delay[c].push(x[c], self.look) as f64;
+                    y[c] = d * (self.dry + self.wet * self.lin[c].of(g, db_to_lin_dmath));
+                    out[c] = out[c].min(g);
+                }
+                left[at + i] = clean(y[0]);
+                right[at + i] = clean(y[1]);
+                if auto && self.auto.push(work) {
+                    self.timing();
+                }
             }
+            at += m;
         }
         self.view[view::GAIN] = out[0] as f32;
         self.view[view::GAIN + 1] = out[1] as f32;

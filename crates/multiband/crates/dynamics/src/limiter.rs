@@ -27,8 +27,8 @@ use olm_api::{Kind, Meters, Module, ParamDesc};
 
 use crate::detector::GainFollower;
 use crate::auto::AutoTime;
-use crate::parts::{one_pole, BoxAvg, SlideMax};
-use crate::{clean, db_to_lin, lin_to_db, view, FLOOR_DB};
+use crate::parts::{one_pole, BoxAvg, SlideMax, CHUNK};
+use crate::{clean, db_to_lin, lin_to_db, lin_to_db_dmath, view};
 
 pub mod index {
     pub const THRESHOLD: usize = 0;
@@ -106,6 +106,8 @@ pub struct Limiter {
     auto_rel: f64,
     tick: u32,
     auto: AutoTime,
+    pre: crate::Kept,
+    lin: [crate::Kept; 2],
 }
 
 impl Default for Limiter {
@@ -135,6 +137,8 @@ impl Default for Limiter {
             auto_rel: 1.0,
             tick: 0,
             auto: AutoTime::default(),
+            pre: Default::default(),
+            lin: Default::default(),
         };
         s.update();
         s.drive = s.drive_target();
@@ -245,61 +249,105 @@ impl Module for Limiter {
         let bass_hold = self.v[ix::BASS_HOLD] as f64;
         let ms = 1e-3 * self.sr;
         let mut out = [0.0f64; 2];
-        let mut lvl = [FLOOR_DB; 2];
+        // Both magnitudes of a pair at most `quiet`: each level is under the ceiling by more than
+        // any rounding of the link, so the target is 0 without them. The 0.005 dB between the two
+        // checks is many orders above any error of a `log10` (a monotonic one is not needed).
+        let quiet = db_to_lin(ceiling - 0.01);
+        let quiet = if lin_to_db(quiet) < ceiling - 0.005 { quiet } else { -1.0 };
+        // The read-out: the dB of the block's largest magnitude, the largest of their dB.
+        let mut top_abs = [f64::NEG_INFINITY; 2];
         let n = left.len().min(right.len());
-        for i in 0..n {
-            self.drive += (drive_t - self.drive) * self.smooth;
-            let pre = db_to_lin(self.drive);
-            let x = [left[i] as f64 * pre, right[i] as f64 * pre];
-            let l = [lin_to_db(x[0].abs()), lin_to_db(x[1].abs())];
-            let top = l[0].max(l[1]);
-            // Clean: hold length from the bass share of the last 20 ms of peaks.
-            let mut hold = 1;
-            if clean_on {
-                for (lp, &xc) in self.lp.iter_mut().zip(&x) {
-                    *lp += self.a_lp * (xc - *lp);
+        if auto_rel_on {
+            self.crest_ms.begin(self.w_crest, n);
+        }
+        // Over parts of the block: the drive, the levels and the Clean and crest windows (each a
+        // state of its own) stage by stage, the fixed-window maxima by blocks; then the hold, the
+        // crest's release and the gain sample by sample.
+        let mut at = 0;
+        while at < n {
+            let part = (n - at).min(CHUNK);
+            let mut xs = [[0.0f64; CHUNK]; 2];
+            let mut ls = [[0.0f64; CHUNK]; 2];
+            let mut calm = [false; CHUNK];
+            let (mut lo, mut pk) = ([0.0f64; CHUNK], [0.0f64; CHUNK]);
+            let (mut m2, mut cp) = ([0.0f64; CHUNK], [0.0f64; CHUNK]);
+            for i in 0..part {
+                self.drive += (drive_t - self.drive) * self.smooth;
+                let pre = self.pre.of(self.drive, db_to_lin);
+                let x = [left[at + i] as f64 * pre, right[at + i] as f64 * pre];
+                (xs[0][i], xs[1][i]) = (x[0], x[1]);
+                (top_abs[0], top_abs[1]) = (top_abs[0].max(x[0].abs()), top_abs[1].max(x[1].abs()));
+                calm[i] = x[0].abs() <= quiet && x[1].abs() <= quiet;
+                if !calm[i] {
+                    (ls[0][i], ls[1][i]) = (lin_to_db(x[0].abs()), lin_to_db(x[1].abs()));
                 }
-                let lo = self.lo_max.push(self.lp[0].abs().max(self.lp[1].abs()), self.w_share);
-                let pk = self.pk_max.push(x[0].abs().max(x[1].abs()), self.w_share);
-                let share = if pk > 1e-9 { (lo / pk).clamp(0.0, 1.0) } else { 0.0 };
-                self.share += (share - self.share) * self.k_share;
-                let h_ms = MIN_HOLD_MS.min(bass_hold) + (bass_hold - MIN_HOLD_MS).max(0.0) * self.share;
-                hold = ((h_ms * ms).round() as usize).max(1);
+                if clean_on {
+                    for (lp, &xc) in self.lp.iter_mut().zip(&x) {
+                        *lp += self.a_lp * (xc - *lp);
+                    }
+                    lo[i] = self.lp[0].abs().max(self.lp[1].abs());
+                    pk[i] = x[0].abs().max(x[1].abs());
+                }
+                if auto_rel_on {
+                    m2[i] = self.crest_ms.push(0.5 * (x[0] * x[0] + x[1] * x[1]), self.w_crest);
+                    cp[i] = x[0].abs().max(x[1].abs());
+                }
+            }
+            if clean_on {
+                self.lo_max.push_block(&mut lo[..part], self.w_share);
+                self.pk_max.push_block(&mut pk[..part], self.w_share);
             }
             if auto_rel_on {
-                // Auto release from the crest of the last 30 ms.
-                let m2 = self.crest_ms.push(0.5 * (x[0] * x[0] + x[1] * x[1]), self.w_crest);
-                let p = self.crest_pk.push(x[0].abs().max(x[1].abs()), self.w_crest);
-                self.tick = self.tick.wrapping_add(1);
-                if self.tick.is_multiple_of(CREST_EVERY) {
-                    self.crest_db = if m2 > 1e-14 && p > 1e-7 { lin_to_db(p) - 10.0 * m2.log10() } else { 12.0 };
-                    self.auto_rel = self.auto_release_coef();
-                }
+                self.crest_pk.push_block(&mut cp[..part], self.w_crest);
             }
-            let rel = if auto_rel_on { self.auto_rel } else { self.rel };
-            let mut work = 0.0f64;
-            let mut y = [0.0; 2];
-            for c in 0..2 {
-                // Linking moves a channel's level toward the louder one, never below its own,
-                // so the ceiling holds per channel at any link.
-                let level = l[c] + (top - l[c]) * link;
-                let mut target = (ceiling - level).min(0.0);
+            for i in 0..part {
+                let x = [xs[0][i], xs[1][i]];
+                let l = [ls[0][i], ls[1][i]];
+                let top = l[0].max(l[1]);
+                // Clean: hold length from the bass share of the last 20 ms of peaks.
+                let mut hold = 1;
                 if clean_on {
-                    // The deepest reduction of the hold window; at most the instant one.
-                    target = -self.hold[c].push(-target, hold);
+                    let (lo, pk) = (lo[i], pk[i]);
+                    let share = if pk > 1e-9 { (lo / pk).clamp(0.0, 1.0) } else { 0.0 };
+                    self.share += (share - self.share) * self.k_share;
+                    let h_ms = MIN_HOLD_MS.min(bass_hold) + (bass_hold - MIN_HOLD_MS).max(0.0) * self.share;
+                    hold = ((h_ms * ms).round() as usize).max(1);
                 }
-                let g = self.gain[c].step(target, self.att, rel);
-                work = work.min(g);
-                y[c] = x[c] * db_to_lin(g);
-                out[c] = out[c].min(g);
-                lvl[c] = lvl[c].max(l[c]);
+                if auto_rel_on {
+                    // Auto release from the crest of the last 30 ms.
+                    let (m2, p) = (m2[i], cp[i]);
+                    self.tick = self.tick.wrapping_add(1);
+                    if self.tick.is_multiple_of(CREST_EVERY) {
+                        self.crest_db = if m2 > 1e-14 && p > 1e-7 { lin_to_db(p) - 10.0 * m2.log10() } else { 12.0 };
+                        self.auto_rel = self.auto_release_coef();
+                    }
+                }
+                let rel = if auto_rel_on { self.auto_rel } else { self.rel };
+                let mut work = 0.0f64;
+                let mut y = [0.0; 2];
+                for c in 0..2 {
+                    // Linking moves a channel's level toward the louder one, never below its own,
+                    // so the ceiling holds per channel at any link.
+                    let level = l[c] + (top - l[c]) * link;
+                    let mut target = if calm[i] { 0.0 } else { (ceiling - level).min(0.0) };
+                    if clean_on {
+                        // The deepest reduction of the hold window; at most the instant one.
+                        target = -self.hold[c].push(-target, hold);
+                    }
+                    let g = self.gain[c].step(target, self.att, rel);
+                    work = work.min(g);
+                    y[c] = x[c] * self.lin[c].of(g, db_to_lin);
+                    out[c] = out[c].min(g);
+                }
+                left[at + i] = clean(y[0]);
+                right[at + i] = clean(y[1]);
+                if auto_att_on && self.auto.push(work) {
+                    self.att = self.attack_coef();
+                }
             }
-            left[i] = clean(y[0]);
-            right[i] = clean(y[1]);
-            if auto_att_on && self.auto.push(work) {
-                self.att = self.attack_coef();
-            }
+            at += part;
         }
+        let lvl = top_abs.map(lin_to_db_dmath);
         self.view[view::GAIN] = out[0] as f32;
         self.view[view::GAIN + 1] = out[1] as f32;
         self.view[view::DETECTOR] = lvl[0] as f32;
