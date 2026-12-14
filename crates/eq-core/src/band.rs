@@ -62,6 +62,8 @@ fn dd_scale(a: Dd, b: f64) -> Dd {
 pub struct EqBand {
     sample_rate: f64,
     coeffs: [Norm; MAX_STAGES],
+    /// `coeffs` in both lanes of a vector, kept from the moment a design is installed.
+    lane_coeffs: [[F64x2; 5]; MAX_STAGES],
     active_stages: usize,
     state: [[[f64; 2]; MAX_STAGES]; 2],
     dd_state: [[[Dd; 2]; MAX_STAGES]; 2],
@@ -84,6 +86,7 @@ impl Default for EqBand {
         EqBand {
             sample_rate: 44100.0,
             coeffs: [NORM_UNITY; MAX_STAGES],
+            lane_coeffs: [std::array::from_fn(|i| F64x2::splat(NORM_UNITY[i])); MAX_STAGES],
             active_stages: 1,
             state: [[[0.0; 2]; MAX_STAGES]; 2],
             dd_state: [[[Dd::default(); 2]; MAX_STAGES]; 2],
@@ -107,6 +110,7 @@ impl EqBand {
     pub fn prepare(&mut self, sample_rate: f64) {
         self.sample_rate = sample_rate;
         self.coeffs = [NORM_UNITY; MAX_STAGES];
+        self.lane_coeffs = [std::array::from_fn(|i| F64x2::splat(NORM_UNITY[i])); MAX_STAGES];
         self.active_stages = 1;
         self.ready = false;
         self.applied_frequency = -1.0;
@@ -162,7 +166,9 @@ impl EqBand {
             || to_write != self.active_stages
             || (is_cut(ty) && slope_db != self.applied_slope);
         for i in 0..to_write {
-            self.coeffs[i] = normalize(&d.raw[i]);
+            let n = normalize(&d.raw[i]);
+            self.coeffs[i] = n;
+            self.lane_coeffs[i] = std::array::from_fn(|j| F64x2::splat(n[j]));
         }
         self.active_stages = to_write;
         self.applied_type = ty;
@@ -262,7 +268,7 @@ impl EqBand {
         let k = self.active_stages.min(out.len());
         for (s, u) in out[..k].iter_mut().enumerate() {
             let (za, zb) = (self.state[lanes[0]][s], self.state[lanes[1]][s]);
-            *u = Unit { c: self.coeffs[s], s1: [za[0], zb[0]], s2: [za[1], zb[1]], first: s == 0, last: s + 1 == k, ms };
+            *u = Unit { c: self.lane_coeffs[s], s1: [za[0], zb[0]], s2: [za[1], zb[1]], first: s == 0, last: s + 1 == k, ms };
         }
         k
     }
