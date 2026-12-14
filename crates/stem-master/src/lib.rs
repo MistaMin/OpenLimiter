@@ -22,6 +22,8 @@
 //! `prepare` makes every tool (`TOOLS_ON_DEMAND` is off; on, the worker thread makes a tool when
 //! it is first switched on, and its latency is told only then).
 
+#![deny(unsafe_code)]
+
 mod record;
 mod reverb;
 mod ring;
@@ -581,7 +583,7 @@ impl Delay {
             let late = self.buffer[self.write.wrapping_sub(now) & mask];
             self.blend = (self.blend + step).min(1.0);
             let old = self.buffer[self.write.wrapping_sub(self.from) & mask];
-            *sample = old + (late - old) * self.blend;
+            *sample = cross(old, late, self.blend);
             self.write = self.write.wrapping_add(1);
             rest = tail;
         }
@@ -693,6 +695,114 @@ fn read_stem(pages: &[Option<Page>], not_lent: Option<&[Option<Mix>]>, stem: usi
         done += run;
     }
     any
+}
+
+/// `a + b` with `a` as the first operand of the machine add, so that where both are NaN the
+/// result is `a`'s NaN. To the compiler `+` is commutative, and which NaN a build keeps is then
+/// its own choice, site by site. The adds of the module's own audio path that can meet two NaNs
+/// (`cross`, `sum`, `send_add`) take the order of 813660a's release build through this, which
+/// no change of the code around them can move.
+#[inline(always)]
+#[allow(unsafe_code)]
+fn add_first(a: f32, b: f32) -> f32 {
+    #[cfg(target_arch = "x86_64")]
+    {
+        let mut r = a;
+        // SAFETY: one SSE scalar add on registers (SSE is part of every x86_64 target); no
+        // memory or stack touched.
+        unsafe { core::arch::asm!("addss {r}, {b}", r = inout(xmm_reg) r, b = in(xmm_reg) b, options(pure, nomem, nostack)) };
+        r
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        let r: f32;
+        // SAFETY: one scalar add on registers; no memory or stack touched.
+        unsafe { core::arch::asm!("fadd {r:s}, {a:s}, {b:s}", r = lateout(vreg) r, a = in(vreg) a, b = in(vreg) b, options(pure, nomem, nostack)) };
+        r
+    }
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+    {
+        a + b
+    }
+}
+
+/// A delay line's crossfade, `old + (late - old) * blend`. Both can be NaN (a tool's output);
+/// 813660a's x86_64 build has the product first in that add, its aarch64 build `old`, the order
+/// this build gives too.
+#[inline(always)]
+fn cross(old: f32, late: f32, blend: f32) -> f32 {
+    #[cfg(target_arch = "x86_64")]
+    {
+        add_first((late - old) * blend, old)
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        old + (late - old) * blend
+    }
+}
+
+/// A send's return added to the output, `out + send`. Both can be NaN: 813660a's x86_64 build
+/// has the send first, its aarch64 build the output.
+#[inline(always)]
+fn send_add(out: f32, send: f32) -> f32 {
+    #[cfg(target_arch = "x86_64")]
+    {
+        add_first(send, out)
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        add_first(out, send)
+    }
+}
+
+/// One channel of the output, `(((s0 + s1) + s2) + s3) + residual` per sample. Two terms can be
+/// NaN, and 813660a's x86_64 build adds them in two orders: four samples at a time with each new
+/// term first, and the last one to four samples of the block one by one with the sum so far
+/// first. The aarch64 build adds every sample as written, the order this build gives too.
+fn sum(out: &mut [f32], s0: &[f32], s1: &[f32], s2: &[f32], s3: &[f32], residual: &[f32]) {
+    let n = out.len();
+    let (s0, s1, s2, s3, residual) = (&s0[..n], &s1[..n], &s2[..n], &s3[..n], &residual[..n]);
+    #[cfg(target_arch = "x86_64")]
+    {
+        let body = if n > 4 { n - (n - 1) % 4 - 1 } else { 0 };
+        sum4(&mut out[..body], s0, s1, s2, s3, residual);
+        for (i, out) in out.iter_mut().enumerate().skip(body) {
+            *out = add_first(add_first(add_first(add_first(s0[i], s1[i]), s2[i]), s3[i]), residual[i]);
+        }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    for (i, out) in out.iter_mut().enumerate() {
+        *out = (((s0[i] + s1[i]) + s2[i]) + s3[i]) + residual[i];
+    }
+}
+
+/// `sum` four samples at a time, each new term the first operand: `residual + (s3 + (s2 + (s1 +
+/// s0)))` per lane. `out` holds a multiple of four samples, the others at least as many.
+#[cfg(target_arch = "x86_64")]
+#[allow(unsafe_code)]
+fn sum4(out: &mut [f32], s0: &[f32], s1: &[f32], s2: &[f32], s3: &[f32], residual: &[f32]) {
+    use core::arch::x86_64::{_mm_loadu_ps, _mm_storeu_ps};
+    for i in (0..out.len()).step_by(4) {
+        let (o, a, b, c, d, e) = (&mut out[i..i + 4], &s0[i..i + 4], &s1[i..i + 4], &s2[i..i + 4], &s3[i..i + 4], &residual[i..i + 4]);
+        // SAFETY: each slice holds the four floats read or written (the indexing above checks
+        // it); SSE is part of every x86_64 target; the adds touch registers only.
+        unsafe {
+            let (a, b, c, d, mut e) = (_mm_loadu_ps(a.as_ptr()), _mm_loadu_ps(b.as_ptr()), _mm_loadu_ps(c.as_ptr()), _mm_loadu_ps(d.as_ptr()), _mm_loadu_ps(e.as_ptr()));
+            core::arch::asm!(
+                "addps {b}, {a}",
+                "addps {c}, {b}",
+                "addps {d}, {c}",
+                "addps {e}, {d}",
+                a = in(xmm_reg) a,
+                b = inout(xmm_reg) b => _,
+                c = inout(xmm_reg) c => _,
+                d = inout(xmm_reg) d => _,
+                e = inout(xmm_reg) e,
+                options(pure, nomem, nostack),
+            );
+            _mm_storeu_ps(o.as_mut_ptr(), e);
+        }
+    }
 }
 
 /// Moves `gain` towards `target` and applies it; at a settled gain of 1 it does nothing.
@@ -1856,9 +1966,7 @@ impl StemMaster {
                 }
                 continue;
             }
-            for (i, out) in out[..n].iter_mut().enumerate() {
-                *out = (((s0[i] + s1[i]) + s2[i]) + s3[i]) + residual[i];
-            }
+            sum(&mut out[..n], s0, s1, s2, s3, residual);
         }
         // The sends: what a stem gives out, after its tools, its padding and its level, goes into
         // the send, and what the send returns is added to the sum. A send that is off is not run
@@ -1879,13 +1987,13 @@ impl StemMaster {
             if tool.back == 1.0 && to == 1.0 {
                 // Settled: `to - back` is +0, so `back` stays 1.
                 for (out, send) in left[..n].iter_mut().zip(&*send_l).chain(right[..n].iter_mut().zip(&*send_r)) {
-                    *out += *send * 1.0;
+                    *out = send_add(*out, *send * 1.0);
                 }
             } else {
                 for i in 0..n {
                     tool.back += (to - tool.back).clamp(-step, step);
-                    left[i] += send_l[i] * tool.back;
-                    right[i] += send_r[i] * tool.back;
+                    left[i] = send_add(left[i], send_l[i] * tool.back);
+                    right[i] = send_add(right[i], send_r[i] * tool.back);
                 }
             }
             // Switched off and faded out: what was still ringing in it is dropped.
@@ -2205,7 +2313,7 @@ mod delay_tests {
             *sample = if line.blend < 1.0 {
                 line.blend = (line.blend + step).min(1.0);
                 let old = line.buffer[line.write.wrapping_sub(line.from) & mask];
-                old + (late - old) * line.blend
+                super::cross(old, late, line.blend)
             } else {
                 late
             };
