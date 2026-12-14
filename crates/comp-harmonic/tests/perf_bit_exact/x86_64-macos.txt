@@ -232,3 +232,4 @@ hmoves-fet8xlin-48000-64 85af0a8749b984ac
 hmoves-fet8xlin-96000-ragged a466ab8ff98aa5d8
 hmoves-fet8xlin-44100-1 eec64eed4a818660
 hmoves-fet8xlin-48000-settle 861ed2551a80d730
+fuzz505-22050-1 bee18bfbdbad2c73
