@@ -3,6 +3,8 @@
 //! hostile keys and hostile or huge main input) digested like `perf_bit_exact`. The same seeds run
 //! on two builds give the same lines when the module is bit-exact. Ignored by default:
 //! `PERF_FUZZ_SEEDS=200 PERF_FUZZ_OUT=<file> cargo test --release --test perf_fuzz -- --ignored`.
+//! With `PERF_FUZZ_HOSTILE=1` the same seeds also get stems the model made of hostile audio, two
+//! tools that can give NaN on two stems, the send, and flush-to-zero.
 //!
 //! Left out, because they are not repeatable in one build: the linear-phase EQ (its kernels come
 //! from a thread of its own), the DualSone tools (in the reference build too, two outcomes for one
@@ -95,6 +97,23 @@ fn random_case(seed: u64) -> Case {
     }
     if rng.bits().is_multiple_of(5) {
         c.start = -((rng.bits() % 3000) as i64);
+    }
+    // From a generator of its own, so that a run without it keeps its cases.
+    if std::env::var_os("PERF_FUZZ_HOSTILE").is_some() {
+        let mut h = Rng(seed.wrapping_mul(0xd1b5_4a32_d192_ed03) | 1);
+        if c.stems == Stems::Analysed {
+            c.song = pick(&mut h, &[Sig::Loud, Sig::Loud, Sig::Huge, Sig::Tiny, Sig::Program]);
+        }
+        if !h.bits().is_multiple_of(3) {
+            c.sets.extend(tool("suppOn"));
+            c.sets.extend(tool("drumRestoreOn"));
+            c.sets.extend([("suppStem", (h.bits() % 2) as f32), ("suppExtKey", 0.0), ("suppSidechain", 1.0), ("drumRestoreExtKey", 0.0), ("drumRestoreKeySource", 1.0)]);
+            c.key = c.key.or(Some(false));
+        }
+        if h.bits().is_multiple_of(2) {
+            c.sets.extend(tool("voxVerbOn"));
+        }
+        c.ftz = h.bits().is_multiple_of(2);
     }
     c
 }

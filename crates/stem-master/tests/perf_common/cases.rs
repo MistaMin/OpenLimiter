@@ -157,7 +157,7 @@ pub fn cases() -> Vec<Case> {
         c.events = events;
         out.push(c);
     }
-    // a stem rests, something changes meanwhile, and it is read again (the rest site)
+    // a stem rests, something changes meanwhile, and it is read again
     let mut c = case("rest-latency", 48_000.0, Calls::Fixed(512), Stems::Analysed, &[]);
     c.secs = 0.6;
     c.events = vec![(0.1, Ev::Seek(-1_000_000)), (0.2, Ev::Set("drumClipOn", 1.0)), (0.35, Ev::Seek(0))];
@@ -166,6 +166,58 @@ pub fn cases() -> Vec<Case> {
     c.secs = 0.8;
     c.events = vec![(0.1, Ev::Seek(-1_000_000)), (0.2, Ev::Set("bassOverOn", 0.0)), (0.5, Ev::Seek(0)), (0.6, Ev::Set("bassOverOn", 1.0))];
     out.push(c);
+    out.extend(hostile_stem_cases());
+    out
+}
+
+/// Two tools that can give a NaN, on two stems, keyed by a clean sidechain.
+fn two_nans(supp_stem: f32) -> Vec<(&'static str, f32)> {
+    join(&[&tool("suppOn"), &tool("drumRestoreOn"), &[("suppStem", supp_stem), ("suppExtKey", 0.0), ("suppSidechain", 1.0), ("drumRestoreExtKey", 0.0), ("drumRestoreKeySource", 1.0)]])
+}
+
+/// Stems the model made of hostile audio (huge, subnormal), two NaN sources at once, and
+/// flush-to-zero.
+fn hostile_stem_cases() -> Vec<Case> {
+    let mut out = Vec::new();
+    for (k, song) in [Sig::Loud, Sig::Huge, Sig::Tiny].into_iter().enumerate() {
+        for (pn, preset) in [("idle", Vec::new()), ("all", all_tools())] {
+            let calls = if k == 2 { Calls::Ragged } else { Calls::Fixed(BLOCKS[1 + k % 2]) };
+            let mut c = case(&format!("stems-{song:?}-{pn}"), RATES[k], calls, Stems::Analysed, &preset);
+            c.song = song;
+            out.push(c);
+        }
+    }
+    for (k, (song, supp_stem, calls)) in [(Sig::Loud, 0.0, Calls::Fixed(512)), (Sig::Loud, 1.0, Calls::Fixed(64)), (Sig::Huge, 0.0, Calls::Ragged), (Sig::Loud, 1.0, Calls::Ragged)].into_iter().enumerate() {
+        let mut c = case(&format!("twonan-{song:?}-{supp_stem}-{k}"), 48_000.0, calls, Stems::Analysed, &two_nans(supp_stem));
+        c.song = song;
+        c.key = Some(false);
+        c.secs = 0.5;
+        out.push(c);
+    }
+    // the same with the send, with a chain that changes its latency (the delay lines cross
+    // over), and with a level move
+    let mut c = case("twonan-send", 48_000.0, Calls::Fixed(64), Stems::Analysed, &join(&[&two_nans(0.0), &tool("voxVerbOn")]));
+    c.song = Sig::Loud;
+    c.key = Some(false);
+    c.secs = 0.5;
+    c.events = vec![(0.2, Ev::Set("voxVerbOn", 0.0)), (0.3, Ev::Set("voxVerbOn", 1.0))];
+    out.push(c);
+    let mut c = case("twonan-latency", 48_000.0, Calls::Ragged, Stems::Analysed, &two_nans(1.0));
+    c.song = Sig::Loud;
+    c.key = Some(false);
+    c.secs = 0.5;
+    c.events = vec![(0.1, Ev::Set("mbandOn", 1.0)), (0.2, Ev::Set("drumClipOn", 1.0)), (0.3, Ev::Set("mbandOn", 0.0)), (0.4, Ev::Set("vocalsLevel", -6.0))];
+    out.push(c);
+    // flush-to-zero
+    for (k, (name, song, sig, preset)) in [("ftz-typical", Sig::Program, Sig::Program, typical()), ("ftz-subnormal", Sig::Program, Sig::Subnormal, all_tools()), ("ftz-tiny-stems", Sig::Tiny, Sig::Program, all_tools()), ("ftz-twonan", Sig::Loud, Sig::Program, two_nans(0.0))].into_iter().enumerate() {
+        let stems = if sig == Sig::Subnormal { Stems::None } else { Stems::Analysed };
+        let mut c = case(name, RATES[k % 3], Calls::Fixed(BLOCKS[1 + k % 3]), stems, &preset);
+        (c.song, c.sig, c.ftz) = (song, sig, true);
+        if name == "ftz-twonan" {
+            c.key = Some(false);
+        }
+        out.push(c);
+    }
     out
 }
 

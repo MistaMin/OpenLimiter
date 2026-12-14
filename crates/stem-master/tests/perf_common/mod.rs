@@ -66,6 +66,10 @@ pub enum Sig {
     Huge,
     /// Program 12 dB down and inverted on the right (other audio than the stems were made of).
     Other,
+    /// Program scaled to near ±`f32::MAX` (clamped there): every sample huge.
+    Loud,
+    /// Program scaled into the subnormal range.
+    Tiny,
 }
 
 /// A parabola per half period of a wrapping 32-bit phase: a tone without the maths library.
@@ -104,6 +108,8 @@ pub fn signal(kind: Sig, n: usize, rate: f64, seed: u64) -> (Vec<f32>, Vec<f32>)
         let b = env * (0.45 * wave(p1) - 0.25 * wave(p2) + 0.2 * nr);
         let (a, b) = match kind {
             Sig::Program | Sig::NotFinite | Sig::Huge => (a, b),
+            Sig::Loud => ((a * 3.0e38).clamp(-f32::MAX as f64, f32::MAX as f64), (b * 3.0e38).clamp(-f32::MAX as f64, f32::MAX as f64)),
+            Sig::Tiny => (a * 1.0e-39, b * 1.0e-39),
             Sig::Other => (0.25 * a, -0.25 * b),
             Sig::Silence => {
                 if (i / 97) % 3 == 1 {
@@ -243,6 +249,12 @@ pub struct Case {
     /// The timeline position of the first sample (negative: pre-roll).
     pub start: i64,
     pub offline: bool,
+    /// The audio the stems are made of, which the timeline plays: the program, or a hostile
+    /// variant of it, so that the stems are hostile too.
+    pub song: Sig,
+    /// The audio calls run with flush-to-zero and denormals-are-zero on, as every format entry
+    /// of the SDK runs them.
+    pub ftz: bool,
 }
 
 pub fn case(name: &str, rate: f32, calls: Calls, stems: Stems, sets: &[(&'static str, f32)]) -> Case {
@@ -259,7 +271,35 @@ pub fn case(name: &str, rate: f32, calls: Calls, stems: Stems, sets: &[(&'static
         key: None,
         start: 0,
         offline: true,
+        song: Sig::Program,
+        ftz: false,
     }
+}
+
+/// Flush-to-zero and denormals-are-zero on or off for this thread (the module's own threads are
+/// not the audio thread's and keep theirs).
+#[allow(unsafe_code)]
+pub fn ftz(on: bool) {
+    #[cfg(target_arch = "aarch64")]
+    {
+        let mut v: u64;
+        // SAFETY: reads and writes this thread's floating-point control register only.
+        unsafe { std::arch::asm!("mrs {}, fpcr", out(reg) v) };
+        v = if on { v | 1 << 24 } else { v & !(1 << 24) };
+        // SAFETY: as above.
+        unsafe { std::arch::asm!("msr fpcr, {}", in(reg) v) };
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        let mut s: u32 = 0;
+        // SAFETY: stores and loads this thread's MXCSR through a local.
+        unsafe { std::arch::asm!("stmxcsr [{}]", in(reg) &mut s) };
+        s = if on { s | 0x8040 } else { s & !0x8040 };
+        // SAFETY: as above.
+        unsafe { std::arch::asm!("ldmxcsr [{}]", in(reg) &s) };
+    }
+    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+    let _ = on;
 }
 
 /// The rate the module works at for a rate given to `prepare`.
@@ -334,7 +374,7 @@ pub fn ready(c: &Case, n: usize) -> (StemMaster, Option<PathBuf>) {
     let rate = eff(c.rate);
     let pages = (c.start.max(0) as usize + n + seek_room(c)).div_ceil(PAGE);
     let total = pages * PAGE;
-    let (pl, pr) = signal(Sig::Program, total, rate as f64, 0x51ed_270b);
+    let (pl, pr) = signal(c.song, total, rate as f64, 0x51ed_270b);
     let mut home = None;
     let mut identifier = None;
     if c.stems == Stems::Lent {
@@ -391,7 +431,7 @@ pub fn digest(c: &Case) -> (u64, u64) {
     let (mut m, home) = ready(c, n);
     let seed = 0x51ed_270b;
     let pages = (c.start.max(0) as usize + n + seek_room(c)).div_ceil(PAGE);
-    let (pl, pr) = signal(Sig::Program, pages * PAGE, c0, seed);
+    let (pl, pr) = signal(c.song, pages * PAGE, c0, seed);
     // The song plays as the timeline has it, from the start and after every seek (before 0, the
     // song's end: nothing is captured there).
     let song = matches!(c.sig, Sig::Program | Sig::NotFinite | Sig::Huge);
@@ -425,6 +465,7 @@ pub fn digest(c: &Case) -> (u64, u64) {
     let mut audio = Fnv::start();
     let mut all = Fnv::start();
     audio.word(m.latency() as u64);
+    ftz(c.ftz);
     let (mut pos, mut turn, mut ev) = (0usize, 0usize, 0usize);
     let mut at = c.start;
     let mut rate = eff(c.rate);
@@ -485,6 +526,7 @@ pub fn digest(c: &Case) -> (u64, u64) {
         all.f(v[VIEW_SIDECHAIN]);
         pos = e;
     }
+    ftz(false);
     let _ = rate;
     if let Ok(dir) = std::env::var("PERF_DUMP") {
         let bytes: Vec<u8> = l.iter().chain(&r).flat_map(|v| v.to_bits().to_le_bytes()).collect();
@@ -493,6 +535,84 @@ pub fn digest(c: &Case) -> (u64, u64) {
     drop(m);
     if let Some(dir) = home {
         let _ = std::fs::remove_dir_all(dir);
+    }
+    all.word(audio.0);
+    (audio.0, all.0)
+}
+
+/// A parameter value as the review's huge-audio run draws it: in range, at an end, past an
+/// end, NaN or infinite.
+fn huge_value(rng: &mut Rng, min: f32, max: f32) -> f32 {
+    match rng.bits() % 12 {
+        0 => f32::NAN,
+        1 => min - 1.0 - (rng.next().abs() as f32) * 100.0,
+        2 => max + 1.0 + (rng.next().abs() as f32) * 100.0,
+        3 => min,
+        4 => max,
+        5 => f32::INFINITY,
+        _ => min + (max - min) * (0.5 + 0.5 * rng.next() as f32),
+    }
+}
+
+/// Seeds of the review's end-to-end run (`huge_audio`) where the x86_64 build gave other NaN
+/// signs than 813660a's when the stems' sum was not pinned (review F1).
+pub const HUGE_SEEDS: [u64; 3] = [9, 36, 80];
+
+/// The review's end-to-end run, public API only: finite audio with peaks near `f32::MAX` (or
+/// all of it scaled up there) is analysed by the model and played with the Suppressor and
+/// Dynamics Restore on, the sidechain a clean program. Where their stems are both NaN, the
+/// order of the final sum picks the NaN. Digested as `digest` does.
+pub fn huge_audio(seed: u64) -> (u64, u64) {
+    let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+    let (rate, pages) = (48_000.0f32, 8usize);
+    let n = pages * PAGE;
+    let (mut l, mut r) = signal(Sig::Program, n, 48_000.0, seed);
+    let every = [0u64, 0, 97, 701][(rng.bits() % 4) as usize];
+    let big = [3.0e37f32, 1.0e38, 3.0e38, f32::MAX][(rng.bits() % 4) as usize];
+    for v in l.iter_mut().chain(r.iter_mut()) {
+        let h = rng.bits();
+        if every == 0 {
+            *v = (*v * big).clamp(-f32::MAX, f32::MAX);
+        } else if h % every == 0 {
+            *v = if h & (1 << 40) == 0 { big } else { -big };
+        }
+    }
+    let mut m = StemMaster::default();
+    let table = m.params();
+    let at = |id: &str| table.iter().position(|d| d.id == id).unwrap_or_else(|| panic!("no parameter {id}"));
+    for id in ["suppOn", "drumRestoreOn"] {
+        m.set_param(at(id), 1.0);
+    }
+    for (i, d) in table.iter().enumerate() {
+        if (d.id.starts_with("supp") || d.id.starts_with("drumRestore")) && !d.id.ends_with("On") && !d.id.ends_with("Key") && rng.bits() % 3 == 0 {
+            m.set_param(i, huge_value(&mut rng, d.min, d.max));
+        }
+    }
+    m.set_param(at("suppStem"), (rng.bits() % 2) as f32);
+    m.set_model(&model());
+    m.prepare(rate, 512);
+    m.set_offline(true);
+    assert!(m.supply(0, &l, &r));
+    wait_ready(&mut m, rate, pages);
+    m.reset();
+    let (mut audio, mut all) = (Fnv::start(), Fnv::start());
+    let (kl, kr) = signal(Sig::Program, n, 48_000.0, 0x0bad_5eed);
+    for (k, ((x, y), (kx, ky))) in l.chunks_mut(512).zip(r.chunks_mut(512)).zip(kl.chunks(512).zip(kr.chunks(512))).enumerate() {
+        m.set_transport(true, (k * 512) as i64);
+        m.process_keyed(x, y, kx, ky);
+        for (a, b) in x.iter().zip(y.iter()) {
+            audio.f(*a);
+            audio.f(*b);
+        }
+        audio.word(m.latency() as u64);
+        let mt = m.meters();
+        all.f(mt.reduction_db);
+        for v in mt.band_reduction_db {
+            all.f(v);
+        }
+        let v = view(&m);
+        all.f(v[VIEW_ACTIVE]);
+        all.f(v[VIEW_SIDECHAIN]);
     }
     all.word(audio.0);
     (audio.0, all.0)
@@ -558,7 +678,13 @@ pub fn check(text: &str) {
 /// Runs every case (those whose name contains `PERF_ONLY`, when set) and checks the digests.
 pub fn run_all() {
     let only = std::env::var("PERF_ONLY").ok();
-    let got: Vec<(String, (u64, u64))> = cases().iter().filter(|c| only.as_deref().is_none_or(|o| c.name.contains(o))).map(|c| (c.name.clone(), digest(c))).collect();
+    let mut got: Vec<(String, (u64, u64))> = cases().iter().filter(|c| only.as_deref().is_none_or(|o| c.name.contains(o))).map(|c| (c.name.clone(), digest(c))).collect();
+    for seed in HUGE_SEEDS {
+        let name = format!("huge-audio-{seed}");
+        if only.as_deref().is_none_or(|o| name.contains(o)) {
+            got.push((name, huge_audio(seed)));
+        }
+    }
     if only.is_some() {
         print!("{}", lines(&got));
         return;
