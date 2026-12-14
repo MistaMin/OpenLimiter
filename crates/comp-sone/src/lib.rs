@@ -5,6 +5,8 @@
 //! [`engine`]; [`DualSone`] is the module: the same parameters, ranges and defaults as the
 //! plugin, plain values, and the same latency (45 ms: 2160 samples at 48 kHz).
 
+#![deny(unsafe_code)]
+
 pub mod engine;
 
 use engine::{Core, Mode, Settings, Trace};

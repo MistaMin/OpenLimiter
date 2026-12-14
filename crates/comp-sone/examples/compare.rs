@@ -10,6 +10,8 @@
 
 use comp_sone::engine::Trace;
 use comp_sone::DualSone;
+
+type Signal = (&'static str, fn(f64) -> Sig);
 use olm_api::Module;
 use std::f64::consts::PI;
 use std::fs;
@@ -142,7 +144,7 @@ fn run_case(c: &Case, harness: &Path, dir: &Path) -> Result {
     assert!(o.status.success(), "harness failed: {:?}", o);
     let lat_cpp: i64 = String::from_utf8_lossy(&o.stdout).trim().trim_start_matches("latency ").parse().unwrap();
     let bytes = fs::read(&out).unwrap();
-    let cpp: Vec<f32> = bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+    let cpp: Vec<f32> = bytes.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
 
     // Rust module, same script: sample-0 values before prepare, the rest at block starts.
     let mut m = DualSone::default();
@@ -202,7 +204,7 @@ fn main() {
 
     let heavy: Vec<(usize, &str, f32)> = vec![(0, "threshold", -30.0), (0, "fastCrest", 2.0), (0, "slowRatio", 4.0), (0, "fastRatio", 6.0)];
     let mut cases = Vec::new();
-    let signals: [(&str, fn(f64) -> Sig); 4] = [("tone steps", tone_steps), ("bursts", bursts), ("noise levels", noise_levels), ("programme", programme)];
+    let signals: [Signal; 4] = [("tone steps", tone_steps), ("bursts", bursts), ("noise levels", noise_levels), ("programme", programme)];
     for (sname, gen) in signals {
         let sig = gen(48000.0);
         for mode in 0..4 {
