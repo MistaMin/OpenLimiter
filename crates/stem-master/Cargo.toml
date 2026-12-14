@@ -8,6 +8,10 @@ description = "Stem Mastering for OpenLimiter: capture along the host timeline, 
 # The vendored reverb engine is a crate of its own: its code is not this crate's to lint.
 exclude = ["crates/sp9ce-engine"]
 
+[features]
+# A timer around the tools' `process` calls, for the speed table (`tests/perf_bench.rs`).
+probe = []
+
 [dependencies]
 olm-api = { path = "../api" }
 stems = { path = "../stems" }

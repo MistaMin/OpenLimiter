@@ -32,6 +32,22 @@ mod unmask;
 mod worker;
 mod pin;
 
+/// The time the tools take in `process`, for the speed table's split of the module's own cost from
+/// its tools' (`--features probe`; not in a build without it).
+#[cfg(feature = "probe")]
+#[doc(hidden)]
+pub mod probe {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    use std::time::Instant;
+    static NANOS: AtomicU64 = AtomicU64::new(0);
+    pub(crate) fn add(begun: Instant) {
+        NANOS.fetch_add(begun.elapsed().as_nanos() as u64, Relaxed);
+    }
+    pub fn tool_nanos() -> u64 {
+        NANOS.load(Relaxed)
+    }
+}
+
 use olm_api::{Kind, Module, ParamDesc};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::{Acquire, Release};
@@ -1591,11 +1607,15 @@ impl StemMaster {
                         true
                     }
                 };
+                #[cfg(feature = "probe")]
+                let begun = Instant::now();
                 if key {
                     module.process_keyed(l, r, key_l, key_r);
                 } else {
                     module.process(l, r);
                 }
+                #[cfg(feature = "probe")]
+                probe::add(begun);
                 tool.clean = false;
                 before += module.latency();
             }
@@ -1667,7 +1687,11 @@ impl StemMaster {
             let (send_l, send_r) = (&mut send_l[..n], &mut send_r[..n]);
             send_l.copy_from_slice(&self.stems[tool.stem * 2 * mb..][..n]);
             send_r.copy_from_slice(&self.stems[(tool.stem * 2 + 1) * mb..][..n]);
+            #[cfg(feature = "probe")]
+            let begun = Instant::now();
             module.process(send_l, send_r);
+            #[cfg(feature = "probe")]
+            probe::add(begun);
             tool.clean = false;
             for i in 0..n {
                 tool.back += (to - tool.back).clamp(-step, step);
