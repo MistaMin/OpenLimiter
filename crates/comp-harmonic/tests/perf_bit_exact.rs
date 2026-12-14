@@ -11,8 +11,9 @@
 //! * `<arch>-<os>.txt`: the digests of the reference build, never edited by hand. They are recorded
 //!   by running this file on the reference sources (commit 99ce8de, whose audio code is 5334247's);
 //!   the second recording added a signalling NaN on one channel to the hostile signal. The third
-//!   (Round 3) added `fuzz505-22050-1`, scenario 505 of the review's module fuzz, which needs the
-//!   harmonics stage's pinned adds on x86_64. Its output differs from the reference by ruling 1
+//!   (Round 3) added `fuzz505-22050-1`, scenario 505 of the review's module fuzz, which fails on
+//!   x86_64 without the harmonics stage's pinned adds (they hold this build's own output there;
+//!   the reference's bits do not depend on them). Its output differs from the reference by ruling 1
 //!   alone (with ruling 1 undone it has the reference digest on arm64 and x86_64 release), so its
 //!   head digests are in the ruled files.
 //! * `<arch>-<os>-ruled.txt`: the cases whose output was changed on purpose by the owner's ruling 1
@@ -466,8 +467,9 @@ mod fuzz {
 
 /// Scenario 505 of the review's module fuzz, NaN class (seed `2 << 40 | 505`): 22.05 kHz, one
 /// frame per block, a quiet programme with NaNs of both signs and random payloads, and 126 events
-/// (settings, resets, offline and zero-latency switches). On x86_64 it needs the harmonics stage's
-/// pinned adds: without them the NaN that survives where two meet differs.
+/// (settings, resets, offline and zero-latency switches). On x86_64 it guards the harmonics stage's
+/// pinned adds: without them this build's own output differs, in the NaN that survives where two
+/// meet after ruling 1 has acted. The reference's bits do not depend on them there.
 fn fuzz505() -> Case {
     const RATE: f32 = 22_050.0;
     let at = |frame: u32| (frame as f64 + 0.5) / RATE as f64;
