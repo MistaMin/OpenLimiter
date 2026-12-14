@@ -195,12 +195,12 @@ pub fn add_first_into<const Y_FIRST: bool>(y: &mut [f64], b: &[f64]) {
         let ((yc, yt), (bc, bt)) = (y.as_chunks_mut::<2>(), b.as_chunks::<2>());
         for (y2, b2) in yc.iter_mut().zip(bc) {
             // SAFETY: NEON is part of every aarch64 target; each chunk holds two f64. One vector
-            // add on registers; no memory, stack or flags touched by the asm.
+            // add on registers; no memory or stack touched by the asm.
             unsafe {
                 let (vy, vb) = (vld1q_f64(y2.as_ptr()), vld1q_f64(b2.as_ptr()));
                 let (p, q) = if Y_FIRST { (vy, vb) } else { (vb, vy) };
                 let v: float64x2_t;
-                core::arch::asm!("fadd {v:v}.2d, {p:v}.2d, {q:v}.2d", v = lateout(vreg) v, p = in(vreg) p, q = in(vreg) q, options(pure, nomem, nostack, preserves_flags));
+                core::arch::asm!("fadd {v:v}.2d, {p:v}.2d, {q:v}.2d", v = lateout(vreg) v, p = in(vreg) p, q = in(vreg) q, options(pure, nomem, nostack));
                 vst1q_f64(y2.as_mut_ptr(), v);
             }
         }
