@@ -554,6 +554,8 @@ struct Delay {
     from: usize,
     /// 1 when only `now` is heard.
     blend: f32,
+    /// How many of the samples written last are known to be +0 (at most the ring's length).
+    zeros: usize,
 }
 
 impl Delay {
@@ -562,6 +564,7 @@ impl Delay {
         if self.buffer.is_empty() || delay > mask {
             return;
         }
+        self.zeros = 0;
         match self.now {
             // A new delay waits for a crossfade that is still running, so two changes in a row
             // are two crossfades and never a step.
@@ -612,6 +615,34 @@ impl Delay {
     fn clear(&mut self) {
         self.buffer.fill(0.0);
         self.now = None;
+        self.zeros = self.buffer.len();
+    }
+
+    /// `process` of a block that is all +0, which the line then knows of.
+    fn process_silent(&mut self, samples: &mut [f32], delay: usize, step: f32) {
+        let zeros = self.zeros;
+        self.process(samples, delay, step);
+        if delay < self.buffer.len() {
+            self.zeros = (zeros + samples.len()).min(self.buffer.len());
+        }
+    }
+
+    /// Whether a block of +0 at this delay would come out as +0 and change nothing but the ring:
+    /// no crossfade, and every sample it reads written as +0.
+    fn rests(&self, delay: usize) -> bool {
+        delay < self.buffer.len() && self.now == Some(delay) && self.blend >= 1.0 && self.zeros >= delay
+    }
+
+    /// `process` of a block of `n` samples of +0 where `rests` holds: the samples are left as they
+    /// are (+0) and the ring takes in the zeros.
+    fn rest(&mut self, n: usize) {
+        let len = self.buffer.len();
+        let at = self.write & (len - 1);
+        let first = (len - at).min(n);
+        self.buffer[at..at + first].fill(0.0);
+        self.buffer[..(n - first).min(len)].fill(0.0);
+        self.write = self.write.wrapping_add(n);
+        self.zeros = (self.zeros + n).min(len);
     }
 }
 
@@ -1664,17 +1695,47 @@ impl StemMaster {
         let latency = self.latency();
         let targets = self.gain_targets();
         let gate = self.gate;
+        // With no stems at these places every stem is +0 here.
+        let silent = !stems_in && !lent_in;
+        let mut rested = 0;
         for (stem, target) in targets.into_iter().take(STEMS).enumerate() {
             let own = self.chain_latency(stem);
             let (l, r) = self.stems[stem * 2 * mb..(stem * 2 + 2) * mb].split_at_mut(mb);
             let (l, r) = (&mut l[..n], &mut r[..n]);
+            // No tool runs on the stem: what goes into its padding is +0 too.
+            let bare = !self.tools.iter().any(|tool| tool.live && !tool.send && tool.stem == stem && tool.module.is_some());
+            // A silent stem with nothing on it, in no crossfade, at a settled gain that keeps +0
+            // as +0, whose lines all rest: every step below leaves it +0, and only the lines move.
+            let gain = self.gains[stem];
+            let lines = [&self.raws[stem * 2], &self.raws[stem * 2 + 1], &self.delays[stem * 2], &self.delays[stem * 2 + 1]];
+            if silent
+                && bare
+                && matches!(self.phase[stem], Phase::Steady)
+                && gain == target
+                && gain.is_finite()
+                && gain.is_sign_positive()
+                && lines.iter().all(|line| line.rests(latency))
+            {
+                self.pad[stem] = latency;
+                for line in self.raws[stem * 2..stem * 2 + 2].iter_mut().chain(&mut self.delays[stem * 2..stem * 2 + 2]) {
+                    line.rest(n);
+                }
+                self.since[stem] = self.since[stem].saturating_add(n);
+                rested += 1;
+                continue;
+            }
             // The stem as it goes into its tools, as late as the module.
             let (raw_l, raw_r) = self.raw.split_at_mut(mb);
             let (raw_l, raw_r) = (&mut raw_l[..n], &mut raw_r[..n]);
             raw_l.copy_from_slice(l);
             raw_r.copy_from_slice(r);
-            self.raws[stem * 2].process(raw_l, latency, step);
-            self.raws[stem * 2 + 1].process(raw_r, latency, step);
+            if silent {
+                self.raws[stem * 2].process_silent(raw_l, latency, step);
+                self.raws[stem * 2 + 1].process_silent(raw_r, latency, step);
+            } else {
+                self.raws[stem * 2].process(raw_l, latency, step);
+                self.raws[stem * 2 + 1].process(raw_r, latency, step);
+            }
             // How late the stem is where the next tool runs: the latency of the tools before it.
             let mut before = 0;
             for index in &self.chain {
@@ -1742,8 +1803,13 @@ impl StemMaster {
             if !matches!(self.phase[stem], Phase::Leaving(_)) {
                 self.pad[stem] = latency.saturating_sub(own);
             }
-            self.delays[stem * 2].process(l, self.pad[stem], step);
-            self.delays[stem * 2 + 1].process(r, self.pad[stem], step);
+            if silent && bare {
+                self.delays[stem * 2].process_silent(l, self.pad[stem], step);
+                self.delays[stem * 2 + 1].process_silent(r, self.pad[stem], step);
+            } else {
+                self.delays[stem * 2].process(l, self.pad[stem], step);
+                self.delays[stem * 2 + 1].process(r, self.pad[stem], step);
+            }
             self.since[stem] = self.since[stem].saturating_add(n);
             self.phase[stem] = match self.phase[stem] {
                 Phase::Steady => Phase::Steady,
@@ -1783,6 +1849,13 @@ impl StemMaster {
         for (c, out) in [&mut *left, &mut *right].into_iter().enumerate() {
             let s = |stem: usize| &self.stems[(stem * 2 + c) * mb..][..n];
             let (s0, s1, s2, s3, residual) = (s(0), s(1), s(2), s(3), &self.residual[c * mb..][..n]);
+            if rested == STEMS {
+                // The four stems are +0, and so is their sum.
+                for (out, residual) in out[..n].iter_mut().zip(residual) {
+                    *out = 0.0 + *residual;
+                }
+                continue;
+            }
             for (i, out) in out[..n].iter_mut().enumerate() {
                 *out = (((s0[i] + s1[i]) + s2[i]) + s3[i]) + residual[i];
             }
@@ -2240,5 +2313,70 @@ mod stem_maths_tests {
             assert!(a.stems.iter().zip(&b.stems).all(|(p, q)| p.to_bits() == q.to_bits()));
             assert!(a.residual.iter().zip(&b.residual).all(|(p, q)| p.to_bits() == q.to_bits()));
         }
+    }
+}
+
+#[cfg(test)]
+mod rest_tests {
+    use super::Delay;
+
+    /// A line that rests where it can and knows its silent blocks against one that only runs
+    /// `process`: the same samples out and the same state, bit for bit, through delay changes,
+    /// crossfades, loud and silent blocks, blocks longer than the ring and clears.
+    #[test]
+    fn resting_is_processing_silence() {
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let mut rested = 0;
+        for len in [64usize, 1 << 12] {
+            let mut a = Delay { buffer: vec![0.0; len], ..Delay::default() };
+            let mut b = Delay { buffer: vec![0.0; len], ..Delay::default() };
+            let mut delay = 0;
+            for _ in 0..4000 {
+                match next() % 20 {
+                    0 => delay = (next() as usize) % (len + 2),
+                    1 => {
+                        a.clear();
+                        b.clear();
+                    }
+                    _ => {}
+                }
+                let n = match next() % 8 {
+                    0 => (next() as usize) % (2 * len + 3),
+                    _ => (next() as usize) % 300,
+                };
+                let silent = next() % 3 != 0;
+                let x: Vec<f32> = (0..n)
+                    .map(|_| match next() % 9 {
+                        _ if silent => 0.0,
+                        0 => f32::from_bits(0x7fc0_0001 | (next() as u32 & 0x803f_ffff)),
+                        1 => -0.0,
+                        2 => f32::INFINITY,
+                        3 => 1.0e-42,
+                        _ => (next() % 2001) as f32 / 1000.0 - 1.0,
+                    })
+                    .collect();
+                let step = [1.0 / 240.0, 0.31][(next() % 2) as usize];
+                let (mut ya, mut yb) = (x.clone(), x.clone());
+                if silent && a.rests(delay) {
+                    a.rest(n);
+                    rested += 1;
+                } else if silent {
+                    a.process_silent(&mut ya, delay, step);
+                } else {
+                    a.process(&mut ya, delay, step);
+                }
+                b.process(&mut yb, delay, step);
+                assert!(ya.iter().zip(&yb).all(|(p, q)| p.to_bits() == q.to_bits()), "len {len} delay {delay} n {n}");
+                assert!(a.buffer.iter().zip(&b.buffer).all(|(p, q)| p.to_bits() == q.to_bits()));
+                assert_eq!((a.write, a.now, a.from, a.blend.to_bits()), (b.write, b.now, b.from, b.blend.to_bits()));
+            }
+        }
+        assert!(rested > 1000, "rested {rested} times");
     }
 }
