@@ -10,6 +10,7 @@
 //! bias or harmonic amounts move. That replaces the shipping `Hold` switch (see the report).
 
 use crate::curve::{Curve, ShapeCurve};
+use crate::lanes::F64x2;
 
 /// Close-sample switch for the first-order mean, relative to `max(1, |u|)` (shipping value).
 pub const CLOSE1: f64 = 1e-5;
@@ -432,5 +433,319 @@ pub fn run_pair2(a: &mut Adaa2, e: &mut Adaa2, cv: &ShapeCurve, xs: &[f64], g: &
         let n0 = node(cv, u0);
         out[i] = pair2_from(a, e, cv, x, gi, &n0, &n1, &n2);
         (c0, c1) = (Some((u0.to_bits(), n0)), Some((u1.to_bits(), n1)));
+    }
+}
+
+// ---------------------------------------------------------------- two units in lanes
+
+#[inline(always)]
+fn v2(a: f64, b: f64) -> F64x2 {
+    F64x2::from_array([a, b])
+}
+
+/// `(r, R1)` at both lanes of `u`: the lanes of [`ShapeCurve::all_lanes`], else the scalar call per lane.
+#[inline(always)]
+fn r01_l(cv: &ShapeCurve, u: F64x2) -> (F64x2, F64x2) {
+    if let Some(v) = cv.all_lanes(u) {
+        return (v.0, v.1);
+    }
+    let a = u.to_array();
+    let (p, q) = (cv.r01(a[0]), cv.r01(a[1]));
+    (v2(p.0, q.0), v2(p.1, q.1))
+}
+
+/// `r` at both lanes of `u`.
+#[inline(always)]
+fn r_l(cv: &ShapeCurve, u: F64x2) -> F64x2 {
+    if let Some(v) = cv.all_lanes(u) {
+        return v.0;
+    }
+    cv.r_pair(u)
+}
+
+/// [`mean1_from`] per lane. Where every lane passes the scalar tests (written with the same
+/// operations), both take the quotient as the scalar code does; otherwise each lane runs the
+/// scalar code.
+#[inline(always)]
+fn mean_l(a: F64x2, b: F64x2, r1a: F64x2, r1b: F64x2, rm: F64x2, lip: f64) -> F64x2 {
+    let d = b.sub(a);
+    let q = r1b.sub(r1a).div(d);
+    let dmin = F64x2::splat(1.0).max(a.abs()).max(b.abs()).mul_s(CLOSE1);
+    let lim = d.abs().mul_s(0.5 * lip).add(rm.abs().add(F64x2::splat(1.0)).mul_s(1e-12));
+    if F64x2::quotient_ok(d, dmin, q, q.sub(rm), lim) {
+        return q;
+    }
+    let (aa, ba, x, y, ra) = (a.to_array(), b.to_array(), r1a.to_array(), r1b.to_array(), rm.to_array());
+    v2(mean1_from(aa[0], ba[0], x[0], y[0], ra[0], lip), mean1_from(aa[1], ba[1], x[1], y[1], ra[1], lip))
+}
+
+/// [`blend_from`] per lane: the lanes when both have `|u| > 1e-9`, else the scalar code per lane.
+#[inline(always)]
+fn blend_l(r: F64x2, rn: F64x2, u: F64x2) -> F64x2 {
+    if !u.all_abs_gt(1e-9) {
+        let (a, b, ua) = (r.to_array(), rn.to_array(), u.to_array());
+        return v2(blend_from(a[0], b[0], ua[0]), blend_from(a[1], b[1], ua[1]));
+    }
+    let c = r.sub(rn).mul_s(-0.5).div(u);
+    let c2 = c.mul(c);
+    let c4 = c2.mul(c2);
+    let c8 = c4.mul(c4);
+    let k2 = KNEE * KNEE;
+    let k8 = k2 * k2 * k2 * k2;
+    c8.div(c8.add(F64x2::splat(k8)))
+}
+
+/// Two [`Adaa1`] (one per unit) in the lanes.
+struct A1x2 {
+    x1: F64x2,
+    w1: F64x2,
+    rx: F64x2,
+    ry: F64x2,
+    lx: F64x2,
+    ly: F64x2,
+    no_blend: bool,
+}
+
+impl A1x2 {
+    fn load(p: &Adaa1, q: &Adaa1) -> Self {
+        Self {
+            x1: v2(p.x1, q.x1),
+            w1: v2(p.w1, q.w1),
+            rx: v2(p.ap_r.x1, q.ap_r.x1),
+            ry: v2(p.ap_r.y1, q.ap_r.y1),
+            lx: v2(p.ap_l.x1, q.ap_l.x1),
+            ly: v2(p.ap_l.y1, q.ap_l.y1),
+            no_blend: p.no_blend,
+        }
+    }
+
+    fn store(&self, p: &mut Adaa1, q: &mut Adaa1) {
+        [p.x1, q.x1] = self.x1.to_array();
+        [p.w1, q.w1] = self.w1.to_array();
+        [p.ap_r.x1, q.ap_r.x1] = self.rx.to_array();
+        [p.ap_r.y1, q.ap_r.y1] = self.ry.to_array();
+        [p.ap_l.x1, q.ap_l.x1] = self.lx.to_array();
+        [p.ap_l.y1, q.ap_l.y1] = self.ly.to_array();
+    }
+
+    /// The linear path's timing all-pass of [`Adaa1::finish`].
+    #[inline(always)]
+    fn lin(&mut self, xs: F64x2) -> F64x2 {
+        let lin = xs.add(self.x1).mul_s(0.5);
+        let al = lin.sub(self.ly).mul_s(AP_A).add(self.lx);
+        self.lx = lin;
+        self.ly = al;
+        al
+    }
+
+    /// The rest of [`Adaa1::finish`], with the linear all-pass output `al` given.
+    #[inline(always)]
+    fn finish(&mut self, xs: F64x2, g: f64, mean_cu: F64x2, w_next: F64x2, al: F64x2) -> F64x2 {
+        let mean = mean_cu.div(F64x2::splat(g));
+        let ar = mean.sub(self.ry).mul_s(AP_A).add(self.rx);
+        self.rx = mean;
+        self.ry = ar;
+        let w = if self.no_blend { F64x2::zero() } else { self.w1 };
+        let h = ar.add(w.mul(al.sub(self.x1)));
+        self.w1 = if self.no_blend { F64x2::zero() } else { w_next };
+        self.x1 = xs;
+        h
+    }
+}
+
+/// [`run_pair1`] for two units at once, unit `k` in lane `k`: `k0` and `k1` are each unit's
+/// residual and even-part kernels, `xs` their inputs, `g` the shared drive, `out` their outputs.
+/// Every operation is [`run_pair1`]'s, per lane and in its order; a test whose lanes do not all
+/// take the same branch sends each lane through the scalar code. When the precondition of the
+/// lanes does not hold (equal histories of each unit's two kernels, the same blend setting in
+/// both units), each unit runs [`run_pair1`]. While the two kernels of a unit also hold the same
+/// linear all-pass state, its output is the same for both and is computed once.
+pub fn run_pair1x2(k0: (&mut Adaa1, &mut Adaa1), k1: (&mut Adaa1, &mut Adaa1), cv: &ShapeCurve, xs: [&[f64]; 2], g: &[f64], out: [&mut [(f64, f64)]; 2]) {
+    let [o0, o1] = out;
+    let same = |a: &Adaa1, e: &Adaa1| a.x1.to_bits() == e.x1.to_bits();
+    if !(same(k0.0, k0.1) && same(k1.0, k1.1) && k0.0.no_blend == k1.0.no_blend && k0.1.no_blend == k1.1.no_blend) {
+        run_pair1(k0.0, k0.1, cv, xs[0], g, o0);
+        run_pair1(k1.0, k1.1, cv, xs[1], g, o1);
+        return;
+    }
+    let n = xs[0].len().min(xs[1].len()).min(g.len()).min(o0.len()).min(o1.len());
+    let lip = cv.lip();
+    let mut a = A1x2::load(k0.0, k1.0);
+    let mut e = A1x2::load(k0.1, k1.1);
+    let shared = a.lx.same_bits(e.lx) && a.ly.same_bits(e.ly);
+    let zero = F64x2::zero();
+    // the last u0 with R1 at u0 and at -u0
+    let mut prev: Option<(F64x2, F64x2, F64x2)> = None;
+    for i in 0..n {
+        let x = v2(xs[0][i], xs[1][i]);
+        let gi = g[i];
+        let u0 = x.mul_s(gi);
+        let u1 = a.x1.mul_s(gi);
+        let (p1, n1) = match prev {
+            Some((u, p, q)) if u.same_bits(u1) => (p, q),
+            _ => (r01_l(cv, u1).1, r01_l(cv, u1.neg()).1),
+        };
+        let p0 = r01_l(cv, u0);
+        let n0 = r01_l(cv, u0.neg());
+        let m = u1.add(u0).mul_s(0.5);
+        let rm = r_l(cv, m);
+        let rnm = r_l(cv, m.neg());
+        let mean_a = mean_l(u1, u0, p1, p0.1, rm, lip);
+        let mean_e = mean_l(u1, u0, p1.sub(n1).mul_s(0.5), p0.1.sub(n0.1).mul_s(0.5), rm.add(rnm).mul_s(0.5), lip);
+        let w_a = if a.no_blend { zero } else { blend_l(p0.0, n0.0, u0) };
+        let w_e = if e.no_blend { zero } else { blend_l(p0.0.add(n0.0).mul_s(0.5), n0.0.add(p0.0).mul_s(0.5), u0) };
+        let al = a.lin(x);
+        let ale = if shared { al } else { e.lin(x) };
+        let ha = a.finish(x, gi, mean_a, w_a, al).to_array();
+        let he = e.finish(x, gi, mean_e, w_e, ale).to_array();
+        (o0[i], o1[i]) = ((ha[0], he[0]), (ha[1], he[1]));
+        prev = Some((u0, p0.1, n0.1));
+    }
+    if shared {
+        (e.lx, e.ly) = (a.lx, a.ly);
+    }
+    a.store(k0.0, k1.0);
+    e.store(k0.1, k1.1);
+}
+
+/// A [`Node`] for both lanes.
+type Node2 = [(F64x2, F64x2, F64x2); 2];
+
+#[inline(always)]
+fn node_l(cv: &ShapeCurve, u: F64x2) -> Node2 {
+    let one = |u: F64x2| {
+        if let Some(v) = cv.all_lanes(u) {
+            return v;
+        }
+        let a = u.to_array();
+        let (p, q) = (cv.all(a[0]), cv.all(a[1]));
+        (v2(p.0, q.0), v2(p.1, q.1), v2(p.2, q.2))
+    };
+    [one(u), one(u.neg())]
+}
+
+/// The quotient branch of [`tri_pair`] in both lanes when each passes the scalar tests in the
+/// same operations; `None` otherwise. With `MASKED`, only the lanes where `gap > 0` (the far
+/// lanes) are tested: the other lanes hold no result and their tests are set to pass.
+#[inline(always)]
+fn tri_l<const MASKED: bool>(cv: &ShapeCurve, c: F64x2, e: F64x2, vc: &Node2, ve: &Node2, gap: F64x2) -> Option<(F64x2, F64x2)> {
+    let (rc, r1c, r2c) = vc[0];
+    let (rn, r1n, r2n) = vc[1];
+    let rc_e = rc.add(rn).mul_s(0.5);
+    let r1c_e = r1c.sub(r1n).mul_s(0.5);
+    let r2c_e = r2c.add(r2n).mul_s(0.5);
+    let d = e.sub(c);
+    let dd = d.mul(d);
+    let q = ve[0].2.sub(r2c).sub(d.mul(r1c)).div(dd);
+    let q_e = ve[0].2.add(ve[1].2).mul_s(0.5).sub(r2c_e).sub(d.mul(r1c_e)).div(dd);
+    let dmin = F64x2::splat(1.0).max(c.abs()).mul_s(CLOSE2);
+    let lim = d.abs().mul_s((2.0 / 3.0) * cv.lip());
+    let one = F64x2::splat(1.0);
+    let far = |v: F64x2, pass: f64| if MASKED { gap.pick_gt(0.0, v, F64x2::splat(pass)) } else { v };
+    let dm = far(d, f64::INFINITY);
+    let ok_a = F64x2::quotient_ok(dm, dmin, far(q, 0.0), far(q.mul_s(2.0).sub(rc), 0.0), far(lim.add(rc.abs().add(one).mul_s(1e-12)), 1.0));
+    let ok_e = F64x2::quotient_ok(dm, dmin, far(q_e, 0.0), far(q_e.mul_s(2.0).sub(rc_e), 0.0), far(lim.add(rc_e.abs().add(one).mul_s(1e-12)), 1.0));
+    if ok_a && ok_e {
+        Some((q, q_e))
+    } else {
+        None
+    }
+}
+
+/// The 5-point rule of [`tri_pair`] (close samples) for both kernels in both lanes, from `c` over
+/// `d = e - c`: the same operations in the same order per lane. `r` is the first part of
+/// [`ShapeCurve::all_lanes`] (the bits of `all(p).0`, which is `r(p)`); `None` when a point is
+/// outside its domain.
+#[inline(always)]
+fn quad_l(cv: &ShapeCurve, c: F64x2, d: F64x2) -> Option<(F64x2, F64x2)> {
+    let mut a = F64x2::zero();
+    let mut b = F64x2::zero();
+    for i in 0..5 {
+        let s = 0.5 * (1.0 + GL_T[i]);
+        let p = c.add(d.mul_s(s));
+        let r = cv.all_lanes(p)?.0;
+        let rn = cv.all_lanes(p.neg())?.0;
+        let w = 0.5 * GL_W[i] * (1.0 - s);
+        a = a.add(r.mul_s(w));
+        b = b.add(r.add(rn).mul_s(0.5).mul_s(w));
+    }
+    Some((a, b))
+}
+
+/// [`run_pair2`] for two units at once, laid out as [`run_pair1x2`]. Each triangle half takes
+/// the branch of [`tri_pair`] lane by lane: the 5-point rule where the samples are close, the
+/// quotient where they are far apart. A sample with a half that cannot stay in the lanes (a
+/// quotient that fails its check, a point outside the generator's lanes) runs [`pair2_from`]
+/// per unit with the lane's own nodes. When a unit's two kernels have
+/// different histories or the units' blend settings differ, each unit runs [`run_pair2`].
+pub fn run_pair2x2(k0: (&mut Adaa2, &mut Adaa2), k1: (&mut Adaa2, &mut Adaa2), cv: &ShapeCurve, xs: [&[f64]; 2], g: &[f64], out: [&mut [(f64, f64)]; 2]) {
+    let [o0, o1] = out;
+    let same = |a: &Adaa2, e: &Adaa2| a.x1.to_bits() == e.x1.to_bits() && a.x2.to_bits() == e.x2.to_bits();
+    if !(same(k0.0, k0.1) && same(k1.0, k1.1) && k0.0.no_blend == k1.0.no_blend && k0.1.no_blend == k1.1.no_blend) {
+        run_pair2(k0.0, k0.1, cv, xs[0], g, o0);
+        run_pair2(k1.0, k1.1, cv, xs[1], g, o1);
+        return;
+    }
+    let n = xs[0].len().min(xs[1].len()).min(g.len()).min(o0.len()).min(o1.len());
+    let (nb_a, nb_e) = (k0.0.no_blend, k0.1.no_blend);
+    let mut x1 = v2(k0.0.x1, k1.0.x1);
+    let mut x2 = v2(k0.0.x2, k1.0.x2);
+    let zero = F64x2::zero();
+    // (u, node) of the sample before at its u0 and at its u1
+    let mut c0: Option<(F64x2, Node2)> = None;
+    let mut c1: Option<(F64x2, Node2)> = None;
+    for i in 0..n {
+        let x = v2(xs[0][i], xs[1][i]);
+        let gi = g[i];
+        let (u0, u1, u2) = (x.mul_s(gi), x1.mul_s(gi), x2.mul_s(gi));
+        let look = |c: Option<(F64x2, Node2)>, u: F64x2| match c {
+            Some((k, v)) if k.same_bits(u) => v,
+            _ => node_l(cv, u),
+        };
+        let n1 = look(c0, u1);
+        let n2 = look(c1, u2);
+        let n0 = node_l(cv, u0);
+        let dmin = F64x2::splat(1.0).max(u1.abs()).mul_s(CLOSE2);
+        let half = |e: F64x2, ve: &Node2| {
+            let d = e.sub(u1);
+            // never NaN (`max` keeps the number): a lane is 0 exactly where the scalar
+            // `|d| > dmin` of `tri_pair` is false (the 5-point rule), NaN and infinities included
+            let gap = d.abs().sub(dmin).max(zero);
+            if gap.all_abs_gt(0.0) {
+                return tri_l::<false>(cv, u1, e, &n1, ve, gap);
+            }
+            let (a, b) = quad_l(cv, u1, d)?;
+            if gap.all_abs_le(0.0) {
+                return Some((a, b));
+            }
+            let (q, q_e) = tri_l::<true>(cv, u1, e, &n1, ve, gap)?;
+            Some((gap.pick_gt(0.0, q, a), gap.pick_gt(0.0, q_e, b)))
+        };
+        if let Some((up, lo)) = half(u0, &n0).and_then(|up| Some((up, half(u2, &n2)?))) {
+            let (rc, rn) = (n1[0].0, n1[1].0);
+            let w_a = if nb_a { zero } else { blend_l(rc, rn, u1) };
+            let w_e = if nb_e { zero } else { blend_l(rc.add(rn).mul_s(0.5), rn.add(rc).mul_s(0.5), u1) };
+            let lin = x.add(x1.mul_s(4.0)).add(x2).div(F64x2::splat(6.0));
+            let gv = F64x2::splat(gi);
+            let h_a = up.0.add(lo.0).div(gv).add(w_a.mul(lin.sub(x1))).to_array();
+            let h_e = up.1.add(lo.1).div(gv).add(w_e.mul(lin.sub(x1))).to_array();
+            (o0[i], o1[i]) = ((h_a[0], h_e[0]), (h_a[1], h_e[1]));
+        } else {
+            let (xa, p1, p2) = (x.to_array(), x1.to_array(), x2.to_array());
+            for (k, o) in [&mut *o0, &mut *o1].into_iter().enumerate() {
+                let mut a = Adaa2 { x1: p1[k], x2: p2[k], no_blend: nb_a };
+                let mut e = Adaa2 { x1: p1[k], x2: p2[k], no_blend: nb_e };
+                // lane k of each node has the bits of `node(cv, u)` at lane k's `u`
+                let one = |n: &Node2| -> Node { n.map(|(r, r1, r2)| (r.to_array()[k], r1.to_array()[k], r2.to_array()[k])) };
+                o[i] = pair2_from(&mut a, &mut e, cv, xa[k], gi, &one(&n0), &one(&n1), &one(&n2));
+            }
+        }
+        x2 = x1;
+        x1 = x;
+        (c0, c1) = (Some((u0, n0)), Some((u1, n1)));
+    }
+    for (a, e, k) in [(&mut *k0.0, &mut *k0.1, 0), (&mut *k1.0, &mut *k1.1, 1)] {
+        (a.x1, a.x2) = (x1.to_array()[k], x2.to_array()[k]);
+        (e.x1, e.x2) = (a.x1, a.x2);
     }
 }

@@ -505,6 +505,12 @@ pub struct Harmonics {
 
     meters: Meters,
     shown: [f32; view::LEN],
+    /// The curve-unit peak of the last block: `view()` runs the harmonic analysis of its first five
+    /// values on it and the curve, which only `process()` and `snap()` (with this 0) change, so it
+    /// is the block's (only a watched slot pays for the analysis).
+    shown_pk: f64,
+    /// The five values `view()` worked out for this block, once per block however many read them.
+    analysed: std::cell::Cell<Option<[f32; 5]>>,
 }
 
 impl Default for Harmonics {
@@ -567,6 +573,8 @@ impl Default for Harmonics {
             ag_target: 1.0,
             meters: Meters::default(),
             shown: [view::FLOOR_DB; view::LEN],
+            shown_pk: 0.0,
+            analysed: Default::default(),
         };
         m.prepare(48000.0, 0);
         m
@@ -742,6 +750,16 @@ impl Harmonics {
     #[inline(always)]
     #[allow(clippy::too_many_arguments)]
     fn finish(&mut self, t: &Targets, acc: &mut Acc, dl: f64, dr: f64, hl: f64, hr: f64, mix: f64, fade: f64, trim: f64) -> (f32, f32) {
+        let (o, ag_goal) = self.measure(t, acc, dl, dr, hl, hr, mix, fade);
+        Self::smooth2(&mut self.q_ag, &mut self.s_ag, ag_goal, self.k_ag_gain);
+        Self::emit(self.listen, acc, o, self.s_ag * trim)
+    }
+
+    /// [`Self::finish`] up to the gain: the added signal `(al, ar)` and the output before the gain
+    /// `(ol, or)`, with the auto gain's goal. Reads no state of the gain smoother.
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    fn measure(&mut self, t: &Targets, acc: &mut Acc, dl: f64, dr: f64, hl: f64, hr: f64, mix: f64, fade: f64) -> ([f64; 4], f64) {
         // raised-cosine fade: no slope step at either end
         if self.fade_w.0 != fade.to_bits() {
             self.fade_w = (fade.to_bits(), 0.5 - 0.5 * (std::f64::consts::PI * fade).cos());
@@ -763,11 +781,14 @@ impl Harmonics {
         if self.p_in > AG_GATE_MS && self.p_out > 1e-30 {
             self.ag_target = (self.p_in / self.p_out).sqrt().clamp(t.ag_lo, t.ag_hi);
         }
-        let ag_goal = if self.auto_gain { self.ag_target } else { 1.0 };
-        Self::smooth2(&mut self.q_ag, &mut self.s_ag, ag_goal, self.k_ag_gain);
-        let gain = self.s_ag * trim;
+        ([al, ar, ol, or], if self.auto_gain { self.ag_target } else { 1.0 })
+    }
 
-        let (yl, yr) = if self.listen { (al * gain, ar * gain) } else { (ol * gain, or * gain) };
+    /// The end of [`Self::finish`]: the gain on the added signal or on the output, the peak.
+    #[inline(always)]
+    fn emit(listen: bool, acc: &mut Acc, o: [f64; 4], gain: f64) -> (f32, f32) {
+        let [al, ar, ol, or] = o;
+        let (yl, yr) = if listen { (al * gain, ar * gain) } else { (ol * gain, or * gain) };
         acc.pk_out = acc.pk_out.max(yl.abs()).max(yr.abs());
         (yl as f32, yr as f32)
     }
@@ -885,8 +906,20 @@ impl Harmonics {
 
         let mut hh = [[(0.0f64, 0.0f64); CHUNK]; 2];
         let f = if self.aa == AA_OS2 { &self.f2 } else { &self.f4 };
+        // both units' kernels in the lanes
+        let lanes = both && matches!(self.aa, AA_ADAA | AA_ADAA2);
+        if lanes {
+            let [p, q] = &mut self.units;
+            let [h0, h1] = &mut hh;
+            let (x, o) = ([&xs[0][..len], &xs[1][..len]], [&mut h0[..len], &mut h1[..len]]);
+            if self.aa == AA_ADAA {
+                adaa::run_pair1x2((&mut p.a1, &mut p.e1), (&mut q.a1, &mut q.e1), &self.curve, x, &gs[..len], o);
+            } else {
+                adaa::run_pair2x2((&mut p.a2, &mut p.e2), (&mut q.a2, &mut q.e2), &self.curve, x, &gs[..len], o);
+            }
+        }
         for u in 0..2 {
-            if !run[u] {
+            if !run[u] || lanes {
                 continue;
             }
             let unit = &mut self.units[u];
@@ -921,6 +954,8 @@ impl Harmonics {
             dc.store(&mut p.dc, &mut q.dc);
             ((p.h_hp, q.h_hp), (p.h_lp, q.h_lp)) = (hp.split(), lp.split());
         }
+        let mut o = [[0.0f64; 4]; CHUNK];
+        let mut goal = [0.0f64; CHUNK];
         for c in 0..len {
             let s = st[c];
             let mut h = [0.0; 2];
@@ -932,8 +967,15 @@ impl Harmonics {
                 }
             }
             let (hl, hr) = if ms { (h[0] + h[1], h[0] - h[1]) } else { (h[0], h[1]) };
-            (left[c], right[c]) = self.finish(t, acc, s.dl, s.dr, hl, hr, s.mix, s.fade, s.trim);
+            (o[c], goal[c]) = self.measure(t, acc, s.dl, s.dr, hl, hr, s.mix, s.fade);
         }
+        // Self::finish's gain in a loop of its own: the measure above never reads the smoother
+        let (mut q, mut s) = (self.q_ag, self.s_ag);
+        for c in 0..len {
+            Self::smooth2(&mut q, &mut s, goal[c], self.k_ag_gain);
+            (left[c], right[c]) = Self::emit(self.listen, acc, o[c], s * st[c].trim);
+        }
+        (self.q_ag, self.s_ag) = (q, s);
     }
 
     #[inline]
@@ -999,6 +1041,8 @@ impl Module for Harmonics {
         self.filter_count = 0;
         self.meters = Meters::default();
         self.shown = [view::FLOOR_DB; view::LEN];
+        self.shown_pk = 0.0;
+        self.analysed.set(None);
         self.snap();
     }
 
@@ -1084,19 +1128,12 @@ impl Module for Harmonics {
         // read-outs
         let Acc { pk_in, pk_out, pk_u, e_add, e_dry } = acc;
         let lv = |x: f64| if x > 1e-6 { ((20.0 * x.log10()) as f32).max(view::FLOOR_DB) } else { view::FLOOR_DB };
-        let mut est = [view::FLOOR_DB as f64; 4];
-        let mut thd = view::FLOOR_DB;
-        if pk_u > 1e-6 {
-            let h = harmonics_on(&self.dft, &self.curve, pk_u);
-            est = levels_from(&h);
-            if h[1] > 1e-300 {
-                let p: f64 = (2..6).map(|j| h[j] * h[j]).sum();
-                thd = lv(p.sqrt() / h[1]);
-            }
-        }
+        self.shown_pk = pk_u;
+        self.analysed.set(None);
         let added = if e_dry > 1e-24 && e_add > 0.0 { ((10.0 * (e_add / e_dry).log10()) as f32).max(view::FLOOR_DB) } else { view::FLOOR_DB };
         let ag_db = (20.0 * self.s_ag.log10()) as f32;
-        self.shown = [est[0] as f32, est[1] as f32, est[2] as f32, est[3] as f32, thd, added, lv(pk_u), ag_db, lv(pk_in), lv(pk_out)];
+        let floor = view::FLOOR_DB;
+        self.shown = [floor, floor, floor, floor, floor, added, lv(pk_u), ag_db, lv(pk_in), lv(pk_out)];
         self.meters.reduction_db = (-ag_db).max(0.0);
     }
 
@@ -1106,7 +1143,24 @@ impl Module for Harmonics {
 
     fn view(&self, out: &mut [f32]) -> usize {
         let n = out.len().min(view::LEN);
-        out[..n].copy_from_slice(&self.shown[..n]);
+        let mut shown = self.shown;
+        let pk_u = self.shown_pk;
+        if n > 0 && pk_u > 1e-6 {
+            if let Some(a) = self.analysed.get() {
+                shown[..5].copy_from_slice(&a);
+            } else {
+                let lv = |x: f64| if x > 1e-6 { ((20.0 * x.log10()) as f32).max(view::FLOOR_DB) } else { view::FLOOR_DB };
+                let h = harmonics_on(&self.dft, &self.curve, pk_u);
+                let est = levels_from(&h);
+                shown[..4].copy_from_slice(&[est[0] as f32, est[1] as f32, est[2] as f32, est[3] as f32]);
+                if h[1] > 1e-300 {
+                    let p: f64 = (2..6).map(|j| h[j] * h[j]).sum();
+                    shown[4] = lv(p.sqrt() / h[1]);
+                }
+                self.analysed.set(Some([shown[0], shown[1], shown[2], shown[3], shown[4]]));
+            }
+        }
+        out[..n].copy_from_slice(&shown[..n]);
         n
     }
 }

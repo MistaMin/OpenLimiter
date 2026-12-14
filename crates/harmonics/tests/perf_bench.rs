@@ -3,6 +3,7 @@
 //! default; run with `cargo test --release --test perf_bench -- --ignored --nocapture`.
 //! `PERF_ONLY=<text>` keeps the rows whose name contains it, `PERF_SECS` sets the audio length per
 //! measurement (default 2 s, best of 3), `PERF_OUT=<file>` also writes the table there.
+//! `PERF_VIEW=1` also reads `view()` after every block, as the plug-in does for a watched slot.
 
 use olm_api::Module;
 use harmonics::*;
@@ -62,6 +63,8 @@ fn measure(sets: &[(usize, f32)], rate: f32, block: usize, secs: f64) -> (f64, f
     let n = ((rate as f64 * secs) as usize / block).max(1) * block;
     let src_l = programme(rate, n, 0x2545_f491);
     let src_r = programme(rate, n, 0x1b87_3593);
+    let view = std::env::var_os("PERF_VIEW").is_some();
+    let mut shown = [0.0f32; 16];
     let mut best = (f64::INFINITY, 0.0, 0.0);
     for _ in 0..3 {
         let mut m = Harmonics::default();
@@ -78,6 +81,9 @@ fn measure(sets: &[(usize, f32)], rate: f32, block: usize, secs: f64) -> (f64, f
         let t = Instant::now();
         for (a, b) in l.chunks_mut(block).zip(r.chunks_mut(block)) {
             m.process(a, b);
+            if view {
+                std::hint::black_box(m.view(&mut shown));
+            }
         }
         let us = t.elapsed().as_secs_f64() * 1e6 / (n / block) as f64;
         let c1 = counters();

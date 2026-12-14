@@ -162,6 +162,8 @@ pub struct ShapeCurve {
     inv_sd: f64,
     lip: f64,
     has_gen: bool,
+    /// The lanes' Horner chains may start at k = 3 (see [`Self::all_lanes`]).
+    skip_hi: bool,
 }
 
 impl ShapeCurve {
@@ -181,6 +183,7 @@ impl ShapeCurve {
             inv_sd: 1.0,
             lip: 1.0,
             has_gen: false,
+            skip_hi: false,
         };
         c.set_generator(rho);
         c.set_bias(bias);
@@ -194,6 +197,10 @@ impl ShapeCurve {
         self.p = p;
         self.pc = PolyCoef::new(&p);
         self.has_gen = a.iter().any(|v| *v != 0.0);
+        let pc = &self.pc;
+        let hi_zero = [4, 5].iter().all(|&k| [pc.v[k], pc.i1[k], pc.i2[k]].iter().all(|c| c.to_bits() == 0));
+        let k3 = [pc.v[3], pc.i1[3], pc.i2[3]].iter().all(|c| c.to_bits() != (-0.0f64).to_bits());
+        self.skip_hi = hi_zero && k3;
         self.jp = Self::poly_all(&self.pc, 1.0);
         self.jn = Self::poly_all(&self.pc, -1.0);
         self.ep = Self::taper_end(&self.jp, 1.0);
@@ -285,6 +292,43 @@ impl ShapeCurve {
         let (a, b, c) = self.base_res(u);
         let (d, e, f) = self.gen(u);
         (a + d, b + e, c + f)
+    }
+
+    /// [`Self::all`] at both lanes of `u` for the polynomial family with a generator, when both
+    /// lie in `[-1, 1]`; `None` otherwise. Each lane runs the Horner steps of [`Self::poly_all`]
+    /// and the sums of [`Self::all`] in their order, so it holds the scalar bits.
+    ///
+    /// With `skip_hi` the chains start at k = 3, which gives the same bits:
+    /// - each chain starts at `+0.0`; for finite `u`, `+0.0 * u` is `+0.0` or `-0.0`;
+    /// - in round-to-nearest `(+-0.0) + (+0.0)` is `+0.0`, so the steps k = 5 and k = 4, whose
+    ///   coefficients are `+0.0` (`skip_hi` checks their bits in all three chains), leave `+0.0`;
+    /// - the step k = 3 then gives `(+-0.0) + c3`. That is `c3` when `c3` is not zero (adding a
+    ///   zero to a non-zero number is exact) and when `c3` is `+0.0`. Only `c3 = -0.0` could give
+    ///   `+0.0` instead (for `u >= +0.0`), and `skip_hi` excludes it;
+    /// - so the chain started at `c3` equals the scalar chain after k = 3, and every later step
+    ///   is the same operation on the same values.
+    ///
+    /// The amounts at their defaults (h4 and h5 off) take the shorter chain.
+    #[inline(always)]
+    pub fn all_lanes(&self, u: F64x2) -> Option<(F64x2, F64x2, F64x2)> {
+        if self.family != FAMILY_POLY || !self.has_gen || !u.all_abs_le(1.0) {
+            return None;
+        }
+        let pc = &self.pc;
+        let (top, mut v, mut i1, mut i2) = if self.skip_hi {
+            (3, F64x2::splat(pc.v[3]), F64x2::splat(pc.i1[3]), F64x2::splat(pc.i2[3]))
+        } else {
+            (6, F64x2::zero(), F64x2::zero(), F64x2::zero())
+        };
+        for k in (2..top).rev() {
+            v = v.mul(u).add(F64x2::splat(pc.v[k]));
+            i1 = i1.mul(u).add(F64x2::splat(pc.i1[k]));
+            i2 = i2.mul(u).add(F64x2::splat(pc.i2[k]));
+        }
+        let u2 = u.mul(u);
+        // the base residual of the polynomial family is 0.0, added as in `all`
+        let z = F64x2::zero();
+        Some((z.add(v.mul(u2)), z.add(i1.mul(u2).mul(u)), z.add(i2.mul(u2).mul(u2))))
     }
 
     /// The full curve `phi(u)`.

@@ -319,6 +319,17 @@ impl Harmonics {
         self.idle = [true; 2];
     }
 
+    /// Whether every state of channel `ch` is a finite number. Fed finite samples, the stage then
+    /// makes no NaN before its DC blocker, whose steps are the same in [`Self::run`] and
+    /// [`Self::run_block`].
+    pub fn finite(&self, ch: usize) -> bool {
+        let (s, r) = (&self.shaper[ch], &self.rail_adaa[ch]);
+        (!self.idle[ch] || self.idle_x[ch].is_finite())
+            && [s.x1, s.fr1, s.r1, r.x1, r.fr1, r.r1].iter().all(|v| v.is_finite())
+            && self.dc_x1[ch].is_finite()
+            && self.dc_y1[ch].is_finite()
+    }
+
     /// Channel `ch` over a block, in place: the same as
     /// [`Self::run`] on each sample in turn. The shaper, the rail and the DC blocker run as
     /// separate passes (each sample's operations unchanged): the averaging of both stages reads
