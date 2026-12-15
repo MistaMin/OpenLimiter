@@ -193,8 +193,9 @@ pub struct SplitIo<'a> {
 }
 
 pub struct ZlEngine {
-    bands: [EqBand; BANDS],
-    tail: [EqBand; BANDS],
+    // Heap-allocated so `ZlEngine::default()` stays well inside 512 KB AU/AAX worker thread stacks.
+    bands: Box<[EqBand; BANDS]>,
+    tail: Box<[EqBand; BANDS]>,
     smoothers: [BandSmoother; BANDS],
     /// The last `process_segment` ramped nothing, redesigned nothing and split nothing, so the
     /// same calls again would change nothing. Every method that writes what those calls read
@@ -213,11 +214,16 @@ pub struct ZlEngine {
     pub design_updates: u64,
 }
 
+fn boxed_bands() -> Box<[EqBand; BANDS]> {
+    let v: Vec<EqBand> = (0..BANDS).map(|_| EqBand::default()).collect();
+    v.into_boxed_slice().try_into().ok().expect("BANDS eq bands")
+}
+
 impl Default for ZlEngine {
     fn default() -> Self {
         ZlEngine {
-            bands: std::array::from_fn(|_| EqBand::default()),
-            tail: std::array::from_fn(|_| EqBand::default()),
+            bands: boxed_bands(),
+            tail: boxed_bands(),
             smoothers: [BandSmoother::default(); BANDS],
             settled: false,
             ln_memo: [[(u32::MAX, 0.0); 2]; BANDS],

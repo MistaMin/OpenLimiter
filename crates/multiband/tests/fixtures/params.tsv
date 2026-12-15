@@ -77,7 +77,7 @@ b1.deexp.attack	B1 DeExp Attack	3	1	0		1008981770	1120403456	1056964608
 b1.deexp.hold	B1 DeExp Hold	3	0	0		0	1140457472	1101004800
 b1.deexp.release	B1 DeExp Release	3	1	0		1065353216	1167867904	1125515264
 b1.deexp.detector	B1 DeExp Detector	7	0	2	Peak|RMS	0	1065353216	1065353216
-b1.deexp.detectorWindow	B1 DeExp RMS Window	3	1	0		1065353216	1140457472	1092616192
+b1.deexp.rmsWindow	B1 DeExp RMS Window	3	1	0		1065353216	1140457472	1092616192
 b1.deexp.lookahead	B1 DeExp Look-Ahead	3	0	0		0	1092616192	1073741824
 b1.deexp.stereoLink	B1 DeExp Stereo Link	4	0	0		0	1120403456	1120403456
 b1.deexp.keySource	B1 DeExp Key Source	7	0	2	Internal|External	0	1065353216	0
@@ -97,8 +97,8 @@ b1.decomp.knee	B1 DeComp Knee	1	0	25		0	1103101952	1086324736
 b1.decomp.attack	B1 DeComp Attack	3	1	0		1008981770	1120403456	1065353216
 b1.decomp.release	B1 DeComp Release	3	1	0		1065353216	1157234688	1117782016
 b1.decomp.detector	B1 DeComp Detector	7	0	3	Peak|RMS|Transient	0	1073741824	0
-b1.decomp.detectorWindow	B1 DeComp RMS Window	3	1	0		1065353216	1140457472	1106247680
-b1.decomp.transientCrest	B1 DeComp Transient Crest	1	0	25		0	1103101952	1086324736
+b1.decomp.rmsWindow	B1 DeComp RMS Window	3	1	0		1065353216	1140457472	1106247680
+b1.decomp.transCrest	B1 DeComp Transient Crest	1	0	25		0	1103101952	1086324736
 b1.decomp.lookahead	B1 DeComp Look-Ahead	3	0	0		0	1092616192	1073741824
 b1.decomp.stereoLink	B1 DeComp Stereo Link	4	0	0		0	1120403456	1120403456
 b1.decomp.keySource	B1 DeComp Key Source	7	0	2	Internal|External	0	1065353216	0
@@ -172,7 +172,7 @@ b2.deexp.attack	B2 DeExp Attack	3	1	0		1008981770	1120403456	1056964608
 b2.deexp.hold	B2 DeExp Hold	3	0	0		0	1140457472	1101004800
 b2.deexp.release	B2 DeExp Release	3	1	0		1065353216	1167867904	1125515264
 b2.deexp.detector	B2 DeExp Detector	7	0	2	Peak|RMS	0	1065353216	1065353216
-b2.deexp.detectorWindow	B2 DeExp RMS Window	3	1	0		1065353216	1140457472	1092616192
+b2.deexp.rmsWindow	B2 DeExp RMS Window	3	1	0		1065353216	1140457472	1092616192
 b2.deexp.lookahead	B2 DeExp Look-Ahead	3	0	0		0	1092616192	1073741824
 b2.deexp.stereoLink	B2 DeExp Stereo Link	4	0	0		0	1120403456	1120403456
 b2.deexp.keySource	B2 DeExp Key Source	7	0	2	Internal|External	0	1065353216	0
@@ -192,8 +192,8 @@ b2.decomp.knee	B2 DeComp Knee	1	0	25		0	1103101952	1086324736
 b2.decomp.attack	B2 DeComp Attack	3	1	0		1008981770	1120403456	1065353216
 b2.decomp.release	B2 DeComp Release	3	1	0		1065353216	1157234688	1117782016
 b2.decomp.detector	B2 DeComp Detector	7	0	3	Peak|RMS|Transient	0	1073741824	0
-b2.decomp.detectorWindow	B2 DeComp RMS Window	3	1	0		1065353216	1140457472	1106247680
-b2.decomp.transientCrest	B2 DeComp Transient Crest	1	0	25		0	1103101952	1086324736
+b2.decomp.rmsWindow	B2 DeComp RMS Window	3	1	0		1065353216	1140457472	1106247680
+b2.decomp.transCrest	B2 DeComp Transient Crest	1	0	25		0	1103101952	1086324736
 b2.decomp.lookahead	B2 DeComp Look-Ahead	3	0	0		0	1092616192	1073741824
 b2.decomp.stereoLink	B2 DeComp Stereo Link	4	0	0		0	1120403456	1120403456
 b2.decomp.keySource	B2 DeComp Key Source	7	0	2	Internal|External	0	1065353216	0
@@ -267,7 +267,7 @@ b3.deexp.attack	B3 DeExp Attack	3	1	0		1008981770	1120403456	1056964608
 b3.deexp.hold	B3 DeExp Hold	3	0	0		0	1140457472	1101004800
 b3.deexp.release	B3 DeExp Release	3	1	0		1065353216	1167867904	1125515264
 b3.deexp.detector	B3 DeExp Detector	7	0	2	Peak|RMS	0	1065353216	1065353216
-b3.deexp.detectorWindow	B3 DeExp RMS Window	3	1	0		1065353216	1140457472	1092616192
+b3.deexp.rmsWindow	B3 DeExp RMS Window	3	1	0		1065353216	1140457472	1092616192
 b3.deexp.lookahead	B3 DeExp Look-Ahead	3	0	0		0	1092616192	1073741824
 b3.deexp.stereoLink	B3 DeExp Stereo Link	4	0	0		0	1120403456	1120403456
 b3.deexp.keySource	B3 DeExp Key Source	7	0	2	Internal|External	0	1065353216	0
@@ -287,8 +287,8 @@ b3.decomp.knee	B3 DeComp Knee	1	0	25		0	1103101952	1086324736
 b3.decomp.attack	B3 DeComp Attack	3	1	0		1008981770	1120403456	1065353216
 b3.decomp.release	B3 DeComp Release	3	1	0		1065353216	1157234688	1117782016
 b3.decomp.detector	B3 DeComp Detector	7	0	3	Peak|RMS|Transient	0	1073741824	0
-b3.decomp.detectorWindow	B3 DeComp RMS Window	3	1	0		1065353216	1140457472	1106247680
-b3.decomp.transientCrest	B3 DeComp Transient Crest	1	0	25		0	1103101952	1086324736
+b3.decomp.rmsWindow	B3 DeComp RMS Window	3	1	0		1065353216	1140457472	1106247680
+b3.decomp.transCrest	B3 DeComp Transient Crest	1	0	25		0	1103101952	1086324736
 b3.decomp.lookahead	B3 DeComp Look-Ahead	3	0	0		0	1092616192	1073741824
 b3.decomp.stereoLink	B3 DeComp Stereo Link	4	0	0		0	1120403456	1120403456
 b3.decomp.keySource	B3 DeComp Key Source	7	0	2	Internal|External	0	1065353216	0
@@ -362,7 +362,7 @@ b4.deexp.attack	B4 DeExp Attack	3	1	0		1008981770	1120403456	1056964608
 b4.deexp.hold	B4 DeExp Hold	3	0	0		0	1140457472	1101004800
 b4.deexp.release	B4 DeExp Release	3	1	0		1065353216	1167867904	1125515264
 b4.deexp.detector	B4 DeExp Detector	7	0	2	Peak|RMS	0	1065353216	1065353216
-b4.deexp.detectorWindow	B4 DeExp RMS Window	3	1	0		1065353216	1140457472	1092616192
+b4.deexp.rmsWindow	B4 DeExp RMS Window	3	1	0		1065353216	1140457472	1092616192
 b4.deexp.lookahead	B4 DeExp Look-Ahead	3	0	0		0	1092616192	1073741824
 b4.deexp.stereoLink	B4 DeExp Stereo Link	4	0	0		0	1120403456	1120403456
 b4.deexp.keySource	B4 DeExp Key Source	7	0	2	Internal|External	0	1065353216	0
@@ -382,8 +382,8 @@ b4.decomp.knee	B4 DeComp Knee	1	0	25		0	1103101952	1086324736
 b4.decomp.attack	B4 DeComp Attack	3	1	0		1008981770	1120403456	1065353216
 b4.decomp.release	B4 DeComp Release	3	1	0		1065353216	1157234688	1117782016
 b4.decomp.detector	B4 DeComp Detector	7	0	3	Peak|RMS|Transient	0	1073741824	0
-b4.decomp.detectorWindow	B4 DeComp RMS Window	3	1	0		1065353216	1140457472	1106247680
-b4.decomp.transientCrest	B4 DeComp Transient Crest	1	0	25		0	1103101952	1086324736
+b4.decomp.rmsWindow	B4 DeComp RMS Window	3	1	0		1065353216	1140457472	1106247680
+b4.decomp.transCrest	B4 DeComp Transient Crest	1	0	25		0	1103101952	1086324736
 b4.decomp.lookahead	B4 DeComp Look-Ahead	3	0	0		0	1092616192	1073741824
 b4.decomp.stereoLink	B4 DeComp Stereo Link	4	0	0		0	1120403456	1120403456
 b4.decomp.keySource	B4 DeComp Key Source	7	0	2	Internal|External	0	1065353216	0
@@ -457,7 +457,7 @@ b5.deexp.attack	B5 DeExp Attack	3	1	0		1008981770	1120403456	1056964608
 b5.deexp.hold	B5 DeExp Hold	3	0	0		0	1140457472	1101004800
 b5.deexp.release	B5 DeExp Release	3	1	0		1065353216	1167867904	1125515264
 b5.deexp.detector	B5 DeExp Detector	7	0	2	Peak|RMS	0	1065353216	1065353216
-b5.deexp.detectorWindow	B5 DeExp RMS Window	3	1	0		1065353216	1140457472	1092616192
+b5.deexp.rmsWindow	B5 DeExp RMS Window	3	1	0		1065353216	1140457472	1092616192
 b5.deexp.lookahead	B5 DeExp Look-Ahead	3	0	0		0	1092616192	1073741824
 b5.deexp.stereoLink	B5 DeExp Stereo Link	4	0	0		0	1120403456	1120403456
 b5.deexp.keySource	B5 DeExp Key Source	7	0	2	Internal|External	0	1065353216	0
@@ -477,8 +477,8 @@ b5.decomp.knee	B5 DeComp Knee	1	0	25		0	1103101952	1086324736
 b5.decomp.attack	B5 DeComp Attack	3	1	0		1008981770	1120403456	1065353216
 b5.decomp.release	B5 DeComp Release	3	1	0		1065353216	1157234688	1117782016
 b5.decomp.detector	B5 DeComp Detector	7	0	3	Peak|RMS|Transient	0	1073741824	0
-b5.decomp.detectorWindow	B5 DeComp RMS Window	3	1	0		1065353216	1140457472	1106247680
-b5.decomp.transientCrest	B5 DeComp Transient Crest	1	0	25		0	1103101952	1086324736
+b5.decomp.rmsWindow	B5 DeComp RMS Window	3	1	0		1065353216	1140457472	1106247680
+b5.decomp.transCrest	B5 DeComp Transient Crest	1	0	25		0	1103101952	1086324736
 b5.decomp.lookahead	B5 DeComp Look-Ahead	3	0	0		0	1092616192	1073741824
 b5.decomp.stereoLink	B5 DeComp Stereo Link	4	0	0		0	1120403456	1120403456
 b5.decomp.keySource	B5 DeComp Key Source	7	0	2	Internal|External	0	1065353216	0
@@ -552,7 +552,7 @@ b6.deexp.attack	B6 DeExp Attack	3	1	0		1008981770	1120403456	1056964608
 b6.deexp.hold	B6 DeExp Hold	3	0	0		0	1140457472	1101004800
 b6.deexp.release	B6 DeExp Release	3	1	0		1065353216	1167867904	1125515264
 b6.deexp.detector	B6 DeExp Detector	7	0	2	Peak|RMS	0	1065353216	1065353216
-b6.deexp.detectorWindow	B6 DeExp RMS Window	3	1	0		1065353216	1140457472	1092616192
+b6.deexp.rmsWindow	B6 DeExp RMS Window	3	1	0		1065353216	1140457472	1092616192
 b6.deexp.lookahead	B6 DeExp Look-Ahead	3	0	0		0	1092616192	1073741824
 b6.deexp.stereoLink	B6 DeExp Stereo Link	4	0	0		0	1120403456	1120403456
 b6.deexp.keySource	B6 DeExp Key Source	7	0	2	Internal|External	0	1065353216	0
@@ -572,8 +572,8 @@ b6.decomp.knee	B6 DeComp Knee	1	0	25		0	1103101952	1086324736
 b6.decomp.attack	B6 DeComp Attack	3	1	0		1008981770	1120403456	1065353216
 b6.decomp.release	B6 DeComp Release	3	1	0		1065353216	1157234688	1117782016
 b6.decomp.detector	B6 DeComp Detector	7	0	3	Peak|RMS|Transient	0	1073741824	0
-b6.decomp.detectorWindow	B6 DeComp RMS Window	3	1	0		1065353216	1140457472	1106247680
-b6.decomp.transientCrest	B6 DeComp Transient Crest	1	0	25		0	1103101952	1086324736
+b6.decomp.rmsWindow	B6 DeComp RMS Window	3	1	0		1065353216	1140457472	1106247680
+b6.decomp.transCrest	B6 DeComp Transient Crest	1	0	25		0	1103101952	1086324736
 b6.decomp.lookahead	B6 DeComp Look-Ahead	3	0	0		0	1092616192	1073741824
 b6.decomp.stereoLink	B6 DeComp Stereo Link	4	0	0		0	1120403456	1120403456
 b6.decomp.keySource	B6 DeComp Key Source	7	0	2	Internal|External	0	1065353216	0

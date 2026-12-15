@@ -52,7 +52,9 @@ VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -1)"
 VERSION="${VERSION%%-*}"
 
 # The bundled C libraries get these flags through cc, including Opus via CMake.
-CFLAGS="${CFLAGS:+$CFLAGS }-ffile-prefix-map=$HOME=home -ffile-prefix-map=${CARGO_HOME:-$HOME/.cargo}=cargo -ffile-prefix-map=$ROOT=plugin"
+CARGO_DIR="${CARGO_HOME:-$HOME/.cargo}"
+CARGO_REG="$(cd "$CARGO_DIR/registry" 2>/dev/null && pwd -P || true)"
+CFLAGS="${CFLAGS:+$CFLAGS }-ffile-prefix-map=$HOME=home -ffile-prefix-map=$CARGO_DIR=cargo${CARGO_REG:+ -ffile-prefix-map=$CARGO_REG=cargo/registry} -ffile-prefix-map=$ROOT=plugin"
 # Opus already uses bundled sources and tracks this setting, so cached builds recompile.
 export CFLAGS LIBOPUS_BUNDLED=1
 
