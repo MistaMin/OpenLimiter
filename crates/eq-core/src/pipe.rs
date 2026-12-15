@@ -11,12 +11,12 @@
 //! band-by-band loop does through its `f32` buffers.
 
 /// Stages run as one wavefront.
-pub(crate) const KMAX: usize = 8;
+pub(crate) const KMAX: usize = 4;
 
 /// One stage of a band, with its two lanes of state.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Unit {
-    /// `[b0, b1, b2, a1, a2]` in both lanes, splatted at design time.
+    /// `[b0, b1, b2, a1, a2]` in both lanes, splatted when the band installs a design.
     pub c: [F64x2; 5],
     pub s1: [f64; 2],
     pub s2: [f64; 2],
@@ -171,9 +171,14 @@ impl Default for F64x2 {
     }
 }
 
-/// A stage's running state in registers; coefficients stay in the unit (pre-splat).
+/// A stage in registers.
 #[derive(Clone, Copy)]
 struct Reg {
+    b0: F64x2,
+    b1: F64x2,
+    b2: F64x2,
+    a1: F64x2,
+    a2: F64x2,
     s1: F64x2,
     s2: F64x2,
 }
@@ -182,15 +187,24 @@ impl Reg {
     #[inline(always)]
     fn of(u: &Unit) -> Self {
         Reg {
+            // Re-broadcast lane 0 rather than copying the vector: the backend then keeps the
+            // base build's by-element coefficient mul, which decides the surviving NaN.
+            b0: F64x2::splat(u.c[0].lanes()[0]),
+            b1: F64x2::splat(u.c[1].lanes()[0]),
+            b2: F64x2::splat(u.c[2].lanes()[0]),
+            a1: F64x2::splat(u.c[3].lanes()[0]),
+            a2: F64x2::splat(u.c[4].lanes()[0]),
             s1: F64x2::new(u.s1[0], u.s1[1]),
             s2: F64x2::new(u.s2[0], u.s2[1]),
         }
     }
     #[inline(always)]
-    fn tick(&mut self, x: F64x2, c: &[F64x2; 5]) -> F64x2 {
-        let y = x.mul(c[0]).add(self.s1);
-        self.s1 = x.mul(c[1]).sub(y.mul(c[3])).add(self.s2);
-        self.s2 = x.mul(c[2]).sub(y.mul(c[4]));
+    fn tick(&mut self, x: F64x2) -> F64x2 {
+        // The addends are in the base build's machine order (the state addend first): that
+        // order decides which NaN survives where both lanes are NaN.
+        let y = self.s1.add(x.mul(self.b0));
+        self.s1 = self.s2.add(x.mul(self.b1).sub(y.mul(self.a1)));
+        self.s2 = x.mul(self.b2).sub(y.mul(self.a2));
         y
     }
 }
@@ -260,10 +274,6 @@ pub(crate) fn run(units: &mut [Unit], l: &mut [f32], mut r: Option<&mut [f32]>, 
             1 => run_k::<1>(g, l, r, wide),
             2 => run_k::<2>(g, l, r, wide),
             3 => run_k::<3>(g, l, r, wide),
-            4 => run_k::<4>(g, l, r, wide),
-            5 => run_k::<5>(g, l, r, wide),
-            6 => run_k::<6>(g, l, r, wide),
-            7 => run_k::<7>(g, l, r, wide),
             _ => run_k::<KMAX>(g, l, r, wide),
         }
     }
@@ -305,7 +315,7 @@ fn run_k<const K: usize>(units: &mut [Unit], l: &mut [f32], r: Option<&mut [f32]
         let mut out = F64x2::default();
         for j in (0..K).rev() {
             if steady || (t >= j && t - j < n) {
-                let y = reg[j].tick(v[j], &units[j].c);
+                let y = reg[j].tick(v[j]);
                 if j + 1 < K {
                     v[j + 1] = cross(edges[j + 1], y);
                 } else {
