@@ -26,43 +26,25 @@ the master is printed.
 
 *The pictures are rendered from the plugin's own editor code.*
 
-## On `main` (unreleased)
+## Version 1.1.0-Beta (unreleased on `main`)
 
-Work landed since 1.0.4-Beta, keeping every 1.0.4 parameter index intact so
-existing sessions and automation lanes load unchanged:
+Four new modules, pop-out module windows, ARA 2 support and a full bit-exact
+DSP speed pass. Every 1.0.4 parameter index is preserved so existing sessions
+and automation lanes load unchanged.
 
 - **Four new modules** (twenty-one in the movable chain, plus Requantise pinned
-  at the end): **OpenMultiband** (up to six bands, four dynamics sections per
-  band plus ceiling limiter, linear-phase crossover and Zero Latency mode),
-  **OpenClip** (1-to-6 band clipper with six algorithms, custom drawn curve,
-  phase-aligned Single/Multi/Dry blend and up to 8× oversampling), **Codec
-  Preview** (real-time Opus, Vorbis, MP3 and AAC auditioning with streaming
-  platform presets, decoded true-peak readouts and difference monitoring), and
-  **Stem Mastering** (on-device 4-stem separation for Vocals, Drums, Bass and
-  Other with per-stem tools, residual preservation, optional ARA 2 pre-analysis
-  when first in the chain, and a first-run model installer).
+  at the end): **OpenMultiband**, **OpenClip**, **Codec Preview** and **Stem
+  Mastering** (with a first-run model installer and optional ARA 2 pre-analysis
+  when first in the chain).
 - **Pop-out module pages:** any module page (and Requantise) opens in its own
   window alongside History and Loudness Radar.
 - **Performance:** bit-exact DSP speed-ups across the core engine and every
   module crate, guarded by raw-bit golden tests on arm64 and x86_64.
 
-## Latest release: Version 1.0.4-Beta
-
-Built on the latest OpenPluginSDK. Sound, parameters, sessions and automation
-are the same as in 1.0.3-Beta.
-
-- Audio Unit: the sidechain input is offered by hosts that only read the number
-  of inputs (Logic's Side Chain menu).
-- macOS editor: a control no longer stays highlighted after the pointer leaves.
-
-- VST3: every value you set survives save and reopen, also in hosts that save
-  before they hand the last changes to the plug-in.
-- NaN, infinity and denormal numbers in the audio are set to 0.
-- Seventeen modules in one movable chain, each with its own page, plus
-  Requantise (word length, dither, noise shaping) pinned at the end; meters,
-  true peak, loudness, history and loudness radar; Autogain and Delta.
-
 ## Download
+
+The latest published binary release is **1.0.4-Beta** (1.1.0-Beta binaries have
+not been built or published yet):
 
 **macOS 11 or later, Apple silicon and Intel:**
 [OpenLimiter-1.0.4-Beta-macos.pkg](https://github.com/MistaMin/OpenLimiter/releases/download/v1.0.4-Beta/OpenLimiter-1.0.4-Beta-macos.pkg) ·
@@ -92,6 +74,26 @@ have not been tested in a host yet. There is no standalone application.
 See the [user manual](docs/USER_MANUAL.md) and the generated
 [parameter reference](docs/PARAMETERS.md). Changes are in the
 [changelog](CHANGELOG.md) and the [release notes](RELEASE_NOTES.md).
+
+## What it does
+
+- **Limiters & clippers:** Classic Limiter, Loudness MAX, Clean Peak, Final
+  Wall, Smart Limiter and OpenClip (1–6 bands, six algorithms + drawn curve, up
+  to 8× oversampling).
+- **Compressors & expanders:** DualSone, Compressor / De-esser, Multiband,
+  OpenMultiband (up to six bands, four dynamics sections per band + ceiling
+  limiter, linear-phase and Zero Latency), Harmonic Compressor, Dynamics
+  Restore and Floor Lifter.
+- **EQ, spectral & colour:** SimplEQ, PrecisionEQ (32-band, five phase modes),
+  DynEQ, Suppressor, Punch & Energy and Overtone Generator.
+- **Monitoring & stems:** Codec Preview (Opus, Vorbis, MP3, AAC with streaming
+  platform presets and decoded true-peak / difference monitoring) and Stem
+  Mastering (4-stem separation with per-stem tools, residual preservation and
+  optional ARA 2 pre-analysis).
+- **End of chain & metering:** Requantise (word length, dither, noise shaping)
+  pinned last; input/output meters, true peak, RMS, BS.1770 loudness, History
+  (levels, 2D spectrogram, 3D waterfall), Loudness Radar, pop-out module pages,
+  Autogain, Delta, A/B, delay-aligned external sidechain and four themes.
 
 ## Build from source
 

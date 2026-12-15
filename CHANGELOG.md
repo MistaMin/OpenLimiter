@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (main)
+## 1.1.0 Beta (unreleased)
 
 - **Four new modules** (twenty-one in the movable chain, keeping every 1.0.4 parameter at its original index):
   - **OpenMultiband:** up to six bands with De-compressor, Gate, Compressor, De-expander and ceiling limiter, optional linear-phase crossover, and Zero Latency mode with low-cost 384 kHz takeover and instant latency reporting on band/slope changes.
