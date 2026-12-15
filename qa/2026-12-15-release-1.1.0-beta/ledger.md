@@ -25,7 +25,7 @@
 |---|---|---|
 | Full tier on `dcf783b` (lint, clippy, release tests with full conformance, soak, strict fuzz, bench) | PASS 6/6 (`1253 s`) | `rc2-dcf783b/full-tier-report.txt` |
 | Compatibility & safety tests (`every_parameter_of_1_0_4_is_where_it_was`, `every_parameter_id_fits_aax_31_chars`, `plugin_prepares_within_512kb_thread_stack`) | PASS 3/3 | `tests/compatibility.rs` |
-| Release soak, 200 seeds (`OPENPLUGIN_SOAK_SEEDS=200 --budget 10000`) | IN PROGRESS at commit time | `rc2-dcf783b/soak-200.log` |
+| Release soak, 200 seeds (`OPENPLUGIN_SOAK_SEEDS=200 --budget 10000`) | PASS 1/1 (`7984 s`) | `rc2-dcf783b/soak-200.log`, `rc2-dcf783b/rl1-summary.md` |
 | Build & bundle verification: 7/7 Mach-O universal (`x86_64 arm64`), `minos 11.0`, ARA 2 linked, `codesign --verify --deep --strict` 5/5 PASS, **0 path leaks** (`/Users/marcosdeida` and `/Volumes/Developer`) | PASS | `rc2-dcf783b/verify-and-validators.md`, `rc2-dcf783b/verify-raw.log` |
 | `auval -v aufx OLim Ogrd`: version `1.1.0`, Sidechain bus present, 3,908 PASS, 0 FAIL | PASS | `rc2-dcf783b/auval.log` |
 | `pluginval` strictness 10 with editor tests, VST3 and AU | PASS (both `SUCCESS`, exit 0) | `rc2-dcf783b/pluginval-vst3-rerun.log`, `rc2-dcf783b/pluginval-au-rerun.log` |

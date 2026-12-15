@@ -49,7 +49,8 @@ printed. This is a beta.
 ## Checks
 
 - Full-tier commit test on `dcf783b` (rt-lint, clippy, release tests with full
-  conformance, soak, strict fuzz, bench): 6/6 passed (`1253 s`).
+  conformance, soak, strict fuzz, bench): 6/6 passed (`1253 s`), plus the
+  200-seed release soak (`OPENPLUGIN_SOAK_SEEDS=200`): passed (`7984 s`).
 - macOS universal signed bundles verified (`x86_64 arm64`, `minos 11.0`,
   `codesign --verify --deep --strict`, PACE Eden `wraptool verify`, 0 leaked
   build or home paths); installer notarized (`Accepted`) and stapled.
