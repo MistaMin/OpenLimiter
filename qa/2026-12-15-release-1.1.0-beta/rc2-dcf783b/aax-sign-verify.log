@@ -1,0 +1,29 @@
+Using the default wraptool account for this operation: mistamin
+Performing a "verify" operation...
+
+  using the installed wrapper binaries located here: "/Applications/PACEAntiPiracy/Eden/Fusion/Versions/6/lib/wrapper"
+
+Checking the "PACE Tools" license to run this tool...
+  License Verified.
+The digital signature was verified:
+  Signature version:      kBinarySigVersion1
+  Signer name:            Mista Min
+  Signer GUID:            89DFC074-ED5E-7197-7FE4-E95E3107D50C
+  Signer PublisherId:     0x116f0e65
+  Product name:           OpenLimiter
+  Product GUID:           D40475D0-E72E-11F1-8EC5-005056920FF7
+  Product AuthId:         0x6add2348
+  Platform:               mac
+  Signing system name:    Darwin
+  Signing system release: 24.6.0
+  Signing system version: Darwin Kernel Version 24.6.0: Fri Feb 27 19:31:41 PST 2026; root:xnu-11417.140.69.709.8~1/RELEASE_ARM64_T6000
+  Signing tool:           WrapInstaller v6.0.3, 1d60b527
+  Date signed GMT:        2026-12-15T14:55:48
+  Date Signed local:      2026-12-15T15:55:48
+
+The caller specified a flat file, not a package. Only packages can be wrapped.
+
+The binary was signed, but not wrapped.
+
+Verify operation completed.
+
