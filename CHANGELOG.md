@@ -9,6 +9,9 @@
   - **Stem Mastering:** on-device 4-stem separation (Vocals, Drums, Bass, Other) with residual preservation, per-stem tools (compressor/de-esser, DualSone, Dynamics Restore, Multiband, Punch & Energy, linear-phase Clipper, Overtone Generator, Suppressor with Unmask, DynEQ, linear-phase PrecisionEQ, vocal reverb send), stems as sidechain key sources, ARA 2 pre-analysis when first in the chain, and a first-run SHA-256-verified model installer.
 - **Editor:** any module page (and Requantise) can pop out into its own window alongside History and Loudness Radar; dimmed controls look dimmed and ignore scroll-wheel edits; mini knobs no longer clip flat at the top.
 - **Performance:** bit-exact DSP speed-ups across the core engine, EQ (`eq-core`, PrecisionEQ, DynEQ, including Digital+ grid cache and idle/identity shortcuts), Multiband, OpenMultiband, OpenClip, limiters, compressors, expanders, shapers/harmonics, spectral modules, Codec Preview and Stem Mastering, verified against strict raw-bit NaN golden tests on arm64 and x86_64.
+- **Built on the current OpenPluginSDK** (25de1de). Sound, parameters, sessions and automation are unchanged.
+  - CLAP: automating a setting that changes the latency no longer leaves the rest of a render unprocessed.
+  - VST3: an offline render starts on the project's settings.
 
 ## 1.0.4 Beta (2026-11-29)
 
