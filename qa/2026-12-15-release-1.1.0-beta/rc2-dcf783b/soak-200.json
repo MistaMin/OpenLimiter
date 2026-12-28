@@ -1,0 +1,26 @@
+{
+  "tier": "full",
+  "commit": {
+    "commit": "dcf783b2b48b52be657b9409de314444541cc833",
+    "subject": "Release 1.1.0-Beta fixes: heap-allocate ZlEngine bands, keep AAX param IDs <= 31 chars, remap cargo registry symlink",
+    "worktree": "/Volumes/Developer/OpenGrid/.openplugin-commit-dcf783b2-mye8k81p",
+    "linked": [
+      "deps"
+    ]
+  },
+  "results": [
+    {
+      "id": "T-SOAK",
+      "command": "cargo test --release --test soak -- --ignored soak_",
+      "rules": [
+        "TS-2"
+      ],
+      "kit": [],
+      "broken": [],
+      "excerpt": [],
+      "log": "/Volumes/Developer/OpenGrid/OpenLimiter/target/openplugin-dev/logs/dcf783b2b48b-T-SOAK.log",
+      "seconds": 7984.6,
+      "status": "pass"
+    }
+  ]
+}

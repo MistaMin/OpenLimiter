@@ -1,0 +1,95 @@
+{
+  "tier": "full",
+  "commit": {
+    "commit": "dcf783b2b48b52be657b9409de314444541cc833",
+    "subject": "Release 1.1.0-Beta fixes: heap-allocate ZlEngine bands, keep AAX param IDs <= 31 chars, remap cargo registry symlink",
+    "worktree": "/Volumes/Developer/OpenGrid/.openplugin-commit-dcf783b2-km5cp7nn",
+    "linked": [
+      "deps"
+    ]
+  },
+  "results": [
+    {
+      "id": "T-LINT",
+      "command": "{python} {plugin}/scripts/rt_lint.py .",
+      "rules": [
+        "RT-1",
+        "RT-2",
+        "RT-3",
+        "RT-4"
+      ],
+      "kit": [],
+      "broken": [],
+      "excerpt": [],
+      "log": "/Volumes/Developer/OpenGrid/OpenLimiter/target/openplugin-dev/logs/dcf783b2b48b-T-LINT.log",
+      "seconds": 1.2,
+      "status": "pass"
+    },
+    {
+      "id": "T-CLIPPY",
+      "command": "cargo clippy --all-targets -- -D warnings",
+      "rules": [
+        "PR-5"
+      ],
+      "kit": [],
+      "broken": [],
+      "excerpt": [],
+      "log": "/Volumes/Developer/OpenGrid/OpenLimiter/target/openplugin-dev/logs/dcf783b2b48b-T-CLIPPY.log",
+      "seconds": 15.9,
+      "status": "pass"
+    },
+    {
+      "id": "T-TEST",
+      "command": "cargo test --release",
+      "rules": [
+        "TS-1",
+        "ST-9"
+      ],
+      "kit": [],
+      "broken": [],
+      "excerpt": [],
+      "log": "/Volumes/Developer/OpenGrid/OpenLimiter/target/openplugin-dev/logs/dcf783b2b48b-T-TEST.log",
+      "seconds": 201.9,
+      "status": "pass"
+    },
+    {
+      "id": "T-SOAK",
+      "command": "cargo test --release --test soak -- --ignored soak_",
+      "rules": [
+        "TS-2"
+      ],
+      "kit": [],
+      "broken": [],
+      "excerpt": [],
+      "log": "/Volumes/Developer/OpenGrid/OpenLimiter/target/openplugin-dev/logs/dcf783b2b48b-T-SOAK.log",
+      "seconds": 967.7,
+      "status": "pass"
+    },
+    {
+      "id": "T-FUZZ",
+      "command": "cargo test --release --test soak -- --ignored fuzz_",
+      "rules": [
+        "TS-3"
+      ],
+      "kit": [],
+      "broken": [],
+      "excerpt": [],
+      "log": "/Volumes/Developer/OpenGrid/OpenLimiter/target/openplugin-dev/logs/dcf783b2b48b-T-FUZZ.log",
+      "seconds": 60.6,
+      "status": "pass"
+    },
+    {
+      "id": "T-BENCH",
+      "command": "cargo run --release --example bench -- --baseline bench/baseline.json",
+      "rules": [
+        "PF-5"
+      ],
+      "kit": [],
+      "broken": [],
+      "excerpt": [],
+      "log": "/Volumes/Developer/OpenGrid/OpenLimiter/target/openplugin-dev/logs/dcf783b2b48b-T-BENCH.log",
+      "seconds": 6.6,
+      "status": "pass"
+    }
+  ]
+}
