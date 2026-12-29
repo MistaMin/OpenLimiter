@@ -1,0 +1,3 @@
+load_dish aaxval
+runtests {path: "/Volumes/Developer/OpenGrid/OpenLimiter/dist/OpenLimiter.aaxplugin", stringformat: yaml}
+quit

@@ -1,0 +1,45 @@
+$ cargo test --release --test soak -- --ignored soak_
+(cwd /Volumes/Developer/OpenGrid/.openplugin-commit-dcf783b2-mye8k81p)
+
+   Compiling olm-api v0.1.0 (/Volumes/Developer/OpenGrid/.openplugin-commit-dcf783b2-mye8k81p/crates/api)
+   Compiling eq-core v0.1.0 (/Volumes/Developer/OpenGrid/.openplugin-commit-dcf783b2-mye8k81p/crates/eq-core)
+   Compiling clip-api v0.1.0 (/Volumes/Developer/OpenGrid/.openplugin-commit-dcf783b2-mye8k81p/crates/clip-bands/crates/clip-api)
+   Compiling model-install v0.1.0 (/Volumes/Developer/OpenGrid/.openplugin-commit-dcf783b2-mye8k81p/crates/model-install)
+   Compiling stems v0.1.0 (/Volumes/Developer/OpenGrid/.openplugin-commit-dcf783b2-mye8k81p/crates/stems)
+   Compiling sp9ce-engine v1.1.0-beta (/Volumes/Developer/OpenGrid/.openplugin-commit-dcf783b2-mye8k81p/crates/stem-master/crates/sp9ce-engine)
+   Compiling multiband-dynamics v0.1.0 (/Volumes/Developer/OpenGrid/.openplugin-commit-dcf783b2-mye8k81p/crates/multiband/crates/dynamics)
+   Compiling comp-dual v0.1.0 (/Volumes/Developer/OpenGrid/.openplugin-commit-dcf783b2-mye8k81p/crates/comp-dual)
+   Compiling comp-sone v0.1.0 (/Volumes/Developer/OpenGrid/.openplugin-commit-dcf783b2-mye8k81p/crates/comp-sone)
+   Compiling dyn-decompress v0.1.0 (/Volumes/Developer/OpenGrid/.openplugin-commit-dcf783b2-mye8k81p/crates/dyn-decompress)
+   Compiling shaper v0.1.0 (/Volumes/Developer/OpenGrid/.openplugin-commit-dcf783b2-mye8k81p/crates/shaper)
+   Compiling multiband-dyn-decompress v0.1.0 (/Volumes/Developer/OpenGrid/.openplugin-commit-dcf783b2-mye8k81p/crates/multiband/crates/dyn-decompress)
+   Compiling multiband-dyn-deexpand v0.1.0 (/Volumes/Developer/OpenGrid/.openplugin-commit-dcf783b2-mye8k81p/crates/multiband/crates/dyn-deexpand)
+   Compiling clip-master v0.1.0 (/Volumes/Developer/OpenGrid/.openplugin-commit-dcf783b2-mye8k81p/crates/clip-bands/crates/clip-master)
+   Compiling clip v0.1.0 (/Volumes/Developer/OpenGrid/.openplugin-commit-dcf783b2-mye8k81p/crates/clip-bands/crates/clip)
+   Compiling multiband v0.1.0 (/Volumes/Developer/OpenGrid/.openplugin-commit-dcf783b2-mye8k81p/crates/multiband)
+   Compiling eq-parametric v0.1.0 (/Volumes/Developer/OpenGrid/.openplugin-commit-dcf783b2-mye8k81p/crates/eq-parametric)
+   Compiling reso-suppress v0.1.0 (/Volumes/Developer/OpenGrid/.openplugin-commit-dcf783b2-mye8k81p/crates/reso-suppress)
+   Compiling eq-dynamic v0.1.0 (/Volumes/Developer/OpenGrid/.openplugin-commit-dcf783b2-mye8k81p/crates/eq-dynamic)
+   Compiling clip-bands v0.1.0 (/Volumes/Developer/OpenGrid/.openplugin-commit-dcf783b2-mye8k81p/crates/clip-bands)
+   Compiling harmonics v0.1.0 (/Volumes/Developer/OpenGrid/.openplugin-commit-dcf783b2-mye8k81p/crates/harmonics)
+   Compiling limiter-wall v0.1.0 (/Volumes/Developer/OpenGrid/.openplugin-commit-dcf783b2-mye8k81p/crates/limiter-wall)
+   Compiling requantiser v0.1.0 (/Volumes/Developer/OpenGrid/.openplugin-commit-dcf783b2-mye8k81p/crates/requantiser)
+   Compiling limiter-clear v0.1.0 (/Volumes/Developer/OpenGrid/.openplugin-commit-dcf783b2-mye8k81p/crates/limiter-clear)
+   Compiling dyn-deexpand v0.1.0 (/Volumes/Developer/OpenGrid/.openplugin-commit-dcf783b2-mye8k81p/crates/dyn-deexpand)
+   Compiling codec-preview v0.1.0 (/Volumes/Developer/OpenGrid/.openplugin-commit-dcf783b2-mye8k81p/crates/codec-preview)
+   Compiling comp-harmonic v0.1.0 (/Volumes/Developer/OpenGrid/.openplugin-commit-dcf783b2-mye8k81p/crates/comp-harmonic)
+   Compiling comp-bands v0.1.0 (/Volumes/Developer/OpenGrid/.openplugin-commit-dcf783b2-mye8k81p/crates/comp-bands)
+   Compiling tone-six v0.1.0 (/Volumes/Developer/OpenGrid/.openplugin-commit-dcf783b2-mye8k81p/crates/tone-six)
+   Compiling limiter-smart v0.1.0 (/Volumes/Developer/OpenGrid/.openplugin-commit-dcf783b2-mye8k81p/crates/limiter-smart)
+   Compiling limiter-modes v0.1.0 (/Volumes/Developer/OpenGrid/.openplugin-commit-dcf783b2-mye8k81p/crates/limiter-modes)
+   Compiling stem-master v0.1.0 (/Volumes/Developer/OpenGrid/.openplugin-commit-dcf783b2-mye8k81p/crates/stem-master)
+   Compiling openlimiter v1.1.0-beta (/Volumes/Developer/OpenGrid/.openplugin-commit-dcf783b2-mye8k81p)
+    Finished `release` profile [optimized] target(s) in 33.14s
+     Running tests/soak.rs (/Volumes/Developer/OpenGrid/OpenLimiter/target/openplugin-commit/release/deps/soak-eb989bbb7925617a)
+
+running 1 test
+test soak_many_seeds has been running for over 60 seconds
+test soak_many_seeds ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 7950.91s
+

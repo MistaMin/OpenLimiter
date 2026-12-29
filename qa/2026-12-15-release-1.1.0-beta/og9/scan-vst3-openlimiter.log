@@ -1,0 +1,22 @@
+[Info]: Scanning: /Users/marcosdeida/Library/Audio/Plug-Ins/VST3/OpenLimiter.vst3
+[Info]: FactoryInfo: 'OpenGrid' '' ''
+[Info]: Class count: 3
+[Info]: Class: 0 'OpenLimiter' 'Audio Module Class'
+[Info]: VST3: media: kAudio dir: kInput type: kMain n_busses: 2
+[Info]: VST3: - bus: 0 count: 2
+[Info]: VST3: media: kAudio dir: kInput type: kAux n_busses: 2
+[Info]: VST3: - bus: 1 count: 2
+[Info]: VST3: media: kAudio dir: kOutput type: kMain n_busses: 1
+[Info]: VST3: - bus: 0 count: 2
+[Info]: VST3: media: kAudio dir: kOutput type: kAux n_busses: 1
+[Info]: VST3: media: kEvent dir: kInput type: kMain n_busses: 0
+[Info]: VST3: media: kEvent dir: kOutput type: kMain n_busses: 0
+[Info]: Skipping non-effect class: Component Controller Class
+[Info]: Skipping non-effect class: ARA Main Factory Class
+[Info]: Found Plugin: OpenLimiter
+[Info]: Touch cachefile: set mtime = 1797339117 (2026-12-15 13:51:57), plugin mtime = 1797338404 (2026-12-15 13:40:04)
+	<VST3Cache version="3" bundle="/Users/marcosdeida/Library/Audio/Plug-Ins/VST3/OpenLimiter.vst3" module="/Users/marcosdeida/Library/Audio/Plug-Ins/VST3/OpenLimiter.vst3">
+	  <VST3Info uid="BB41C9C0BFC7DFACA591166AB45A3364" name="OpenLimiter" vendor="OpenGrid" category="Fx|Dynamics" version="1.1.0-beta" sdk-version="VST 3.8.1" url="" email="" n_inputs="2" n_outputs="2" n_aux_inputs="2" n_aux_outputs="0" n_midi_inputs="0" n_midi_outputs="0">
+	  </VST3Info>
+	</VST3Cache>
+[Info]: Saved VST3 plugin cache to /Users/marcosdeida/Library/Caches/OpenGrid9/vst-arm64/ca40b8642d9598e9fe0d5d92a2bf7dd635292910.v3i

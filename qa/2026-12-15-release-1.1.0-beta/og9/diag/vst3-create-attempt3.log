@@ -1,0 +1,7 @@
+*** WEAK-JACK: using Homebrew
+load_dir_entry(): warning: Skipping non-directory `/Users/marcosdeida/Library/Audio/Plug-Ins/LV2/.DS_Store' within path entry
+load_dir_entry(): warning: Skipping non-directory `/Library/Audio/Plug-Ins/LV2/.DS_Store' within path entry
+load_dir_entry(): warning: Skipping non-directory `/Users/marcosdeida/Library/Audio/Plug-Ins/LV2/.DS_Store' within path entry
+load_dir_entry(): warning: Skipping non-directory `/Library/Audio/Plug-Ins/LV2/.DS_Store' within path entry
+[WARNING]: Falling back to Reasonable Synth for Midi Audition
+CREATE OK

@@ -1,0 +1,5 @@
+auval exit=0
+pluginval-vst3 exit=143
+pluginval-au exit=137
+clap-validator exit=0
+aax exit=1

@@ -1,0 +1,83 @@
+OMB Input Gain
+OMB Output Gain
+OMB Zero Latency
+OMB Bands
+OMB Crossover Slope
+OMB Crossover 1
+OMB Crossover 2
+OMB Crossover 3
+OMB Crossover 4
+OMB Crossover 5
+OMB Limiter On
+OMB Limiter Threshold
+OMB Limiter Ceiling
+OMB Limiter Attack
+OMB Limiter Release
+OMB Limiter Stereo Link
+OMB Limiter Clean
+OMB Limiter Bass Hold
+OMB Limiter Auto Attack
+OMB Limiter Auto Release
+OMB Band 1 Gain
+OMB Band 1 Solo
+OMB Band 1 Mute
+OMB Band 1 Bypass
+OpenClip Input Gain
+OpenClip Output Gain
+OpenClip Zero Latency
+OpenClip Bands
+OpenClip Crossover Slope
+OpenClip Crossover 1
+OpenClip Crossover 2
+OpenClip Crossover 3
+OpenClip Crossover 4
+OpenClip Crossover 5
+OpenClip Algorithm
+OpenClip Shape
+OpenClip Character
+OpenClip Single/Multi Blend
+OpenClip Dry/Wet Mix
+OpenClip Single Drive
+OpenClip Single Ceiling
+OpenClip Output Ceiling On
+OpenClip Output Ceiling
+OpenClip Anti-Alias
+OpenClip Oversampling
+OpenClip Drawn Curve
+OpenClip Curve Point 1
+OpenClip Curve Point 2
+Codec Preview Codec
+Codec Preview Bitrate
+Codec Preview Monitor
+Codec Preview Platform
+Codec Preview Platform level
+Codec Preview Equal loudness
+Codec Preview On
+Codec Preview Position
+Stems Vocals Level
+Stems Vocals Solo
+Stems Vocals Mute
+Stems Drums Level
+Stems Drums Solo
+Stems Drums Mute
+Stems Bass Level
+Stems Bass Solo
+Stems Bass Mute
+Stems Other Level
+Stems Other Solo
+Stems Other Mute
+Stems VComp On
+Stems VComp Input Gain
+Stems VComp Output Gain
+Stems VComp Limiter Drive
+Stems VComp Safety Limiter
+Stems VComp Ceiling Type
+Stems VComp Band Solo
+Stems VComp Channel Mode
+Stems VComp Ganged Set
+Stems VComp Auto Make-Up
+Stems VComp Look-Ahead
+Stems VComp Detector
+OpenClip On
+Stems On
+Stems Position
