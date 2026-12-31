@@ -15,10 +15,10 @@ from pathlib import Path
 
 NAME = "OpenLimiter"
 HIGHLIGHTS = [
-    "VST3: every value survives save and reopen, also in hosts that save before delivering the last changes",
-    "Audio Unit: the sidechain input is offered by hosts that only read the input count",
-    "NaN, infinity and denormal numbers in the audio are set to 0",
-    "Seventeen mastering modules in one movable chain, then Requantise",
+    "Twenty-one mastering modules in one movable chain (adds OpenMultiband, OpenClip, Codec Preview and Stem Mastering), then Requantise",
+    "Pop-out module windows alongside History and Loudness Radar, plus optional ARA 2 pre-analysis for Stem Mastering",
+    "Bit-exact DSP speed-ups across the core engine and every module crate",
+    "Every 1.0.4 parameter stays at its original index so existing sessions and automation lanes load unchanged",
     "macOS universal (VST3, AU, CLAP, LV2, AAX), Windows and Linux",
 ]
 

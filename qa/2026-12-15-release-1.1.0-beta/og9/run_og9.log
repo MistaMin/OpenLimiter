@@ -1,0 +1,3 @@
+VST3 PASS count=3886 ref=1982 new=1905 legacy_match=True pattern=3886 strict_mismatches=0 issues=[]
+AU   PASS count=3885 ref=1981 new=1904 legacy_match=True pattern=3885 strict_mismatches=0 issues=[]
+LV2  FAIL count=3893 ref=1989 new=1912 legacy_match=True pattern=3893 strict_mismatches=2 issues=['load phase reports mismatches: param 3885 (Stems VVerb HF Damping) 1.0000 -> 0.0000 (re-set -> 1.0); param 3886 (Stems VVerb Width) 28248.0000 -> 29560.0000 (re-set -> 29560.0)', '2 values differ after reopen']

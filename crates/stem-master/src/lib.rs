@@ -22,6 +22,8 @@
 //! `prepare` makes every tool (`TOOLS_ON_DEMAND` is off; on, the worker thread makes a tool when
 //! it is first switched on, and its latency is told only then).
 
+#![deny(unsafe_code)]
+
 mod record;
 mod reverb;
 mod ring;
@@ -31,6 +33,22 @@ mod supply;
 mod unmask;
 mod worker;
 mod pin;
+
+/// The time the tools take in `process`, for the speed table's split of the module's own cost from
+/// its tools' (`--features probe`; not in a build without it).
+#[cfg(feature = "probe")]
+#[doc(hidden)]
+pub mod probe {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    use std::time::Instant;
+    static NANOS: AtomicU64 = AtomicU64::new(0);
+    pub(crate) fn add(begun: Instant) {
+        NANOS.fetch_add(begun.elapsed().as_nanos() as u64, Relaxed);
+    }
+    pub fn tool_nanos() -> u64 {
+        NANOS.load(Relaxed)
+    }
+}
 
 use olm_api::{Kind, Module, ParamDesc};
 use std::path::{Path, PathBuf};
@@ -538,6 +556,8 @@ struct Delay {
     from: usize,
     /// 1 when only `now` is heard.
     blend: f32,
+    /// How many of the samples written last are known to be +0 (at most the ring's length).
+    zeros: usize,
 }
 
 impl Delay {
@@ -546,6 +566,7 @@ impl Delay {
         if self.buffer.is_empty() || delay > mask {
             return;
         }
+        self.zeros = 0;
         match self.now {
             // A new delay waits for a crossfade that is still running, so two changes in a row
             // are two crossfades and never a step.
@@ -554,24 +575,76 @@ impl Delay {
             None => (self.blend, self.now) = (1.0, Some(delay)),
         }
         let now = self.now.unwrap_or(delay);
-        for sample in samples {
+        let mut rest = samples;
+        // A crossfade sample by sample, until only `now` is heard.
+        while self.blend < 1.0 {
+            let Some((sample, tail)) = rest.split_first_mut() else { return };
             self.buffer[self.write & mask] = *sample;
             let late = self.buffer[self.write.wrapping_sub(now) & mask];
-            *sample = if self.blend < 1.0 {
-                self.blend = (self.blend + step).min(1.0);
-                let old = self.buffer[self.write.wrapping_sub(self.from) & mask];
-                old + (late - old) * self.blend
-            } else {
-                late
-            };
+            self.blend = (self.blend + step).min(1.0);
+            let old = self.buffer[self.write.wrapping_sub(self.from) & mask];
+            *sample = cross(old, late, self.blend);
             self.write = self.write.wrapping_add(1);
+            rest = tail;
         }
+        // Then the block goes into the ring whole, and comes out `now` samples late: a sample
+        // read is one written before it or in this block, never one this block overwrote,
+        // because the block and the delay fit in the ring together.
+        let (n, len) = (rest.len(), self.buffer.len());
+        if n + now > len {
+            for sample in rest {
+                self.buffer[self.write & mask] = *sample;
+                *sample = self.buffer[self.write.wrapping_sub(now) & mask];
+                self.write = self.write.wrapping_add(1);
+            }
+            return;
+        }
+        let at = self.write & mask;
+        let first = (len - at).min(n);
+        self.buffer[at..at + first].copy_from_slice(&rest[..first]);
+        self.buffer[..n - first].copy_from_slice(&rest[first..]);
+        // With no delay the block is its own output.
+        if now > 0 {
+            let at = self.write.wrapping_sub(now) & mask;
+            let first = (len - at).min(n);
+            rest[..first].copy_from_slice(&self.buffer[at..at + first]);
+            rest[first..].copy_from_slice(&self.buffer[..n - first]);
+        }
+        self.write = self.write.wrapping_add(n);
     }
 
     /// Empties the line; the next delay asked for applies from its first sample.
     fn clear(&mut self) {
         self.buffer.fill(0.0);
         self.now = None;
+        self.zeros = self.buffer.len();
+    }
+
+    /// `process` of a block that is all +0, which the line then knows of.
+    fn process_silent(&mut self, samples: &mut [f32], delay: usize, step: f32) {
+        let zeros = self.zeros;
+        self.process(samples, delay, step);
+        if delay < self.buffer.len() {
+            self.zeros = (zeros + samples.len()).min(self.buffer.len());
+        }
+    }
+
+    /// Whether a block of +0 at this delay would come out as +0 and change nothing but the ring:
+    /// no crossfade, and every sample it reads written as +0.
+    fn rests(&self, delay: usize) -> bool {
+        delay < self.buffer.len() && self.now == Some(delay) && self.blend >= 1.0 && self.zeros >= delay
+    }
+
+    /// `process` of a block of `n` samples of +0 where `rests` holds: the samples are left as they
+    /// are (+0) and the ring takes in the zeros.
+    fn rest(&mut self, n: usize) {
+        let len = self.buffer.len();
+        let at = self.write & (len - 1);
+        let first = (len - at).min(n);
+        self.buffer[at..at + first].fill(0.0);
+        self.buffer[..(n - first).min(len)].fill(0.0);
+        self.write = self.write.wrapping_add(n);
+        self.zeros = (self.zeros + n).min(len);
     }
 }
 
@@ -579,48 +652,170 @@ impl Delay {
 /// before its start and while the host does not play.
 /// The audio that the lent pages at these places were made from; not a number where a page is
 /// not lent, or there is none.
-fn read_mix(lent: &[Option<Mix>], from: Option<i64>, left: &mut [f32], right: &mut [f32]) {
+fn read_mix(lent: &[Option<Mix>], from: Option<i64>, left: &mut [f32], right: &mut [f32]) -> bool {
     left.fill(f32::NAN);
     right.fill(f32::NAN);
-    let Some(from) = from else { return };
+    let Some(from) = from else { return false };
+    let mut any = false;
     let n = left.len().min(right.len());
     let mut done = usize::try_from(-from).unwrap_or(0).min(n);
     while done < n {
-        let Some(at) = from.checked_add(done as i64).and_then(|at| usize::try_from(at).ok()) else { return };
+        let Some(at) = from.checked_add(done as i64).and_then(|at| usize::try_from(at).ok()) else { return any };
         let (offset, run) = (at % PAGE, (PAGE - at % PAGE).min(n - done));
         if let Some(mix) = lent.get(at / PAGE).and_then(|slot| slot.as_deref()) {
             for (k, frame) in mix[offset..offset + run].iter().enumerate() {
                 (left[done + k], right[done + k]) = (frame[0], frame[1]);
             }
+            any = true;
         }
         done += run;
     }
+    any
 }
 
 /// One stem at these places of the timeline, zero where there is no page. With `not_lent`, also
 /// zero where the page is one of those.
-fn read_stem(pages: &[Option<Page>], not_lent: Option<&[Option<Mix>]>, stem: usize, from: Option<i64>, left: &mut [f32], right: &mut [f32]) {
+fn read_stem(pages: &[Option<Page>], not_lent: Option<&[Option<Mix>]>, stem: usize, from: Option<i64>, left: &mut [f32], right: &mut [f32]) -> bool {
     left.fill(0.0);
     right.fill(0.0);
-    let Some(from) = from else { return };
+    let Some(from) = from else { return false };
+    let mut any = false;
     let n = left.len().min(right.len());
     let mut done = usize::try_from(-from).unwrap_or(0).min(n);
     while done < n {
         // Past the last position there is, nothing: the sum must not wrap round to a page.
-        let Some(at) = from.checked_add(done as i64).and_then(|at| usize::try_from(at).ok()) else { return };
+        let Some(at) = from.checked_add(done as i64).and_then(|at| usize::try_from(at).ok()) else { return any };
         let (offset, run) = (at % PAGE, (PAGE - at % PAGE).min(n - done));
         let lent = not_lent.is_some_and(|lent| lent.get(at / PAGE).is_some_and(Option::is_some));
         if let Some(page) = pages.get(at / PAGE).and_then(|slot| slot.as_deref()).filter(|_| !lent) {
             left[done..done + run].copy_from_slice(&page[stem * 2 * PAGE + offset..][..run]);
             right[done..done + run].copy_from_slice(&page[(stem * 2 + 1) * PAGE + offset..][..run]);
+            any = true;
         }
         done += run;
+    }
+    any
+}
+
+/// `a + b` with `a` as the first operand of the machine add, so that where both are NaN the
+/// result is `a`'s NaN. To the compiler `+` is commutative, and which NaN a build keeps is then
+/// its own choice, site by site. The adds of the module's own audio path that can meet two NaNs
+/// (`cross`, `sum`, `send_add`) take the order of 813660a's release build through this, which
+/// no change of the code around them can move.
+#[inline(always)]
+#[allow(unsafe_code)]
+fn add_first(a: f32, b: f32) -> f32 {
+    #[cfg(target_arch = "x86_64")]
+    {
+        let mut r = a;
+        // SAFETY: one SSE scalar add on registers (SSE is part of every x86_64 target); no
+        // memory or stack touched.
+        unsafe { core::arch::asm!("addss {r}, {b}", r = inout(xmm_reg) r, b = in(xmm_reg) b, options(pure, nomem, nostack)) };
+        r
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        let r: f32;
+        // SAFETY: one scalar add on registers; no memory or stack touched.
+        unsafe { core::arch::asm!("fadd {r:s}, {a:s}, {b:s}", r = lateout(vreg) r, a = in(vreg) a, b = in(vreg) b, options(pure, nomem, nostack)) };
+        r
+    }
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+    {
+        a + b
+    }
+}
+
+/// A delay line's crossfade, `old + (late - old) * blend`. Both can be NaN (a tool's output);
+/// 813660a's x86_64 build has the product first in that add, its aarch64 build `old`, the order
+/// this build gives too.
+#[inline(always)]
+fn cross(old: f32, late: f32, blend: f32) -> f32 {
+    #[cfg(target_arch = "x86_64")]
+    {
+        add_first((late - old) * blend, old)
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        old + (late - old) * blend
+    }
+}
+
+/// A send's return added to the output, `out + send`. Both can be NaN: 813660a's x86_64 build
+/// has the send first, its aarch64 build the output.
+#[inline(always)]
+fn send_add(out: f32, send: f32) -> f32 {
+    #[cfg(target_arch = "x86_64")]
+    {
+        add_first(send, out)
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        add_first(out, send)
+    }
+}
+
+/// One channel of the output, `(((s0 + s1) + s2) + s3) + residual` per sample. Two terms can be
+/// NaN, and 813660a's x86_64 build adds them in two orders: four samples at a time with each new
+/// term first, and the last one to four samples of the block one by one with the sum so far
+/// first. The aarch64 build adds every sample as written, the order this build gives too.
+fn sum(out: &mut [f32], s0: &[f32], s1: &[f32], s2: &[f32], s3: &[f32], residual: &[f32]) {
+    let n = out.len();
+    let (s0, s1, s2, s3, residual) = (&s0[..n], &s1[..n], &s2[..n], &s3[..n], &residual[..n]);
+    #[cfg(target_arch = "x86_64")]
+    {
+        let body = if n > 4 { n - (n - 1) % 4 - 1 } else { 0 };
+        sum4(&mut out[..body], s0, s1, s2, s3, residual);
+        for (i, out) in out.iter_mut().enumerate().skip(body) {
+            *out = add_first(add_first(add_first(add_first(s0[i], s1[i]), s2[i]), s3[i]), residual[i]);
+        }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    for (i, out) in out.iter_mut().enumerate() {
+        *out = (((s0[i] + s1[i]) + s2[i]) + s3[i]) + residual[i];
+    }
+}
+
+/// `sum` four samples at a time, each new term the first operand: `residual + (s3 + (s2 + (s1 +
+/// s0)))` per lane. `out` holds a multiple of four samples, the others at least as many.
+#[cfg(target_arch = "x86_64")]
+#[allow(unsafe_code)]
+fn sum4(out: &mut [f32], s0: &[f32], s1: &[f32], s2: &[f32], s3: &[f32], residual: &[f32]) {
+    use core::arch::x86_64::{_mm_loadu_ps, _mm_storeu_ps};
+    for i in (0..out.len()).step_by(4) {
+        let (o, a, b, c, d, e) = (&mut out[i..i + 4], &s0[i..i + 4], &s1[i..i + 4], &s2[i..i + 4], &s3[i..i + 4], &residual[i..i + 4]);
+        // SAFETY: each slice holds the four floats read or written (the indexing above checks
+        // it); SSE is part of every x86_64 target; the adds touch registers only.
+        unsafe {
+            let (a, b, c, d, mut e) = (_mm_loadu_ps(a.as_ptr()), _mm_loadu_ps(b.as_ptr()), _mm_loadu_ps(c.as_ptr()), _mm_loadu_ps(d.as_ptr()), _mm_loadu_ps(e.as_ptr()));
+            core::arch::asm!(
+                "addps {b}, {a}",
+                "addps {c}, {b}",
+                "addps {d}, {c}",
+                "addps {e}, {d}",
+                a = in(xmm_reg) a,
+                b = inout(xmm_reg) b => _,
+                c = inout(xmm_reg) c => _,
+                d = inout(xmm_reg) d => _,
+                e = inout(xmm_reg) e,
+                options(pure, nomem, nostack),
+            );
+            _mm_storeu_ps(o.as_mut_ptr(), e);
+        }
     }
 }
 
 /// Moves `gain` towards `target` and applies it; at a settled gain of 1 it does nothing.
 fn fade(samples: &mut [f32], mut gain: f32, target: f32, step: f32) -> f32 {
     if gain == target && target == 1.0 {
+        return gain;
+    }
+    // Settled: `target - gain` is +0 and `gain + 0` is `gain` (but for a gain of -0, which then
+    // becomes +0, so that one takes the loop below).
+    if gain == target && (gain != 0.0 || gain.is_sign_positive()) {
+        for sample in samples {
+            *sample *= gain;
+        }
         return gain;
     }
     for sample in samples {
@@ -1419,17 +1614,112 @@ impl StemMaster {
         if self.chunk.as_ref().is_some_and(|chunk| chunk.position + chunk.len as u64 != position) {
             self.send_chunk();
         }
-        for (i, (l, r)) in left.iter().zip(right).enumerate() {
+        let (n, mut i) = (left.len().min(right.len()), 0);
+        while i < n {
             let Some(chunk) = &mut self.chunk else { return };
             if chunk.len == 0 {
                 chunk.position = position + i as u64;
             }
-            chunk.frames[chunk.len] = [*l, *r];
-            chunk.len += 1;
+            let take = (CHUNK - chunk.len).min(n - i);
+            // A full chunk that could not go (no worker) takes no more.
+            if take == 0 {
+                return;
+            }
+            for (frame, (l, r)) in chunk.frames[chunk.len..chunk.len + take].iter_mut().zip(left[i..i + take].iter().zip(&right[i..i + take])) {
+                *frame = [*l, *r];
+            }
+            (chunk.len, i) = (chunk.len + take, i + take);
             if chunk.len == CHUNK {
                 self.send_chunk();
             }
         }
+    }
+
+    /// A block without stems or proof: nothing is compared, the gate moves on its own, the stems
+    /// stay +0 (+0 times a gate, which is never -0 or not a number) and the residual is the input
+    /// made finite (`x - +0` is `x`). What the per-sample loop of `stem_maths` does then.
+    fn no_stems(&mut self, left: &[f32], right: &[f32], step: f32) {
+        let n = left.len();
+        if n == 0 {
+            return;
+        }
+        self.same = 0;
+        let matched = self.err <= MATCH * self.reference + FLOOR;
+        // The gate is held at 1 going up and at +0 going down: from there each step leaves it.
+        let held: f32 = if matched { 1.0 } else { 0.0 };
+        let mut steps = n;
+        while steps > 0 && self.gate.to_bits() != held.to_bits() {
+            self.gate = if matched { (self.gate + step).min(1.0) } else { (self.gate - step).max(0.0) };
+            steps -= 1;
+        }
+        let (residual_l, residual_r) = self.residual.split_at_mut(self.max_block);
+        for (out, x) in residual_l[..n].iter_mut().zip(left).chain(residual_r[..n].iter_mut().zip(&right[..n])) {
+            *out = if x.is_finite() { *x } else { 0.0 };
+        }
+    }
+
+    /// The stems of a block against the input: the gate, the gated stems and the residual (the
+    /// input minus exactly what goes into the tools).
+    fn stem_maths(&mut self, left: &[f32], right: &[f32], step: f32, k: f32) {
+        let (n, mb) = (left.len(), self.max_block);
+        let (s0, rest) = self.stems.split_at_mut(2 * mb);
+        let (s1, rest) = rest.split_at_mut(2 * mb);
+        let (s2, s3) = rest.split_at_mut(2 * mb);
+        let ((s0l, s0r), (s1l, s1r)) = (s0.split_at_mut(mb), s1.split_at_mut(mb));
+        let ((s2l, s2r), (s3l, s3r)) = (s2.split_at_mut(mb), s3[..2 * mb].split_at_mut(mb));
+        let (s0l, s0r, s1l, s1r) = (&mut s0l[..n], &mut s0r[..n], &mut s1l[..n], &mut s1r[..n]);
+        let (s2l, s2r, s3l, s3r) = (&mut s2l[..n], &mut s2r[..n], &mut s3l[..n], &mut s3r[..n]);
+        let (proof_l, proof_r) = self.proof.split_at(mb);
+        let (proof_l, proof_r, right) = (&proof_l[..n], &proof_r[..n], &right[..n]);
+        let (residual_l, residual_r) = self.residual.split_at_mut(mb);
+        let (residual_l, residual_r) = (&mut residual_l[..n], &mut residual_r[..n]);
+        let (mut err, mut reference, mut gate, mut same, mut active) = (self.err, self.reference, self.gate, self.same, self.active);
+        // The detector hears nothing louder than `LOUD`. The square of an absurd sample is
+        // infinite, the averages are then not numbers, and the gate would stay shut for good;
+        // bounded, it is shut as long as for any other mismatch.
+        let heard = |v: f32| v.clamp(-LOUD, LOUD);
+        for i in 0..n {
+            // What is not a number is not audio: it is not compared, not kept in a delay line and
+            // not passed on. (The worker takes that stretch of the timeline back.)
+            let (l, r) = (left[i], right[i]);
+            let finite = l.is_finite() && r.is_finite();
+            let (x0, x1) = (if l.is_finite() { l } else { 0.0 }, if r.is_finite() { r } else { 0.0 });
+            // Stems of a lent page are in only where what plays is the audio they were made
+            // from, to the bit: not on the average over some milliseconds, as for a page that
+            // was analysed here or is trusted, but for this very sample. At the first sample
+            // that is other audio there are no stems and the gate is shut, at once.
+            // One sample that happens to be the same proves nothing: only after `SAME_RUN` of
+            // them in a row is it that audio.
+            let lent = !proof_l[i].is_nan();
+            same = if lent && l == proof_l[i] && r == proof_r[i] { same.saturating_add(1) } else { 0 };
+            let other_audio = lent && same < SAME_RUN;
+            // Per stem left and right, stem by stem.
+            let mut f = if other_audio { [0.0; 8] } else { [s0l[i], s0r[i], s1l[i], s1r[i], s2l[i], s2r[i], s3l[i], s3r[i]] };
+            let present = f.iter().any(|v| *v != 0.0);
+            if present && finite {
+                let (h0, h1) = (heard(x0), heard(x1));
+                let d0 = h0 - heard(((f[0] + f[2]) + f[4]) + f[6]);
+                let d1 = h1 - heard(((f[1] + f[3]) + f[5]) + f[7]);
+                err += k * (d0 * d0 + d1 * d1 - err);
+                reference += k * (h0 * h0 + h1 * h1 - reference);
+            }
+            let matched = err <= MATCH * reference + FLOOR;
+            gate = match (other_audio, matched) {
+                (true, _) => 0.0,
+                (false, true) => (gate + step).min(1.0),
+                (false, false) => (gate - step).max(0.0),
+            };
+            for v in &mut f {
+                *v *= gate;
+            }
+            (s0l[i], s0r[i], s1l[i], s1r[i], s2l[i], s2r[i], s3l[i], s3r[i]) = (f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7]);
+            if present {
+                active = gate;
+            }
+            residual_l[i] = x0 - (((f[0] + f[2]) + f[4]) + f[6]);
+            residual_r[i] = x1 - (((f[1] + f[3]) + f[5]) + f[7]);
+        }
+        (self.err, self.reference, self.gate, self.same, self.active) = (err, reference, gate, same, active);
     }
 
     /// One block of at most `max_block` samples.
@@ -1441,11 +1731,32 @@ impl StemMaster {
         let side_mask = self.side[0].len().wrapping_sub(1);
         let sidechain = side.is_some() && !self.side[0].is_empty();
         self.sidechained = sidechain;
-        if !self.side[0].is_empty() {
-            for i in 0..n {
-                let at = self.side_at.wrapping_add(i) & side_mask;
-                let clean = |v: f32| if v.is_finite() { v } else { 0.0 };
-                (self.side[0][at], self.side[1][at]) = side.map_or((0.0, 0.0), |(l, r)| (clean(l[i]), clean(r[i])));
+        let len = self.side[0].len();
+        if len > 0 {
+            let clean = |v: f32| if v.is_finite() { v } else { 0.0 };
+            let at = self.side_at & side_mask;
+            let first = (len - at).min(n);
+            for (c, line) in self.side.iter_mut().enumerate() {
+                let input = side.map(|(l, r)| if c == 0 { l } else { r });
+                if n > len {
+                    // A block longer than the ring: written round it, the last samples stay.
+                    for i in 0..n {
+                        line[self.side_at.wrapping_add(i) & side_mask] = input.map_or(0.0, |x| clean(x[i]));
+                    }
+                    continue;
+                }
+                let (head, tail) = line.split_at_mut(at);
+                let (tail, head) = (&mut tail[..first], &mut head[..n - first]);
+                match input {
+                    Some(x) => {
+                        tail.iter_mut().zip(&x[..first]).for_each(|(d, v)| *d = clean(*v));
+                        head.iter_mut().zip(&x[first..n]).for_each(|(d, v)| *d = clean(*v));
+                    }
+                    None => {
+                        tail.fill(0.0);
+                        head.fill(0.0);
+                    }
+                }
             }
             self.side_at = self.side_at.wrapping_add(n);
         }
@@ -1458,13 +1769,14 @@ impl StemMaster {
 
         // The stems at these timeline positions, zero where the timeline has none.
         let from = position.map(|position| position as i64);
+        let mut stems_in = false;
         for stem in 0..STEMS {
             let (l, r) = self.stems[stem * 2 * mb..(stem * 2 + 2) * mb].split_at_mut(mb);
-            read_stem(&self.pages, None, stem, from, &mut l[..n], &mut r[..n]);
+            stems_in |= read_stem(&self.pages, None, stem, from, &mut l[..n], &mut r[..n]);
         }
         // Where a page is lent (it came from disk and is not trusted yet): the audio it was made from.
         let (proof_l, proof_r) = self.proof.split_at_mut(mb);
-        read_mix(&self.lent, from, &mut proof_l[..n], &mut proof_r[..n]);
+        let lent_in = read_mix(&self.lent, from, &mut proof_l[..n], &mut proof_r[..n]);
 
         // The tools take their places, as far as that can be done unheard.
         self.rearrange();
@@ -1474,56 +1786,10 @@ impl StemMaster {
         let step = 1.0 / (GATE_S * self.rate);
         let k = 1.0 / (DETECTOR_S * self.rate);
         self.active = 0.0;
-        for i in 0..n {
-            // What is not a number is not audio: it is not compared, not kept in a delay line and
-            // not passed on. (The worker takes that stretch of the timeline back.)
-            let finite = left[i].is_finite() && right[i].is_finite();
-            let x = [left[i], right[i]].map(|v| if v.is_finite() { v } else { 0.0 });
-            let mut frame = [[0.0f32; 2]; STEMS];
-            for (stem, values) in frame.iter_mut().enumerate() {
-                *values = [self.stems[stem * 2 * mb + i], self.stems[(stem * 2 + 1) * mb + i]];
-            }
-            // Stems of a lent page are in only where what plays is the audio they were made
-            // from, to the bit: not on the average over some milliseconds, as for a page that
-            // was analysed here or is trusted, but for this very sample. At the first sample
-            // that is other audio there are no stems and the gate is shut, at once.
-            // One sample that happens to be the same proves nothing: only after `SAME_RUN` of
-            // them in a row is it that audio.
-            let lent = !self.proof[i].is_nan();
-            self.same = if lent && left[i] == self.proof[i] && right[i] == self.proof[mb + i] { self.same.saturating_add(1) } else { 0 };
-            let other_audio = lent && self.same < SAME_RUN;
-            if other_audio {
-                frame = [[0.0; 2]; STEMS];
-            }
-            let sum = |f: &[[f32; 2]; STEMS], c: usize| ((f[0][c] + f[1][c]) + f[2][c]) + f[3][c];
-            let present = frame.iter().flatten().any(|v| *v != 0.0);
-            if present && finite {
-                // The detector hears nothing louder than `LOUD`. The square of an absurd sample
-                // is infinite, the averages are then not numbers, and the gate would stay shut
-                // for good; bounded, it is shut as long as for any other mismatch.
-                let heard = |v: f32| v.clamp(-LOUD, LOUD);
-                let (x, stems) = (x.map(heard), [heard(sum(&frame, 0)), heard(sum(&frame, 1))]);
-                let d = [x[0] - stems[0], x[1] - stems[1]];
-                self.err += k * (d[0] * d[0] + d[1] * d[1] - self.err);
-                self.reference += k * (x[0] * x[0] + x[1] * x[1] - self.reference);
-            }
-            let matched = self.err <= MATCH * self.reference + FLOOR;
-            self.gate = match (other_audio, matched) {
-                (true, _) => 0.0,
-                (false, true) => (self.gate + step).min(1.0),
-                (false, false) => (self.gate - step).max(0.0),
-            };
-            for (stem, values) in frame.iter_mut().enumerate() {
-                for (c, value) in values.iter_mut().enumerate() {
-                    *value *= self.gate;
-                    self.stems[(stem * 2 + c) * mb + i] = *value;
-                }
-            }
-            if present {
-                self.active = self.gate;
-            }
-            self.residual[i] = x[0] - sum(&frame, 0);
-            self.residual[mb + i] = x[1] - sum(&frame, 1);
+        if !stems_in && !lent_in {
+            self.no_stems(left, right, step);
+        } else {
+            self.stem_maths(left, right, step, k);
         }
         // Averages that have decayed to nothing must not linger as denormals.
         if self.err < 1.0e-30 {
@@ -1539,17 +1805,47 @@ impl StemMaster {
         let latency = self.latency();
         let targets = self.gain_targets();
         let gate = self.gate;
+        // With no stems at these places every stem is +0 here.
+        let silent = !stems_in && !lent_in;
+        let mut rested = 0;
         for (stem, target) in targets.into_iter().take(STEMS).enumerate() {
             let own = self.chain_latency(stem);
             let (l, r) = self.stems[stem * 2 * mb..(stem * 2 + 2) * mb].split_at_mut(mb);
             let (l, r) = (&mut l[..n], &mut r[..n]);
+            // No tool runs on the stem: what goes into its padding is +0 too.
+            let bare = !self.tools.iter().any(|tool| tool.live && !tool.send && tool.stem == stem && tool.module.is_some());
+            // A silent stem with nothing on it, in no crossfade, at a settled gain that keeps +0
+            // as +0, whose lines all rest: every step below leaves it +0, and only the lines move.
+            let gain = self.gains[stem];
+            let lines = [&self.raws[stem * 2], &self.raws[stem * 2 + 1], &self.delays[stem * 2], &self.delays[stem * 2 + 1]];
+            if silent
+                && bare
+                && matches!(self.phase[stem], Phase::Steady)
+                && gain == target
+                && gain.is_finite()
+                && gain.is_sign_positive()
+                && lines.iter().all(|line| line.rests(latency))
+            {
+                self.pad[stem] = latency;
+                for line in self.raws[stem * 2..stem * 2 + 2].iter_mut().chain(&mut self.delays[stem * 2..stem * 2 + 2]) {
+                    line.rest(n);
+                }
+                self.since[stem] = self.since[stem].saturating_add(n);
+                rested += 1;
+                continue;
+            }
             // The stem as it goes into its tools, as late as the module.
             let (raw_l, raw_r) = self.raw.split_at_mut(mb);
             let (raw_l, raw_r) = (&mut raw_l[..n], &mut raw_r[..n]);
             raw_l.copy_from_slice(l);
             raw_r.copy_from_slice(r);
-            self.raws[stem * 2].process(raw_l, latency, step);
-            self.raws[stem * 2 + 1].process(raw_r, latency, step);
+            if silent {
+                self.raws[stem * 2].process_silent(raw_l, latency, step);
+                self.raws[stem * 2 + 1].process_silent(raw_r, latency, step);
+            } else {
+                self.raws[stem * 2].process(raw_l, latency, step);
+                self.raws[stem * 2 + 1].process(raw_r, latency, step);
+            }
             // How late the stem is where the next tool runs: the latency of the tools before it.
             let mut before = 0;
             for index in &self.chain {
@@ -1591,11 +1887,15 @@ impl StemMaster {
                         true
                     }
                 };
+                #[cfg(feature = "probe")]
+                let begun = Instant::now();
                 if key {
                     module.process_keyed(l, r, key_l, key_r);
                 } else {
                     module.process(l, r);
                 }
+                #[cfg(feature = "probe")]
+                probe::add(begun);
                 tool.clean = false;
                 before += module.latency();
             }
@@ -1613,8 +1913,13 @@ impl StemMaster {
             if !matches!(self.phase[stem], Phase::Leaving(_)) {
                 self.pad[stem] = latency.saturating_sub(own);
             }
-            self.delays[stem * 2].process(l, self.pad[stem], step);
-            self.delays[stem * 2 + 1].process(r, self.pad[stem], step);
+            if silent && bare {
+                self.delays[stem * 2].process_silent(l, self.pad[stem], step);
+                self.delays[stem * 2 + 1].process_silent(r, self.pad[stem], step);
+            } else {
+                self.delays[stem * 2].process(l, self.pad[stem], step);
+                self.delays[stem * 2 + 1].process(r, self.pad[stem], step);
+            }
             self.since[stem] = self.since[stem].saturating_add(n);
             self.phase[stem] = match self.phase[stem] {
                 Phase::Steady => Phase::Steady,
@@ -1652,10 +1957,16 @@ impl StemMaster {
 
         // The same order of additions as in the residual, so untouched stems cancel exactly.
         for (c, out) in [&mut *left, &mut *right].into_iter().enumerate() {
-            for (i, out) in out.iter_mut().enumerate() {
-                let s = |stem: usize| self.stems[(stem * 2 + c) * mb + i];
-                *out = (((s(0) + s(1)) + s(2)) + s(3)) + self.residual[c * mb + i];
+            let s = |stem: usize| &self.stems[(stem * 2 + c) * mb..][..n];
+            let (s0, s1, s2, s3, residual) = (s(0), s(1), s(2), s(3), &self.residual[c * mb..][..n]);
+            if rested == STEMS {
+                // The four stems are +0, and so is their sum.
+                for (out, residual) in out[..n].iter_mut().zip(residual) {
+                    *out = 0.0 + *residual;
+                }
+                continue;
             }
+            sum(&mut out[..n], s0, s1, s2, s3, residual);
         }
         // The sends: what a stem gives out, after its tools, its padding and its level, goes into
         // the send, and what the send returns is added to the sum. A send that is off is not run
@@ -1667,12 +1978,23 @@ impl StemMaster {
             let (send_l, send_r) = (&mut send_l[..n], &mut send_r[..n]);
             send_l.copy_from_slice(&self.stems[tool.stem * 2 * mb..][..n]);
             send_r.copy_from_slice(&self.stems[(tool.stem * 2 + 1) * mb..][..n]);
+            #[cfg(feature = "probe")]
+            let begun = Instant::now();
             module.process(send_l, send_r);
+            #[cfg(feature = "probe")]
+            probe::add(begun);
             tool.clean = false;
-            for i in 0..n {
-                tool.back += (to - tool.back).clamp(-step, step);
-                left[i] += send_l[i] * tool.back;
-                right[i] += send_r[i] * tool.back;
+            if tool.back == 1.0 && to == 1.0 {
+                // Settled: `to - back` is +0, so `back` stays 1.
+                for (out, send) in left[..n].iter_mut().zip(&*send_l).chain(right[..n].iter_mut().zip(&*send_r)) {
+                    *out = send_add(*out, *send * 1.0);
+                }
+            } else {
+                for i in 0..n {
+                    tool.back += (to - tool.back).clamp(-step, step);
+                    left[i] = send_add(left[i], send_l[i] * tool.back);
+                    right[i] = send_add(right[i], send_r[i] * tool.back);
+                }
             }
             // Switched off and faded out: what was still ringing in it is dropped.
             if to == 0.0 && tool.back == 0.0 {
@@ -1967,4 +2289,202 @@ pub(crate) fn checked_path(model: &model_install::Model) -> Option<PathBuf> {
 pub(crate) fn load_checked(model: &model_install::Model, path: &Path) -> Result<stems::Model, stems::Error> {
     let bytes = if installed_path(model).as_deref() == Some(path) { model_install::load_installed(model) } else { model_install::load_file(model, path) };
     stems::Model::load_bytes(&bytes.map_err(|e| stems::Error::Model(format!("{}: {e:?}", path.display())))?)
+}
+
+#[cfg(test)]
+mod delay_tests {
+    use super::Delay;
+
+    /// The delay line as it was, one sample at a time (813660a).
+    fn reference(line: &mut Delay, samples: &mut [f32], delay: usize, step: f32) {
+        let mask = line.buffer.len().wrapping_sub(1);
+        if line.buffer.is_empty() || delay > mask {
+            return;
+        }
+        match line.now {
+            Some(now) if now != delay && line.blend >= 1.0 => (line.from, line.blend, line.now) = (now, 0.0, Some(delay)),
+            Some(_) => {}
+            None => (line.blend, line.now) = (1.0, Some(delay)),
+        }
+        let now = line.now.unwrap_or(delay);
+        for sample in samples {
+            line.buffer[line.write & mask] = *sample;
+            let late = line.buffer[line.write.wrapping_sub(now) & mask];
+            *sample = if line.blend < 1.0 {
+                line.blend = (line.blend + step).min(1.0);
+                let old = line.buffer[line.write.wrapping_sub(line.from) & mask];
+                super::cross(old, late, line.blend)
+            } else {
+                late
+            };
+            line.write = line.write.wrapping_add(1);
+        }
+    }
+
+    /// Random delays, crossfades, blocks longer than the ring leaves room for, clears and
+    /// hostile values: the block form gives the per-sample form's bits and state.
+    #[test]
+    fn block_form_matches_the_per_sample_line() {
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for len in [64usize, 1 << 15] {
+            let (mut a, mut b) = (Delay { buffer: vec![0.0; len], ..Delay::default() }, Delay { buffer: vec![0.0; len], ..Delay::default() });
+            for _ in 0..3000 {
+                let n = match next() % 4 {
+                    0 => (next() % 4) as usize,
+                    1 => (next() % 70) as usize,
+                    2 => (next() % 600) as usize,
+                    _ => (next() % 5000) as usize,
+                };
+                let delay = match next() % 5 {
+                    0 => 0,
+                    1 => (next() % 8) as usize,
+                    2 => len - 1 - (next() % 3) as usize,
+                    3 => len + (next() % 3) as usize,
+                    _ => (next() % len as u64) as usize,
+                };
+                let step = [1.0 / 240.0, 0.37, 2.0, 1.0e-3][(next() % 4) as usize];
+                let x: Vec<f32> = (0..n).map(|_| match next() % 50 {
+                    0 => f32::from_bits(0x7f80_0001 | (next() as u32 & 0x803f_ffff)),
+                    1 => f32::INFINITY,
+                    2 => -0.0,
+                    3 => 1.0e-42,
+                    _ => (next() % 2001) as f32 / 1000.0 - 1.0,
+                }).collect();
+                let (mut ya, mut yb) = (x.clone(), x);
+                a.process(&mut ya, delay, step);
+                reference(&mut b, &mut yb, delay, step);
+                assert!(ya.iter().zip(&yb).all(|(p, q)| p.to_bits() == q.to_bits()), "len {len} n {n} delay {delay}");
+                assert_eq!((a.write, a.now, a.from, a.blend.to_bits()), (b.write, b.now, b.from, b.blend.to_bits()));
+                assert!(a.buffer.iter().zip(&b.buffer).all(|(p, q)| p.to_bits() == q.to_bits()));
+                if next() % 97 == 0 {
+                    a.clear();
+                    b.clear();
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod stem_maths_tests {
+    use super::StemMaster;
+    use olm_api::Module;
+
+    /// A block with no stems and no proof: `no_stems` leaves what `stem_maths` leaves, bit for
+    /// bit (gate, averages, run of the same audio, Active, stems and residual), from random states
+    /// and inputs with NaNs, infinities, -0 and huge samples.
+    #[test]
+    fn no_stems_is_the_stem_maths_of_silent_stems() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let (mut a, mut b) = (StemMaster::with_tools(Vec::new()), StemMaster::with_tools(Vec::new()));
+        for m in [&mut a, &mut b] {
+            m.prepare(48_000.0, 700);
+        }
+        for _ in 0..2000 {
+            let n = (next() % 701) as usize;
+            let x: Vec<f32> = (0..2 * n).map(|_| match next() % 40 {
+                0 => f32::from_bits(0x7f80_0001 | (next() as u32 & 0x803f_ffff)),
+                1 => f32::NEG_INFINITY,
+                2 => -0.0,
+                3 => f32::MAX,
+                4 => 1.0e-42,
+                _ => (next() % 2001) as f32 / 1000.0 - 1.0,
+            }).collect();
+            let (left, right) = x.split_at(n);
+            let gate = [0.0, 1.0, 0.5, (next() % 1000) as f32 / 999.0][(next() % 4) as usize];
+            let err = [0.0, 1.0e-12, 0.3][(next() % 3) as usize];
+            let reference = [0.0, 1.0e-12, 0.3][(next() % 3) as usize];
+            let step = [1.0 / 240.0, 0.37, 1.0e-4][(next() % 3) as usize];
+            let same = (next() % 100) as usize;
+            for m in [&mut a, &mut b] {
+                (m.gate, m.err, m.reference, m.same, m.active) = (gate, err, reference, same, 0.0);
+                m.stems.fill(0.0);
+                m.proof.fill(f32::NAN);
+                m.residual.fill(7.0);
+            }
+            a.no_stems(left, right, step);
+            b.stem_maths(left, right, step, 1.0 / 480.0);
+            let bits = |m: &StemMaster| (m.gate.to_bits(), m.err.to_bits(), m.reference.to_bits(), m.same, m.active.to_bits());
+            assert_eq!(bits(&a), bits(&b), "n {n} gate {gate} err {err} reference {reference}");
+            assert!(a.stems.iter().zip(&b.stems).all(|(p, q)| p.to_bits() == q.to_bits()));
+            assert!(a.residual.iter().zip(&b.residual).all(|(p, q)| p.to_bits() == q.to_bits()));
+        }
+    }
+}
+
+#[cfg(test)]
+mod rest_tests {
+    use super::Delay;
+
+    /// A line that rests where it can and knows its silent blocks against one that only runs
+    /// `process`: the same samples out and the same state, bit for bit, through delay changes,
+    /// crossfades, loud and silent blocks, blocks longer than the ring and clears.
+    #[test]
+    fn resting_is_processing_silence() {
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let mut rested = 0;
+        for len in [64usize, 1 << 12] {
+            let mut a = Delay { buffer: vec![0.0; len], ..Delay::default() };
+            let mut b = Delay { buffer: vec![0.0; len], ..Delay::default() };
+            let mut delay = 0;
+            for _ in 0..4000 {
+                match next() % 20 {
+                    0 => delay = (next() as usize) % (len + 2),
+                    1 => {
+                        a.clear();
+                        b.clear();
+                    }
+                    _ => {}
+                }
+                let n = match next() % 8 {
+                    0 => (next() as usize) % (2 * len + 3),
+                    _ => (next() as usize) % 300,
+                };
+                let silent = next() % 3 != 0;
+                let x: Vec<f32> = (0..n)
+                    .map(|_| match next() % 9 {
+                        _ if silent => 0.0,
+                        0 => f32::from_bits(0x7fc0_0001 | (next() as u32 & 0x803f_ffff)),
+                        1 => -0.0,
+                        2 => f32::INFINITY,
+                        3 => 1.0e-42,
+                        _ => (next() % 2001) as f32 / 1000.0 - 1.0,
+                    })
+                    .collect();
+                let step = [1.0 / 240.0, 0.31][(next() % 2) as usize];
+                let (mut ya, mut yb) = (x.clone(), x.clone());
+                if silent && a.rests(delay) {
+                    a.rest(n);
+                    rested += 1;
+                } else if silent {
+                    a.process_silent(&mut ya, delay, step);
+                } else {
+                    a.process(&mut ya, delay, step);
+                }
+                b.process(&mut yb, delay, step);
+                assert!(ya.iter().zip(&yb).all(|(p, q)| p.to_bits() == q.to_bits()), "len {len} delay {delay} n {n}");
+                assert!(a.buffer.iter().zip(&b.buffer).all(|(p, q)| p.to_bits() == q.to_bits()));
+                assert_eq!((a.write, a.now, a.from, a.blend.to_bits()), (b.write, b.now, b.from, b.blend.to_bits()));
+            }
+        }
+        assert!(rested > 1000, "rested {rested} times");
+    }
 }

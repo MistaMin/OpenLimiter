@@ -35,11 +35,13 @@
 //! [`view`] slots `GAIN` (signed, dB, positive = up).
 #![forbid(unsafe_code)]
 
-use dynamics::keyboost;
+use dynamics::{dmath, keyboost};
 use olm_api::{Kind, Meters, Module, ParamDesc};
 
-mod parts;
-use parts::{one_pole, Biquad, Delay, BoxAvg, Follower, SlideMax};
+/// The sections' building blocks, open to the tests of the module that hosts them.
+#[doc(hidden)]
+pub mod parts;
+use parts::{one_pole, Biquad, Delay, BoxAvg, Follower, SlideMax, CHUNK};
 
 /// Parameter smoothing time constant (threshold, ratio, range, floor, mix).
 pub const SMOOTH_MS: f64 = 5.0;
@@ -75,6 +77,11 @@ pub mod index {
     pub const COUNT: usize = 21;
 }
 use index as ix;
+
+/// Blocks shorter than this take the per-sample form; measured (6 bands, 192 kHz, every
+/// section on, plug-in profile): block 4 is 29,213 instructions a sample against the block
+/// form's 31,507, and the two are level at 5. The report has the table.
+const TINY: usize = 5;
 
 pub const DETECTORS: &[&str] = &["Peak", "RMS"];
 pub const KEY_SOURCES: &[&str] = &["Internal", "External"];
@@ -145,6 +152,18 @@ fn lin_to_db(v: f64) -> f64 {
     }
 }
 
+/// `lin_to_db` with the deterministic, monotonic `log10` of the owner's ruling 4: the dB of a
+/// block's largest level is then the largest of their dB, one conversion a block (ruling C: kept
+/// where it measured faster in place than the system's per-sample form, the read-out maxima).
+#[inline]
+fn lin_to_db_dmath(v: f64) -> f64 {
+    if v > 1.0e-10 {
+        20.0 * dmath::log10(v)
+    } else {
+        FLOOR_DB
+    }
+}
+
 #[inline]
 fn clean(x: f32) -> f32 {
     if x.is_finite() {
@@ -203,8 +222,9 @@ pub struct DeExpander {
     la_max: usize,
     link: f64,
 
-    hp: [Biquad; 2],
-    lp: [Biquad; 2],
+    /// Key filters, both channels in one.
+    hp: Biquad,
+    lp: Biquad,
     ms: [f64; 2],
     smax: [SlideMax; 2],
     /// Look-ahead ramp: the held level glides up over the look-ahead and arrives on the onset.
@@ -213,6 +233,8 @@ pub struct DeExpander {
     key_boost: keyboost::KeyBoost,
     auto: dynamics::auto::AutoTime,
     dl: [Delay; 2],
+    env_db: [dynamics::Kept; 2],
+    lift: [dynamics::Kept; 2],
 
     view: [f32; view::LEN],
 }
@@ -242,8 +264,8 @@ impl Default for DeExpander {
             zero: false,
             la_max: 0,
             link: 1.0,
-            hp: [Biquad::default(); 2],
-            lp: [Biquad::default(); 2],
+            hp: Biquad::default(),
+            lp: Biquad::default(),
             ms: [0.0; 2],
             smax: [SlideMax::default(), SlideMax::default()],
             ramp: [BoxAvg::default(), BoxAvg::default()],
@@ -251,6 +273,8 @@ impl Default for DeExpander {
             key_boost: keyboost::KeyBoost::default(),
             auto: dynamics::auto::AutoTime::default(),
             dl: [Delay::default(), Delay::default()],
+            env_db: Default::default(),
+            lift: Default::default(),
             view: [0.0; view::LEN],
         };
         s.update();
@@ -310,10 +334,8 @@ impl DeExpander {
         self.link = (self.f(ix::STEREO_LINK) / 100.0).clamp(0.0, 1.0);
         let hp = self.v[ix::KEY_HIGH_PASS];
         let lp = self.v[ix::KEY_LOW_PASS];
-        for c in 0..2 {
-            self.hp[c].design(true, hp as f64, sr, hp > KEY_HP_OFF_HZ * 1.001);
-            self.lp[c].design(false, lp as f64, sr, lp < KEY_LP_OFF_HZ * 0.999 && (lp as f64) < 0.45 * sr);
-        }
+        self.hp.design(true, hp as f64, sr, hp > KEY_HP_OFF_HZ * 1.001);
+        self.lp.design(false, lp as f64, sr, lp < KEY_LP_OFF_HZ * 0.999 && (lp as f64) < 0.45 * sr);
         self.key_boost.set(self.v[ix::KEY_BOOST_FREQ], self.v[ix::KEY_BOOST], self.v[ix::KEY_BOOST_Q], sr);
     }
 
@@ -360,6 +382,11 @@ impl DeExpander {
             return;
         }
         let n = left.len().min(right.len());
+        if n < TINY {
+            self.run_tiny(left, right, key, n);
+            return;
+        }
+        let n = left.len().min(right.len());
         let ext = self.choice(ix::KEY_SOURCE) == 1 && key.is_some();
         let rms_mode = self.choice(ix::DETECTOR) == DET_RMS;
         let (ksm, knee, mut att, mut rel, hold, kwin, link, la) = (self.ksm, self.knee, self.attack, self.release, self.hold, self.kwin, self.link, self.la);
@@ -367,27 +394,122 @@ impl DeExpander {
         let mut gain_max = [f64::NEG_INFINITY; 2];
         let mut gain_now = [0.0f64; 2];
         let auto = self.on(ix::AUTO_ATTACK) || self.on(ix::AUTO_RELEASE);
-        let mut det_max = [f64::NEG_INFINITY; 2];
+        // The detector read-out: the dB of the block's largest level, which is the largest of their
+        // dB (`lin_to_db_dmath` is monotonic, with its floor too).
+        let mut lev_top = [f64::NEG_INFINITY; 2];
+        for c in 0..2 {
+            self.ramp[c].begin(la + 1, n);
+            self.dl[c].begin(la, n);
+        }
 
+        // Over parts of the block: the detector stage and the level hold by blocks (each a state
+        // of its own), then the gain sample by sample (its timing may change on any sample).
+        let mut at = 0;
+        while at < n {
+            let part = (n - at).min(CHUNK);
+            let mut xs = [[0.0f32; CHUNK]; 2];
+            let mut held = [[0.0f64; CHUNK]; 2];
+            for i in at..at + part {
+                let x = [clean(left[i]), clean(right[i])];
+                (xs[0][i - at], xs[1][i - at]) = (x[0], x[1]);
+                let d = match key {
+                    Some((kl, kr)) if ext => [
+                        clean(kl.get(i).copied().unwrap_or(0.0)) as f64,
+                        clean(kr.get(i).copied().unwrap_or(0.0)) as f64,
+                    ],
+                    _ => [x[0] as f64, x[1] as f64],
+                };
+
+                let keyed = self.lp.run(self.hp.run(d));
+                for c in 0..2 {
+                    let k = self.key_boost.run(c, keyed[c]);
+                    let lev = if rms_mode {
+                        self.ms[c] += (k * k - self.ms[c]) * kwin;
+                        if self.ms[c] < 1.0e-30 {
+                            self.ms[c] = 0.0;
+                        }
+                        self.ms[c].sqrt()
+                    } else {
+                        k.abs()
+                    };
+                    lev_top[c] = lev_top[c].max(lev);
+                    held[c][i - at] = lev;
+                }
+            }
+            for (c, held) in held.iter_mut().enumerate() {
+                self.smax[c].push_block(&mut held[..part], la + 1);
+                for held in &mut held[..part] {
+                    *held = self.ramp[c].push(*held, la + 1);
+                }
+            }
+            for i in at..at + part {
+                let thr = self.thr.step(ksm);
+                let slope = self.slope.step(ksm);
+                let range = self.range.step(ksm);
+                let floor = self.floor.step(ksm);
+                let mix = self.mix.step(ksm);
+                let x = [xs[0][i - at], xs[1][i - at]];
+                let mut e = [0.0f64; 2];
+                for (c, e) in e.iter_mut().enumerate() {
+                    *e = self.env_db[c].of(self.fol[c].step(held[c][i - at], att, rel, hold), lin_to_db);
+                }
+                let emax = e[0].max(e[1]);
+                let mut g = [1.0f32; 2];
+                for c in 0..2 {
+                    let lev = e[c] + link * (emax - e[c]);
+                    let gd = curve(lev, thr, slope, knee, range, floor);
+                    gain_max[c] = gain_max[c].max(gd);
+                    gain_now[c] = gd;
+                    g[c] = (1.0 + mix * (self.lift[c].of(gd, db_to_lin) - 1.0)) as f32;
+                }
+                left[i] = self.dl[0].push(x[0], la) * g[0];
+                right[i] = self.dl[1].push(x[1], la) * g[1];
+                if auto && self.auto.push(gain_now[0].max(gain_now[1])) {
+                    self.timing();
+                    (att, rel) = (self.attack, self.release);
+                }
+            }
+            at += part;
+        }
+
+        if n > 0 {
+            let det_max = lev_top.map(lin_to_db_dmath);
+            for c in 0..2 {
+                self.view[view::GAIN + c] = gain_max[c] as f32;
+                self.view[view::DETECTOR + c] = det_max[c] as f32;
+                self.view[view::ENVELOPE + c] = lin_to_db(self.fol[c].level()) as f32;
+            }
+            self.view[view::THRESHOLD] = self.thr.v as f32;
+            self.view[view::FLOOR] = self.floor.v as f32;
+            self.view[view::KEYED] = if ext { 1.0 } else { 0.0 };
+        }
+    }
+
+    /// The per-sample form, for blocks under `TINY`: the same operations in the same order, without
+    /// the staged buffers a whole chunk would fill.
+    fn run_tiny(&mut self, left: &mut [f32], right: &mut [f32], key: Option<(&[f32], &[f32])>, n: usize) {
+        let ext = self.choice(ix::KEY_SOURCE) == 1 && key.is_some();
+        let rms_mode = self.choice(ix::DETECTOR) == DET_RMS;
+        let (ksm, knee, mut att, mut rel, hold, kwin, link, la) = (self.ksm, self.knee, self.attack, self.release, self.hold, self.kwin, self.link, self.la);
+        let mut gain_max = [f64::NEG_INFINITY; 2];
+        let mut gain_now = [0.0f64; 2];
+        let auto = self.on(ix::AUTO_ATTACK) || self.on(ix::AUTO_RELEASE);
+        let mut lev_top = [f64::NEG_INFINITY; 2];
         for i in 0..n {
             let thr = self.thr.step(ksm);
             let slope = self.slope.step(ksm);
             let range = self.range.step(ksm);
             let floor = self.floor.step(ksm);
             let mix = self.mix.step(ksm);
-
             let x = [clean(left[i]), clean(right[i])];
             let d = match key {
-                Some((kl, kr)) if ext => [
-                    clean(kl.get(i).copied().unwrap_or(0.0)) as f64,
-                    clean(kr.get(i).copied().unwrap_or(0.0)) as f64,
-                ],
+                Some((kl, kr)) if ext => [clean(kl.get(i).copied().unwrap_or(0.0)) as f64, clean(kr.get(i).copied().unwrap_or(0.0)) as f64],
                 _ => [x[0] as f64, x[1] as f64],
             };
-
+            let keyed = self.lp.run(self.hp.run(d));
             let mut e = [0.0f64; 2];
             for c in 0..2 {
-                let k = self.key_boost.run(c, self.lp[c].run(self.hp[c].run(d[c])));
+                let k = self.key_boost.run(c, keyed[c]);
                 let lev = if rms_mode {
                     self.ms[c] += (k * k - self.ms[c]) * kwin;
                     if self.ms[c] < 1.0e-30 {
@@ -397,9 +519,9 @@ impl DeExpander {
                 } else {
                     k.abs()
                 };
-                det_max[c] = det_max[c].max(lin_to_db(lev));
+                lev_top[c] = lev_top[c].max(lev);
                 let held = self.ramp[c].push(self.smax[c].push(lev, la + 1), la + 1);
-                e[c] = lin_to_db(self.fol[c].step(held, att, rel, hold));
+                e[c] = self.env_db[c].of(self.fol[c].step(held, att, rel, hold), lin_to_db);
             }
             let emax = e[0].max(e[1]);
             let mut g = [1.0f32; 2];
@@ -408,7 +530,7 @@ impl DeExpander {
                 let gd = curve(lev, thr, slope, knee, range, floor);
                 gain_max[c] = gain_max[c].max(gd);
                 gain_now[c] = gd;
-                g[c] = (1.0 + mix * (db_to_lin(gd) - 1.0)) as f32;
+                g[c] = (1.0 + mix * (self.lift[c].of(gd, db_to_lin) - 1.0)) as f32;
             }
             left[i] = self.dl[0].push(x[0], la) * g[0];
             right[i] = self.dl[1].push(x[1], la) * g[1];
@@ -417,8 +539,8 @@ impl DeExpander {
                 (att, rel) = (self.attack, self.release);
             }
         }
-
         if n > 0 {
+            let det_max = lev_top.map(lin_to_db_dmath);
             for c in 0..2 {
                 self.view[view::GAIN + c] = gain_max[c] as f32;
                 self.view[view::DETECTOR + c] = det_max[c] as f32;
@@ -452,9 +574,9 @@ impl Module for DeExpander {
     }
 
     fn reset(&mut self) {
+        self.hp.clear();
+        self.lp.clear();
         for c in 0..2 {
-            self.hp[c].clear();
-            self.lp[c].clear();
             self.key_boost.clear();
             self.ms[c] = 0.0;
             self.smax[c].clear();

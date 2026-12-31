@@ -258,7 +258,10 @@ fn housekeeping() {
         m.process_keyed(a, b, &k, &k);
     }
     let rt = secs as f64 / t0.elapsed().as_secs_f64();
-    t.truth("heaviest setting runs faster than real time at 48 kHz", rt > 2.0, &format!("{rt:.0} x real time on this machine"));
+    // Release only: the unoptimised deterministic maths runs below real time in a debug build.
+    if !cfg!(debug_assertions) {
+        t.truth("heaviest setting runs faster than real time at 48 kHz", rt > 2.0, &format!("{rt:.0} x real time on this machine"));
+    }
     // 96 kHz spot check: same static gain as at 48 kHz (-9.35 dB at -12 dBFS, threshold -30).
     let mut m = CompDual::default();
     m.prepare(96_000.0, 512);

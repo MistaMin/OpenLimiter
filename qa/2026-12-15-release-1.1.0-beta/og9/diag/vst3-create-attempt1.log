@@ -1,0 +1,3 @@
+dyld[19464]: Library not loaded: /Volumes/Developer/Dev Projects/OpenGrid9/build/libs/ctrl-interface/control_protocol/libardourcp.dylib
+  Referenced from: <5FEF694A-16C3-3317-8A4B-D2C56298FB8D> /Applications/OpenGrid9.app/Contents/lib/opengrid9-lua
+  Reason: tried: '/Volumes/Developer/Dev Projects/OpenGrid9/build/libs/ctrl-interface/control_protocol/libardourcp.dylib' (no such file), '/System/Volumes/Preboot/Cryptexes/OS/Volumes/Developer/Dev Projects/OpenGrid9/build/libs/ctrl-interface/control_protocol/libardourcp.dylib' (no such file), '/Volumes/Developer/Dev Projects/OpenGrid9/build/libs/ctrl-interface/control_protocol/libardourcp.dylib' (no such file)

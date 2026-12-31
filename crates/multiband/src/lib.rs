@@ -1,10 +1,17 @@
+#![deny(unsafe_code)]
+
 pub mod crossover;
+mod fft;
+mod fft_ref;
 pub mod linear;
 mod params;
 mod told;
 #[cfg(test)]
 #[path = "tests/told_sequences.rs"]
 mod told_sequences;
+#[cfg(test)]
+#[path = "tests/takeover_parts.rs"]
+mod takeover_parts;
 
 use crossover::{Crossover, Slope};
 use dyn_decompress::Decompressor;
@@ -12,6 +19,13 @@ use dyn_deexpand::DeExpander;
 use linear::LinearCrossover;
 use olm_api::{Kind, Meters, Module, ParamDesc};
 use std::any::Any;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+/// A name for a crossover state no path has had before (see `Path::xo_tag`).
+fn fresh_tag() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Relaxed)
+}
 
 pub use crossover::{MAX_BANDS, MAX_SPLITS};
 pub use params::*;
@@ -133,60 +147,189 @@ const SETTLE_MS: f32 = 5.0;
 /// Paths: one that sounds, one that fades in, and one for a switch asked for during that fade.
 const PATHS: usize = 3;
 
+/// The module's delay line (open to its tests). `clear` leaves the ring as it is and forgets what
+/// it holds: the slots not stored since read as 0, so a clear costs the same at every length.
+#[doc(hidden)]
 #[derive(Default)]
-struct Delay {
+pub struct Delay {
     buf: Vec<f32>,
     pos: usize,
+    /// Samples stored since the last `clear`, up to the ring's length: the slots just behind `pos`.
+    valid: usize,
 }
 
 impl Delay {
-    fn alloc(&mut self, len: usize) {
+    pub fn alloc(&mut self, len: usize) {
         self.buf = vec![0.0; len.max(1)];
         self.pos = 0;
+        self.valid = 0;
     }
 
-    fn clear(&mut self) {
-        self.buf.fill(0.0);
+    pub fn clear(&mut self) {
+        self.valid = 0;
     }
 
     #[inline]
-    fn push(&mut self, x: f32, delay: usize) -> f32 {
+    pub fn push(&mut self, x: f32, delay: usize) -> f32 {
         let n = self.buf.len();
         if n == 0 || delay == 0 {
             return x;
         }
+        let delay = delay.min(n - 1);
         self.buf[self.pos] = x;
-        let out = self.buf[(self.pos + n - delay.min(n - 1)) % n];
+        let out = if delay > self.valid { 0.0 } else { self.buf[(self.pos + n - delay) % n] };
         self.pos = (self.pos + 1) % n;
+        self.valid = (self.valid + 1).min(n);
         out
     }
 
-    /// Takes over `other`'s contents when both have the same length. Never allocates.
-    fn copy_from(&mut self, other: &Delay) {
-        if self.buf.len() == other.buf.len() {
-            self.buf.copy_from_slice(&other.buf);
+    /// Takes over `other`'s contents when both have the same length: what it has stored, the rest
+    /// reads as 0 in both. Never allocates.
+    pub fn copy_from(&mut self, other: &Delay) {
+        let n = self.buf.len();
+        if n == other.buf.len() && n > 0 {
+            let (start, end) = ((other.pos + n - other.valid) % n, other.pos);
+            if other.valid == n {
+                self.buf.copy_from_slice(&other.buf);
+            } else if start <= end {
+                self.buf[start..end].copy_from_slice(&other.buf[start..end]);
+            } else {
+                self.buf[start..].copy_from_slice(&other.buf[start..]);
+                self.buf[..end].copy_from_slice(&other.buf[..end]);
+            }
             self.pos = other.pos;
+            self.valid = other.valid;
         }
     }
 
     /// Keeps `x` without reading: for a line that is read with `past`.
     #[inline]
-    fn keep(&mut self, x: f32) {
+    pub fn keep(&mut self, x: f32) {
         if let Some(slot) = self.buf.get_mut(self.pos) {
             *slot = x;
             self.pos = (self.pos + 1) % self.buf.len();
+            self.valid = (self.valid + 1).min(self.buf.len());
         }
     }
 
     /// The sample kept `back` samples ago: 1 is the newest.
     #[inline]
-    fn past(&self, back: usize) -> f32 {
+    pub fn past(&self, back: usize) -> f32 {
         let n = self.buf.len();
         if n == 0 {
             return 0.0;
         }
-        self.buf[(self.pos + n - back.min(n)) % n]
+        // Slot `pos` holds the oldest sample: `back` 0 reads it, as the ring's length does.
+        let back = match back.min(n) {
+            0 => n,
+            back => back,
+        };
+        if back > self.valid { 0.0 } else { self.buf[(self.pos + n - back) % n] }
     }
+
+    /// `push` for every sample of `x` in turn, in place, without a division a sample: the read
+    /// and the write position each run to the ring's end at most once a turn.
+    pub fn push_block(&mut self, x: &mut [f32], delay: usize) {
+        let n = self.buf.len();
+        if n == 0 || delay == 0 {
+            return;
+        }
+        let delay = delay.min(n - 1);
+        let mut read = (self.pos + n - delay) % n;
+        if self.valid < n {
+            // Push `i` reads the slot `delay - i` behind `pos`: not stored since `clear` while
+            // that is more than `valid`. Those slots read as 0.
+            for i in 0..delay.saturating_sub(self.valid).min(x.len()) {
+                self.buf[(read + i) % n] = 0.0;
+            }
+            self.valid = (self.valid + x.len()).min(n);
+        }
+        let mut write = self.pos;
+        let mut at = 0;
+        while at < x.len() {
+            let run = (x.len() - at).min(n - read).min(n - write);
+            for (k, value) in x[at..at + run].iter_mut().enumerate() {
+                self.buf[write + k] = *value;
+                *value = self.buf[read + k];
+            }
+            at += run;
+            read = if read + run == n { 0 } else { read + run };
+            write = if write + run == n { 0 } else { write + run };
+        }
+        self.pos = write;
+    }
+
+    /// `keep` for every sample of `x` in turn: at most two copies.
+    pub fn keep_block(&mut self, x: &[f32]) {
+        let n = self.buf.len();
+        if n == 0 {
+            return;
+        }
+        // Of more than a ring of samples only the last ring stays.
+        let skip = x.len().saturating_sub(n);
+        let kept = &x[skip..];
+        let start = (self.pos + skip % n) % n;
+        let first = (n - start).min(kept.len());
+        self.buf[start..start + first].copy_from_slice(&kept[..first]);
+        self.buf[..kept.len() - first].copy_from_slice(&kept[first..]);
+        self.pos = (start + kept.len()) % n;
+        self.valid = (self.valid + x.len()).min(n);
+    }
+
+    /// `push` for every sample of `x` in turn when nobody needs what it returns.
+    pub fn store_block(&mut self, x: &[f32], delay: usize) {
+        if delay != 0 {
+            self.keep_block(x);
+        }
+    }
+
+    /// `out[i] = past(back - i)`: a stretch of the line, oldest first.
+    pub fn past_block(&self, back: usize, out: &mut [f32]) {
+        let n = self.buf.len();
+        if out.len() > back || back > self.valid || n == 0 {
+            // Past the ring's ends or into what `clear` forgot: sample by sample.
+            for (i, value) in out.iter_mut().enumerate() {
+                *value = self.past(back.saturating_sub(i));
+            }
+            return;
+        }
+        let start = (self.pos + n - back) % n;
+        let first = (n - start).min(out.len());
+        let rest = out.len() - first;
+        out[..first].copy_from_slice(&self.buf[start..start + first]);
+        out[first..].copy_from_slice(&self.buf[..rest]);
+    }
+}
+
+/// The largest magnitude in `x`, from 0. A maximum does not depend on the order it is taken in
+/// (a NaN is passed over at every step, as `f32::max` does), so eight run side by side.
+fn peak_of(x: &[f32]) -> f32 {
+    let mut lanes = [0.0f32; 8];
+    let (chunks, rest) = x.as_chunks::<8>();
+    for chunk in chunks {
+        for (lane, value) in lanes.iter_mut().zip(chunk) {
+            *lane = lane.max(value.abs());
+        }
+    }
+    let mut peak = 0.0f32;
+    for lane in lanes {
+        peak = peak.max(lane);
+    }
+    for value in rest {
+        peak = peak.max(value.abs());
+    }
+    peak
+}
+
+/// A ring indexed by sample time takes the block that starts at slot `at`: at most two copies.
+fn write_ring(ring: &mut [f32], at: usize, block: &[f32]) {
+    let len = ring.len();
+    let skip = block.len().saturating_sub(len);
+    let kept = &block[skip..];
+    let start = (at + skip % len) % len;
+    let first = (len - start).min(kept.len());
+    ring[start..start + first].copy_from_slice(&kept[..first]);
+    ring[..kept.len() - first].copy_from_slice(&kept[first..]);
 }
 
 struct Section {
@@ -241,6 +384,11 @@ impl BandState {
 /// its own state.
 struct Path {
     crossover: Crossover,
+    /// Names the state of `crossover`: paths with the same tag hold the same state, bit for bit.
+    /// Every path takes every parameter and every path that runs takes the same input, so a tag
+    /// changes only where the state does in one path alone (`prepare`, `reset`, a new band count
+    /// or slope) or in a split; `follow` takes the tag with the state.
+    xo_tag: u64,
     /// The linear-phase crossover, when it takes the place of `crossover` (`set_linear_phase`).
     linear: Option<Box<LinearCrossover>>,
     /// The key from outside as it came, kept as long as the linear-phase split and a band's
@@ -279,6 +427,13 @@ struct Scratch {
     sec_dry: [Vec<f32>; 2],
     key: [Vec<f32>; 2],
     section_view: [f32; 16],
+    /// A split kept for the paths after the one that made it in the block (`Path::run`): the
+    /// tag of the state it was made from (0: none), the tag after it, the state after it, bands.
+    xo_from: u64,
+    xo_to: u64,
+    xo: Crossover,
+    xo_l: [Vec<f32>; MAX_BANDS],
+    xo_r: [Vec<f32>; MAX_BANDS],
 }
 
 pub struct Multiband {
@@ -389,6 +544,7 @@ impl Path {
     fn new() -> Self {
         Self {
             crossover: Crossover::default(),
+            xo_tag: fresh_tag(),
             linear: None,
             key: Default::default(),
             keyed: false,
@@ -485,6 +641,7 @@ impl Path {
     fn prepare(&mut self, sample_rate: f32, max_block: usize) {
         let dry_len = max_latency_samples(sample_rate) + 2;
         self.crossover.prepare(sample_rate);
+        self.xo_tag = fresh_tag();
         if let Some(linear) = &mut self.linear {
             linear.prepare(sample_rate);
             linear.set_topology(self.bands_active, self.slope_active);
@@ -511,6 +668,7 @@ impl Path {
 
     fn reset(&mut self) {
         self.crossover.reset();
+        self.xo_tag = fresh_tag();
         if let Some(linear) = &mut self.linear {
             linear.reset();
         }
@@ -538,6 +696,7 @@ impl Path {
     fn follow(&mut self, from: &Path, bands: usize, slope: Slope) {
         (self.zero, self.bands_active, self.slope_active) = (from.zero, from.bands_active, from.slope_active);
         self.crossover = from.crossover.clone();
+        self.xo_tag = from.xo_tag;
         if let (Some(linear), Some(from)) = (&mut self.linear, &from.linear) {
             linear.follow(from, bands, slope);
         }
@@ -560,7 +719,13 @@ impl Path {
         self.keyed = from.keyed;
         for (band, from) in self.bands.iter_mut().zip(&from.bands).take(self.bands_active) {
             for (section, from) in band.sections.iter_mut().zip(&from.sections) {
-                adopt_state(&mut *section.module, &*from.module);
+                if !section.on && section.fade <= 0.0 {
+                    // Off and faded out: `run` resets the module before it works again, which
+                    // clears all it would take over here but the timing a reset keeps.
+                    adopt_timing(&mut *section.module, &*from.module);
+                } else {
+                    adopt_state(&mut *section.module, &*from.module);
+                }
             }
         }
         adopt_state(&mut *self.limiter.module, &*from.limiter.module);
@@ -571,6 +736,9 @@ impl Path {
         self.bands_active = bands;
         self.slope_active = slope;
         self.age = 0;
+        if (self.crossover.bands(), self.crossover.slope()) != (self.bands_active.clamp(1, MAX_BANDS), self.slope_active) {
+            self.xo_tag = fresh_tag();
+        }
         self.crossover.set_topology(self.bands_active, self.slope_active);
         if let Some(linear) = &mut self.linear {
             linear.set_topology(self.bands_active, self.slope_active);
@@ -607,15 +775,10 @@ impl Path {
         if len == 0 {
             return;
         }
-        let mut at = (now % len as u64) as usize;
-        for i in 0..n {
-            self.hist[0][at] = self.out[0][i];
-            self.hist[1][at] = self.out[1][i];
-            at += 1;
-            if at == len {
-                at = 0;
-            }
-        }
+        let at = (now % len as u64) as usize;
+        let [hist_left, hist_right] = &mut self.hist;
+        write_ring(hist_left, at, &self.out[0][..n]);
+        write_ring(hist_right, at, &self.out[1][..n]);
         self.written = now + n as u64;
     }
 
@@ -652,6 +815,8 @@ impl Path {
 
     /// Splits, processes and sums `left`/`right` into `out`, through the master limiter.
     #[allow(clippy::too_many_arguments)]
+    /// `share`: a path that runs after this one in the block has the same crossover state, so
+    /// the split is kept for it in `scratch`.
     fn run(
         &mut self,
         left: &[f32],
@@ -661,13 +826,36 @@ impl Path {
         view: &mut [f32; view::LEN],
         smooth: f32,
         step: f32,
+        share: bool,
     ) {
         let n = left.len();
         self.age = self.age.saturating_add(n);
 
+        let active = self.bands_active;
         match &mut self.linear {
             Some(linear) => linear.split_block(left, right, &mut scratch.band_l, &mut scratch.band_r),
-            None => self.crossover.split_block_no_ref(left, right, &mut scratch.band_l, &mut scratch.band_r),
+            // A path before this one in the block split the same state from the same input.
+            None if scratch.xo_from == self.xo_tag => {
+                for band in 0..active {
+                    scratch.band_l[band][..n].copy_from_slice(&scratch.xo_l[band][..n]);
+                    scratch.band_r[band][..n].copy_from_slice(&scratch.xo_r[band][..n]);
+                }
+                self.crossover.clone_from(&scratch.xo);
+                self.xo_tag = scratch.xo_to;
+            }
+            None => {
+                self.crossover.split_block_no_ref(left, right, &mut scratch.band_l, &mut scratch.band_r);
+                let tag = fresh_tag();
+                if share {
+                    for band in 0..active {
+                        scratch.xo_l[band][..n].copy_from_slice(&scratch.band_l[band][..n]);
+                        scratch.xo_r[band][..n].copy_from_slice(&scratch.band_r[band][..n]);
+                    }
+                    scratch.xo.clone_from(&self.crossover);
+                    (scratch.xo_from, scratch.xo_to) = (self.xo_tag, tag);
+                }
+                self.xo_tag = tag;
+            }
         }
         // The bands of the linear-phase split are late by its delay, and a band is later still
         // behind each of its sections. A key from outside is kept, so that every section can be
@@ -676,10 +864,9 @@ impl Path {
         let split = self.linear.as_ref().map(|linear| linear.latency());
         match (split, key) {
             (Some(_), Some([key_left, key_right])) => {
-                for (x, y) in key_left.iter().zip(key_right) {
-                    self.key[0].keep(*x);
-                    self.key[1].keep(*y);
-                }
+                let kept = key_left.len().min(key_right.len());
+                self.key[0].keep_block(&key_left[..kept]);
+                self.key[1].keep_block(&key_right[..kept]);
                 self.keyed = true;
             }
             // The key stopped: what the lines hold must not be played into a later one.
@@ -693,7 +880,6 @@ impl Path {
         sum_l.fill(0.0);
         sum_r.fill(0.0);
 
-        let active = self.bands_active;
         let any_solo = (0..active).any(|band| self.bands[band].solo);
 
         for band_index in 0..MAX_BANDS {
@@ -708,8 +894,6 @@ impl Path {
             let align_d = max_band_lat.saturating_sub(band_lat);
             let band_left = &mut scratch.band_l[band_index][..n];
             let band_right = &mut scratch.band_r[band_index][..n];
-            scratch.band_dry_l[..n].copy_from_slice(band_left);
-            scratch.band_dry_r[..n].copy_from_slice(band_right);
 
             let band = &mut self.bands[band_index];
             let aud_target = if any_solo {
@@ -722,6 +906,17 @@ impl Path {
 
             let mut net_gain_db = 0.0f32;
             let skip_chain = band.bypass && band.bypass_fade >= 1.0;
+            // Nothing of the band glides or fades in this block: its gain, its solo and mute
+            // level and its bypass are where they are going, and the bypass is off. Then the
+            // samples below add 0 to each of them, and the dry line is only stored.
+            let settled = !band.bypass && band.bypass_fade == 0.0 && band.gain == band.gain_target && band.aud == aud_target;
+            if settled {
+                band.dry_band[0].store_block(band_left, max_band_lat);
+                band.dry_band[1].store_block(band_right, max_band_lat);
+            } else {
+                scratch.band_dry_l[..n].copy_from_slice(band_left);
+                scratch.band_dry_r[..n].copy_from_slice(band_right);
+            }
             if skip_chain {
                 for section in 0..BAND_SECTIONS {
                     Multiband::band_section_view(view, band_index, section, [0.0; 2], [-200.0; 2], false);
@@ -742,10 +937,8 @@ impl Path {
                     let here = before;
                     before += latency;
                     if !section.on && section.fade <= 0.0 {
-                        for i in 0..n {
-                            band_left[i] = section.dry[0].push(band_left[i], latency);
-                            band_right[i] = section.dry[1].push(band_right[i], latency);
-                        }
+                        section.dry[0].push_block(band_left, latency);
+                        section.dry[1].push_block(band_right, latency);
                         Multiband::band_section_view(view, band_index, section_index, [0.0; 2], [-200.0; 2], false);
                         continue;
                     }
@@ -759,24 +952,29 @@ impl Path {
                             // Block sample `i` was kept `n - i` samples ago.
                             let back = n + split + here;
                             let [late_left, late_right] = &mut scratch.key;
-                            for (i, (x, y)) in late_left[..n].iter_mut().zip(late_right[..n].iter_mut()).enumerate() {
-                                (*x, *y) = (self.key[0].past(back - i), self.key[1].past(back - i));
-                            }
+                            self.key[0].past_block(back, &mut late_left[..n]);
+                            self.key[1].past_block(back, &mut late_right[..n]);
                             section.module.process_keyed(band_left, band_right, &late_left[..n], &late_right[..n]);
                         }
                         (Some([key_left, key_right]), None) => section.module.process_keyed(band_left, band_right, key_left, key_right),
                         (None, _) => section.module.process_keyed(band_left, band_right, &scratch.sec_dry[0][..n], &scratch.sec_dry[1][..n]),
                     }
                     let target = if section.on { 1.0 } else { 0.0 };
-                    for i in 0..n {
-                        let dry_left = section.dry[0].push(scratch.sec_dry[0][i], latency);
-                        let dry_right = section.dry[1].push(scratch.sec_dry[1][i], latency);
-                        if section.fade != target {
-                            section.fade = if section.fade < target { (section.fade + step).min(1.0) } else { (section.fade - step).max(0.0) };
-                        }
-                        if section.fade < 1.0 {
-                            band_left[i] = dry_left + (band_left[i] - dry_left) * section.fade;
-                            band_right[i] = dry_right + (band_right[i] - dry_right) * section.fade;
+                    if section.on && section.fade == 1.0 {
+                        // Fully in: the fade stays and blends nothing; the dry line is only stored.
+                        section.dry[0].store_block(&scratch.sec_dry[0][..n], latency);
+                        section.dry[1].store_block(&scratch.sec_dry[1][..n], latency);
+                    } else {
+                        for i in 0..n {
+                            let dry_left = section.dry[0].push(scratch.sec_dry[0][i], latency);
+                            let dry_right = section.dry[1].push(scratch.sec_dry[1][i], latency);
+                            if section.fade != target {
+                                section.fade = if section.fade < target { (section.fade + step).min(1.0) } else { (section.fade - step).max(0.0) };
+                            }
+                            if section.fade < 1.0 {
+                                band_left[i] = dry_left + (band_left[i] - dry_left) * section.fade;
+                                band_right[i] = dry_right + (band_right[i] - dry_right) * section.fade;
+                            }
                         }
                     }
                     let got = section.module.view(&mut scratch.section_view);
@@ -795,7 +993,19 @@ impl Path {
 
             let bypass_target = if band.bypass { 1.0 } else { 0.0 };
             let mut band_peak = 0.0f32;
-            for i in 0..n {
+            if settled {
+                band.align[0].push_block(band_left, align_d);
+                band.align[1].push_block(band_right, align_d);
+                let (gain, aud) = (band.gain, band.aud);
+                for (right, (band_channel, sum)) in [(&mut *band_left, &mut *sum_l), (&mut *band_right, &mut *sum_r)].into_iter().enumerate() {
+                    for (value, sum) in band_channel.iter_mut().zip(sum.iter_mut()) {
+                        *value = *value * gain * aud;
+                        *sum = band_add(*sum, *value, right == 1);
+                    }
+                }
+                band_peak = peak_of(band_left).max(peak_of(band_right));
+            }
+            for i in 0..if settled { 0 } else { n } {
                 let dry_left = band.dry_band[0].push(scratch.band_dry_l[i], max_band_lat);
                 let dry_right = band.dry_band[1].push(scratch.band_dry_r[i], max_band_lat);
                 band.gain += (band.gain_target - band.gain) * smooth;
@@ -824,8 +1034,8 @@ impl Path {
                 let out_left = wet_left * band.aud;
                 let out_right = wet_right * band.aud;
                 band_peak = band_peak.max(out_left.abs()).max(out_right.abs());
-                sum_l[i] += out_left;
-                sum_r[i] += out_right;
+                sum_l[i] = band_add(sum_l[i], out_left, false);
+                sum_r[i] = band_add(sum_r[i], out_right, true);
             }
             Multiband::band_summary_view(view, band_index, if skip_chain { 0.0 } else { net_gain_db }, lin_to_db(band_peak));
         }
@@ -836,10 +1046,8 @@ impl Path {
             let section = &mut self.limiter;
             let latency = section.module.latency();
             if !section.on && section.fade <= 0.0 {
-                for i in 0..n {
-                    left[i] = section.dry[0].push(left[i], latency);
-                    right[i] = section.dry[1].push(right[i], latency);
-                }
+                section.dry[0].push_block(left, latency);
+                section.dry[1].push_block(right, latency);
                 Multiband::limiter_view(view, [0.0; 2], [-200.0; 2], false);
             } else {
                 if section.on && section.fade <= 0.0 {
@@ -849,15 +1057,20 @@ impl Path {
                 scratch.sec_dry[1][..n].copy_from_slice(right);
                 section.module.process_keyed(left, right, &scratch.sec_dry[0][..n], &scratch.sec_dry[1][..n]);
                 let target = if section.on { 1.0 } else { 0.0 };
-                for i in 0..n {
-                    let dry_left = section.dry[0].push(scratch.sec_dry[0][i], latency);
-                    let dry_right = section.dry[1].push(scratch.sec_dry[1][i], latency);
-                    if section.fade != target {
-                        section.fade = if section.fade < target { (section.fade + step).min(1.0) } else { (section.fade - step).max(0.0) };
-                    }
-                    if section.fade < 1.0 {
-                        left[i] = dry_left + (left[i] - dry_left) * section.fade;
-                        right[i] = dry_right + (right[i] - dry_right) * section.fade;
+                if section.on && section.fade == 1.0 {
+                    section.dry[0].store_block(&scratch.sec_dry[0][..n], latency);
+                    section.dry[1].store_block(&scratch.sec_dry[1][..n], latency);
+                } else {
+                    for i in 0..n {
+                        let dry_left = section.dry[0].push(scratch.sec_dry[0][i], latency);
+                        let dry_right = section.dry[1].push(scratch.sec_dry[1][i], latency);
+                        if section.fade != target {
+                            section.fade = if section.fade < target { (section.fade + step).min(1.0) } else { (section.fade - step).max(0.0) };
+                        }
+                        if section.fade < 1.0 {
+                            left[i] = dry_left + (left[i] - dry_left) * section.fade;
+                            right[i] = dry_right + (right[i] - dry_right) * section.fade;
+                        }
                     }
                 }
                 let got = section.module.view(&mut scratch.section_view);
@@ -870,6 +1083,27 @@ impl Path {
                 Multiband::limiter_view(view, gain, detector, true);
             }
         }
+    }
+}
+
+/// `sum + band`, keeping the NaN 5334247's release build keeps where both are NaN. Which of two
+/// NaNs an addition keeps is the compiler's choice for each form of the code, so it is chosen
+/// here outright, in every loop. 5334247's assembly, both profiles:
+/// - x86_64: `addss [sum], band` on both channels, the band's NaN;
+/// - aarch64: `fadd sum, band` on the left (the sum's NaN), `fadd band, sum` on the right (the
+///   band's NaN).
+///
+/// Every NaN here is quiet (the sum starts at 0, the band is a product), so the one kept comes out
+/// as it is. Other targets: the plain addition.
+#[inline(always)]
+fn band_add(sum: f32, band: f32, right: bool) -> f32 {
+    let s = sum + band;
+    if cfg!(target_arch = "x86_64") || (cfg!(target_arch = "aarch64") && right) {
+        if band.is_nan() { band } else { s }
+    } else if cfg!(target_arch = "aarch64") && sum.is_nan() {
+        sum
+    } else {
+        s
     }
 }
 
@@ -972,6 +1206,27 @@ impl Multiband {
         self.apply_wanted();
     }
 
+    /// The gates' and compressors' level holds share pages across the paths and the early box
+    /// (`SlideMax::link`): a takeover's `warm_from` then shares the window instead of copying it.
+    /// Main thread only (it allocates).
+    fn link_pages(&mut self) {
+        for band in 0..MAX_BANDS {
+            for section in 0..BAND_SECTIONS {
+                let (mut gates, mut compressors) = (Vec::new(), Vec::new());
+                for path in self.paths.iter_mut().chain(std::iter::once(&mut self.early)) {
+                    let module = path.bands[band].sections[section].module.as_any_mut();
+                    if module.is::<dynamics::Gate>() {
+                        gates.extend(module.downcast_mut::<dynamics::Gate>());
+                    } else {
+                        compressors.extend(module.downcast_mut::<dynamics::Compressor>());
+                    }
+                }
+                dynamics::Gate::link_pages(&mut gates);
+                dynamics::Compressor::link_pages(&mut compressors);
+            }
+        }
+    }
+
     fn band_section_view(data: &mut [f32; view::LEN], band: usize, section: usize, gain: [f32; 2], level: [f32; 2], active: bool) {
         let offset = view::section(band, section);
         data[offset + view::GAIN] = gain[0];
@@ -1007,25 +1262,30 @@ impl Multiband {
         }
 
         let mut peak_in = [0.0f32; 2];
-        for i in 0..n {
-            self.in_gain += (self.in_gain_target - self.in_gain) * self.smooth;
-            left[i] *= self.in_gain;
-            right[i] *= self.in_gain;
-            peak_in[0] = peak_in[0].max(left[i].abs());
-            peak_in[1] = peak_in[1].max(right[i].abs());
+        if self.in_gain == self.in_gain_target {
+            // The gain is where it is going: every sample adds 0 to it.
+            let gain = self.in_gain;
+            for (channel, peak) in [&mut *left, &mut *right].into_iter().zip(&mut peak_in) {
+                for value in channel.iter_mut() {
+                    *value *= gain;
+                }
+                *peak = peak_of(channel);
+            }
+        } else {
+            for i in 0..n {
+                self.in_gain += (self.in_gain_target - self.in_gain) * self.smooth;
+                left[i] *= self.in_gain;
+                right[i] *= self.in_gain;
+                peak_in[0] = peak_in[0].max(left[i].abs());
+                peak_in[1] = peak_in[1].max(right[i].abs());
+            }
         }
 
         let len = self.dry[0].len();
         if len > 0 {
-            let mut at = (self.now % len as u64) as usize;
-            for i in 0..n {
-                self.dry[0][at] = left[i];
-                self.dry[1][at] = right[i];
-                at += 1;
-                if at == len {
-                    at = 0;
-                }
-            }
+            let at = (self.now % len as u64) as usize;
+            write_ring(&mut self.dry[0], at, left);
+            write_ring(&mut self.dry[1], at, right);
         }
 
         if self.early_kept && self.now >= self.keep_until && !self.early_heard() {
@@ -1035,13 +1295,23 @@ impl Multiband {
             self.prestart_early(n);
         }
         let leading = self.leading();
+        // Paths with the same crossover state split it once (`Path::run`).
+        let mut tags = [0u64; PATHS + 1];
+        for (tag, path) in tags.iter_mut().zip(&self.paths[..self.used]) {
+            *tag = path.xo_tag;
+        }
+        if self.early_on {
+            tags[self.used] = self.early.xo_tag;
+        }
+        let shared = |at: usize| tags[at + 1..].contains(&tags[at]);
+        self.scratch.xo_from = 0;
         for (index, path) in self.paths[..self.used].iter_mut().enumerate() {
             path.wait = path.unfilled(self.settle);
             let view = if index == leading { &mut self.view_data } else { &mut self.view_unread };
-            path.run(left, right, key, &mut self.scratch, view, self.smooth, self.fade_step);
+            path.run(left, right, key, &mut self.scratch, view, self.smooth, self.fade_step, shared(index));
         }
         if self.early_on {
-            self.early.run(left, right, key, &mut self.scratch, &mut self.view_unread, self.smooth, self.fade_step);
+            self.early.run(left, right, key, &mut self.scratch, &mut self.view_unread, self.smooth, self.fade_step, false);
             self.early.keep(self.now, n);
         }
         for path in &mut self.paths[..self.used] {
@@ -1078,15 +1348,25 @@ impl Multiband {
 
         let mut peak_out = [0.0f32; 2];
         let dip_target = if self.topology_pending() { 0.0 } else { 1.0 };
-        for i in 0..n {
-            self.out_gain += (self.out_gain_target - self.out_gain) * self.smooth;
-            if self.dip != dip_target {
-                self.dip = if self.dip < dip_target { (self.dip + self.dip_step).min(1.0) } else { (self.dip - self.dip_step).max(0.0) };
+        if self.out_gain == self.out_gain_target && self.dip == dip_target {
+            let gain = self.out_gain;
+            for (channel, peak) in [&mut *left, &mut *right].into_iter().zip(&mut peak_out) {
+                for value in channel.iter_mut() {
+                    *value *= gain;
+                }
+                *peak = peak_of(channel);
             }
-            left[i] *= self.out_gain;
-            right[i] *= self.out_gain;
-            peak_out[0] = peak_out[0].max(left[i].abs());
-            peak_out[1] = peak_out[1].max(right[i].abs());
+        } else {
+            for i in 0..n {
+                self.out_gain += (self.out_gain_target - self.out_gain) * self.smooth;
+                if self.dip != dip_target {
+                    self.dip = if self.dip < dip_target { (self.dip + self.dip_step).min(1.0) } else { (self.dip - self.dip_step).max(0.0) };
+                }
+                left[i] *= self.out_gain;
+                right[i] *= self.out_gain;
+                peak_out[0] = peak_out[0].max(left[i].abs());
+                peak_out[1] = peak_out[1].max(right[i].abs());
+            }
         }
         self.view_data[view::PEAK_IN] = peak_in[0];
         self.view_data[view::PEAK_IN + 1] = peak_in[1];
@@ -1141,6 +1421,7 @@ impl Module for Multiband {
         for path in self.paths.iter_mut().chain(std::iter::once(&mut self.early)) {
             path.prepare(self.sample_rate, self.max_block);
         }
+        self.link_pages();
 
         let buffer = || vec![0.0; self.max_block];
         self.scratch = Scratch {
@@ -1151,6 +1432,11 @@ impl Module for Multiband {
             sec_dry: [buffer(), buffer()],
             key: [buffer(), buffer()],
             section_view: [0.0; 16],
+            xo_from: 0,
+            xo_to: 0,
+            xo: Crossover::default(),
+            xo_l: std::array::from_fn(|_| buffer()),
+            xo_r: std::array::from_fn(|_| buffer()),
         };
 
         self.smooth = 1.0 - (-1.0 / (0.005 * self.sample_rate)).exp();

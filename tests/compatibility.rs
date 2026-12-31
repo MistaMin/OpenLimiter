@@ -16,3 +16,26 @@ fn every_parameter_of_1_0_4_is_where_it_was() {
         assert_eq!(p.default, num(o[4]), "default of {}", p.id);
     }
 }
+
+#[test]
+fn every_parameter_id_fits_aax_31_chars() {
+    let mut seen = std::collections::HashSet::new();
+    for p in openlimiter::INFO.params {
+        assert!(p.id.len() <= 31, "AAX truncates parameter id > 31 bytes: {} ({})", p.id, p.id.len());
+        assert!(seen.insert(p.id), "duplicate parameter id: {}", p.id);
+    }
+}
+
+#[test]
+fn plugin_prepares_within_512kb_thread_stack() {
+    use openplugin::prelude::Plugin;
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(|| {
+            let mut p = openlimiter::OpenLimiter::default();
+            p.prepare(48_000.0, 512, 2);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}

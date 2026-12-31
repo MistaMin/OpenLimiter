@@ -71,6 +71,8 @@ pub enum Sig {
     Settle,
     /// A sine sweep with a few strong steady tones over it (resonances to find).
     Tones,
+    /// The programme with four samples at ±`f32::MAX` on the left.
+    Spikes,
 }
 
 /// A parabola per half period of a wrapping 32-bit phase: a tone without the maths library.
@@ -105,7 +107,7 @@ pub fn signal(kind: Sig, n: usize, rate: f64, seed: u64) -> (Vec<f32>, Vec<f32>)
         let b = env * (0.45 * wave(p1) - 0.25 * wave(p2) + 0.2 * nr);
         let hi = 0.5 * wave(p3);
         let (a, b) = match kind {
-            Sig::Program | Sig::NotFinite | Sig::Huge => (a, b),
+            Sig::Program | Sig::NotFinite | Sig::Huge | Sig::Spikes => (a, b),
             Sig::Hot => (2.0 * a + hi, 1.6 * b - hi),
             Sig::Quiet => (0.02 * a, 0.02 * b),
             Sig::Silence => {
@@ -157,6 +159,13 @@ pub fn signal(kind: Sig, n: usize, rate: f64, seed: u64) -> (Vec<f32>, Vec<f32>)
                 if k % 2 == 0 {
                     r[i] = *v;
                 }
+            }
+        }
+    }
+    if kind == Sig::Spikes {
+        for (at, v) in [(905, -f32::MAX), (978, -f32::MAX), (1230, f32::MAX), (1565, f32::MAX)] {
+            if let Some(x) = l.get_mut(at) {
+                *x = v;
             }
         }
     }

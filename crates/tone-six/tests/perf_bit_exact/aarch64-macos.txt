@@ -87,6 +87,8 @@ some-off f1c41b6584a26894 0bf41b1b6f257308
 extremes facd901d340b8262 4d8daa697e66bf94
 extremes-low 3c3ee92cf3083a22 804e91a123d97761
 one-band 779c708aca19b3ce 3b3346e71c032092
+poisoned-state c3d38ffb9fc0f397 5916fe889a582626
+pending-flush 26be556a284f4108 31b788692e9cd8c4
 idle-Silence dbdf8bfa8f63b405 0ad58a6c430fdcd7
 idle-Subnormal 6f71d98499d1fd45 6baaf01944778f02
 idle-NotFinite ade6972f8e4ae9ca c92ccf26320f8f03

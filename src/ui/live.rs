@@ -434,7 +434,7 @@ pub(super) fn paint_radar(ui: &Ui, f: &mut Target, glyphs: &mut GlyphCache, t: &
                     c = blend(c, t.text, (line - (d - r_in).abs() * k_in).clamp(0.0, 1.0) * (0.55 + 0.4 * fade));
                 }
             }
-            // The target ring: 60 dashes, their ends anti-aliased along the arc.
+            // The target ring: 60 dashes, their ends anti-aliased along the ring.
             let dash = std::f32::consts::TAU * target_ring / 60.0;
             let u = (a * 60.0).fract() * dash;
             let on = (0.5 + u.min(dash * 0.5 - u)).clamp(0.0, 1.0);

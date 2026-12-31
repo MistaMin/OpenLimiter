@@ -1,0 +1,174 @@
+{"pid": 33330}
+PASS     loads VST3: OpenLimiter (OpenGrid), 3889 parameters
+PASS     finite output peak -3.5 dBFS
+PASS     not silent rms -14.9 dBFS
+PASS     deterministic render repeat differs by -240.0 dB
+PASS     editor opens 1200x913, 7.3% animates by itself
+  OMB Input Gain                   audio=DEAD     visual=ok
+  OMB Output Gain                  audio=DEAD     visual=ok
+  OMB Zero Latency                 audio=DEAD     visual=ok
+  OMB Bands                        audio=DEAD     visual=ok
+  OMB Crossover Slope              audio=DEAD     visual=ok
+  OMB Crossover 1                  audio=DEAD     visual=ok
+  OMB Crossover 2                  audio=DEAD     visual=ok
+  OMB Crossover 3                  audio=DEAD     visual=ok
+  OMB Crossover 4                  audio=DEAD     visual=ok
+  OMB Crossover 5                  audio=DEAD     visual=ok
+  OMB Limiter On                   audio=DEAD     visual=ok
+  OMB Limiter Threshold            audio=DEAD     visual=ok
+  OMB Limiter Ceiling              audio=DEAD     visual=ok
+  OMB Limiter Attack               audio=DEAD     visual=ok
+  OMB Limiter Release              audio=DEAD     visual=ok
+  OMB Limiter Stereo Link          audio=DEAD     visual=ok
+  OMB Limiter Clean                audio=DEAD     visual=ok
+  OMB Limiter Bass Hold            audio=DEAD     visual=ok
+  OMB Limiter Auto Attack          audio=DEAD     visual=ok
+  OMB Limiter Auto Release         audio=DEAD     visual=ok
+  OMB Band 1 Gain                  audio=DEAD     visual=ok
+  OMB Band 1 Solo                  audio=DEAD     visual=ok
+  OMB Band 1 Mute                  audio=DEAD     visual=ok
+  OMB Band 1 Bypass                audio=DEAD     visual=ok
+  OpenClip Input Gain              audio=DEAD     visual=ok
+  OpenClip Output Gain             audio=DEAD     visual=ok
+  OpenClip Zero Latency            audio=DEAD     visual=ok
+  OpenClip Bands                   audio=DEAD     visual=ok
+  OpenClip Crossover Slope         audio=DEAD     visual=ok
+  OpenClip Crossover 1             audio=DEAD     visual=ok
+  OpenClip Crossover 2             audio=DEAD     visual=ok
+  OpenClip Crossover 3             audio=DEAD     visual=ok
+  OpenClip Crossover 4             audio=DEAD     visual=ok
+  OpenClip Crossover 5             audio=DEAD     visual=ok
+  OpenClip Algorithm               audio=DEAD     visual=ok
+  OpenClip Shape                   audio=DEAD     visual=ok
+  OpenClip Character               audio=DEAD     visual=ok
+  OpenClip Single/Multi Blend      audio=DEAD     visual=ok
+  OpenClip Dry/Wet Mix             audio=DEAD     visual=ok
+  OpenClip Single Drive            audio=DEAD     visual=ok
+  OpenClip Single Ceiling          audio=DEAD     visual=ok
+  OpenClip Output Ceiling On       audio=DEAD     visual=ok
+  OpenClip Output Ceiling          audio=DEAD     visual=ok
+  OpenClip Anti-Alias              audio=DEAD     visual=ok
+  OpenClip Oversampling            audio=DEAD     visual=ok
+  OpenClip Drawn Curve             audio=DEAD     visual=ok
+  OpenClip Curve Point 1           audio=DEAD     visual=ok
+  OpenClip Curve Point 2           audio=DEAD     visual=ok
+  OpenClip On                      audio=ok       visual=ok
+  Codec Preview Codec              audio=ok       visual=ok
+  Codec Preview Bitrate            audio=DEAD     visual=ok
+  Codec Preview Monitor            audio=DEAD     visual=ok
+  Codec Preview Platform           audio=DEAD     visual=ok
+  Codec Preview Platform level     audio=DEAD     visual=ok
+  Codec Preview Equal loudness     audio=DEAD     visual=ok
+  Codec Preview On                 audio=ok       visual=ok
+  Codec Preview Position           audio=ok       visual=ok
+  Stems Vocals Level               audio=DEAD     visual=ok
+  Stems Vocals Solo                audio=DEAD     visual=ok
+  Stems Vocals Mute                audio=DEAD     visual=ok
+  Stems Drums Level                audio=DEAD     visual=ok
+  Stems Drums Solo                 audio=DEAD     visual=ok
+  Stems Drums Mute                 audio=DEAD     visual=ok
+  Stems Bass Level                 audio=DEAD     visual=ok
+  Stems Bass Solo                  audio=DEAD     visual=ok
+  Stems Bass Mute                  audio=DEAD     visual=ok
+  Stems Other Level                audio=DEAD     visual=ok
+  Stems Other Solo                 audio=DEAD     visual=ok
+  Stems Other Mute                 audio=DEAD     visual=ok
+  Stems VComp On                   audio=DEAD     visual=ok
+  Stems VComp Input Gain           audio=DEAD     visual=ok
+  Stems VComp Output Gain          audio=DEAD     visual=ok
+  Stems VComp Limiter Drive        audio=DEAD     visual=ok
+  Stems VComp Safety Limiter       audio=DEAD     visual=ok
+  Stems VComp Ceiling Type         audio=DEAD     visual=ok
+  Stems VComp Band Solo            audio=DEAD     visual=ok
+  Stems VComp Channel Mode         audio=DEAD     visual=ok
+  Stems VComp Ganged Set           audio=DEAD     visual=ok
+  Stems VComp Auto Make-Up         audio=DEAD     visual=ok
+  Stems VComp Look-Ahead           audio=DEAD     visual=ok
+  Stems VComp Detector             audio=DEAD     visual=ok
+  Stems On                         audio=DEAD     visual=ok
+  Stems Position                   audio=DEAD     visual=ok
+  OMB Input Gain                   audio=CONDITIONAL (acts in random state 1)
+  OMB Output Gain                  audio=CONDITIONAL (acts in random state 1)
+  OMB Zero Latency                 audio=CONDITIONAL (acts in random state 1)
+  OMB Bands                        audio=CONDITIONAL (acts in random state 1)
+  OMB Crossover Slope              audio=CONDITIONAL (acts in random state 1)
+  OMB Crossover 1                  audio=CONDITIONAL (acts in random state 1)
+  OMB Crossover 2                  audio=CONDITIONAL (acts in random state 1)
+  OMB Crossover 3                  audio=CONDITIONAL (acts in random state 1)
+  OMB Crossover 4                  audio=CONDITIONAL (acts in random state 1)
+  OMB Crossover 5                  audio=CONDITIONAL (acts in random state 1)
+  OMB Limiter On                   audio=CONDITIONAL (acts in random state 1)
+  OMB Limiter Threshold            audio=CONDITIONAL (acts in random state 1)
+  OMB Limiter Ceiling              audio=CONDITIONAL (acts in random state 1)
+  OMB Limiter Attack               audio=CONDITIONAL (acts in random state 1)
+  OMB Limiter Release              audio=CONDITIONAL (acts in random state 1)
+  OMB Limiter Stereo Link          audio=CONDITIONAL (acts in random state 1)
+  OMB Limiter Clean                audio=CONDITIONAL (acts in random state 1)
+  OMB Limiter Bass Hold            audio=CONDITIONAL (acts in random state 1)
+  OMB Limiter Auto Attack          audio=CONDITIONAL (acts in random state 1)
+  OMB Limiter Auto Release         audio=CONDITIONAL (acts in random state 1)
+  OMB Band 1 Gain                  audio=CONDITIONAL (acts in random state 1)
+  OMB Band 1 Solo                  audio=CONDITIONAL (acts in random state 1)
+  OMB Band 1 Mute                  audio=CONDITIONAL (acts in random state 1)
+  OMB Band 1 Bypass                audio=CONDITIONAL (acts in random state 1)
+  OpenClip Input Gain              audio=CONDITIONAL (acts in random state 1)
+  OpenClip Output Gain             audio=CONDITIONAL (acts in random state 1)
+  OpenClip Zero Latency            audio=CONDITIONAL (acts in random state 1)
+  OpenClip Bands                   audio=CONDITIONAL (acts in random state 1)
+  OpenClip Crossover Slope         audio=CONDITIONAL (acts in random state 1)
+  OpenClip Crossover 1             audio=CONDITIONAL (acts in random state 1)
+  OpenClip Crossover 2             audio=CONDITIONAL (acts in random state 1)
+  OpenClip Crossover 3             audio=CONDITIONAL (acts in random state 1)
+  OpenClip Crossover 4             audio=CONDITIONAL (acts in random state 1)
+  OpenClip Crossover 5             audio=CONDITIONAL (acts in random state 1)
+  OpenClip Algorithm               audio=CONDITIONAL (acts in random state 1)
+  OpenClip Shape                   audio=CONDITIONAL (acts in random state 1)
+  OpenClip Character               audio=CONDITIONAL (acts in random state 1)
+  OpenClip Single/Multi Blend      audio=CONDITIONAL (acts in random state 1)
+  OpenClip Dry/Wet Mix             audio=CONDITIONAL (acts in random state 1)
+  OpenClip Single Drive            audio=CONDITIONAL (acts in random state 1)
+  OpenClip Single Ceiling          audio=CONDITIONAL (acts in random state 1)
+  OpenClip Output Ceiling On       audio=CONDITIONAL (acts in random state 1)
+  OpenClip Output Ceiling          audio=CONDITIONAL (acts in random state 1)
+  OpenClip Anti-Alias              audio=CONDITIONAL (acts in random state 1)
+  OpenClip Oversampling            audio=CONDITIONAL (acts in random state 1)
+  OpenClip Drawn Curve             audio=CONDITIONAL (acts in random state 1)
+  OpenClip Curve Point 1           audio=CONDITIONAL (acts in random state 1)
+  OpenClip Curve Point 2           audio=CONDITIONAL (acts in random state 1)
+  Codec Preview Bitrate            audio=CONDITIONAL (acts in random state 1)
+  Codec Preview Monitor            audio=CONDITIONAL (acts in random state 1)
+  Codec Preview Platform           audio=CONDITIONAL (acts in random state 1)
+  Codec Preview Platform level     audio=CONDITIONAL (acts in random state 1)
+  Codec Preview Equal loudness     audio=CONDITIONAL (acts in random state 1)
+  Stems Vocals Level               audio=CONDITIONAL (acts in random state 1)
+  Stems Vocals Solo                audio=CONDITIONAL (acts in random state 1)
+  Stems Vocals Mute                audio=CONDITIONAL (acts in random state 1)
+  Stems Drums Level                audio=CONDITIONAL (acts in random state 1)
+  Stems Drums Solo                 audio=CONDITIONAL (acts in random state 1)
+  Stems Drums Mute                 audio=CONDITIONAL (acts in random state 1)
+  Stems Bass Level                 audio=CONDITIONAL (acts in random state 1)
+  Stems Bass Solo                  audio=CONDITIONAL (acts in random state 1)
+  Stems Bass Mute                  audio=CONDITIONAL (acts in random state 1)
+  Stems Other Level                audio=CONDITIONAL (acts in random state 1)
+  Stems Other Solo                 audio=CONDITIONAL (acts in random state 1)
+  Stems Other Mute                 audio=CONDITIONAL (acts in random state 1)
+  Stems VComp On                   audio=CONDITIONAL (acts in random state 1)
+  Stems VComp Input Gain           audio=CONDITIONAL (acts in random state 1)
+  Stems VComp Output Gain          audio=CONDITIONAL (acts in random state 1)
+  Stems VComp Limiter Drive        audio=CONDITIONAL (acts in random state 1)
+  Stems VComp Safety Limiter       audio=CONDITIONAL (acts in random state 1)
+  Stems VComp Ceiling Type         audio=CONDITIONAL (acts in random state 1)
+  Stems VComp Band Solo            audio=CONDITIONAL (acts in random state 1)
+  Stems VComp Channel Mode         audio=CONDITIONAL (acts in random state 1)
+  Stems VComp Ganged Set           audio=CONDITIONAL (acts in random state 1)
+  Stems VComp Auto Make-Up         audio=CONDITIONAL (acts in random state 1)
+  Stems VComp Look-Ahead           audio=CONDITIONAL (acts in random state 1)
+  Stems VComp Detector             audio=CONDITIONAL (acts in random state 1)
+  Stems On                         audio=CONDITIONAL (acts in random state 1)
+  Stems Position                   audio=CONDITIONAL (acts in random state 1)
+PASS     every parameter changes the sound 
+PASS     every parameter is shown in the GUI 
+PASS     state survives save and reopen 
+PASS     editor reopens 5 close/open cycles
+report: /Volumes/Developer/OpenGrid/OpenLimiter/qa/2026-12-15-release-1.1.0-beta/reaper-vst3/new-modules/report.md
+EXIT=0

@@ -196,7 +196,7 @@ mbandB1DeexpAttack
 mbandB1DeexpHold
 mbandB1DeexpRelease
 mbandB1DeexpDetector
-mbandB1DeexpDetectorWindow
+mbandB1DeexpRmsWindow
 mbandB1DeexpLookahead
 mbandB1DeexpStereoLink
 mbandB1DeexpKeySource
@@ -216,8 +216,8 @@ mbandB1DecompKnee
 mbandB1DecompAttack
 mbandB1DecompRelease
 mbandB1DecompDetector
-mbandB1DecompDetectorWindow
-mbandB1DecompTransientCrest
+mbandB1DecompRmsWindow
+mbandB1DecompTransCrest
 mbandB1DecompLookahead
 mbandB1DecompStereoLink
 mbandB1DecompKeySource
@@ -291,7 +291,7 @@ mbandB2DeexpAttack
 mbandB2DeexpHold
 mbandB2DeexpRelease
 mbandB2DeexpDetector
-mbandB2DeexpDetectorWindow
+mbandB2DeexpRmsWindow
 mbandB2DeexpLookahead
 mbandB2DeexpStereoLink
 mbandB2DeexpKeySource
@@ -311,8 +311,8 @@ mbandB2DecompKnee
 mbandB2DecompAttack
 mbandB2DecompRelease
 mbandB2DecompDetector
-mbandB2DecompDetectorWindow
-mbandB2DecompTransientCrest
+mbandB2DecompRmsWindow
+mbandB2DecompTransCrest
 mbandB2DecompLookahead
 mbandB2DecompStereoLink
 mbandB2DecompKeySource
@@ -386,7 +386,7 @@ mbandB3DeexpAttack
 mbandB3DeexpHold
 mbandB3DeexpRelease
 mbandB3DeexpDetector
-mbandB3DeexpDetectorWindow
+mbandB3DeexpRmsWindow
 mbandB3DeexpLookahead
 mbandB3DeexpStereoLink
 mbandB3DeexpKeySource
@@ -406,8 +406,8 @@ mbandB3DecompKnee
 mbandB3DecompAttack
 mbandB3DecompRelease
 mbandB3DecompDetector
-mbandB3DecompDetectorWindow
-mbandB3DecompTransientCrest
+mbandB3DecompRmsWindow
+mbandB3DecompTransCrest
 mbandB3DecompLookahead
 mbandB3DecompStereoLink
 mbandB3DecompKeySource
@@ -481,7 +481,7 @@ mbandB4DeexpAttack
 mbandB4DeexpHold
 mbandB4DeexpRelease
 mbandB4DeexpDetector
-mbandB4DeexpDetectorWindow
+mbandB4DeexpRmsWindow
 mbandB4DeexpLookahead
 mbandB4DeexpStereoLink
 mbandB4DeexpKeySource
@@ -501,8 +501,8 @@ mbandB4DecompKnee
 mbandB4DecompAttack
 mbandB4DecompRelease
 mbandB4DecompDetector
-mbandB4DecompDetectorWindow
-mbandB4DecompTransientCrest
+mbandB4DecompRmsWindow
+mbandB4DecompTransCrest
 mbandB4DecompLookahead
 mbandB4DecompStereoLink
 mbandB4DecompKeySource
@@ -576,7 +576,7 @@ mbandB5DeexpAttack
 mbandB5DeexpHold
 mbandB5DeexpRelease
 mbandB5DeexpDetector
-mbandB5DeexpDetectorWindow
+mbandB5DeexpRmsWindow
 mbandB5DeexpLookahead
 mbandB5DeexpStereoLink
 mbandB5DeexpKeySource
@@ -596,8 +596,8 @@ mbandB5DecompKnee
 mbandB5DecompAttack
 mbandB5DecompRelease
 mbandB5DecompDetector
-mbandB5DecompDetectorWindow
-mbandB5DecompTransientCrest
+mbandB5DecompRmsWindow
+mbandB5DecompTransCrest
 mbandB5DecompLookahead
 mbandB5DecompStereoLink
 mbandB5DecompKeySource
@@ -671,7 +671,7 @@ mbandB6DeexpAttack
 mbandB6DeexpHold
 mbandB6DeexpRelease
 mbandB6DeexpDetector
-mbandB6DeexpDetectorWindow
+mbandB6DeexpRmsWindow
 mbandB6DeexpLookahead
 mbandB6DeexpStereoLink
 mbandB6DeexpKeySource
@@ -691,8 +691,8 @@ mbandB6DecompKnee
 mbandB6DecompAttack
 mbandB6DecompRelease
 mbandB6DecompDetector
-mbandB6DecompDetectorWindow
-mbandB6DecompTransientCrest
+mbandB6DecompRmsWindow
+mbandB6DecompTransCrest
 mbandB6DecompLookahead
 mbandB6DecompStereoLink
 mbandB6DecompKeySource

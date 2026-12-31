@@ -303,6 +303,9 @@ pub struct Optical {
     cell: [f32; 3],
     attack: [f32; 3],
     release: [f32; 3],
+    /// `1 - attack` and `1 - release`, set with them.
+    attack_n: [f32; 3],
+    release_n: [f32; 3],
     light: f32,
     gain: f32,
     drive: f32,
@@ -323,6 +326,8 @@ impl Optical {
         self.light_coeff = self.coefficient(0.001);
         self.attack = [self.coefficient(0.11654), self.coefficient(0.11654), self.coefficient(1.0)];
         self.release = [self.coefficient(0.01333), self.coefficient(0.09185), self.coefficient(0.69596)];
+        self.attack_n = self.attack.map(|c| 1.0 - c);
+        self.release_n = self.release.map(|c| 1.0 - c);
         if self.drive == 0.0 {
             self.drive = 1.0;
         }
@@ -341,12 +346,14 @@ impl Optical {
     #[inline]
     pub fn process(&mut self, x: f32) -> f32 {
         let r7 = if self.limit { 2700.0f32 } else { 0.0 };
-        let junction = self.gain + (1.0 - self.gain) * r7 / (OPT_R6 + r7);
+        // With r7 = 0 the sum is the gain itself: the gain is always finite and in [0, 1] (`jmax`
+        // turns a NaN state into 0), so `(1 - gain) * 0 / OPT_R6` is +0.
+        let junction = if self.limit { self.gain + (1.0 - self.gain) * r7 / (OPT_R6 + r7) } else { self.gain };
         let raw = jlimit(0.0, 10.0, x.abs() * self.drive * junction).powf(5.1);
         self.light = self.light_coeff * self.light + (1.0 - self.light_coeff) * raw;
         for i in 0..3 {
-            let c = if self.light > self.cell[i] { self.attack[i] } else { self.release[i] };
-            self.cell[i] = c * self.cell[i] + (1.0 - c) * self.light;
+            let (c, n) = if self.light > self.cell[i] { (self.attack[i], self.attack_n[i]) } else { (self.release[i], self.release_n[i]) };
+            self.cell[i] = c * self.cell[i] + n * self.light;
         }
         let state = OPT_WEIGHTS[0] * self.cell[0] + OPT_WEIGHTS[1] * self.cell[1] + OPT_WEIGHTS[2] * self.cell[2];
         let conductance = OPT_DARK + 0.001 * jmax(0.0, state).powf(0.9);
@@ -632,6 +639,23 @@ impl Modes {
             Mode::Optical => each(&mut self.optical, x, out, Optical::process),
             Mode::RmsVca => each(&mut self.rms, x, out, RmsVca::process),
         }
+    }
+
+    /// [`Self::process_block`] in Optical, with `side(j)` run after step `j` for `j < n` (also
+    /// past the end of `x`): independent work placed beside the recurrence.
+    // its own function: inlined into `block` beside the other modes' path it ran 6 % slower
+    #[inline(never)]
+    pub fn optical_block_with(&mut self, x: &[f32], out: &mut [f32], n: usize, mut side: impl FnMut(usize)) {
+        let mut s = self.optical.clone();
+        for j in 0..x.len().max(n) {
+            if j < x.len() {
+                out[j] = s.process(x[j]);
+            }
+            if j < n {
+                side(j);
+            }
+        }
+        self.optical = s;
     }
 
     pub fn last_gr_db(&self, mode: Mode) -> f32 {

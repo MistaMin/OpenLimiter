@@ -1,0 +1,12 @@
+[Info]: Scanning AU: 1635083896-1330407789-1332179556
+[Info]: Component loaded
+[Info]: Found Plugin: 'aufx-OLim-Ogrd' OpenLimiter
+	<AUv2Cache version="2">
+	  <AUv2Info id="aufx-OLim-Ogrd" name="OpenLimiter" creator="OpenGrid" category="Effect" version="65792" n_inputs="2" n_outputs="2" n_midi_inputs="0" n_midi_outputs="0" max_outputs="2">
+	    <io_config in="2" out="2">
+	    </io_config>
+	    <io_config in="1" out="1">
+	    </io_config>
+	  </AUv2Info>
+	</AUv2Cache>
+[Info]: Saved AUV2 plugin cache to /Users/marcosdeida/Library/Caches/OpenGrid9/auv2-arm64/847b050038df93ef8c2efb9902a5f2a75cf7f3f5.a2i

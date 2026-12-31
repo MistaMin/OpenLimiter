@@ -1,0 +1,972 @@
+{
+ "fx": "VST3: OpenLimiter",
+ "checks": [
+  {
+   "check": "loads",
+   "status": "PASS",
+   "detail": "VST3: OpenLimiter (OpenGrid), 3889 parameters"
+  },
+  {
+   "check": "finite output",
+   "status": "PASS",
+   "detail": "peak -3.5 dBFS"
+  },
+  {
+   "check": "not silent",
+   "status": "PASS",
+   "detail": "rms -14.9 dBFS"
+  },
+  {
+   "check": "deterministic render",
+   "status": "PASS",
+   "detail": "repeat differs by -240.0 dB"
+  },
+  {
+   "check": "editor opens",
+   "status": "PASS",
+   "detail": "1200x913, 7.3% animates by itself"
+  },
+  {
+   "check": "every parameter changes the sound",
+   "status": "PASS",
+   "detail": ""
+  },
+  {
+   "check": "every parameter is shown in the GUI",
+   "status": "PASS",
+   "detail": ""
+  },
+  {
+   "check": "state survives save and reopen",
+   "status": "PASS",
+   "detail": ""
+  },
+  {
+   "check": "editor reopens",
+   "status": "PASS",
+   "detail": "5 close/open cycles"
+  }
+ ],
+ "params": [
+  {
+   "index": 1981,
+   "name": "OMB Input Gain",
+   "ident": "1981:1981",
+   "default": 0.5,
+   "context": "random state 1",
+   "audioDiffDb": -9.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 3.941,
+   "visual": "ok"
+  },
+  {
+   "index": 1982,
+   "name": "OMB Output Gain",
+   "ident": "1982:1982",
+   "default": 0.5,
+   "context": "random state 1",
+   "audioDiffDb": -9.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 4.609,
+   "visual": "ok"
+  },
+  {
+   "index": 1983,
+   "name": "OMB Zero Latency",
+   "ident": "1983:1983",
+   "default": 0,
+   "context": "random state 1",
+   "audioDiffDb": -6.3,
+   "audio": "CONDITIONAL",
+   "visualChange": 4.291,
+   "visual": "ok"
+  },
+  {
+   "index": 1984,
+   "name": "OMB Bands",
+   "ident": "1984:1984",
+   "default": 0.6000000238,
+   "context": "random state 1",
+   "audioDiffDb": -9.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 5.032,
+   "visual": "ok"
+  },
+  {
+   "index": 1985,
+   "name": "OMB Crossover Slope",
+   "ident": "1985:1985",
+   "default": 0.5,
+   "context": "random state 1",
+   "audioDiffDb": -9.6,
+   "audio": "CONDITIONAL",
+   "visualChange": 5.975,
+   "visual": "ok"
+  },
+  {
+   "index": 1986,
+   "name": "OMB Crossover 1",
+   "ident": "1986:1986",
+   "default": 0.259383738,
+   "context": "random state 1",
+   "audioDiffDb": -8.6,
+   "audio": "CONDITIONAL",
+   "visualChange": 6.406,
+   "visual": "ok"
+  },
+  {
+   "index": 1987,
+   "name": "OMB Crossover 2",
+   "ident": "1987:1987",
+   "default": 0.5246770978,
+   "context": "random state 1",
+   "audioDiffDb": -9.2,
+   "audio": "CONDITIONAL",
+   "visualChange": 6.609,
+   "visual": "ok"
+  },
+  {
+   "index": 1988,
+   "name": "OMB Crossover 3",
+   "ident": "1988:1988",
+   "default": 0.7253637314,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 6.809,
+   "visual": "ok"
+  },
+  {
+   "index": 1989,
+   "name": "OMB Crossover 4",
+   "ident": "1989:1989",
+   "default": 0.8673533201,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 6.642,
+   "visual": "ok"
+  },
+  {
+   "index": 1990,
+   "name": "OMB Crossover 5",
+   "ident": "1990:1990",
+   "default": 0.9483659863,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 6.791,
+   "visual": "ok"
+  },
+  {
+   "index": 1991,
+   "name": "OMB Limiter On",
+   "ident": "1991:1991",
+   "default": 1,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 7.079,
+   "visual": "ok"
+  },
+  {
+   "index": 1992,
+   "name": "OMB Limiter Threshold",
+   "ident": "1992:1992",
+   "default": 1,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 7.454,
+   "visual": "ok"
+  },
+  {
+   "index": 1993,
+   "name": "OMB Limiter Ceiling",
+   "ident": "1993:1993",
+   "default": 0.9583333135,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 7.861,
+   "visual": "ok"
+  },
+  {
+   "index": 1994,
+   "name": "OMB Limiter Attack",
+   "ident": "1994:1994",
+   "default": 0,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 8.097,
+   "visual": "ok"
+  },
+  {
+   "index": 1995,
+   "name": "OMB Limiter Release",
+   "ident": "1995:1995",
+   "default": 0.6058714986,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 8.355,
+   "visual": "ok"
+  },
+  {
+   "index": 1996,
+   "name": "OMB Limiter Stereo Link",
+   "ident": "1996:1996",
+   "default": 1,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 8.468,
+   "visual": "ok"
+  },
+  {
+   "index": 1997,
+   "name": "OMB Limiter Clean",
+   "ident": "1997:1997",
+   "default": 1,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 8.814,
+   "visual": "ok"
+  },
+  {
+   "index": 1998,
+   "name": "OMB Limiter Bass Hold",
+   "ident": "1998:1998",
+   "default": 0.6999999881,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 9.061,
+   "visual": "ok"
+  },
+  {
+   "index": 1999,
+   "name": "OMB Limiter Auto Attack",
+   "ident": "1999:1999",
+   "default": 0,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 8.873,
+   "visual": "ok"
+  },
+  {
+   "index": 2000,
+   "name": "OMB Limiter Auto Release",
+   "ident": "2000:2000",
+   "default": 0,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 8.975,
+   "visual": "ok"
+  },
+  {
+   "index": 2001,
+   "name": "OMB Band 1 Gain",
+   "ident": "2001:2001",
+   "default": 0.5,
+   "context": "random state 1",
+   "audioDiffDb": -6.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 8.858,
+   "visual": "ok"
+  },
+  {
+   "index": 2002,
+   "name": "OMB Band 1 Solo",
+   "ident": "2002:2002",
+   "default": 0,
+   "context": "random state 1",
+   "audioDiffDb": -9.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 9.015,
+   "visual": "ok"
+  },
+  {
+   "index": 2003,
+   "name": "OMB Band 1 Mute",
+   "ident": "2003:2003",
+   "default": 0,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 9.02,
+   "visual": "ok"
+  },
+  {
+   "index": 2004,
+   "name": "OMB Band 1 Bypass",
+   "ident": "2004:2004",
+   "default": 0,
+   "context": "random state 1",
+   "audioDiffDb": -8.2,
+   "audio": "CONDITIONAL",
+   "visualChange": 8.899,
+   "visual": "ok"
+  },
+  {
+   "index": 2573,
+   "name": "OpenClip Input Gain",
+   "ident": "2573:2573",
+   "default": 0.5,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 9.005,
+   "visual": "ok"
+  },
+  {
+   "index": 2574,
+   "name": "OpenClip Output Gain",
+   "ident": "2574:2574",
+   "default": 0.5,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 9.062,
+   "visual": "ok"
+  },
+  {
+   "index": 2575,
+   "name": "OpenClip Zero Latency",
+   "ident": "2575:2575",
+   "default": 0,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 8.901,
+   "visual": "ok"
+  },
+  {
+   "index": 2576,
+   "name": "OpenClip Bands",
+   "ident": "2576:2576",
+   "default": 0.6000000238,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 8.731,
+   "visual": "ok"
+  },
+  {
+   "index": 2577,
+   "name": "OpenClip Crossover Slope",
+   "ident": "2577:2577",
+   "default": 0.5,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 8.821,
+   "visual": "ok"
+  },
+  {
+   "index": 2578,
+   "name": "OpenClip Crossover 1",
+   "ident": "2578:2578",
+   "default": 0.259383738,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 8.771,
+   "visual": "ok"
+  },
+  {
+   "index": 2579,
+   "name": "OpenClip Crossover 2",
+   "ident": "2579:2579",
+   "default": 0.5246770978,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 8.918,
+   "visual": "ok"
+  },
+  {
+   "index": 2580,
+   "name": "OpenClip Crossover 3",
+   "ident": "2580:2580",
+   "default": 0.7253637314,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 8.717,
+   "visual": "ok"
+  },
+  {
+   "index": 2581,
+   "name": "OpenClip Crossover 4",
+   "ident": "2581:2581",
+   "default": 0.8673533201,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 8.615,
+   "visual": "ok"
+  },
+  {
+   "index": 2582,
+   "name": "OpenClip Crossover 5",
+   "ident": "2582:2582",
+   "default": 0.9483659863,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 8.814,
+   "visual": "ok"
+  },
+  {
+   "index": 2583,
+   "name": "OpenClip Algorithm",
+   "ident": "2583:2583",
+   "default": 0,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 9.014,
+   "visual": "ok"
+  },
+  {
+   "index": 2584,
+   "name": "OpenClip Shape",
+   "ident": "2584:2584",
+   "default": 0.8000000119,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 9.0,
+   "visual": "ok"
+  },
+  {
+   "index": 2585,
+   "name": "OpenClip Character",
+   "ident": "2585:2585",
+   "default": 0,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 9.083,
+   "visual": "ok"
+  },
+  {
+   "index": 2586,
+   "name": "OpenClip Single/Multi Blend",
+   "ident": "2586:2586",
+   "default": 1,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 9.153,
+   "visual": "ok"
+  },
+  {
+   "index": 2587,
+   "name": "OpenClip Dry/Wet Mix",
+   "ident": "2587:2587",
+   "default": 1,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 9.235,
+   "visual": "ok"
+  },
+  {
+   "index": 2588,
+   "name": "OpenClip Single Drive",
+   "ident": "2588:2588",
+   "default": 0,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 8.145,
+   "visual": "ok"
+  },
+  {
+   "index": 2589,
+   "name": "OpenClip Single Ceiling",
+   "ident": "2589:2589",
+   "default": 1,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 8.53,
+   "visual": "ok"
+  },
+  {
+   "index": 2590,
+   "name": "OpenClip Output Ceiling On",
+   "ident": "2590:2590",
+   "default": 1,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 8.841,
+   "visual": "ok"
+  },
+  {
+   "index": 2591,
+   "name": "OpenClip Output Ceiling",
+   "ident": "2591:2591",
+   "default": 0.9583333135,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 9.039,
+   "visual": "ok"
+  },
+  {
+   "index": 2592,
+   "name": "OpenClip Anti-Alias",
+   "ident": "2592:2592",
+   "default": 0,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 8.879,
+   "visual": "ok"
+  },
+  {
+   "index": 2593,
+   "name": "OpenClip Oversampling",
+   "ident": "2593:2593",
+   "default": 0,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 8.995,
+   "visual": "ok"
+  },
+  {
+   "index": 2594,
+   "name": "OpenClip Drawn Curve",
+   "ident": "2594:2594",
+   "default": 0,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 9.082,
+   "visual": "ok"
+  },
+  {
+   "index": 2595,
+   "name": "OpenClip Curve Point 1",
+   "ident": "2595:2595",
+   "default": 0.1299999952,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 9.07,
+   "visual": "ok"
+  },
+  {
+   "index": 2596,
+   "name": "OpenClip Curve Point 2",
+   "ident": "2596:2596",
+   "default": 0.25,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 9.065,
+   "visual": "ok"
+  },
+  {
+   "index": 2650,
+   "name": "OpenClip On",
+   "ident": "2650:2650",
+   "default": 0,
+   "context": "",
+   "audioDiffDb": -1.5,
+   "audio": "ok",
+   "visualChange": 8.935,
+   "visual": "ok"
+  },
+  {
+   "index": 2652,
+   "name": "Codec Preview Codec",
+   "ident": "2652:2652",
+   "default": 0,
+   "context": "",
+   "audioDiffDb": -0.2,
+   "audio": "ok",
+   "visualChange": 8.873,
+   "visual": "ok"
+  },
+  {
+   "index": 2653,
+   "name": "Codec Preview Bitrate",
+   "ident": "2653:2653",
+   "default": 0.4285714328,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 9.042,
+   "visual": "ok"
+  },
+  {
+   "index": 2654,
+   "name": "Codec Preview Monitor",
+   "ident": "2654:2654",
+   "default": 0,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 8.874,
+   "visual": "ok"
+  },
+  {
+   "index": 2655,
+   "name": "Codec Preview Platform",
+   "ident": "2655:2655",
+   "default": 0,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 8.954,
+   "visual": "ok"
+  },
+  {
+   "index": 2656,
+   "name": "Codec Preview Platform level",
+   "ident": "2656:2656",
+   "default": 0,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 8.974,
+   "visual": "ok"
+  },
+  {
+   "index": 2657,
+   "name": "Codec Preview Equal loudness",
+   "ident": "2657:2657",
+   "default": 0,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 8.941,
+   "visual": "ok"
+  },
+  {
+   "index": 2658,
+   "name": "Codec Preview On",
+   "ident": "2658:2658",
+   "default": 0,
+   "context": "",
+   "audioDiffDb": -0.8,
+   "audio": "ok",
+   "visualChange": 9.144,
+   "visual": "ok"
+  },
+  {
+   "index": 2659,
+   "name": "Codec Preview Position",
+   "ident": "2659:2659",
+   "default": 0.8260869384,
+   "context": "",
+   "audioDiffDb": -0.9,
+   "audio": "ok",
+   "visualChange": 9.014,
+   "visual": "ok"
+  },
+  {
+   "index": 2660,
+   "name": "Stems Vocals Level",
+   "ident": "2660:2660",
+   "default": 0.6666666865,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 9.052,
+   "visual": "ok"
+  },
+  {
+   "index": 2661,
+   "name": "Stems Vocals Solo",
+   "ident": "2661:2661",
+   "default": 0,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 9.092,
+   "visual": "ok"
+  },
+  {
+   "index": 2662,
+   "name": "Stems Vocals Mute",
+   "ident": "2662:2662",
+   "default": 0,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 9.156,
+   "visual": "ok"
+  },
+  {
+   "index": 2663,
+   "name": "Stems Drums Level",
+   "ident": "2663:2663",
+   "default": 0.6666666865,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 8.885,
+   "visual": "ok"
+  },
+  {
+   "index": 2664,
+   "name": "Stems Drums Solo",
+   "ident": "2664:2664",
+   "default": 0,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 9.037,
+   "visual": "ok"
+  },
+  {
+   "index": 2665,
+   "name": "Stems Drums Mute",
+   "ident": "2665:2665",
+   "default": 0,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 8.989,
+   "visual": "ok"
+  },
+  {
+   "index": 2666,
+   "name": "Stems Bass Level",
+   "ident": "2666:2666",
+   "default": 0.6666666865,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 9.017,
+   "visual": "ok"
+  },
+  {
+   "index": 2667,
+   "name": "Stems Bass Solo",
+   "ident": "2667:2667",
+   "default": 0,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 9.056,
+   "visual": "ok"
+  },
+  {
+   "index": 2668,
+   "name": "Stems Bass Mute",
+   "ident": "2668:2668",
+   "default": 0,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 8.937,
+   "visual": "ok"
+  },
+  {
+   "index": 2669,
+   "name": "Stems Other Level",
+   "ident": "2669:2669",
+   "default": 0.6666666865,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 8.916,
+   "visual": "ok"
+  },
+  {
+   "index": 2670,
+   "name": "Stems Other Solo",
+   "ident": "2670:2670",
+   "default": 0,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 8.946,
+   "visual": "ok"
+  },
+  {
+   "index": 2671,
+   "name": "Stems Other Mute",
+   "ident": "2671:2671",
+   "default": 0,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 8.739,
+   "visual": "ok"
+  },
+  {
+   "index": 2672,
+   "name": "Stems VComp On",
+   "ident": "2672:2672",
+   "default": 0,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 9.022,
+   "visual": "ok"
+  },
+  {
+   "index": 2673,
+   "name": "Stems VComp Input Gain",
+   "ident": "2673:2673",
+   "default": 0.8333333135,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 8.935,
+   "visual": "ok"
+  },
+  {
+   "index": 2674,
+   "name": "Stems VComp Output Gain",
+   "ident": "2674:2674",
+   "default": 0.8333333135,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 9.036,
+   "visual": "ok"
+  },
+  {
+   "index": 2675,
+   "name": "Stems VComp Limiter Drive",
+   "ident": "2675:2675",
+   "default": 0,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 9.151,
+   "visual": "ok"
+  },
+  {
+   "index": 2676,
+   "name": "Stems VComp Safety Limiter",
+   "ident": "2676:2676",
+   "default": 1,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 9.135,
+   "visual": "ok"
+  },
+  {
+   "index": 2677,
+   "name": "Stems VComp Ceiling Type",
+   "ident": "2677:2677",
+   "default": 0.5,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 9.035,
+   "visual": "ok"
+  },
+  {
+   "index": 2678,
+   "name": "Stems VComp Band Solo",
+   "ident": "2678:2678",
+   "default": 0,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 9.11,
+   "visual": "ok"
+  },
+  {
+   "index": 2679,
+   "name": "Stems VComp Channel Mode",
+   "ident": "2679:2679",
+   "default": 0,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 9.218,
+   "visual": "ok"
+  },
+  {
+   "index": 2680,
+   "name": "Stems VComp Ganged Set",
+   "ident": "2680:2680",
+   "default": 0,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 9.164,
+   "visual": "ok"
+  },
+  {
+   "index": 2681,
+   "name": "Stems VComp Auto Make-Up",
+   "ident": "2681:2681",
+   "default": 0,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 9.071,
+   "visual": "ok"
+  },
+  {
+   "index": 2682,
+   "name": "Stems VComp Look-Ahead",
+   "ident": "2682:2682",
+   "default": 0,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 9.136,
+   "visual": "ok"
+  },
+  {
+   "index": 2683,
+   "name": "Stems VComp Detector",
+   "ident": "2683:2683",
+   "default": 0,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 9.007,
+   "visual": "ok"
+  },
+  {
+   "index": 3883,
+   "name": "Stems On",
+   "ident": "3883:3883",
+   "default": 0,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 9.084,
+   "visual": "ok"
+  },
+  {
+   "index": 3884,
+   "name": "Stems Position",
+   "ident": "3884:3884",
+   "default": 0.8695651889,
+   "context": "random state 1",
+   "audioDiffDb": -10.7,
+   "audio": "CONDITIONAL",
+   "visualChange": 9.12,
+   "visual": "ok"
+  }
+ ],
+ "info": {
+  "numParams": 3889,
+  "fx": 0,
+  "name": "VST3: OpenLimiter (OpenGrid)",
+  "latency": "0"
+ },
+ "failed": []
+}

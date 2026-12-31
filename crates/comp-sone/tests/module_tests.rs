@@ -55,7 +55,7 @@ fn random_parameter_states_finite_and_audible() {
         let mut values = Lcg(seed * 7919 + 3);
         let (mut l, mut r) = (vec![0.0f32; 512], vec![0.0f32; 512]);
         let mut block = |m: &mut DualSone, i: usize, l: &mut [f32], r: &mut [f32]| {
-            let level = if (i / 40) % 2 == 0 { 0.3 } else { 0.05 };
+            let level = if (i / 40).is_multiple_of(2) { 0.3 } else { 0.05 };
             for n in 0..512 {
                 let k = if n % 97 == 0 { 3.0 } else { 1.0 };
                 l[n] = (noise.next_f32() * 2.0 - 1.0) * level * k;

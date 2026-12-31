@@ -48,11 +48,14 @@ mod imp {
             unsafe { Self(vaddq_f32(self.0, o.0)) }
         }
         /// `self + o` where a NaN in both lanes must come from `self` as in the scalar code this
-        /// replaced: on aarch64 the NEON add gives that already (the strict tests check it),
-        /// except where `o`'s is signalling and `self`'s quiet, as with the scalar add.
+        /// replaced. One NEON add in asm, so the compiler cannot swap the operands (in release it
+        /// does when `self.add(o)` and `o.add(self)` meet); the hardware gives the scalar add's bits.
         #[inline(always)]
         pub fn add_first(self, o: Self) -> Self {
-            self.add(o)
+            let r: float32x4_t;
+            // SAFETY: one NEON add on registers; no memory or stack touched by the asm.
+            unsafe { core::arch::asm!("fadd {r:v}.4s, {a:v}.4s, {b:v}.4s", r = lateout(vreg) r, a = in(vreg) self.0, b = in(vreg) o.0, options(pure, nomem, nostack)) };
+            Self(r)
         }
         #[inline(always)]
         pub fn sub(self, o: Self) -> Self {
@@ -124,7 +127,25 @@ mod imp {
         /// `self + o` per lane with `self` first in each machine add (see [`super::add_first`]).
         #[inline(always)]
         pub fn add_first(self, o: Self) -> Self {
-            self.zip(o, super::add_first)
+            #[cfg(target_arch = "x86_64")]
+            {
+                use core::arch::x86_64::{_mm_loadu_ps, _mm_storeu_ps};
+                let mut r = [0.0f32; 4];
+                // SAFETY: `self.0`, `o.0` and `r` each hold four f32, read and written unaligned; SSE is
+                // part of every x86_64 target. One packed add on registers with `self` the first operand
+                // in every lane; no memory or stack touched by the asm.
+                unsafe {
+                    let mut a = _mm_loadu_ps(self.0.as_ptr());
+                    let b = _mm_loadu_ps(o.0.as_ptr());
+                    core::arch::asm!("addps {a}, {b}", a = inout(xmm_reg) a, b = in(xmm_reg) b, options(pure, nomem, nostack));
+                    _mm_storeu_ps(r.as_mut_ptr(), a);
+                }
+                Self(r)
+            }
+            #[cfg(not(target_arch = "x86_64"))]
+            {
+                self.zip(o, super::add_first)
+            }
         }
         #[inline(always)]
         pub fn sub(self, o: Self) -> Self {
@@ -165,16 +186,16 @@ pub fn add_first_f64(a: f64, b: f64) -> f64 {
     #[cfg(target_arch = "aarch64")]
     {
         let r: f64;
-        // SAFETY: one scalar add on registers; no memory, stack or flags touched.
-        unsafe { core::arch::asm!("fadd {r:d}, {a:d}, {b:d}", r = lateout(vreg) r, a = in(vreg) a, b = in(vreg) b, options(pure, nomem, nostack, preserves_flags)) };
+        // SAFETY: one scalar add on registers; no memory or stack touched.
+        unsafe { core::arch::asm!("fadd {r:d}, {a:d}, {b:d}", r = lateout(vreg) r, a = in(vreg) a, b = in(vreg) b, options(pure, nomem, nostack)) };
         r
     }
     #[cfg(target_arch = "x86_64")]
     {
         let mut r = a;
         // SAFETY: one SSE2 scalar add on registers (SSE2 is part of every x86_64 target); no
-        // memory, stack or flags touched.
-        unsafe { core::arch::asm!("addsd {r}, {b}", r = inout(xmm_reg) r, b = in(xmm_reg) b, options(pure, nomem, nostack, preserves_flags)) };
+        // memory or stack touched.
+        unsafe { core::arch::asm!("addsd {r}, {b}", r = inout(xmm_reg) r, b = in(xmm_reg) b, options(pure, nomem, nostack)) };
         r
     }
     #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
@@ -183,21 +204,49 @@ pub fn add_first_f64(a: f64, b: f64) -> f64 {
     }
 }
 
+/// `y[i] = add_first_f64(y[i], b[i])` (`Y_FIRST`) or `add_first_f64(b[i], y[i])` for every `i` of
+/// `y`; `b` holds at least as many values. On aarch64 two lanes per `fadd`, which keeps each lane's
+/// bits, NaN included, as the scalar `fadd` does; elsewhere the scalar loop.
+#[inline(always)]
+pub fn add_first_into<const Y_FIRST: bool>(y: &mut [f64], b: &[f64]) {
+    let b = &b[..y.len()];
+    #[cfg(target_arch = "aarch64")]
+    let (y, b) = {
+        use std::arch::aarch64::{float64x2_t, vld1q_f64, vst1q_f64};
+        let ((yc, yt), (bc, bt)) = (y.as_chunks_mut::<2>(), b.as_chunks::<2>());
+        for (y2, b2) in yc.iter_mut().zip(bc) {
+            // SAFETY: NEON is part of every aarch64 target; each chunk holds two f64. One vector
+            // add on registers; no memory or stack touched by the asm.
+            unsafe {
+                let (vy, vb) = (vld1q_f64(y2.as_ptr()), vld1q_f64(b2.as_ptr()));
+                let (p, q) = if Y_FIRST { (vy, vb) } else { (vb, vy) };
+                let v: float64x2_t;
+                core::arch::asm!("fadd {v:v}.2d, {p:v}.2d, {q:v}.2d", v = lateout(vreg) v, p = in(vreg) p, q = in(vreg) q, options(pure, nomem, nostack));
+                vst1q_f64(y2.as_mut_ptr(), v);
+            }
+        }
+        (yt, bt)
+    };
+    for (y, &b) in y.iter_mut().zip(b) {
+        *y = if Y_FIRST { add_first_f64(*y, b) } else { add_first_f64(b, *y) };
+    }
+}
+
 #[inline(always)]
 pub fn add_first(a: f32, b: f32) -> f32 {
     #[cfg(target_arch = "aarch64")]
     {
         let r: f32;
-        // SAFETY: one scalar add on registers; no memory, stack or flags touched.
-        unsafe { core::arch::asm!("fadd {r:s}, {a:s}, {b:s}", r = lateout(vreg) r, a = in(vreg) a, b = in(vreg) b, options(pure, nomem, nostack, preserves_flags)) };
+        // SAFETY: one scalar add on registers; no memory or stack touched.
+        unsafe { core::arch::asm!("fadd {r:s}, {a:s}, {b:s}", r = lateout(vreg) r, a = in(vreg) a, b = in(vreg) b, options(pure, nomem, nostack)) };
         r
     }
     #[cfg(target_arch = "x86_64")]
     {
         let mut r = a;
         // SAFETY: one SSE scalar add on registers (SSE is part of every x86_64 target); no
-        // memory, stack or flags touched.
-        unsafe { core::arch::asm!("addss {r}, {b}", r = inout(xmm_reg) r, b = in(xmm_reg) b, options(pure, nomem, nostack, preserves_flags)) };
+        // memory or stack touched.
+        unsafe { core::arch::asm!("addss {r}, {b}", r = inout(xmm_reg) r, b = in(xmm_reg) b, options(pure, nomem, nostack)) };
         r
     }
     #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]

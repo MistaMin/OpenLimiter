@@ -246,8 +246,8 @@ mod neon {
     #[inline(always)]
     unsafe fn add_first(a: float32x4_t, b: float32x4_t) -> float32x4_t {
         let r: float32x4_t;
-        // SAFETY: one vector add on registers; no memory, stack or flags touched.
-        unsafe { core::arch::asm!("fadd {r:v}.4s, {a:v}.4s, {b:v}.4s", r = lateout(vreg) r, a = in(vreg) a, b = in(vreg) b, options(pure, nomem, nostack, preserves_flags)) };
+        // SAFETY: one vector add on registers; no memory or stack touched.
+        unsafe { core::arch::asm!("fadd {r:v}.4s, {a:v}.4s, {b:v}.4s", r = lateout(vreg) r, a = in(vreg) a, b = in(vreg) b, options(pure, nomem, nostack)) };
         r
     }
 

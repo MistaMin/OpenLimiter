@@ -6,7 +6,7 @@
 //! 96 kHz, at the defaults and at the settings that hold state longest.
 
 use comp_bands::{
-    band_param, view, BandCompressor, BANDS, B_ATTACK, B_CEILING, B_RATIO, B_RELEASE, B_THRESHOLD, MODE_LIFT, P_BAND_LIMITER, P_FLOOR_GUARD_RATIO, P_FLOOR_GUARD_THRESHOLD, P_MODE, P_REFERENCE,
+    band_param, view, BandCompressor, BANDS, B_ATTACK, B_CEILING, B_RATIO, B_RELEASE, B_THRESHOLD, MODE_DOWNWARD, MODE_LIFT, MODE_PARALLEL_UNLINKED, P_BAND_LIMITER, P_FLOOR_GUARD_RATIO, P_FLOOR_GUARD_THRESHOLD, P_MODE, P_REFERENCE,
     P_BAND_LIMITER_RELEASE, SETTLE_BOUND,
 };
 use olm_api::Module;
@@ -510,4 +510,176 @@ fn lift_switched_on_after_the_reset_processes_zeros() {
     process_blocks(&mut old, &mut old_tl, &mut old_tr, 3);
     assert_bits("lift switched on after the reset", sr, &kept_tl, &old_tl);
     assert_bits("lift switched on after the reset", sr, &kept_tr, &old_tr);
+}
+
+/// Silent runs shorter than the settle time, each made of whole silent blocks and separated by
+/// whole blocks of sound, never add up to it: a block with no zero pair clears the count (once,
+/// up front, in the fast form). So the module stays bit for bit the one with the silence
+/// detection off, output, meters and view, at three block sizes and with the limiter.
+#[test]
+fn whole_sounding_blocks_clear_the_silence_count() {
+    let sr = 48_000.0;
+    let mut short = Vec::new();
+    for b in 0..BANDS {
+        short.push((band_param(b, B_RELEASE), 20.0));
+        short.push((band_param(b, B_THRESHOLD), -20.0));
+    }
+    let mut limited = short.clone();
+    limited.extend([(P_BAND_LIMITER, 1.0), (P_BAND_LIMITER_RELEASE, 10.0)]);
+    for values in [short, limited] {
+        for block in [64usize, 512, 1024] {
+            let mut on = make(sr, &values);
+            let mut off = make(sr, &values);
+            off.set_silence_settle(false);
+            let settle = on.settle_samples() as usize;
+            // whole silent blocks, about 60 % of the settle time per run
+            let run = ((settle * 6 / 10) / block).max(1) * block;
+            assert!(run < settle, "a run must stay under the settle time");
+            let (sound_l, sound_r) = program(block * 12, sr, 0x0DD5_EED5);
+            let mut view_on = [0.0f32; 64];
+            let mut view_off = [0.0f32; 64];
+            for round in 0..12 {
+                for (k, len) in [(0, block), (1, run)] {
+                    let (mut l, mut r) = if k == 0 {
+                        (sound_l[round * block..(round + 1) * block].to_vec(), sound_r[round * block..(round + 1) * block].to_vec())
+                    } else {
+                        (vec![0.0f32; len], vec![0.0f32; len])
+                    };
+                    let (mut left_b, mut right_b) = (l.clone(), r.clone());
+                    for (a, b) in l.chunks_mut(block).zip(r.chunks_mut(block)) {
+                        on.process(a, b);
+                    }
+                    for (a, b) in left_b.chunks_mut(block).zip(right_b.chunks_mut(block)) {
+                        off.process(a, b);
+                    }
+                    let name = format!("block {block}, round {round}");
+                    assert_bits(&name, sr, &l, &left_b);
+                    assert_bits(&name, sr, &r, &right_b);
+                    let ka = on.view(&mut view_on);
+                    let kb = off.view(&mut view_off);
+                    assert_bits(&format!("{name}, view"), sr, &view_on[..ka], &view_off[..kb]);
+                    assert_bits(&format!("{name}, meters"), sr, &on.meters().band_reduction_db, &off.meters().band_reduction_db);
+                }
+            }
+        }
+    }
+}
+
+/// `reset` after blocks that run only sample by sample (each holds a zero pair; every mode) or only
+/// in the staged form (no zero pair, the keep-memory Low-Level Lift, which starts unsettled) lands
+/// on the fresh state, bit for bit, with the band limiter: the rings those blocks wrote are cleared.
+/// So does the module's own reset inside one block of sound and then a settle time of silence
+/// right after a reset; and `reset` after a limiter toggle, and after Parallel Unlinked followed
+/// by a linked mode and Parallel Unlinked again.
+#[test]
+fn reset_after_blocks_of_either_form_is_fresh() {
+    let keep_memory = [(P_MODE, MODE_LIFT), (P_FLOOR_GUARD_RATIO, 4.0), (P_FLOOR_GUARD_THRESHOLD, -20.0), (P_BAND_LIMITER, 1.0)];
+    let mut cases: Vec<(bool, Vec<(usize, f32)>)> = [0.0f32, 1.0, 2.0, 3.0].iter().map(|&mode| (true, vec![(P_MODE, mode), (P_BAND_LIMITER, 1.0)])).collect();
+    cases.push((false, keep_memory.to_vec()));
+    for sr in RATES {
+        for (zeros, values) in &cases {
+            let mut m = make(sr, values);
+            // after the settings, so that the keep-memory lift starts unsettled
+            m.reset();
+            let (mut l, mut r) = program((0.3 * sr) as usize, sr, 0x2E5E_7001);
+            for (a, b) in l.chunks_mut(64).zip(r.chunks_mut(64)) {
+                if *zeros {
+                    a[0] = 0.0;
+                    b[0] = 0.0;
+                }
+                m.process(a, b);
+            }
+            m.reset();
+            let (tail_l, tail_r) = program((0.2 * sr) as usize, sr, 0x7A11_0002);
+            let (mut got_l, mut got_r) = (tail_l.clone(), tail_r.clone());
+            process_blocks(&mut m, &mut got_l, &mut got_r, 0);
+            let mut fresh = make(sr, values);
+            let (mut want_l, mut want_r) = (tail_l, tail_r);
+            process_blocks(&mut fresh, &mut want_l, &mut want_r, 0);
+            let name = format!("{values:?}, zero pairs {zeros}");
+            assert_bits(&name, sr, &got_l, &want_l);
+            assert_bits(&name, sr, &got_r, &want_r);
+        }
+        // the band limiter limiting and every band compressing, so that the rings hold more than
+        // zeros (and the limiter's box sum drifts)
+        let mut limiter: Vec<(usize, f32)> = (0..BANDS).map(|b| (band_param(b, B_THRESHOLD), -30.0)).collect();
+        limiter.extend((0..BANDS).map(|b| (band_param(b, B_CEILING), -18.0)));
+        limiter.push((P_BAND_LIMITER, 1.0));
+        let mut unlinked = limiter.clone();
+        unlinked.push((P_MODE, MODE_PARALLEL_UNLINKED));
+        // Right after a reset, one block of sound, a whole settle time of silence and sound again:
+        // the module resets itself inside that block, in the silence and at the sound, and the
+        // rings the block wrote before are cleared there.
+        for values in [&limiter[..], &unlinked[..]] {
+            let mut m = make(sr, values);
+            m.reset();
+            let settle = m.settle_samples() as usize;
+            let (sound_l, sound_r) = program((0.1 * sr) as usize, sr, 0x0B10_C4A1);
+            let quiet = settle + (0.05 * sr) as usize;
+            let len = 2 * sound_l.len() + quiet;
+            let (mut block_l, mut block_r) = (vec![0.0f32; len], vec![0.0f32; len]);
+            block_l[..sound_l.len()].copy_from_slice(&sound_l);
+            block_r[..sound_r.len()].copy_from_slice(&sound_r);
+            block_l[sound_l.len() + quiet..].copy_from_slice(&sound_l);
+            block_r[sound_r.len() + quiet..].copy_from_slice(&sound_r);
+            let (tail_l, tail_r) = program((0.2 * sr) as usize, sr, 0x7A11_0003);
+            let mut fresh = make(sr, values);
+            let mut outs = Vec::new();
+            // the fresh module takes the block cut after the first sound: one object that skips a
+            // clear inside a single block would do so in both, and the two would still agree
+            for (m, cut) in [(&mut m, 0), (&mut fresh, sound_l.len())] {
+                let (mut l, mut r) = (block_l.clone(), block_r.clone());
+                m.process(&mut l[..cut], &mut r[..cut]);
+                m.process(&mut l[cut..], &mut r[cut..]);
+                let (mut tl, mut tr) = (tail_l.clone(), tail_r.clone());
+                process_blocks(m, &mut tl, &mut tr, 0);
+                outs.push([l, r, tl, tr]);
+            }
+            for (k, (got, want)) in outs[0].iter().zip(&outs[1]).enumerate() {
+                assert_bits(&format!("{values:?}, one block of sound then silence, part {k}"), sr, got, want);
+            }
+        }
+        // A limiter toggle before the reset (off and on, with and without a block between).
+        for between in [false, true] {
+            let mut m = make(sr, &limiter);
+            let (mut l, mut r) = program((0.3 * sr) as usize, sr, 0x2E5E_7002);
+            process_blocks(&mut m, &mut l, &mut r, 0);
+            m.set_param(P_BAND_LIMITER, 0.0);
+            if between {
+                let (mut l, mut r) = program(700, sr, 0x2E5E_7003);
+                m.process(&mut l, &mut r);
+            }
+            m.set_param(P_BAND_LIMITER, 1.0);
+            m.reset();
+            let (tail_l, tail_r) = program((0.2 * sr) as usize, sr, 0x7A11_0004);
+            let (mut got_l, mut got_r) = (tail_l.clone(), tail_r.clone());
+            process_blocks(&mut m, &mut got_l, &mut got_r, 0);
+            let mut fresh = make(sr, &limiter);
+            let (mut want_l, mut want_r) = (tail_l, tail_r);
+            process_blocks(&mut fresh, &mut want_l, &mut want_r, 0);
+            let name = format!("limiter toggled before the reset, a block between {between}");
+            assert_bits(&name, sr, &got_l, &want_l);
+            assert_bits(&name, sr, &got_r, &want_r);
+        }
+        // Parallel Unlinked before the reset (both channels' rows written), then linked, then
+        // unlinked again.
+        let mut m = make(sr, &unlinked);
+        let (mut l, mut r) = program((0.3 * sr) as usize, sr, 0x2E5E_7004);
+        process_blocks(&mut m, &mut l, &mut r, 0);
+        m.reset();
+        let mut fresh = make(sr, &unlinked);
+        let (tail_l, tail_r) = program((0.4 * sr) as usize, sr, 0x7A11_0005);
+        let mut outs = Vec::new();
+        for m in [&mut m, &mut fresh] {
+            let (mut l, mut r) = (tail_l.clone(), tail_r.clone());
+            let half = l.len() / 2;
+            m.set_param(P_MODE, MODE_DOWNWARD);
+            process_blocks(m, &mut l[..half], &mut r[..half], 0);
+            m.set_param(P_MODE, MODE_PARALLEL_UNLINKED);
+            process_blocks(m, &mut l[half..], &mut r[half..], 3);
+            outs.push([l, r]);
+        }
+        assert_bits("unlinked before the reset, then linked, then unlinked: left", sr, &outs[0][0], &outs[1][0]);
+        assert_bits("unlinked before the reset, then linked, then unlinked: right", sr, &outs[0][1], &outs[1][1]);
+    }
 }

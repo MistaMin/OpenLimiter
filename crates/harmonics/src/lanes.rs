@@ -142,6 +142,47 @@ mod imp {
                 Self(vbslq_f64(m, sign.0, self.0))
             }
         }
+        /// `-self`: the sign bit flipped in each lane, NaN included.
+        #[inline(always)]
+        pub fn neg(self) -> Self {
+            // SAFETY: NEON is part of every aarch64 target.
+            unsafe { Self(vnegq_f64(self.0)) }
+        }
+        /// `f64::max` per lane (the number where one side is NaN); not for two zeros.
+        #[inline(always)]
+        pub fn max(self, o: Self) -> Self {
+            // SAFETY: NEON is part of every aarch64 target.
+            unsafe { Self(vmaxnmq_f64(self.0, o.0)) }
+        }
+        /// Both lanes hold the bits of `o`'s.
+        #[inline(always)]
+        pub fn same_bits(self, o: Self) -> bool {
+            // SAFETY: NEON is part of every aarch64 target.
+            unsafe { vminvq_u32(vreinterpretq_u32_u64(vceqq_u64(vreinterpretq_u64_f64(self.0), vreinterpretq_u64_f64(o.0)))) == u32::MAX }
+        }
+        /// Every lane `|self| <= thr` (false for NaN).
+        #[inline(always)]
+        pub fn all_abs_le(self, thr: f64) -> bool {
+            // SAFETY: NEON is part of every aarch64 target.
+            unsafe { vminvq_u32(vreinterpretq_u32_u64(vcaleq_f64(self.0, vdupq_n_f64(thr)))) == u32::MAX }
+        }
+        /// Every lane `|self| > thr` (false for NaN).
+        #[inline(always)]
+        pub fn all_abs_gt(self, thr: f64) -> bool {
+            // SAFETY: NEON is part of every aarch64 target.
+            unsafe { vminvq_u32(vreinterpretq_u32_u64(vcagtq_f64(self.0, vdupq_n_f64(thr)))) == u32::MAX }
+        }
+        /// Every lane: `|d| > |dmin|`, `q` finite and `|qm| <= lim` (false where any is NaN).
+        #[inline(always)]
+        pub fn quotient_ok(d: Self, dmin: Self, q: Self, qm: Self, lim: Self) -> bool {
+            // SAFETY: NEON is part of every aarch64 target.
+            unsafe {
+                let c1 = vcagtq_f64(d.0, dmin.0);
+                let c2 = vcaltq_f64(q.0, vdupq_n_f64(f64::INFINITY));
+                let c3 = vcleq_f64(vabsq_f64(qm.0), lim.0);
+                vminvq_u32(vreinterpretq_u32_u64(vandq_u64(vandq_u64(c1, c2), c3))) == u32::MAX
+            }
+        }
     }
 }
 
@@ -223,6 +264,30 @@ mod imp {
         #[inline(always)]
         pub fn copysign(self, sign: Self) -> Self {
             Self([self.0[0].copysign(sign.0[0]), self.0[1].copysign(sign.0[1])])
+        }
+        #[inline(always)]
+        pub fn neg(self) -> Self {
+            Self([-self.0[0], -self.0[1]])
+        }
+        #[inline(always)]
+        pub fn max(self, o: Self) -> Self {
+            Self([self.0[0].max(o.0[0]), self.0[1].max(o.0[1])])
+        }
+        #[inline(always)]
+        pub fn same_bits(self, o: Self) -> bool {
+            self.0[0].to_bits() == o.0[0].to_bits() && self.0[1].to_bits() == o.0[1].to_bits()
+        }
+        #[inline(always)]
+        pub fn all_abs_le(self, thr: f64) -> bool {
+            self.0[0].abs() <= thr && self.0[1].abs() <= thr
+        }
+        #[inline(always)]
+        pub fn all_abs_gt(self, thr: f64) -> bool {
+            self.0[0].abs() > thr && self.0[1].abs() > thr
+        }
+        #[inline(always)]
+        pub fn quotient_ok(d: Self, dmin: Self, q: Self, qm: Self, lim: Self) -> bool {
+            (0..2).all(|k| d.0[k].abs() > dmin.0[k].abs() && q.0[k].is_finite() && qm.0[k].abs() <= lim.0[k])
         }
     }
 }

@@ -3,6 +3,7 @@
 //! Each test prints the figure the original prints, so `cargo test -- --nocapture` gives the numbers.
 //! The noise is this file's own Gaussian generator (not std::mt19937), so the figures are close to,
 //! not equal to, the original's `dsp/evidence/core_tests.txt`; the pass criteria are the original's.
+#![allow(clippy::needless_range_loop)]
 
 use comp_sone::engine::{gain_computer, Core, KWeighting, Mode, Settings, Trace};
 use comp_sone::{idx, DualSone};

@@ -35,6 +35,8 @@
 //!
 //! The per-band limiter is this project's own addition and is not derived from any measurement.
 
+#![deny(unsafe_code)]
+
 use olm_api::{Kind, Meters, Module, ParamDesc};
 
 pub const BANDS: usize = 5;
@@ -256,10 +258,54 @@ fn db_to_lin(db: f32) -> f32 {
     (db * LN10_OVER_20).exp()
 }
 
+/// The detector's level in dB from its squared level: the one expression the gain computer and
+/// the read-out use.
+#[doc(hidden)]
+#[inline]
+pub fn detector_db(level2: f32) -> f32 {
+    DB_PER_LN_POWER * (level2 + 1.0e-30).ln() + DETECTOR_TRIM_DB
+}
+
+/// The largest squared level whose [`detector_db`] is at most `threshold_db` (from the
+/// analytic inverse, then single-ulp steps to the boundary), or -1 when even 0 is above it. The
+/// steps find the same value as a bisection over all bit patterns would, because `detector_db` is
+/// non-decreasing (below); `tests` checks both on half a million thresholds.
+///
+/// Proof that a level `x <= level_floor(t)` gives the target the logarithm would give:
+/// `detector_db` is non-decreasing on 0 ..= infinity (each step is: `+ 1e-30` and the scaling
+/// round monotonically, and the platform's `ln` is checked to be non-decreasing on every
+/// single-precision value by `tests/detector_floor.rs`), so `detector_db(x) <= t`. Then
+/// `detector_db(x) - t <= 0` exactly (an IEEE difference has the sign of the exact one and is 0
+/// only for equal operands), `(..).max(0.0)` is `+0.0` and `+0.0 * slope` is `+0.0`. A NaN level
+/// gives NaN, and `NaN.max(0.0)` is `+0.0` as well: the run marks a level whose logarithm it did
+/// not take by NaN, which takes the same path. Infinity and NaN levels compare as above the
+/// floor and as not above it, so the first takes the logarithm and the second is the NaN path,
+/// both as the logarithm would. The Low-Level Lift uses the level beyond the threshold test
+/// (its floor guard compares it again), so that mode always takes the logarithm.
+fn level_floor(threshold_db: f32) -> f32 {
+    // Both are finite (the threshold is a clamped parameter).
+    if detector_db(0.0) > threshold_db {
+        return -1.0;
+    }
+    if detector_db(f32::INFINITY) <= threshold_db {
+        return f32::INFINITY;
+    }
+    // detector_db(0) <= threshold_db < detector_db(infinity): both loops end, the first at 0 at the latest
+    let mut x = (((threshold_db - DETECTOR_TRIM_DB) / DB_PER_LN_POWER).exp() - 1.0e-30).max(0.0);
+    while detector_db(x) > threshold_db {
+        x = x.next_down();
+    }
+    while detector_db(x.next_up()) <= threshold_db {
+        x = x.next_up();
+    }
+    x
+}
+
 // ---------------------------------------------------------------------------------------------
-// Sliding maximum (monotonic wedge), no allocation after construction
+// Sliding maximum (monotonic wedge): the reference's hold, which the tests compare with
 // ---------------------------------------------------------------------------------------------
 
+#[cfg(test)]
 #[derive(Clone, Default)]
 struct Wedge {
     val: Vec<f32>,
@@ -267,24 +313,46 @@ struct Wedge {
     head: usize,
     len: usize,
     mask: usize,
+    /// A NaN was pushed since the last `clear` (see `push`).
+    nan_seen: bool,
 }
 
+#[cfg(test)]
 impl Wedge {
     fn with_window(max_window: usize) -> Self {
         let cap = (max_window + 2).next_power_of_two();
-        Self { val: vec![0.0; cap], idx: vec![0; cap], head: 0, len: 0, mask: cap - 1 }
+        Self { val: vec![0.0; cap], idx: vec![0; cap], head: 0, len: 0, mask: cap - 1, nan_seen: false }
     }
 
     fn clear(&mut self) {
         self.head = 0;
         self.len = 0;
+        self.nan_seen = false;
     }
 
     /// Adds `v` at sample `i` and returns the largest value of the last `window + 1` samples.
+    ///
+    /// Fast path, exact: without NaN the queue falls strictly from its front to its back (each
+    /// push first removes every value at or under it), so a `v` at or above the front value
+    /// would empty it in the first loop below; the loops then leave `v` alone at the head. A
+    /// NaN never compares, so it can break that order, and it stays broken after the NaN has
+    /// left the window when the caller skips counter values (a queue that is not pushed for a
+    /// while, as the right channel's in the linked modes): so no fast path once a NaN was pushed,
+    /// until the next `clear`. A NaN pushed into an empty queue sits at the head, where it fails
+    /// the comparison itself, and the values behind it are in order.
     #[inline]
     fn push(&mut self, v: f32, i: u32, window: u32) -> f32 {
         if self.val.is_empty() {
             return v;
+        }
+        if self.len == 0 || (self.val[self.head] <= v && !self.nan_seen) {
+            self.val[self.head] = v;
+            self.idx[self.head] = i;
+            self.len = 1;
+            return v;
+        }
+        if v.is_nan() {
+            self.nan_seen = true;
         }
         while self.len > 0 && self.val[(self.head + self.len - 1) & self.mask] <= v {
             self.len -= 1;
@@ -302,6 +370,530 @@ impl Wedge {
         self.idx[t] = i;
         self.len += 1;
         self.val[self.head]
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The holds as a block maximum, exact with NaN and -0 goals
+// ---------------------------------------------------------------------------------------------
+
+/// A lane that is not pushed at a sample (the right chains in the linked modes): no goal there.
+/// No goal is ever -inf (they are finite, +inf or NaN).
+const ABSENT: f32 = f32::NEG_INFINITY;
+
+/// The hold of every chain as a sliding maximum over segments of `seg` = window / 2 samples
+/// (rounded down), window = hold + 1. The window of the current sample is the end of the
+/// segment before last (from position `p + 1 - window % 2` of it on, `p` being the current
+/// sample's position in its own segment), all of the last segment, and the current segment so
+/// far. So the hold is the larger of three rows: the running maximum of the current segment,
+/// the maximum of the last one, and the suffix maximum of the one before. Those suffix maxima of
+/// a segment are made while the next segment runs, one row per sample from its end, and are
+/// complete before they are first read: every sample does the same work, none redoes a whole
+/// window.
+/// Without NaN and -0 in the window that is the queue's result to the bit (the largest value;
+/// equal values other than the two zeros have equal bits, so the grouping cannot show). A lane
+/// with a NaN or -0 goal in its window takes the queue's result from the same three parts
+/// (`OddLanes`). The queue pops from its back every value at or under the one pushed, so a NaN,
+/// which never compares, is never popped and pops nothing, and of equal values the later one
+/// stays; its state depends only on the pushes inside the window, gaps included. So its head is
+/// the largest goal from the window's start up to the oldest NaN in it, the later of equal ones,
+/// or that NaN when no goal comes before it. Nothing is rebuilt. A lane that is not pushed is
+/// absent from the ring, as the queue does not see it either.
+/// `clear` rewrites no row: the rows from before it count as absent (see `since`).
+#[derive(Clone, Default)]
+struct BlockMax {
+    /// The goals by sample (`counter` modulo its length, a power of two), absent lanes -inf.
+    raw: Vec<[f32; LANES]>,
+    /// Samples per segment, and `window - 2 * seg` (0 or 1).
+    seg: usize,
+    odd_window: usize,
+    /// The suffix maxima of the segment before last, read now, and of the last segment, made
+    /// now from its end; `seg + 1` rows each, the last one -inf.
+    older: Vec<[f32; LANES]>,
+    last: Vec<[f32; LANES]>,
+    /// `seg + 1` rows of -inf, never written: read in place of `older` while the segment before
+    /// last is from before the last `clear`.
+    blank: Vec<[f32; LANES]>,
+    /// Samples since the last `clear`, saturating. Segments start at the clear, so for its first
+    /// two segments the segment before last is stale and `blank` is read instead (and no
+    /// `Odd` of it is kept); the first segment's suffix maxima are made from stale rows, and only
+    /// read (as `older`) in the second, so never; from the second segment on they are made from
+    /// rows written since.
+    since: u32,
+    /// The maximum of the last segment.
+    whole: [f32; LANES],
+    /// The running maximum of the last segment from its end (the row `last` takes next).
+    pass: [f32; LANES],
+    /// The maximum of the current segment so far, and the position in it (both as of the start
+    /// of a call, while it runs).
+    prefix: [f32; LANES],
+    pos: usize,
+    /// The lanes with a NaN or -0 goal in the window.
+    odd: OddLanes,
+}
+
+/// A segment's NaN and -0 goals, per lane, from the lane's first such goal in the segment on.
+#[derive(Clone, Copy)]
+struct Odd {
+    /// Some lane has one.
+    any: bool,
+    /// The lane has one.
+    odd: [bool; LANES],
+    /// The largest goal before the first NaN (all of them without one), the later of equal
+    /// ones; -inf for none.
+    pre: [f32; LANES],
+    /// The first NaN, -inf for none.
+    first_nan: [f32; LANES],
+    /// The position of the last NaN plus one, 0 for none.
+    last_nan: [usize; LANES],
+}
+
+impl Default for Odd {
+    fn default() -> Self {
+        Self { any: false, odd: [false; LANES], pre: [ABSENT; LANES], first_nan: [ABSENT; LANES], last_nan: [0; LANES] }
+    }
+}
+
+/// What the lanes with a NaN or -0 goal in the window need besides the block maximum's rows.
+/// Kept by `odd_lanes`, which runs for every sample while such a lane is alive, so for every
+/// sample of the segments after one with such a goal (the window is longer than a segment).
+#[derive(Clone, Default)]
+struct OddLanes {
+    /// Per lane: the sample of the last NaN or -0 goal while it may be in the window.
+    odd_at: [Option<u32>; LANES],
+    /// Some lane has an `odd_at`.
+    alive: bool,
+    /// The current segment, the last one and the one before.
+    cur: Odd,
+    last: Odd,
+    before: Odd,
+    /// The suffix maxima of the last segment and of the one before, as `BlockMax::last` and
+    /// `older` but restarting at every NaN (`restart_back`), the later of equal goals: made and
+    /// read while that segment has a NaN or -0 goal. `seg + 1` rows each, the last one -inf.
+    last_rows: Vec<[f32; LANES]>,
+    older_rows: Vec<[f32; LANES]>,
+    /// The running row of `last_rows`, from the last segment's end.
+    back: [f32; LANES],
+    /// The current segment's running maximum (`BlockMax`'s `prefix`) up to the sample before
+    /// `run_next`; at any other sample, or at a segment's start, it is made again.
+    run: [f32; LANES],
+    run_next: Option<u32>,
+    /// The counter at the start of the current call to `run`.
+    c0: u32,
+    /// `BlockMax`'s `seg` and `odd_window`.
+    seg: usize,
+    odd_window: usize,
+}
+
+impl OddLanes {
+    /// Everything but the rows, which are read only after being written since.
+    fn clear(&mut self) {
+        self.odd_at = [None; LANES];
+        self.alive = false;
+        self.cur = Odd::default();
+        self.last = Odd::default();
+        self.before = Odd::default();
+        self.run_next = None;
+    }
+}
+
+/// The larger of two goals, the later one when they are equal (the two zeros); neither is NaN.
+#[inline(always)]
+fn max_later(earlier: f32, later: f32) -> f32 {
+    if later >= earlier {
+        later
+    } else {
+        earlier
+    }
+}
+
+/// A row of the suffix maxima that restart at every NaN, from the goal `x` and the next row `n`:
+/// the largest goal from here up to the next NaN, the later of equal ones, or that NaN when no
+/// goal comes before it.
+#[inline(always)]
+fn restart_back(x: f32, n: f32) -> f32 {
+    if x.is_nan() {
+        x
+    } else if n.is_nan() {
+        if x == ABSENT {
+            n
+        } else {
+            x
+        }
+    } else {
+        max_later(x, n)
+    }
+}
+
+impl BlockMax {
+    fn with_window(hold: usize) -> Self {
+        let window = hold + 1;
+        // a power of two of at least `window` rows: the backward pass reads `2 * seg - 1` back
+        let size = window.next_power_of_two();
+        let seg = window / 2;
+        let mut s = Self {
+            raw: vec![[ABSENT; LANES]; size],
+            seg,
+            odd_window: window % 2,
+            older: vec![[ABSENT; LANES]; seg + 1],
+            last: vec![[ABSENT; LANES]; seg + 1],
+            blank: vec![[ABSENT; LANES]; seg + 1],
+            ..Self::default()
+        };
+        (s.odd.seg, s.odd.odd_window) = (seg, window % 2);
+        s.odd.last_rows = vec![[ABSENT; LANES]; seg + 1];
+        s.odd.older_rows = vec![[ABSENT; LANES]; seg + 1];
+        s.clear();
+        s
+    }
+
+    /// The state of a fresh object, in constant time: no row is rewritten (see `since`).
+    fn clear(&mut self) {
+        self.since = 0;
+        self.whole = [ABSENT; LANES];
+        self.pass = [ABSENT; LANES];
+        self.prefix = [ABSENT; LANES];
+        self.pos = 0;
+        self.odd.clear();
+    }
+
+    /// The goals of lanes `0..CHAINS` at samples `c0`, `c0 + 1`, ... in (a row per sample),
+    /// their held values out (as a queue per lane pushed with `(goal, c, hold)` would give them).
+    /// Called for every sample the module counts, `hold` fixed since the last `clear`. The
+    /// running rows stay in locals for the whole call, which goes in stretches inside one segment.
+    #[inline(always)]
+    fn run<const CHAINS: usize>(&mut self, rows: &mut [[f32; LANES]], c0: u32, hold: u32) {
+        let seg = self.seg;
+        if seg == 0 {
+            // Not prepared, or a window of one sample: the goal itself, as the queue gives it.
+            return;
+        }
+        self.odd.c0 = c0;
+        let (mut prefix, mut whole, mut pass, mut p) = (self.prefix, self.whole, self.pass, self.pos);
+        let odd_window = self.odd_window;
+        let raw = &mut self.raw[..];
+        let mask = raw.len() - 1;
+        let mut c = c0;
+        let mut rest = rows;
+        while !rest.is_empty() {
+            let len = (seg - p).min(rest.len());
+            let (now, later) = core::mem::take(&mut rest).split_at_mut(len);
+            rest = later;
+            let q = p + 1 - odd_window;
+            let older = if (self.since as usize) < 2 * seg { &self.blank[q..q + len] } else { &self.older[q..q + len] };
+            let last = &mut self.last[seg - p - len..seg - p];
+            // one row of the last segment's suffix maxima per sample, from its end (c - 2p - 1)
+            let mut back = 2 * p as u32 + 1;
+            for ((goals, older), last) in now.iter_mut().zip(older).zip(last.iter_mut().rev()) {
+                let mut row = [ABSENT; LANES];
+                row[..CHAINS].copy_from_slice(&goals[..CHAINS]);
+                raw[c as usize & mask] = row;
+                let r = &raw[c.wrapping_sub(back) as usize & mask];
+                for j in 0..LANES {
+                    pass[j] = r[j].max(pass[j]);
+                }
+                *last = pass;
+                let mut held = [0.0f32; LANES];
+                for j in 0..LANES {
+                    // `max` passes over a NaN; such a window takes `odd_lanes` below
+                    prefix[j] = prefix[j].max(row[j]);
+                    held[j] = prefix[j].max(whole[j].max(older[j]));
+                }
+                let mut odd = false;
+                for v in &row[..CHAINS] {
+                    odd |= v.is_nan() | (v.to_bits() == 0x8000_0000);
+                }
+                if odd || self.odd.alive {
+                    odd_lanes::<CHAINS>(&mut self.odd, raw, &row, older, &mut held, c, hold, back, &self.prefix, &self.whole);
+                }
+                goals[..CHAINS].copy_from_slice(&held[..CHAINS]);
+                c = c.wrapping_add(1);
+                back += 2;
+            }
+            self.since = self.since.saturating_add(len as u32);
+            p += len;
+            if p == seg {
+                // The segment is complete: it becomes the last one, the last one the one before.
+                whole = prefix;
+                self.whole = whole;
+                prefix = [ABSENT; LANES];
+                pass = [ABSENT; LANES];
+                core::mem::swap(&mut self.older, &mut self.last);
+                let o = &mut self.odd;
+                if o.cur.any | o.last.any | o.before.any {
+                    o.before = o.last;
+                    o.last = o.cur;
+                    o.cur = Odd::default();
+                    o.back = [ABSENT; LANES];
+                    core::mem::swap(&mut o.older_rows, &mut o.last_rows);
+                }
+                p = 0;
+            }
+        }
+        (self.prefix, self.whole, self.pass, self.pos) = (prefix, whole, pass, p);
+    }
+}
+
+/// The lanes with a NaN or -0 goal in the window take the queue's result (see `BlockMax`), for
+/// the sample `c`, which makes row `c - back` of the last segment's suffix maxima. `older` is
+/// the block maximum's suffix row of the segment before last; `prefix` and `whole` are
+/// `BlockMax`'s as of the call's start, the second kept current at each segment's end. A free
+/// function of `BlockMax`'s fields, so that `run` keeps its rows borrowed and its running rows
+/// in locals.
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
+fn odd_lanes<const CHAINS: usize>(s: &mut OddLanes, raw: &[[f32; LANES]], row: &[f32; LANES], older: &[f32; LANES], held: &mut [f32; LANES], c: u32, hold: u32, back: u32, prefix: &[f32; LANES], whole: &[f32; LANES]) {
+    let mask = raw.len() - 1;
+    let seg = s.seg;
+    // the position in the current segment, the start of its stretch in this call (the first
+    // stretch starts at `BlockMax::pos`, the others at 0), and the first position of the
+    // segment before last in the window
+    let at = (back as usize - 1) / 2;
+    let p = at.saturating_sub(c.wrapping_sub(s.c0) as usize);
+    let q = at + 1 - s.odd_window;
+    if at == 0 || s.run_next != Some(c) {
+        // Not run for every row of the segment so far: its maximum again, from the call's start
+        // at the most (`prefix` holds the rows before that), so never more rows than the call's.
+        let mut m = if p == 0 { [ABSENT; LANES] } else { *prefix };
+        for k in p..at {
+            let r = &raw[c.wrapping_sub((at - k) as u32) as usize & mask];
+            for j in 0..LANES {
+                m[j] = m[j].max(r[j]);
+            }
+        }
+        s.run = m;
+    }
+    for j in 0..LANES {
+        s.run[j] = s.run[j].max(row[j]);
+    }
+    s.run_next = Some(c.wrapping_add(1));
+    if s.last.any {
+        // The last segment's rows that restart at its NaNs, one per sample from its end, as in
+        // `run` (its NaN or -0 keeps a lane alive for every sample of this segment).
+        let r = &raw[c.wrapping_sub(2 * at as u32 + 1) as usize & mask];
+        for j in 0..LANES {
+            s.back[j] = restart_back(r[j], s.back[j]);
+        }
+        s.last_rows[seg - 1 - at] = s.back;
+    }
+    let mut alive = false;
+    for j in 0..2 * BANDS {
+        let x = row[j];
+        let odd = j < CHAINS && (x.is_nan() || x.to_bits() == 0x8000_0000);
+        let cur = &mut s.cur;
+        if cur.odd[j] {
+            if x.is_nan() {
+                if !cur.first_nan[j].is_nan() {
+                    cur.first_nan[j] = x;
+                }
+                cur.last_nan[j] = at + 1;
+            } else if !cur.first_nan[j].is_nan() {
+                cur.pre[j] = max_later(cur.pre[j], x);
+            }
+        } else if odd {
+            cur.any = true;
+            cur.odd[j] = true;
+            if x.is_nan() {
+                // `max` passed over it: the largest goal before it
+                cur.pre[j] = s.run[j];
+                cur.first_nan[j] = x;
+                cur.last_nan[j] = at + 1;
+            } else {
+                // a zero only when nothing before was larger, and then the later zero is this -0
+                cur.pre[j] = if s.run[j] == 0.0 { -0.0 } else { s.run[j] };
+            }
+        }
+        if odd {
+            s.odd_at[j] = Some(c);
+        }
+        let Some(t) = s.odd_at[j] else { continue };
+        if c.wrapping_sub(t) > hold {
+            s.odd_at[j] = None;
+            continue;
+        }
+        alive = true;
+        if j >= CHAINS {
+            continue;
+        }
+        let r0 = if s.before.any { s.older_rows[q][j] } else { older[j] };
+        held[j] = if s.before.last_nan[j] > q {
+            // a NaN in the segment before last: its suffix maxima stop there
+            r0
+        } else {
+            let (pre, nan) = if s.last.odd[j] { (s.last.pre[j], s.last.first_nan[j]) } else { (whole[j], ABSENT) };
+            let acc = max_later(r0, pre);
+            if nan.is_nan() {
+                if acc == ABSENT {
+                    nan
+                } else {
+                    acc
+                }
+            } else {
+                let (pre, nan) = if cur.odd[j] { (cur.pre[j], cur.first_nan[j]) } else { (s.run[j], ABSENT) };
+                let acc = max_later(acc, pre);
+                if nan.is_nan() && acc == ABSENT {
+                    nan
+                } else {
+                    acc
+                }
+            }
+        };
+    }
+    s.alive = alive;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The band limiters, as lanes
+// ---------------------------------------------------------------------------------------------
+
+/// Rows per group of the band limiters' minimum (see `Limiters`).
+const GROUP: usize = 32;
+
+/// The added band limiters of the five bands side by side (lane = band), each linked over both
+/// channels of its band. Every band has the same window, so the three rings (the minimum's
+/// block, the box average and the audio delay) share one position: a ring is one row per
+/// position. Each lane is the scalar limiter of its band, operation for operation (the sliding
+/// minimum regroups only `min`s of envelopes, which are never NaN or -0, so its value is the
+/// queue's to the bit).
+#[derive(Clone, Default)]
+struct Limiters {
+    env: [f32; BANDS],
+    /// Sliding minimum of the last `window` envelopes, by two passes over one block: the prefix
+    /// minimum of the current block and the suffix minimum of the previous one. The suffix
+    /// minima are made in groups of `GROUP` rows, so that no sample redoes a whole block: per
+    /// position to the end of its group when the group is complete, per group to the end of the
+    /// block when the block is complete (`groups`, and a last row of +inf), and a group's rows
+    /// joined with the groups after it just before the next block reads them.
+    block: Vec<[f32; BANDS]>,
+    suffix: Vec<[f32; BANDS]>,
+    groups: Vec<[f32; BANDS]>,
+    prefix: [f32; BANDS],
+    min_pos: usize,
+    /// Box average of the last `window` minima (f64 sum).
+    box_ring: Vec<[f32; BANDS]>,
+    box_sum: [f64; BANDS],
+    box_pos: usize,
+    /// Audio delay of `window - 1` samples, lanes `ch * BANDS + b`.
+    delay: Vec<[f32; 2 * BANDS]>,
+    delay_pos: usize,
+}
+
+impl Limiters {
+    /// `window` is at least 2 (see `prepare`), so no ring is empty.
+    fn with_window(window: usize) -> Self {
+        let mut s = Self {
+            block: vec![[0.0; BANDS]; window],
+            suffix: vec![[f32::INFINITY; BANDS]; window],
+            groups: vec![[f32::INFINITY; BANDS]; window.div_ceil(GROUP) + 1],
+            box_ring: vec![[1.0; BANDS]; window],
+            delay: vec![[0.0; 2 * BANDS]; window - 1],
+            ..Self::default()
+        };
+        s.clear();
+        s
+    }
+
+    fn clear(&mut self) {
+        self.env = [1.0; BANDS];
+        self.min_pos = 0;
+        self.prefix = [f32::INFINITY; BANDS];
+        self.suffix.as_flattened_mut().fill(f32::INFINITY);
+        self.groups.as_flattened_mut().fill(f32::INFINITY);
+        self.box_ring.as_flattened_mut().fill(1.0);
+        self.box_sum = [self.box_ring.len() as f64; BANDS];
+        self.delay.as_flattened_mut().fill(0.0);
+        self.box_pos = 0;
+        self.delay_pos = 0;
+    }
+
+    /// The rows of the sliding minimum at the end of a group (position `p` of the block of
+    /// `len`): the group's suffix minima and its minimum; at the end of the block the minima from
+    /// each group on and its first group joined, otherwise the next group of the previous block
+    /// joined, from row `p + 1` on: the row this sample reads next, which must be complete by then.
+    #[inline(never)]
+    fn group_end(&mut self, p: usize, len: usize) {
+        let mut m = self.block[p];
+        self.suffix[p] = m;
+        for q in (p - p % GROUP..p).rev() {
+            for (lane, v) in m.iter_mut().zip(self.block[q]) {
+                *lane = v.min(*lane);
+            }
+            self.suffix[q] = m;
+        }
+        self.groups[p / GROUP] = m;
+        let first = if p + 1 == len {
+            let mut m = [f32::INFINITY; BANDS];
+            for g in self.groups[..=p / GROUP].iter_mut().rev() {
+                for (lane, v) in m.iter_mut().zip(*g) {
+                    *lane = v.min(*lane);
+                }
+                *g = m;
+            }
+            0
+        } else {
+            p + 1
+        };
+        let outer = self.groups[first / GROUP + 1];
+        for r in &mut self.suffix[first..(first + GROUP).min(len)] {
+            for (lane, v) in r.iter_mut().zip(outer) {
+                *lane = lane.min(v);
+            }
+        }
+    }
+
+    /// One sample of every band: `band_out` (lanes `ch * BANDS + b`) in, the limited samples
+    /// out; returns the gain each band applied.
+    #[inline(always)]
+    fn run(&mut self, band_out: &mut [f32; 2 * BANDS], ceiling: &[f32; BANDS], release: f32) -> [f32; BANDS] {
+        let len = self.box_ring.len();
+        if len == 0 {
+            // Not prepared: no window, as the scalar limiter without one.
+            return [1.0; BANDS];
+        }
+        let mut env = self.env;
+        for b in 0..BANDS {
+            let peak = band_out[b].abs().max(band_out[BANDS + b].abs());
+            let need = if peak > ceiling[b] { ceiling[b] / peak } else { 1.0 };
+            env[b] = need.min(env[b] + (1.0 - env[b]) * release);
+        }
+        self.env = env;
+        // The sliding minimum.
+        let p = self.min_pos;
+        self.block[p] = env;
+        if (p + 1).is_multiple_of(GROUP) || p + 1 == len {
+            self.group_end(p, len);
+        }
+        let prev = if p + 1 < len { self.suffix[p + 1] } else { [f32::INFINITY; BANDS] };
+        let mut floor = [0.0f32; BANDS];
+        for b in 0..BANDS {
+            self.prefix[b] = if p == 0 { env[b] } else { self.prefix[b].min(env[b]) };
+            floor[b] = self.prefix[b].min(prev[b]);
+        }
+        self.min_pos = if p + 1 == len { 0 } else { p + 1 };
+        if p + 1 == len {
+            self.prefix = [f32::INFINITY; BANDS];
+        }
+        // The box average of the minima.
+        let p = self.box_pos;
+        self.box_pos = if p + 1 == len { 0 } else { p + 1 };
+        let old = self.box_ring[p];
+        self.box_ring[p] = floor;
+        let mut gain = [0.0f32; BANDS];
+        for b in 0..BANDS {
+            self.box_sum[b] += floor[b] as f64 - old[b] as f64;
+            gain[b] = ((self.box_sum[b] / len as f64) as f32).min(1.0);
+        }
+        // The delayed audio under that gain, clamped to the ceiling.
+        let q = self.delay_pos;
+        self.delay_pos = if q + 1 == len - 1 { 0 } else { q + 1 };
+        let delayed = self.delay[q];
+        self.delay[q] = *band_out;
+        for b in 0..BANDS {
+            band_out[b] = (delayed[b] * gain[b]).clamp(-ceiling[b], ceiling[b]);
+            band_out[BANDS + b] = (delayed[BANDS + b] * gain[b]).clamp(-ceiling[b], ceiling[b]);
+        }
+        gain
     }
 }
 
@@ -324,39 +916,43 @@ struct Crossover {
     /// is the bilinear low-pass with pre-warping. High-pass = input - low-pass, exactly.
     coef: [f64; 4],
     kind: [Split; 4],
-    state: [[f64; 4]; 2],
+    /// Per split, the left and the right channel side by side (two lanes).
+    state: [[f64; 2]; 4],
 }
 
 impl Crossover {
     fn new() -> Self {
-        Self { coef: [0.0; 4], kind: [Split::Active; 4], state: [[0.0; 4]; 2] }
+        Self { coef: [0.0; 4], kind: [Split::Active; 4], state: [[0.0; 2]; 4] }
     }
 
     fn reset(&mut self) {
-        self.state = [[0.0; 4]; 2];
+        self.state = [[0.0; 2]; 4];
     }
 
-    #[inline]
-    fn split(&mut self, ch: usize, x: f32) -> [f32; BANDS] {
-        let mut out = [0.0f32; BANDS];
-        let mut rest = x as f64;
-        let st = &mut self.state[ch & 1];
+    /// Both channels at once, lane `ch` being channel `ch`: each lane is the scalar split of
+    /// that channel, operation for operation. Writes band `b`, channel `ch` to `out[ch * BANDS + b]`.
+    #[inline(always)]
+    fn split2(&mut self, x: [f32; 2], out: &mut [f32; 2 * BANDS]) {
+        let mut rest = [x[0] as f64, x[1] as f64];
         for k in 0..4 {
             let low = match self.kind[k] {
                 Split::Active => {
-                    let v = (rest - st[k]) * self.coef[k];
-                    let y = v + st[k];
-                    st[k] = y + v + 1.0e-30;
+                    let st = &mut self.state[k];
+                    let c = self.coef[k];
+                    let v = [(rest[0] - st[0]) * c, (rest[1] - st[1]) * c];
+                    let y = [v[0] + st[0], v[1] + st[1]];
+                    *st = [y[0] + v[0] + 1.0e-30, y[1] + v[1] + 1.0e-30];
                     y
                 }
-                Split::LowerEmpty => 0.0,
+                Split::LowerEmpty => [0.0; 2],
                 Split::UpperEmpty => rest,
             };
-            out[k] = low as f32;
-            rest -= low;
+            out[k] = low[0] as f32;
+            out[BANDS + k] = low[1] as f32;
+            rest = [rest[0] - low[0], rest[1] - low[1]];
         }
-        out[4] = rest as f32;
-        out
+        out[4] = rest[0] as f32;
+        out[9] = rest[1] as f32;
     }
 }
 
@@ -365,6 +961,7 @@ impl Crossover {
 struct Weighting {
     b: [f64; 3],
     a: [f64; 2],
+    /// `state[j]` is memory `j` of the left and the right channel (two lanes).
     state: [[f64; 2]; 2],
 }
 
@@ -382,76 +979,74 @@ impl Weighting {
         self.a = [-2.0 * w.cos() / a0, (1.0 - alpha / amp) / a0];
     }
 
-    #[inline]
-    fn run(&mut self, ch: usize, x: f32) -> f32 {
-        let st = &mut self.state[ch & 1];
-        let h = x as f64;
-        let y = self.b[0] * h + st[0];
-        st[0] = self.b[1] * h - self.a[0] * y + st[1] + 1.0e-30;
-        st[1] = self.b[2] * h - self.a[1] * y;
-        y as f32
+    /// Both channels at once; each lane is the scalar biquad of its channel.
+    #[inline(always)]
+    fn run2(&mut self, x: [f32; 2]) -> [f32; 2] {
+        let [s0, s1] = &mut self.state;
+        let (b, a) = (self.b, self.a);
+        let h = [x[0] as f64, x[1] as f64];
+        let y = [b[0] * h[0] + s0[0], b[0] * h[1] + s0[1]];
+        *s0 = [b[1] * h[0] - a[0] * y[0] + s1[0] + 1.0e-30, b[1] * h[1] - a[0] * y[1] + s1[1] + 1.0e-30];
+        *s1 = [b[2] * h[0] - a[1] * y[0], b[2] * h[1] - a[1] * y[1]];
+        [y[0] as f32, y[1] as f32]
     }
 }
 
 // ---------------------------------------------------------------------------------------------
-// One gain chain: detector state, look-ahead ramp, hold, slew, and the gain history
+// The gain chains and their detectors, as lanes
 // ---------------------------------------------------------------------------------------------
 
-#[derive(Clone, Default)]
-struct Chain {
-    fast_square: f32,
-    mean_square_1: f32,
-    mean_square: f32,
-    hold: Wedge,
-    depth: f32,
-    smooth: f32,
-    history: Vec<f32>,
+/// Lane `ch * BANDS + b` is band `b`, channel `ch`; the last two lanes are padding.
+const LANES: usize = 12;
+/// Samples per chunk of the staged loop (`run_lanes` without the silence logic).
+const STAGE_CHUNK: usize = 32;
+
+/// The detector memories of all ten chains side by side (every chain's three one-poles, as
+/// [`BandCompressor::run`] used to keep them per chain), and their coefficients.
+#[derive(Clone, Copy, Default)]
+struct Detectors {
+    mean_square_1: [f32; LANES],
+    mean_square: [f32; LANES],
+    fast_square: [f32; LANES],
+    rms_coef: [f32; LANES],
+    fast_coef: [f32; LANES],
 }
 
-impl Chain {
-    fn clear(&mut self) {
-        self.fast_square = 0.0;
-        self.mean_square_1 = 0.0;
-        self.mean_square = 0.0;
-        self.hold.clear();
-        self.depth = 0.0;
-        self.smooth = 0.0;
-        self.history.iter_mut().for_each(|v| *v = 0.0);
-    }
-}
-
-/// The added band limiter: linked over both channels of one band.
-#[derive(Clone, Default)]
-struct BandLimiter {
-    env: f32,
-    min: Wedge,
-    box_ring: Vec<f32>,
-    box_sum: f64,
-    delay: [Vec<f32>; 2],
-    pos: usize,
-    lowest: f32,
-}
-
-impl BandLimiter {
-    fn clear(&mut self) {
-        self.env = 1.0;
-        self.min.clear();
-        self.box_ring.iter_mut().for_each(|v| *v = 1.0);
-        self.box_sum = self.box_ring.len() as f64;
-        self.delay[0].iter_mut().for_each(|v| *v = 0.0);
-        self.delay[1].iter_mut().for_each(|v| *v = 0.0);
-        self.pos = 0;
-        self.lowest = 1.0;
+impl Detectors {
+    /// One sample of every chain: each lane is the scalar code of its chain, operation for
+    /// operation (`a += b + c` is `a + (b + c)`), and `fast2` is `2.0 * fast_k` (Rust reads
+    /// `2.0 * fast_k * fast_square` from the left). Returns the squared level of each lane.
+    #[inline(always)]
+    fn run(&mut self, x: &[f32; 2 * BANDS], peak_only: bool, fast2: f32, crest_k: f32) -> [f32; LANES] {
+        let mut sq = [0.0f32; LANES];
+        for j in 0..2 * BANDS {
+            sq[j] = x[j] * x[j];
+        }
+        let mut level2 = [0.0f32; LANES];
+        for j in 0..LANES {
+            let m1 = self.mean_square_1[j] + (self.rms_coef[j] * (sq[j] - self.mean_square_1[j]) + 1.0e-30);
+            self.mean_square_1[j] = m1;
+            self.mean_square[j] += self.rms_coef[j] * (m1 - self.mean_square[j]);
+            self.fast_square[j] += self.fast_coef[j] * (sq[j] - self.fast_square[j]) + 1.0e-30;
+            level2[j] = (2.0 * self.mean_square[j]).max(fast2 * self.fast_square[j]).max(sq[j] * crest_k);
+        }
+        if peak_only {
+            sq
+        } else {
+            level2
+        }
     }
 }
 
 #[derive(Clone, Default)]
 struct Band {
-    chains: [Chain; 2],
-    delay: [Vec<f32>; 2],
-    limiter: BandLimiter,
     // Derived from parameters.
     threshold_abs: f32,
+    /// Levels at or under this need no logarithm (see [`level_floor`]); -1 in the lift mode.
+    level_floor: f32,
+    /// The threshold bits `level_floor` was last found for, and that floor (`set_param` runs
+    /// `update` for every parameter, and the search costs about 40 logarithms).
+    floor_memo: Option<(u32, f32)>,
     slope: f32,
     up: f32,
     down: f32,
@@ -485,6 +1080,16 @@ pub struct BandCompressor {
     xover: Crossover,
     key_xover: Crossover,
     weighting: Weighting,
+    detectors: Detectors,
+    limiters: Limiters,
+    /// Per chain (lane): the hold (as block maxima), the constant-rate depth and the smoothed depth.
+    block_max: BlockMax,
+    chain_depth: [f32; LANES],
+    chain_smooth: [f32; LANES],
+    /// The audio delay of every band and channel, one row per ring position (lane `ch * BANDS + b`).
+    delay_rows: Vec<[f32; 2 * BANDS]>,
+    /// The gain history of every chain, laid out as `delay_rows`.
+    history_rows: Vec<[f32; 2 * BANDS]>,
     // Derived, global.
     mode: u8,
     reference: f32,
@@ -510,8 +1115,14 @@ pub struct BandCompressor {
     silent: u64,
     /// The silence run has reached the settle time and the state is fresh already.
     settled: bool,
+    /// No sample was processed since `reset` last cleared the rings and the band limiters, so they
+    /// are still a fresh object's: the reset at the first sound after a settled pause skips them.
+    rings_fresh: bool,
     /// Tests only: the silence detection is off and the audio path is the old one.
     settle_enabled: bool,
+    /// Tests only: a deliberate fault of the skipped logarithm (see `set_skip_fault`).
+    #[cfg(test)]
+    skip_fault: u8,
 }
 
 impl Default for BandCompressor {
@@ -527,6 +1138,13 @@ impl Default for BandCompressor {
             xover: Crossover::new(),
             key_xover: Crossover::new(),
             weighting: Weighting::new(),
+            detectors: Detectors::default(),
+            limiters: Limiters::default(),
+            block_max: BlockMax::default(),
+            chain_depth: [0.0; LANES],
+            chain_smooth: [0.0; LANES],
+            delay_rows: Vec::new(),
+            history_rows: Vec::new(),
             mode: 0,
             reference: -8.0,
             look: 0,
@@ -548,7 +1166,10 @@ impl Default for BandCompressor {
             view: [0.0; view::LEN],
             silent: 0,
             settled: false,
+            rings_fresh: false,
             settle_enabled: true,
+            #[cfg(test)]
+            skip_fault: 0,
         };
         s.prepare(48000.0, 512);
         s
@@ -570,6 +1191,14 @@ impl BandCompressor {
     #[doc(hidden)]
     pub fn set_silence_settle(&mut self, enabled: bool) {
         self.settle_enabled = enabled;
+    }
+
+    /// Tests only: 1 loosens the level under which the logarithm is skipped by 0.1 %, 2 skips it in
+    /// the Low-Level Lift too. Both must change the output (`skip_fault_tests`).
+    #[cfg(test)]
+    pub fn set_skip_fault(&mut self, fault: u8) {
+        self.skip_fault = fault;
+        self.update();
     }
 
     /// Low-Level Lift with Floor Guard on keeps its memory through a pause: silence is not rest
@@ -645,8 +1274,7 @@ impl BandCompressor {
             let coef = g / (1.0 + g);
             for x in [&mut self.xover, &mut self.key_xover] {
                 if x.kind[k] != kind && kind != Split::Active {
-                    x.state[0][k] = 0.0;
-                    x.state[1][k] = 0.0;
+                    x.state[k] = [0.0; 2];
                 }
                 x.kind[k] = kind;
                 x.coef[k] = coef;
@@ -657,13 +1285,30 @@ impl BandCompressor {
         let limiter_changed = limiter_on != self.limiter_on;
         self.limiter_on = limiter_on;
         self.limiter_release = 1.0 - (-1.0 / (v[P_BAND_LIMITER_RELEASE] * 0.001 * sr)).exp();
+        if limiter_changed {
+            self.limiters.clear();
+        }
 
         self.any_solo = false;
         let lift = self.mode == 3;
+        #[cfg(test)]
+        let fault = self.skip_fault;
+        #[cfg(not(test))]
+        let fault = 0u8;
         for b in 0..BANDS {
             let p = |o: usize| v[band_param(b, o)];
             let band = &mut self.bands[b];
             band.threshold_abs = self.reference + p(B_THRESHOLD);
+            let key = band.threshold_abs.to_bits();
+            let floor = match band.floor_memo {
+                Some((k, f)) if k == key => f,
+                _ => level_floor(band.threshold_abs),
+            };
+            band.floor_memo = Some((key, floor));
+            band.level_floor = if lift && fault != 2 { -1.0 } else { floor };
+            if fault == 1 && band.level_floor > 0.0 {
+                band.level_floor *= 1.001;
+            }
             let ratio = p(B_RATIO);
             band.slope = if ratio >= RATIO_INFINITE { 1.0 } else { 1.0 - 1.0 / ratio.max(1.0) };
             let attack_ms = p(B_ATTACK).max(0.01);
@@ -679,6 +1324,10 @@ impl BandCompressor {
             let rms_ms = RMS_TIME_MS * (RMS_REFERENCE_HZ / edge).powf(RMS_EDGE_POWER);
             band.rms_coef = 1.0 - (-1.0 / (rms_ms * 0.001 * sr)).exp();
             band.fast_coef = 1.0 - (-1.0 / (rms_ms * FAST_TIME_RATIO * 0.001 * sr)).exp();
+            for ch in 0..2 {
+                self.detectors.rms_coef[ch * BANDS + b] = band.rms_coef;
+                self.detectors.fast_coef[ch * BANDS + b] = band.fast_coef;
+            }
             band.soft = 1.0 - (-1.0 / (SOFT_K * attack_ms.sqrt() * 0.001 * sr)).exp();
             band.makeup_db = p(B_MAKEUP);
             band.makeup_lin = db_to_lin(band.makeup_db);
@@ -690,13 +1339,50 @@ impl BandCompressor {
             band.bypass = p(B_BYPASS) >= 0.5;
             band.ceiling_lin = db_to_lin(p(B_CEILING));
             self.any_solo |= band.solo;
-            if limiter_changed {
-                band.limiter.clear();
-            }
         }
     }
 
     fn run(&mut self, left: &mut [f32], right: &mut [f32], key: Option<(&[f32], &[f32])>) {
+        // Every chain runs in lane `ch * BANDS + b`; the right channel's chains only in Parallel
+        // Unlinked, so the linked modes work five lanes and leave the other five untouched.
+        //
+        // A block with no exact zero pair in it (on the key too, when there is one) takes the
+        // "sound" branch of the silence logic at every sample, which only clears the silence
+        // count, unless the module is settled (then its first sample resets). Such a block runs
+        // without the per-sample silence logic, after clearing the count once.
+        let n = left.len().min(right.len());
+        let n = match key {
+            Some((kl, kr)) => n.min(kl.len()).min(kr.len()),
+            None => n,
+        };
+        let any_zero_pair = match key {
+            Some((kl, kr)) => (0..n).any(|i| left[i] == 0.0 && right[i] == 0.0 && kl[i] == 0.0 && kr[i] == 0.0),
+            None => left[..n].iter().zip(&right[..n]).any(|(l, r)| *l == 0.0 && *r == 0.0),
+        };
+        let watch = any_zero_pair || self.settled;
+        if !watch && n > 0 && self.ring_mask != 0 {
+            self.silent = 0;
+            self.settled = false;
+        }
+        match (self.mode == 2, self.limiter_on, watch) {
+            (false, false, true) => self.run_lanes::<BANDS, false, true>(left, right, key),
+            (false, true, true) => self.run_lanes::<BANDS, true, true>(left, right, key),
+            (true, false, true) => self.run_lanes::<{ 2 * BANDS }, false, true>(left, right, key),
+            (true, true, true) => self.run_lanes::<{ 2 * BANDS }, true, true>(left, right, key),
+            (false, false, false) => self.run_lanes::<BANDS, false, false>(left, right, key),
+            (false, true, false) => self.run_lanes::<BANDS, true, false>(left, right, key),
+            (true, false, false) => self.run_lanes::<{ 2 * BANDS }, false, false>(left, right, key),
+            (true, true, false) => self.run_lanes::<{ 2 * BANDS }, true, false>(left, right, key),
+        }
+    }
+
+    /// The audio path with `CHAINS` gain chains (5 linked, 10 unlinked) and the band limiter on
+    /// or off, and the per-sample silence logic or not (`WATCH`, see `run`). Each lane is the
+    /// scalar code of its chain, operation for operation and in the same order; the loops over
+    /// lanes are what the compiler turns into vector operations.
+    // the stages index several per-sample arrays by the same sample and lane
+    #[allow(clippy::needless_range_loop)]
+    fn run_lanes<const CHAINS: usize, const LIMITER: bool, const WATCH: bool>(&mut self, left: &mut [f32], right: &mut [f32], key: Option<(&[f32], &[f32])>) {
         let n = left.len().min(right.len());
         let n = match key {
             Some((kl, kr)) => n.min(kl.len()).min(kr.len()),
@@ -706,36 +1392,265 @@ impl BandCompressor {
             return;
         }
         let settle = if self.settle_enabled { self.settle_samples() } else { u64::MAX };
-        let mode = self.mode;
-        let unlinked = mode == 2;
-        let parallel = mode == 1 || mode == 2;
-        let lift = mode == 3;
+        let unlinked = CHAINS == 2 * BANDS;
+        let parallel = self.mode == 1 || self.mode == 2;
+        let lift = self.mode == 3;
         let mask = self.ring_mask;
-        let mut worst_limiter = [1.0f32; BANDS];
-        for band in self.bands.iter_mut() {
-            band.deepest = 0.0;
-            band.limiter.lowest = 1.0;
-            band.view_detector = VIEW_FLOOR_DB;
-            band.view_output = 0.0;
-            band.view_channel = [0.0; 2];
-        }
+        let fast2 = 2.0 * self.fast_k;
+        let (peak_only, crest_k, hold) = (self.peak_only, self.crest_k, self.hold);
 
-        for i in 0..n {
+        // The block's constants per lane (the parameters do not move inside `run`).
+        let mut threshold = [0.0f32; LANES];
+        let mut slope = [0.0f32; LANES];
+        let mut up = [0.0f32; LANES];
+        let mut down = [0.0f32; LANES];
+        let mut soft = [0.0f32; LANES];
+        let mut bypass = [false; LANES];
+        let mut rest = [0.0f32; LANES];
+        let mut makeup = [0.0f32; LANES];
+        let mut lag = [0u32; LANES];
+        let mut floor = [0.0f32; BANDS];
+        let mut ceiling = [0.0f32; BANDS];
+        // Gain law per lane: an exponential or not, the parallel blend or not, and the factor
+        // of the plain path (0 for a band silenced by another band's solo, else 1).
+        let mut needs_exp = [false; LANES];
+        let mut blend = [false; LANES];
+        let mut plain = [1.0f32; LANES];
+        let mut wet_makeup = [0.0f32; LANES];
+        for (b, band) in self.bands.iter().enumerate() {
+            floor[b] = band.level_floor;
+            ceiling[b] = band.ceiling_lin;
+            // Modes as the scalar code picks them: 3 silenced, 0 bypassed, 2 parallel, 1 plain.
+            let gain_mode = if self.any_solo && !band.solo {
+                3
+            } else if band.bypass {
+                0
+            } else if parallel {
+                2
+            } else {
+                1
+            };
+            for j in [b, BANDS + b] {
+                threshold[j] = band.threshold_abs;
+                slope[j] = band.slope;
+                up[j] = band.up;
+                down[j] = band.down;
+                soft[j] = band.soft;
+                bypass[j] = band.bypass;
+                rest[j] = band.lift_rest_db;
+                makeup[j] = band.makeup_db;
+                lag[j] = self.max_delay - band.advance;
+                needs_exp[j] = gain_mode == 1 || gain_mode == 2;
+                blend[j] = gain_mode == 2;
+                plain[j] = if gain_mode == 3 { 0.0 } else { 1.0 };
+                // `wet_lin * makeup_lin * lin` is `(wet_lin * makeup_lin) * lin`.
+                wet_makeup[j] = self.wet_lin * band.makeup_lin;
+            }
+        }
+        let mut depth = self.chain_depth;
+        let mut smooth = self.chain_smooth;
+
+        let mut worst_limiter = [1.0f32; BANDS];
+        // Per lane: the deepest gain of the block (cleared with the state) and of the read-out.
+        let mut deepest = [0.0f32; LANES];
+        let mut view_channel = [0.0f32; LANES];
+        let mut last_depth: Option<[f32; LANES]> = None;
+        // The largest squared detector level of the block per band (NaN never wins).
+        let mut view_level = [f32::NEG_INFINITY; BANDS];
+        let mut view_output = [0.0f32; BANDS];
+
+        // A block without the per-sample silence logic runs in chunks, one stage of the chain
+        // over the whole chunk before the next (filters and detectors, the hold, slew and
+        // smoother, the gain exponential, the output), so each loop keeps its state in
+        // registers and no library call sits in a vector loop. Exact: per lane the operations
+        // and their order are those of the per-sample loop below, and a stage only reads what
+        // the earlier stages wrote for the same or earlier samples. The rings are the one
+        // place where a later sample could overwrite what an earlier one still reads: a chunk
+        // is at most `ring - max_delay` long, so a row written in it is not read back before
+        // its time (the delay reads `max_delay` back, the gain history `lag <= max_delay`).
+        if !WATCH {
+            let ring = mask as usize + 1;
+            let chunk_max = STAGE_CHUNK.min(ring - self.max_delay as usize).max(1);
+            let mut level = [[0.0f32; LANES]; STAGE_CHUNK];
+            let mut held = [[0.0f32; LANES]; STAGE_CHUNK];
+            let mut lin = [[1.0f32; LANES]; STAGE_CHUNK];
+            let mut at = 0;
+            while at < n {
+                let len = chunk_max.min(n - at);
+                let c0 = self.counter;
+
+                // Stage 1: both crossovers, the weighting and the detectors, the audio into
+                // its delay row and the level each gain computer sees.
+                let mut xover = self.xover;
+                let mut key_xover = self.key_xover;
+                let mut weighting = self.weighting;
+                let mut detectors = self.detectors;
+                for k in 0..len {
+                    let i = at + k;
+                    let (xl, xr) = (left[i], right[i]);
+                    let mut audio = [0.0f32; 2 * BANDS];
+                    xover.split2([xl, xr], &mut audio);
+                    self.delay_rows[(c0.wrapping_add(k as u32) & mask) as usize] = audio;
+                    let (kl, kr) = match key {
+                        Some((kl, kr)) => (kl[i], kr[i]),
+                        None => (xl, xr),
+                    };
+                    let mut heard = [0.0f32; 2 * BANDS];
+                    let weighted = weighting.run2([kl, kr]);
+                    key_xover.split2(weighted, &mut heard);
+                    let level2 = detectors.run(&heard, peak_only, fast2, crest_k);
+                    let mut lv = level2;
+                    if !unlinked {
+                        for b in 0..BANDS {
+                            lv[b] = level2[b].max(level2[BANDS + b]);
+                        }
+                    }
+                    level[k] = lv;
+                }
+                self.xover = xover;
+                self.key_xover = key_xover;
+                self.weighting = weighting;
+                self.detectors = detectors;
+
+                // Stage 2, a chain at a time: the level in dB (none at or under the floor) and
+                // the gain computer; then the hold of all chains, sample by sample.
+                for j in 0..CHAINS {
+                    let b = if j < BANDS { j } else { j - BANDS };
+                    let band = &self.bands[b];
+                    let mut top = view_level[b];
+                    for k in 0..len {
+                        let x = level[k][j];
+                        if x > top {
+                            top = x;
+                        }
+                        let db = if x > floor[b] { detector_db(x) } else { f32::NAN };
+                        let target = if lift {
+                            let u = (db - self.reference).max(band.lift_threshold_rel);
+                            let mut d = band.lift_rest_db - lift_gain_db(band.lift_w, band.lift_p, u);
+                            if self.guard_slope > 0.0 && band.lift_rest_db > 0.0 && db < self.guard_abs {
+                                let f = (self.guard_slope * (self.guard_abs - db) / GUARD_SPAN_DB).min(1.0);
+                                d += band.lift_rest_db * f;
+                            }
+                            d
+                        } else {
+                            (db - threshold[j]).max(0.0) * slope[j]
+                        };
+                        held[k][j] = if bypass[j] { 0.0 } else { target };
+                    }
+                    view_level[b] = top;
+                }
+                self.block_max.run::<CHAINS>(&mut held[..len], c0, hold);
+
+                // Stage 3: attack and release at constant rates, the smoother, the history.
+                for k in 0..len {
+                    for j in 0..CHAINS {
+                        let d = depth[j];
+                        let h = held[k][j];
+                        depth[j] = if h > d { (d + up[j]).min(h) } else { (d - down[j]).max(h) };
+                        smooth[j] += soft[j] * (depth[j] - smooth[j]);
+                    }
+                    self.history_rows[(c0.wrapping_add(k as u32) & mask) as usize][..CHAINS].copy_from_slice(&smooth[..CHAINS]);
+                }
+
+                // Stage 4: the gain that belongs to each audio sample, and its exponential.
+                for k in 0..len {
+                    let c = c0.wrapping_add(k as u32);
+                    let mut late = [0.0f32; LANES];
+                    for j in 0..CHAINS {
+                        late[j] = self.history_rows[(c.wrapping_sub(lag[j]) & mask) as usize][j];
+                    }
+                    for j in 0..CHAINS {
+                        if late[j] > deepest[j] {
+                            deepest[j] = late[j];
+                        }
+                        if late[j] > view_channel[j] {
+                            view_channel[j] = late[j];
+                        }
+                    }
+                    let mut g = [1.0f32; LANES];
+                    for j in 0..CHAINS {
+                        let arg = if parallel { -late[j] } else { rest[j] - late[j] + makeup[j] };
+                        if needs_exp[j] && arg != 0.0 {
+                            g[j] = db_to_lin(arg);
+                        }
+                    }
+                    if !unlinked {
+                        for b in 0..BANDS {
+                            g[BANDS + b] = g[b];
+                        }
+                    }
+                    lin[k] = g;
+                    last_depth = Some(late);
+                }
+
+                // Stage 5: the delayed audio under its gains, the band limiters, the sum.
+                for k in 0..len {
+                    let c = c0.wrapping_add(k as u32);
+                    let delayed = self.delay_rows[(c.wrapping_sub(self.max_delay) & mask) as usize];
+                    let mut band_out = [0.0f32; 2 * BANDS];
+                    for j in 0..2 * BANDS {
+                        let gain = if blend[j] { 0.5 * (1.0 + wet_makeup[j] * lin[k][j]) } else { lin[k][j] * plain[j] };
+                        band_out[j] = delayed[j] * gain;
+                    }
+                    if LIMITER {
+                        let gain = self.limiters.run(&mut band_out, &ceiling, self.limiter_release);
+                        for (worst, g) in worst_limiter.iter_mut().zip(gain) {
+                            if g < *worst {
+                                *worst = g;
+                            }
+                        }
+                    }
+                    let mut out_l = 0.0f32;
+                    let mut out_r = 0.0f32;
+                    for b in 0..BANDS {
+                        let (bl, br) = (band_out[b], band_out[BANDS + b]);
+                        let peak = bl.abs().max(br.abs());
+                        if peak > view_output[b] {
+                            view_output[b] = peak;
+                        }
+                        out_l += bl;
+                        out_r += br;
+                    }
+                    if out_l.is_nan() || out_r.is_nan() {
+                        // As in the per-sample loop, a NaN sum keeps its own bits. Without a NaN at
+                        // the end there was none on the way, so only this case needs the slow sum.
+                        (out_l, out_r) = (0.0, 0.0);
+                        for b in 0..BANDS {
+                            out_l = if out_l.is_nan() { out_l } else { out_l + band_out[b] };
+                            out_r = if out_r.is_nan() { out_r } else { out_r + band_out[BANDS + b] };
+                        }
+                    }
+                    left[at + k] = out_l;
+                    right[at + k] = out_r;
+                }
+                self.counter = c0.wrapping_add(len as u32);
+                self.rings_fresh = false;
+                at += len;
+            }
+        }
+        // With the silence logic: sample by sample (none here when the block ran above).
+        let per_sample = if WATCH { n } else { 0 };
+        for i in 0..per_sample {
             let xl = left[i];
             let xr = right[i];
             // A run of exact digital silence: the key pair counts too when the host feeds one.
-            // Once it has lasted the settle time, the complete reset below makes every field the
-            // value a fresh object has; the run is then skipped whole, so the counters stay zero.
+            // Once it has lasted the settle time, the complete reset below makes the module act as
+            // a fresh object, bit for bit; the run is then skipped whole, so the counters stay zero.
             let key_silent = match key {
                 Some((kl, kr)) => kl[i] == 0.0 && kr[i] == 0.0,
                 None => true,
             };
-            if self.settle_enabled && xl == 0.0 && xr == 0.0 && key_silent {
+            if !WATCH {
+                // No zero pair in the block and not settled: the branch below is a no-op.
+            } else if self.settle_enabled && xl == 0.0 && xr == 0.0 && key_silent {
                 self.silent = self.silent.saturating_add(1);
                 if self.silent >= settle && self.resets_after_silence() {
                     if !self.settled {
                         self.reset();
                         self.settled = true;
+                        deepest = [0.0f32; LANES];
+                        depth = [0.0f32; LANES];
+                        smooth = [0.0f32; LANES];
                     }
                     left[i] = 0.0;
                     right[i] = 0.0;
@@ -745,163 +1660,160 @@ impl BandCompressor {
             } else {
                 if self.settled && self.settle_enabled && self.resets_after_silence() {
                     self.reset();
+                    deepest = [0.0f32; LANES];
+                    depth = [0.0f32; LANES];
+                    smooth = [0.0f32; LANES];
                 }
                 self.silent = 0;
                 self.settled = false;
             }
-            let al = self.xover.split(0, xl);
-            let ar = self.xover.split(1, xr);
+            // Both channels of each crossover and of the weighting as two lanes.
+            let mut audio = [0.0f32; 2 * BANDS];
+            self.xover.split2([xl, xr], &mut audio);
             // The detectors listen to the weighted input (or key), split by a second crossover.
             let (kl, kr) = match key {
                 Some((kl, kr)) => (kl[i], kr[i]),
                 None => (xl, xr),
             };
-            let dl = self.key_xover.split(0, self.weighting.run(0, kl));
-            let dr = self.key_xover.split(1, self.weighting.run(1, kr));
+            let mut heard = [0.0f32; 2 * BANDS];
+            let weighted = self.weighting.run2([kl, kr]);
+            self.key_xover.split2(weighted, &mut heard);
             let c = self.counter;
             let w = (c & mask) as usize;
             let r_audio = (c.wrapping_sub(self.max_delay) & mask) as usize;
-            let mut out_l = 0.0f32;
-            let mut out_r = 0.0f32;
 
-            for b in 0..BANDS {
-                let band = &mut self.bands[b];
-
-                // Audio delay, fixed at the longest look-ahead.
-                band.delay[0][w] = al[b];
-                band.delay[1][w] = ar[b];
-                let yl = band.delay[0][r_audio];
-                let yr = band.delay[1][r_audio];
-                // The gain that belongs to this audio sample was computed `advance` samples
-                // after the sample passed the detector.
-                let r_gain = (c.wrapping_sub(self.max_delay - band.advance) & mask) as usize;
-
-                // Detector on the undelayed band signal (sections 4.1, 4.6).
-                let mut level2 = [0.0f32; 2];
-                for (ch, x) in [dl[b], dr[b]].into_iter().enumerate() {
-                    let chain = &mut band.chains[ch];
-                    let sq = x * x;
-                    chain.mean_square_1 += band.rms_coef * (sq - chain.mean_square_1) + 1.0e-30;
-                    chain.mean_square += band.rms_coef * (chain.mean_square_1 - chain.mean_square);
-                    chain.fast_square += band.fast_coef * (sq - chain.fast_square) + 1.0e-30;
-                    // 2 * mean square is the squared peak of a sine. The fast path is the same
-                    // quantity over a short time, taken FAST_PATH_MARGIN_DB lower.
-                    level2[ch] = if self.peak_only {
-                        sq
-                    } else {
-                        (2.0 * chain.mean_square).max(2.0 * self.fast_k * chain.fast_square).max(sq * self.crest_k)
-                    };
+            // Every chain's detector (ten lanes) and the level its gain computer sees: the
+            // louder channel when linked.
+            let level2 = self.detectors.run(&heard, peak_only, fast2, crest_k);
+            let mut level = level2;
+            if !unlinked {
+                for b in 0..BANDS {
+                    level[b] = level2[b].max(level2[BANDS + b]);
                 }
-                if !unlinked {
-                    let m = level2[0].max(level2[1]);
-                    level2 = [m, m];
+            }
+            let mut level_db = [0.0f32; LANES];
+            for j in 0..CHAINS {
+                let x = level[j];
+                let b = if j < BANDS { j } else { j - BANDS };
+                if x > view_level[b] {
+                    view_level[b] = x;
                 }
-
-                let chains = if unlinked { 2 } else { 1 };
-                let mut gain = [1.0f32; 2];
-                for ch in 0..chains {
-                    let level_db = DB_PER_LN_POWER * (level2[ch] + 1.0e-30).ln() + DETECTOR_TRIM_DB;
-                    if level_db > band.view_detector {
-                        band.view_detector = level_db;
-                    }
-                    // Gain computer: how far under its resting gain the band should be, in dB.
-                    let target = if band.bypass {
-                        0.0
-                    } else if lift {
-                        let u = (level_db - self.reference).max(band.lift_threshold_rel);
-                        let mut depth = band.lift_rest_db - lift_gain_db(band.lift_w, band.lift_p, u);
-                        if self.guard_slope > 0.0 && band.lift_rest_db > 0.0 && level_db < self.guard_abs {
-                            let f = (self.guard_slope * (self.guard_abs - level_db) / GUARD_SPAN_DB).min(1.0);
-                            depth += band.lift_rest_db * f;
-                        }
-                        depth
-                    } else {
-                        (level_db - band.threshold_abs).max(0.0) * band.slope
-                    };
-
-                    let chain = &mut band.chains[ch];
-                    // Hold, then constant-rate attack and release in dB.
-                    let held = chain.hold.push(target, c, self.hold);
-                    if held > chain.depth {
-                        chain.depth = (chain.depth + band.up).min(held);
-                    } else {
-                        chain.depth = (chain.depth - band.down).max(held);
-                    }
-                    chain.smooth += band.soft * (chain.depth - chain.smooth);
-                    chain.history[w] = chain.smooth;
-                    let depth = chain.history[r_gain];
-                    if depth > band.deepest {
-                        band.deepest = depth;
-                    }
-                    if depth > band.view_channel[ch] {
-                        band.view_channel[ch] = depth;
-                    }
-                    band.view_gain = band.lift_rest_db - depth;
-                    gain[ch] = if band.bypass {
-                        1.0
-                    } else if parallel {
-                        // Section 4.4: out = 0.5 * (dry + wet * compressed).
-                        0.5 * (1.0 + self.wet_lin * band.makeup_lin * db_to_lin(-depth))
-                    } else {
-                        db_to_lin(band.lift_rest_db - depth + band.makeup_db)
-                    };
-                }
-                if !unlinked {
-                    gain[1] = gain[0];
-                }
-                if self.any_solo && !band.solo {
-                    gain = [0.0, 0.0];
-                }
-
-                let mut bl = yl * gain[0];
-                let mut br = yr * gain[1];
-
-                if self.limiter_on {
-                    // Own addition: peak limiter on the band, linked over both channels.
-                    let lim = &mut band.limiter;
-                    let window = self.limiter_window;
-                    let peak = bl.abs().max(br.abs());
-                    let need = if peak > band.ceiling_lin { band.ceiling_lin / peak } else { 1.0 };
-                    lim.env = need.min(lim.env + (1.0 - lim.env) * self.limiter_release);
-                    let neg = lim.min.push(-lim.env, c, window - 1);
-                    let floor = -neg;
-                    let len = lim.box_ring.len();
-                    if len > 0 {
-                        let p = lim.pos % len;
-                        lim.box_sum += floor as f64 - lim.box_ring[p] as f64;
-                        lim.box_ring[p] = floor;
-                        let g = ((lim.box_sum / len as f64) as f32).min(1.0);
-                        let dlen = lim.delay[0].len();
-                        if dlen > 0 {
-                            let q = lim.pos % dlen;
-                            let ol = lim.delay[0][q];
-                            let or = lim.delay[1][q];
-                            lim.delay[0][q] = bl;
-                            lim.delay[1][q] = br;
-                            bl = (ol * g).clamp(-band.ceiling_lin, band.ceiling_lin);
-                            br = (or * g).clamp(-band.ceiling_lin, band.ceiling_lin);
-                        } else {
-                            bl *= g;
-                            br *= g;
-                        }
-                        lim.pos = (lim.pos + 1) % (len * dlen.max(1));
-                        if g < worst_limiter[b] {
-                            worst_limiter[b] = g;
-                        }
-                    }
-                }
-
-                let peak = bl.abs().max(br.abs());
-                if peak > band.view_output {
-                    band.view_output = peak;
-                }
-                out_l += bl;
-                out_r += br;
+                // At or under the floor the target is +0 whatever the logarithm: NaN stands
+                // for the level and takes the same path (see `level_floor`).
+                level_db[j] = if x > floor[b] { detector_db(x) } else { f32::NAN };
             }
 
+            // Gain computer: how far under its resting gain the band should be, in dB.
+            let mut target = [0.0f32; LANES];
+            if lift {
+                for j in 0..CHAINS {
+                    let band = &self.bands[if j < BANDS { j } else { j - BANDS }];
+                    let u = (level_db[j] - self.reference).max(band.lift_threshold_rel);
+                    let mut d = band.lift_rest_db - lift_gain_db(band.lift_w, band.lift_p, u);
+                    if self.guard_slope > 0.0 && band.lift_rest_db > 0.0 && level_db[j] < self.guard_abs {
+                        let f = (self.guard_slope * (self.guard_abs - level_db[j]) / GUARD_SPAN_DB).min(1.0);
+                        d += band.lift_rest_db * f;
+                    }
+                    target[j] = d;
+                }
+            } else {
+                for j in 0..CHAINS {
+                    target[j] = (level_db[j] - threshold[j]).max(0.0) * slope[j];
+                }
+            }
+            // Hold: the largest goal of the window, per chain.
+            let mut held = [0.0f32; LANES];
+            for j in 0..CHAINS {
+                held[j] = if bypass[j] { 0.0 } else { target[j] };
+            }
+            self.block_max.run::<CHAINS>(core::slice::from_mut(&mut held), c, hold);
+            // Constant-rate attack and release in dB, then the smoother.
+            for j in 0..CHAINS {
+                let d = depth[j];
+                depth[j] = if held[j] > d { (d + up[j]).min(held[j]) } else { (d - down[j]).max(held[j]) };
+                smooth[j] += soft[j] * (depth[j] - smooth[j]);
+            }
+            // The gain that belongs to this audio sample was computed `advance` samples after
+            // the sample passed the detector.
+            let row = &mut self.history_rows[w];
+            row[..CHAINS].copy_from_slice(&smooth[..CHAINS]);
+            let mut late = [0.0f32; LANES];
+            for j in 0..CHAINS {
+                late[j] = self.history_rows[(c.wrapping_sub(lag[j]) & mask) as usize][j];
+            }
+            for j in 0..CHAINS {
+                if late[j] > deepest[j] {
+                    deepest[j] = late[j];
+                }
+                if late[j] > view_channel[j] {
+                    view_channel[j] = late[j];
+                }
+            }
+            last_depth = Some(late);
+            // The gain is one exponential of this argument: through the parallel blend, or on
+            // its own (an exact zero argument gives 1).
+            let mut lin = [1.0f32; LANES];
+            for j in 0..CHAINS {
+                let arg = if parallel { -late[j] } else { rest[j] - late[j] + makeup[j] };
+                if needs_exp[j] && arg != 0.0 {
+                    lin[j] = db_to_lin(arg);
+                }
+            }
+            if !unlinked {
+                for b in 0..BANDS {
+                    lin[BANDS + b] = lin[b];
+                }
+            }
+
+            // Audio delay, fixed at the longest look-ahead: one row per sample.
+            self.delay_rows[w] = audio;
+            let delayed = self.delay_rows[r_audio];
+            let mut band_out = [0.0f32; 2 * BANDS];
+            for j in 0..2 * BANDS {
+                let gain = if blend[j] { 0.5 * (1.0 + wet_makeup[j] * lin[j]) } else { lin[j] * plain[j] };
+                band_out[j] = delayed[j] * gain;
+            }
+            if LIMITER {
+                let gain = self.limiters.run(&mut band_out, &ceiling, self.limiter_release);
+                for (worst, g) in worst_limiter.iter_mut().zip(gain) {
+                    if g < *worst {
+                        *worst = g;
+                    }
+                }
+            }
+            let mut out_l = 0.0f32;
+            let mut out_r = 0.0f32;
+            for b in 0..BANDS {
+                let (bl, br) = (band_out[b], band_out[BANDS + b]);
+                let peak = bl.abs().max(br.abs());
+                if peak > view_output[b] {
+                    view_output[b] = peak;
+                }
+                // A NaN sum keeps its own bits, as `out += band` does in the reference builds (the first
+                // operand's NaN wins; band values are never signalling). Written out because the
+                // compiler may commute the addition here, and then the band's NaN would win.
+                out_l = if out_l.is_nan() { out_l } else { out_l + bl };
+                out_r = if out_r.is_nan() { out_r } else { out_r + br };
+            }
             left[i] = out_l;
             right[i] = out_r;
             self.counter = c.wrapping_add(1);
+            self.rings_fresh = false;
+        }
+        self.chain_depth = depth;
+        self.chain_smooth = smooth;
+
+        for b in 0..BANDS {
+            let band = &mut self.bands[b];
+            band.deepest = if deepest[BANDS + b] > deepest[b] { deepest[BANDS + b] } else { deepest[b] };
+            // detector_db is non-decreasing, so the largest level gives the largest reading.
+            let top = if view_level[b] >= 0.0 { detector_db(view_level[b]) } else { VIEW_FLOOR_DB };
+            band.view_detector = if top > VIEW_FLOOR_DB { top } else { VIEW_FLOOR_DB };
+            band.view_output = view_output[b];
+            band.view_channel = [view_channel[b], view_channel[BANDS + b]];
+            if let Some(late) = last_depth {
+                band.view_gain = band.lift_rest_db - late[if unlinked { BANDS + b } else { b }];
+            }
         }
 
         let mut meters = Meters::default();
@@ -951,16 +1863,10 @@ impl Module for BandCompressor {
         self.ring_mask = ring as u32 - 1;
         self.limiter_window = ((LIMITER_WINDOW_MS * 0.001 * sr).round() as u32).max(2);
         let window = self.limiter_window as usize;
-        for band in self.bands.iter_mut() {
-            for ch in 0..2 {
-                band.delay[ch] = vec![0.0; ring];
-                band.chains[ch].history = vec![0.0; ring];
-                band.chains[ch].hold = Wedge::with_window(self.hold as usize);
-                band.limiter.delay[ch] = vec![0.0; window - 1];
-            }
-            band.limiter.min = Wedge::with_window(window);
-            band.limiter.box_ring = vec![1.0; window];
-        }
+        self.delay_rows = vec![[0.0; 2 * BANDS]; ring];
+        self.history_rows = vec![[0.0; 2 * BANDS]; ring];
+        self.block_max = BlockMax::with_window(self.hold as usize);
+        self.limiters = Limiters::with_window(window);
         self.weighting.set(sr as f64);
         self.update();
         self.reset();
@@ -977,12 +1883,22 @@ impl Module for BandCompressor {
         self.key_xover.reset();
         self.weighting.state = [[0.0; 2]; 2];
         self.counter = 0;
+        self.detectors.mean_square_1 = [0.0; LANES];
+        self.detectors.mean_square = [0.0; LANES];
+        self.detectors.fast_square = [0.0; LANES];
+        self.block_max.clear();
+        self.chain_depth = [0.0; LANES];
+        self.chain_smooth = [0.0; LANES];
+        if !self.rings_fresh {
+            // Only the rows read before they are written again: the last `max_delay` (the delay
+            // reads that far back from position 0 on; the chunk bound keeps the others unread).
+            let ring = self.delay_rows.len();
+            self.delay_rows[ring - self.max_delay as usize..].as_flattened_mut().fill(0.0);
+            self.history_rows.as_flattened_mut().fill(0.0);
+            self.limiters.clear();
+            self.rings_fresh = true;
+        }
         for band in self.bands.iter_mut() {
-            for ch in 0..2 {
-                band.delay[ch].iter_mut().for_each(|v| *v = 0.0);
-                band.chains[ch].clear();
-            }
-            band.limiter.clear();
             band.deepest = 0.0;
         }
         self.meters = Meters::default();
@@ -1126,4 +2042,499 @@ fn lift_power(w: f32) -> f32 {
         }
     }
     LIFT_P[LIFT_P.len() - 1]
+}
+
+#[cfg(test)]
+mod wedge_tests {
+    use super::Wedge;
+
+    /// The push without the fast path, as it was before it.
+    fn push_plain(w: &mut Wedge, v: f32, i: u32, window: u32) -> f32 {
+        while w.len > 0 && w.val[(w.head + w.len - 1) & w.mask] <= v {
+            w.len -= 1;
+        }
+        while w.len > 0 && i.wrapping_sub(w.idx[w.head]) > window {
+            w.head = (w.head + 1) & w.mask;
+            w.len -= 1;
+        }
+        if w.len > w.mask {
+            w.head = (w.head + 1) & w.mask;
+            w.len -= 1;
+        }
+        let t = (w.head + w.len) & w.mask;
+        w.val[t] = v;
+        w.idx[t] = i;
+        w.len += 1;
+        w.val[w.head]
+    }
+
+    /// The fast path gives the plain push's result and the same held values, on rising, falling
+    /// and resting runs with NaN and both zeros in them, with the counter wrapping.
+    #[test]
+    fn fast_path_matches_the_plain_push() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let values = [0.0f32, -0.0, 1.0, 2.0, 3.0, 0.5, f32::NAN, f32::INFINITY, 7.0];
+        for case in 0..400u32 {
+            let window = [0u32, 1, 2, 5, 13, 40][case as usize % 6];
+            let mut fast = Wedge::with_window(window as usize);
+            let mut plain = Wedge::with_window(window as usize);
+            let start = if case % 3 == 0 { u32::MAX - 100 } else { 0 };
+            let nan_rate = [0u64, 50, 7][case as usize % 3];
+            let mut v = 0.0f32;
+            for k in 0..600u32 {
+                let r = next();
+                v = match r % 5 {
+                    0 => values[(r >> 8) as usize % values.len()],
+                    1 => v,
+                    2 => v + 0.25,
+                    _ => (v - 0.25).max(0.0),
+                };
+                if nan_rate > 0 && (r >> 20) % nan_rate == 0 {
+                    v = f32::NAN;
+                }
+                let i = start.wrapping_add(k);
+                let a = fast.push(v, i, window);
+                let b = push_plain(&mut plain, v, i, window);
+                assert!(a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan()), "case {case} step {k}: {a} != {b}");
+                let held = |w: &Wedge| (0..w.len).map(|q| (w.val[(w.head + q) & w.mask].to_bits(), w.idx[(w.head + q) & w.mask])).collect::<Vec<_>>();
+                assert_eq!(held(&fast), held(&plain), "case {case} step {k}");
+                if v.is_nan() {
+                    v = 1.0;
+                }
+            }
+        }
+    }
+
+    /// The same with counter values skipped between pushes (a queue that is not pushed for a
+    /// while: the right channel's holds in the linked modes), gaps shorter and longer than the
+    /// window, NaN in the queue at the start of a gap. Fails with a fast path that only waits for
+    /// the last NaN to leave the window.
+    #[test]
+    fn fast_path_matches_the_plain_push_across_gaps() {
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let values = [0.0f32, -0.0, 1.0, 2.0, 3.0, 0.5, f32::NAN, f32::INFINITY, 7.0];
+        for case in 0..600u32 {
+            let window = [1u32, 2, 5, 13, 40, 983][case as usize % 6];
+            let mut fast = Wedge::with_window(window as usize);
+            let mut plain = Wedge::with_window(window as usize);
+            let mut i = if case % 3 == 0 { u32::MAX - 3000 } else { 0 };
+            let nan_rate = [0u64, 40, 6][case as usize % 3];
+            let mut v = 0.0f32;
+            for k in 0..800u32 {
+                let r = next();
+                v = match r % 5 {
+                    0 => values[(r >> 8) as usize % values.len()],
+                    1 => v,
+                    2 => v + 0.25,
+                    _ => (v - 0.25).max(0.0),
+                };
+                if nan_rate > 0 && (r >> 20) % nan_rate == 0 {
+                    v = f32::NAN;
+                }
+                let gap = match (r >> 32) % 8 {
+                    0 => window / 2,
+                    1 => window + 1 + (r >> 40) as u32 % (2 * window + 2),
+                    _ => 0,
+                };
+                i = i.wrapping_add(1 + gap);
+                let a = fast.push(v, i, window);
+                let b = push_plain(&mut plain, v, i, window);
+                assert!(a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan()), "case {case} step {k}: {a} != {b}");
+                let held = |w: &Wedge| (0..w.len).map(|q| (w.val[(w.head + q) & w.mask].to_bits(), w.idx[(w.head + q) & w.mask])).collect::<Vec<_>>();
+                assert_eq!(held(&fast), held(&plain), "case {case} step {k}");
+                if v.is_nan() {
+                    v = 1.0;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod floor_tests {
+    use super::{detector_db, level_floor};
+
+    /// The search `level_floor` replaced: a bisection over the bit patterns of 0 ..= infinity.
+    fn level_floor_bisect(threshold_db: f32) -> f32 {
+        if detector_db(0.0) > threshold_db {
+            return -1.0;
+        }
+        if detector_db(f32::INFINITY) <= threshold_db {
+            return f32::INFINITY;
+        }
+        let (mut lo, mut hi) = (0u32, f32::INFINITY.to_bits());
+        while hi - lo > 1 {
+            let mid = lo + (hi - lo) / 2;
+            if detector_db(f32::from_bits(mid)) <= threshold_db {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        f32::from_bits(lo)
+    }
+
+    /// Thresholds from -60 to +30 dB (the module's reach is -49 to +20): an even spread, and every
+    /// value a 0.01 dB grid of the two parameters makes, with their neighbours.
+    fn thresholds() -> Vec<f32> {
+        let n = if cfg!(debug_assertions) { 20_000 } else { 400_000 };
+        let mut t: Vec<f32> = (0..=n).map(|k| -60.0 + 90.0 * k as f32 / n as f32).collect();
+        let grid = if cfg!(debug_assertions) { 10 } else { 1 };
+        for r in (-2400..=0).step_by(10 * grid) {
+            for b in (-2500..=2000).step_by(grid) {
+                let v = r as f32 / 100.0 + b as f32 / 100.0;
+                t.extend([v, v.next_down(), v.next_up()]);
+            }
+        }
+        t
+    }
+
+    /// The level floor is the boundary: its reading is at or under the threshold and the next
+    /// value's is over it (catches a floor one ulp off either way), and it is what the bisection
+    /// over every bit pattern finds.
+    #[test]
+    fn floor_is_the_exact_boundary_and_the_bisection_agrees() {
+        let mut checked = 0u64;
+        for t in thresholds() {
+            let f = level_floor(t);
+            assert_eq!(f.to_bits(), level_floor_bisect(t).to_bits(), "threshold {t}");
+            if f >= 0.0 && f.is_finite() {
+                assert!(detector_db(f) <= t && detector_db(f.next_up()) > t, "threshold {t}: floor {f} is not the boundary");
+                checked += 1;
+            }
+        }
+        assert!(checked > 10_000, "only {checked} floors checked");
+    }
+}
+
+#[cfg(test)]
+mod block_max_tests {
+    use super::{BlockMax, Limiters, Wedge, BANDS, LANES};
+
+    fn rng(mut seed: u64) -> impl FnMut() -> u64 {
+        move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        }
+    }
+
+    /// The block maximum gives every chain the queue's result, bits and all: rising, falling and
+    /// resting goals with NaNs of both signs and several payloads, both zeros and +inf in them;
+    /// the linked modes (the right chains not pushed) switching with Parallel Unlinked; calls of
+    /// 1 to 97 rows; clears, often enough that many fall inside the first two segments after the
+    /// last one and inside a NaN's window; windows from 1 to 983 samples; the counter wrapping.
+    /// Fails without the queue fallback, and when a row from before a clear is read as present.
+    #[test]
+    fn block_max_matches_the_queues() {
+        let mut next = rng(0x6a09_e667_f3bc_c909);
+        let values = [0.0f32, -0.0, 1.0, 2.5, 3.0, 0.5, f32::INFINITY, 7.0, f32::NAN, f32::from_bits(0xffc0_0123), f32::from_bits(0x7fc0_4000)];
+        let steps = if cfg!(debug_assertions) { 1500 } else { 6000 };
+        for case in 0..180u32 {
+            let hold = [1u32, 2, 5, 40, 983, 13, 63, 64, 0][case as usize % 9];
+            let mut bm = BlockMax::with_window(hold as usize);
+            let mut plain: [Wedge; 2 * BANDS] = core::array::from_fn(|_| Wedge::with_window(hold as usize));
+            let mut c = if case % 3 == 0 { u32::MAX - 1000 } else { 7 };
+            let odd_rate = [0u64, 400, 9][case as usize % 3];
+            // a clear about every 2, 6 or 40 windows
+            let clear_every = [2u64, 6, 40][case as usize / 3 % 3] * (hold as u64 + 1);
+            let mut unlinked = case % 2 == 0;
+            let mut v = [0.0f32; LANES];
+            let mut rows: Vec<[f32; LANES]> = Vec::new();
+            let mut k = 0;
+            while k < steps {
+                let r = next();
+                if r.is_multiple_of(7) {
+                    unlinked = !unlinked;
+                }
+                if (r >> 3) % clear_every.max(2) < 97 / 2 {
+                    bm.clear();
+                    plain.iter_mut().for_each(Wedge::clear);
+                }
+                let n = 1 + (r >> 24) as usize % 97;
+                rows.clear();
+                for _ in 0..n {
+                    let r = next();
+                    for (j, x) in v.iter_mut().enumerate().take(2 * BANDS) {
+                        let s = (r >> (4 * j)) & 0xf;
+                        let last = if x.is_nan() { 1.0 } else { *x };
+                        *x = match s {
+                            0 => values[(r >> 50) as usize % 6],
+                            1..=4 => last,
+                            5..=8 => last + 0.25,
+                            _ => (last - 0.25).max(0.0),
+                        };
+                        if odd_rate > 0 && (r >> (2 * j + 20)).is_multiple_of(odd_rate) {
+                            *x = values[6 + (r >> 44) as usize % 5];
+                        }
+                    }
+                    rows.push(v);
+                }
+                let mut got = rows.clone();
+                let chains = if unlinked {
+                    bm.run::<{ 2 * BANDS }>(&mut got, c, hold);
+                    2 * BANDS
+                } else {
+                    bm.run::<BANDS>(&mut got, c, hold);
+                    BANDS
+                };
+                for (row, got) in rows.iter().zip(&got) {
+                    for j in 0..chains {
+                        let want = plain[j].push(row[j], c, hold);
+                        assert_eq!(got[j].to_bits(), want.to_bits(), "case {case} step {k} lane {j}: {} != {}", got[j], want);
+                    }
+                    c = c.wrapping_add(1);
+                    k += 1;
+                }
+            }
+        }
+    }
+
+    /// `clear` forgets the running maximum's sample too: the module's reset restarts the counter,
+    /// so the first NaN goal after it can come at the very count the last run stopped at.
+    #[test]
+    fn clear_forgets_the_running_maximum() {
+        let hold = 16;
+        let mut bm = BlockMax::with_window(hold as usize);
+        let run = |bm: &mut BlockMax, goals: &[f32]| {
+            let mut rows: Vec<[f32; LANES]> = goals.iter().map(|&g| [g; LANES]).collect();
+            bm.run::<{ 2 * BANDS }>(&mut rows, 0, hold);
+            rows[rows.len() - 1][0]
+        };
+        run(&mut bm, &[9.0, f32::NAN, 1.0]);
+        bm.clear();
+        assert_eq!(run(&mut bm, &[1.0, 1.0, 1.0, f32::NAN]), 1.0);
+    }
+
+    /// The block maximum under many NaNs, against the queue, bits and all: NaNs on half the rows,
+    /// in runs up to three windows long, or at the edges of the segments (first and last
+    /// position, so also at the window's start and at the newest row), with both zeros, +inf and
+    /// NaN payloads of both signs around them; windows of 1 to 983 samples, the odd and even
+    /// ones near powers of two; the linked modes switching; clears and window changes while
+    /// NaNs are in the window; calls of 1 to 97 rows.
+    #[test]
+    fn block_max_matches_the_queues_under_many_nans() {
+        let mut next = rng(0xbb67_ae85_84ca_a73b);
+        let nans = [f32::NAN, f32::from_bits(0xffc0_0123), f32::from_bits(0x7fc0_4000), f32::from_bits(0xff80_0001), f32::from_bits(0x7f80_0f00)];
+        let plain = [0.0f32, -0.0, 1.0, 2.5, 3.0, 0.5, f32::INFINITY, 7.0];
+        let holds = [1u32, 2, 3, 4, 5, 6, 7, 8, 9, 14, 15, 16, 17, 31, 32, 33, 64, 100, 255, 983];
+        let steps = if cfg!(debug_assertions) { 1200 } else { 8000 };
+        for case in 0..240u32 {
+            let mut hold = holds[case as usize % holds.len()];
+            let kind = case / holds.len() as u32 % 4;
+            let mut bm = BlockMax::with_window(hold as usize);
+            let mut want: [Wedge; 2 * BANDS] = core::array::from_fn(|_| Wedge::with_window(1000));
+            let mut c = if case % 5 == 0 { u32::MAX - 700 } else { 3 };
+            let mut since = 0u64;
+            let mut unlinked = case % 2 == 0;
+            let mut run_left = [0u32; 2 * BANDS];
+            let mut v = [0.0f32; LANES];
+            let mut rows: Vec<[f32; LANES]> = Vec::new();
+            let mut k = 0;
+            while k < steps {
+                let r = next();
+                if r.is_multiple_of(11) {
+                    unlinked = !unlinked;
+                }
+                if (r >> 8).is_multiple_of(23) {
+                    if (r >> 16).is_multiple_of(3) {
+                        hold = holds[(r >> 20) as usize % holds.len()];
+                        bm = BlockMax::with_window(hold as usize);
+                    } else {
+                        bm.clear();
+                    }
+                    want.iter_mut().for_each(Wedge::clear);
+                    since = 0;
+                }
+                let seg = (hold as u64).div_ceil(2); // the window (hold + 1) halved, rounded down
+                let n = 1 + (r >> 24) as usize % 97;
+                rows.clear();
+                for _ in 0..n {
+                    let r = next();
+                    let at = if seg == 0 { 0 } else { since % seg };
+                    for (j, x) in v.iter_mut().enumerate().take(2 * BANDS) {
+                        let s = (r >> (3 * j)) & 7;
+                        *x = plain[((r >> (3 * j + 30)) as usize + s as usize) % plain.len()];
+                        let nan = match kind {
+                            0 => (r >> (j + 40)) & 1 == 1,
+                            1 => {
+                                if run_left[j] == 0 && s == 0 {
+                                    run_left[j] = 1 + (r >> 50) as u32 % (3 * (hold + 1));
+                                }
+                                let on = run_left[j] > 0 && (r >> 61) & 1 == 0;
+                                run_left[j] = run_left[j].saturating_sub(1);
+                                on || (r >> (j + 40)).is_multiple_of(5)
+                            }
+                            2 => (at == 0 || at + 1 == seg) && (s < 6),
+                            _ => s == 0 && (r >> (j + 40)).is_multiple_of(3),
+                        };
+                        if nan {
+                            *x = nans[(r >> (2 * j + 20)) as usize % nans.len()];
+                        }
+                    }
+                    rows.push(v);
+                    since += 1;
+                }
+                let mut got = rows.clone();
+                let chains = if unlinked {
+                    bm.run::<{ 2 * BANDS }>(&mut got, c, hold);
+                    2 * BANDS
+                } else {
+                    bm.run::<BANDS>(&mut got, c, hold);
+                    BANDS
+                };
+                for (row, got) in rows.iter().zip(&got) {
+                    for j in 0..chains {
+                        let w = want[j].push(row[j], c, hold);
+                        assert_eq!(got[j].to_bits(), w.to_bits(), "case {case} hold {hold} step {k} lane {j}: {} != {}", got[j], w);
+                    }
+                    c = c.wrapping_add(1);
+                    k += 1;
+                }
+            }
+        }
+    }
+
+    /// The band limiters' grouped sliding minimum is the plain minimum of the envelopes since the
+    /// last clear, at most `window` of them, bits and all: every window from 2 to 99 and around
+    /// group and block sizes up to 700, envelopes from peaks of every size (+inf, MAX, subnormal
+    /// and NaN samples included), clears at any position of a block. Read from the box ring, which
+    /// takes each sample's minimum. Portable: it needs no recorded digest.
+    #[test]
+    fn limiter_minimum_matches_the_plain_minimum() {
+        let mut next = rng(0xbb67_ae85_84ca_a73b);
+        let mut windows: Vec<usize> = (2..100).collect();
+        windows.extend([127, 128, 129, 191, 192, 193, 288, 575, 576, 577, 700]);
+        let samples = [0.0f32, 0.3, 0.9, 1.7, 4.0, 60.0, 1.0e30, f32::MAX, f32::INFINITY, f32::NAN, 1.0e-40, -2.0];
+        for (case, &window) in windows.iter().enumerate() {
+            let mut lim = Limiters::with_window(window);
+            let ceiling = [0.5f32, 0.8, 1.0, 0.25, 0.1];
+            let release = [0.5f32, 0.05, 0.002][case % 3];
+            let mut envs: Vec<[f32; BANDS]> = Vec::new();
+            let steps = (6 * window).max(400);
+            for k in 0..steps {
+                let r = next();
+                if (r >> 40).is_multiple_of(3 * window as u64) {
+                    lim.clear();
+                    envs.clear();
+                }
+                let mut band_out = [0.0f32; 2 * BANDS];
+                for (j, x) in band_out.iter_mut().enumerate() {
+                    let s = (r >> (3 * j)) & 0x7;
+                    *x = if s < 5 { samples[(r >> (4 * j + 8)) as usize % samples.len()] } else { (s as f32) * 0.1 };
+                }
+                let at = lim.box_pos;
+                lim.run(&mut band_out, &ceiling, release);
+                envs.push(lim.env);
+                let from = envs.len().saturating_sub(window);
+                for b in 0..BANDS {
+                    let want = envs[from..].iter().fold(f32::INFINITY, |m, e| e[b].min(m));
+                    let got = lim.box_ring[at][b];
+                    assert_eq!(got.to_bits(), want.to_bits(), "window {window} step {k} band {b}: {got} != {want}");
+                }
+            }
+        }
+    }
+}
+
+/// The two deliberate faults of the skipped detector logarithm (`set_skip_fault`) must change the
+/// output. The switch exists only in this unit-test build: the integration tests, the benches and
+/// every dependent crate build the module as it ships.
+#[cfg(test)]
+mod skip_fault_tests {
+    use super::*;
+
+    /// A stereo sine at 300 Hz whose level sweeps from -40 to 0 dBFS and back over 4 s, so every
+    /// band's level crosses its threshold slowly, with a quiet noise floor.
+    fn sweep(sr: f32) -> (Vec<f32>, Vec<f32>) {
+        let n = (4.0 * sr) as usize;
+        let mut seed = 0x1234_5678u32;
+        let mut l = vec![0.0f32; n];
+        let mut r = vec![0.0f32; n];
+        for i in 0..n {
+            let t = i as f64 / sr as f64;
+            let pos = (i as f64 / n as f64) * 2.0;
+            let db = -40.0 + 40.0 * if pos < 1.0 { pos } else { 2.0 - pos };
+            let a = 10f64.powf(db / 20.0);
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            let noise = (seed as f64 / u32::MAX as f64 - 0.5) * 1.0e-3;
+            let s = (2.0 * std::f64::consts::PI * 300.0 * t).sin() + 0.5 * (2.0 * std::f64::consts::PI * 2500.0 * t).sin();
+            l[i] = (a * s + noise) as f32;
+            r[i] = (a * 0.8 * s - noise) as f32;
+        }
+        (l, r)
+    }
+
+    fn run(sets: &[(usize, f32)], fault: u8) -> Vec<u32> {
+        let mut m = BandCompressor::default();
+        for (i, v) in sets {
+            m.set_param(*i, *v);
+        }
+        m.prepare(48_000.0, 256);
+        m.set_skip_fault(fault);
+        let (mut l, mut r) = sweep(48_000.0);
+        let mut bits = Vec::new();
+        let mut view = [0.0f32; 64];
+        for (a, b) in l.chunks_mut(256).zip(r.chunks_mut(256)) {
+            m.process(a, b);
+            bits.extend(a.iter().chain(b.iter()).map(|v| v.to_bits()));
+            let k = m.view(&mut view);
+            bits.extend(view[..k].iter().map(|v| v.to_bits()));
+            bits.push(m.meters().reduction_db.to_bits());
+        }
+        bits
+    }
+
+    /// The floor loosened by 0.1 % (a level 0.004 dB over the threshold taken as under it) changes
+    /// the output on the sweep, in the downward and in the parallel mode.
+    #[test]
+    fn a_loosened_floor_is_caught() {
+        for mode in [MODE_DOWNWARD, MODE_PARALLEL] {
+            let sets = [(P_MODE, mode)];
+            assert_ne!(run(&sets, 0), run(&sets, 1), "mode {mode}: a loosened floor went unnoticed");
+        }
+    }
+
+    /// Skipping the logarithm in the Low-Level Lift with the floor guard on (which reads the level
+    /// under the threshold too) changes the output.
+    #[test]
+    fn a_skip_in_the_lift_is_caught() {
+        let sets = [(P_MODE, MODE_LIFT), (P_FLOOR_GUARD_RATIO, 4.0), (P_FLOOR_GUARD_THRESHOLD, -20.0)];
+        assert_ne!(run(&sets, 0), run(&sets, 2), "a skipped logarithm in the lift went unnoticed");
+    }
+
+    /// Without a fault the faulty switch is inert: the same output as a module never switched.
+    #[test]
+    fn no_fault_is_the_plain_path() {
+        let mut m = BandCompressor::default();
+        m.prepare(48_000.0, 256);
+        let (mut l, mut r) = sweep(48_000.0);
+        let (mut left_b, mut right_b) = (l.clone(), r.clone());
+        for (a, b) in l.chunks_mut(256).zip(r.chunks_mut(256)) {
+            m.process(a, b);
+        }
+        let mut m2 = BandCompressor::default();
+        m2.prepare(48_000.0, 256);
+        m2.set_skip_fault(0);
+        for (a, b) in left_b.chunks_mut(256).zip(right_b.chunks_mut(256)) {
+            m2.process(a, b);
+        }
+        assert!(l.iter().zip(&left_b).all(|(a, b)| a.to_bits() == b.to_bits()));
+        assert!(r.iter().zip(&right_b).all(|(a, b)| a.to_bits() == b.to_bits()));
+    }
 }

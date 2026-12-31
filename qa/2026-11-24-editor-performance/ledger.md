@@ -64,7 +64,7 @@ this M1 Max, load average about 24 from other sessions):
   peak (min gain) of its stretch; 60 dB/s fall between peaks. Three consecutive frames looked at: every beat
   peak keeps its shape.
 - Radar: half line width 0.6 k + 0.6 px, input line alpha 0.55 to 0.95, fade to 60 % (was 35 %), target
-  dashes anti-aliased along the arc, level labels 9 pt on a plot-colour plate.
+  dashes anti-aliased along the ring, level labels 9 pt on a plot-colour plate.
 - Whole dB: Multiband IN / GR / OUT and per-band GR; Punch & Energy header. "-0.0" removed in Suppressor and
   Punch & Energy boxes.
 - Text: 30 calls at 7 to 7.5 pt raised to 8 pt. New test `text_is_whole_apart_and_readable` (every page, both

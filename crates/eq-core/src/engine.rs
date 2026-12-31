@@ -193,8 +193,9 @@ pub struct SplitIo<'a> {
 }
 
 pub struct ZlEngine {
-    bands: [EqBand; BANDS],
-    tail: [EqBand; BANDS],
+    // Heap-allocated so `ZlEngine::default()` stays well inside 512 KB AU/AAX worker thread stacks.
+    bands: Box<[EqBand; BANDS]>,
+    tail: Box<[EqBand; BANDS]>,
     smoothers: [BandSmoother; BANDS],
     /// The last `process_segment` ramped nothing, redesigned nothing and split nothing, so the
     /// same calls again would change nothing. Every method that writes what those calls read
@@ -213,11 +214,16 @@ pub struct ZlEngine {
     pub design_updates: u64,
 }
 
+fn boxed_bands() -> Box<[EqBand; BANDS]> {
+    let v: Vec<EqBand> = (0..BANDS).map(|_| EqBand::default()).collect();
+    v.into_boxed_slice().try_into().ok().expect("BANDS eq bands")
+}
+
 impl Default for ZlEngine {
     fn default() -> Self {
         ZlEngine {
-            bands: std::array::from_fn(|_| EqBand::default()),
-            tail: std::array::from_fn(|_| EqBand::default()),
+            bands: boxed_bands(),
+            tail: boxed_bands(),
             smoothers: [BandSmoother::default(); BANDS],
             settled: false,
             ln_memo: [[(u32::MAX, 0.0); 2]; BANDS],
@@ -284,6 +290,26 @@ fn process_lane_pair(band: &mut EqBand, a: &mut [f32], b: &mut [f32], sa: f32, e
     }
 }
 
+/// The state lanes a band's mode uses.
+fn lanes_of(mode: StereoMode) -> [usize; 2] {
+    match mode {
+        StereoMode::Stereo | StereoMode::MidSide => [0, 1],
+        StereoMode::Left | StereoMode::Mid => [0, 0],
+        StereoMode::Right | StereoMode::Side => [1, 1],
+    }
+}
+
+/// Every value `mode` takes from the channels is +0 or a normal finite number.
+fn plain_input(mode: StereoMode, l: &[f32], r: &[f32]) -> bool {
+    use crate::band::plain;
+    match mode {
+        StereoMode::Stereo => l.iter().zip(r.iter()).all(|(&a, &b)| plain(a) && plain(b)),
+        StereoMode::Left => l.iter().all(|&a| plain(a)),
+        StereoMode::Right => r.iter().all(|&b| plain(b)),
+        _ => false,
+    }
+}
+
 /// Full-wet stereo and mid/side bands waiting to run as one wavefront: their stages, and the
 /// band each run of stages belongs to.
 struct Pending {
@@ -329,6 +355,15 @@ fn run_chain(chain: &mut [EqBand; BANDS], was_dry: &mut [bool; BANDS], left: &mu
         }
         was_dry[i] = false;
         let mode = chain[i].stereo_mode();
+        // Identity shortcut (OpenEQ's guard: +0 or normal input, resting +0 state). Mid/side
+        // modes keep their f32 encode-decode round trip.
+        if pending.count == 0
+            && matches!(mode, StereoMode::Stereo | StereoMode::Left | StereoMode::Right)
+            && chain[i].is_identity_resting(lanes_of(mode))
+            && plain_input(mode, &left[..n], &right[..n])
+        {
+            continue;
+        }
         if matches!(mode, StereoMode::Stereo | StereoMode::MidSide) {
             let (wa, wb) = pan_weights(chain[i].pan());
             let wet = full_wet(ms * wa as f32, me * wa as f32) && full_wet(ms * wb as f32, me * wb as f32);

@@ -7,6 +7,7 @@
 //!
 //! Unix: `dlopen(<own image>, RTLD_NOLOAD | RTLD_NODELETE)`, the handle never closed. Windows:
 //! `GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN)`.
+#![allow(unsafe_code)]
 
 use std::sync::atomic::{AtomicBool, Ordering};
 

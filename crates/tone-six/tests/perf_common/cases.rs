@@ -56,6 +56,15 @@ pub fn cases() -> Vec<Case> {
         let calls = if k % 6 == 5 { Calls::Ragged } else { Calls::Fixed(BLOCKS[k % 5]) };
         out.push(case(name, RATES[k % 3], calls, more, [Sig::Tones, Sig::Program, Sig::Hot][k % 3]));
     }
+    // a NaN held in the state, finite calls after it: the lanes must not take that state over
+    let mut c = case("poisoned-state", 48_000.0, Calls::Fixed(3), &[(band_param(0, 0, F_GAIN), 6.0)], Sig::Poison);
+    c.secs = 0.01;
+    out.push(c);
+    // a section's flush pending at a call boundary (the sign of the zeros after it shows it)
+    let mut c = case("pending-flush", 48_000.0, Calls::Fixed(1), &[(band_param(0, 1, F_GAIN), 6.0)], Sig::ZeroTail);
+    c.events = vec![(0.01, Ev::Set(band_param(0, 1, F_GAIN), 0.0))];
+    c.secs = 0.3;
+    out.push(c);
     // hostile input
     for (pn, preset) in [("idle", Vec::new()), ("heavy", heavy())] {
         for (k, sig) in [Sig::Silence, Sig::Subnormal, Sig::NotFinite, Sig::Huge, Sig::Quiet, Sig::Settle].into_iter().enumerate() {

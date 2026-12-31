@@ -1,8 +1,8 @@
 # OpenLimiter User Manual
 
-OpenLimiter is a modular mastering chain by OpenGrid: seventeen processing modules that you switch on, order and set in one plug-in, followed by a word-length stage (Requantise). It is built to be the last plug-in before the master is printed, so it has no output gain after its limiters.
+OpenLimiter is a modular mastering chain by OpenGrid: twenty-one processing modules that you switch on, order and set in one plug-in, followed by a word-length stage (Requantise). It is built to be the last plug-in before the master is printed, so it has no output gain after its limiters.
 
-Version 1.0.4 Beta. This is a beta: the processing has been measured and tested, but it has not yet had a full listening review. Report anything that sounds wrong.
+Version 1.1.0 Beta. This is a beta: the processing has been measured and tested, but it has not yet had a full listening review. Report anything that sounds wrong.
 
 ![OpenLimiter, Classic Limiter page](images/limiter.png)
 
@@ -40,7 +40,7 @@ Autogain and Delta change what leaves the plug-in. **Switch both off before you 
 - **History, 2D**: a spectrogram of the chain's output; time runs left to right, frequency bottom to top, level in colour.
 - **History, 3D**: a waterfall of the output spectrum, one slice per 0.2 s, smoothed to third octaves; older slices move back and fade.
 - **Loudness radar**: short-term loudness (3 s window), 30 seconds per turn, output in colour and input as a line.
-- **Pop-out windows**: the pop-out button in the History and the Loudness radar headers opens that display in its own window, which you can move to another screen and resize. It stays open when you close the plug-in window, reopens where you left it, and closes with the plug-in. Click the button again (it is lit while the window is open) to close it. A pop-out window follows the theme and the loudness target set in the plug-in, and it keeps running while the plug-in window is closed.
+- **Pop-out windows**: the pop-out button in the History, Loudness radar and module page headers opens that display or module page in its own window, which you can move to another screen and resize. It stays open when you close the plug-in window, reopens where you left it, and closes with the plug-in. Up to eight module page windows can show live meters at once. Click the button again (it is lit while the window is open) to close it. A pop-out window follows the theme and the loudness target set in the plug-in, and displays keep running while the plug-in window is closed.
 - **Right rail**: output level and gain reduction, true peak, RMS, the Requantise settings and the total latency.
 - **Bottom bar**: momentary, short-term and integrated loudness (LUFS) with the input value beside each, loudness range, loudness gain, peak to loudness ratio, and a target with its reset. Loudness and RMS read in whole numbers; true peak to a tenth.
 
@@ -71,6 +71,9 @@ Each module's page has its on switch, its name, a short description, its own lat
 | Clean Peak | Transparent peak limiter. |
 | Final Wall | Wall limiter with an input clipper; two look-ahead styles and strict true-peak control. |
 | Smart Limiter | Six switchable limiter engines. |
+| OpenClip | 1-to-6 band clipper with six algorithms (Honey, Flint, Ghost, Ember, Magnet, Volt) plus a drawn curve, phase-aligned Single/Multi/Dry blend, optional output ceiling, Zero Latency mode and up to 8× oversampling. |
+
+![OpenClip page](images/clip.png)
 
 ### Compressors
 
@@ -79,7 +82,10 @@ Each module's page has its on switch, its name, a short description, its own lat
 | DualSone | Leveller plus transient engine. |
 | Compressor / De-esser | Two-set compressor, wide band or one band. |
 | Multiband | Five bands, each with a compressor and an optional band limiter. |
+| OpenMultiband | Up to six bands, each with De-compressor, Gate, Compressor, De-expander and a master ceiling limiter, with Linkwitz-Riley or linear-phase crossovers and Zero Latency mode. |
 | Harmonic Compressor | Compressor with seven styles. |
+
+![OpenMultiband page](images/mband.png)
 
 On the Multiband page, the part of each band's level above its threshold is drawn in the accent colour. The band readouts rise in 50 ms and fall at 20 dB/s, so they can be followed by eye.
 
@@ -105,6 +111,27 @@ On the Multiband page, the part of each band's level above its threshold is draw
 |---|---|
 | Punch & Energy | Lift, punch and saturation. |
 | Overtone Generator | Adds the 2nd to 5th harmonics without aliasing. |
+
+### Monitoring
+
+| Module | What it does |
+|---|---|
+| Codec Preview | Latency-aligned lossy codec auditioning in Opus, Vorbis, MP3 and AAC (48 to 320 kb/s), with 14 streaming platform presets, platform loudness normalisation, equal-loudness matching, decoded true-peak readouts and Codec / Difference / Original monitoring. |
+
+![Codec Preview page](images/codec.png)
+
+**Switch Codec Preview off before you print or bounce.** On macOS, AAC uses the system AudioToolbox encoder; on Windows and Linux, AAC uses an available system or user-provided encoder and passes audio unchanged if unavailable.
+
+### Stem Mastering
+
+| Module | What it does |
+|---|---|
+| Stem Mastering | Splits the master into four stems (Vocals, Drums, Bass and Other) with level, solo, mute and per-stem tools (compressor/de-esser, DualSone, Dynamics Restore, Multiband, Punch & Energy, linear-phase Clipper, Overtone Generator, Suppressor with Unmask, DynEQ, linear-phase PrecisionEQ and a vocal reverb send). The residual (input minus stem sum) is always added back so untreated stems reproduce the input bit for bit. |
+
+![Stem Mastering page](images/stems.png)
+
+- **Model setup:** on first use, the Stem Mastering page prompts to download and verify the 157 MB 4-stem separation model (macOS and Windows) or install it from a local file (all platforms), verified by size and SHA-256.
+- **How stems are captured:** separation runs offline on a worker thread as the host plays, keyed to the host timeline. In builds with ARA 2 enabled, placing Stem Mastering as the **first active module in the chain** lets it analyse clips ahead of time without a playback pass. Stems can also serve as sidechain key sources for keyed stem tools.
 
 ### Requantise
 
@@ -134,7 +161,7 @@ Default, Ceiling 0 dBFS, Ceiling -6 dBFS, Broadcast EU, Broadcast US, Soft Clip 
 
 ## Before you print
 
-- Switch Autogain and Delta off.
+- Switch Autogain, Delta and Codec Preview off.
 - Set Requantise to the delivery word length.
 - Check the true peak reading against your delivery limit.
 

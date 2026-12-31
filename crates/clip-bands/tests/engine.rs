@@ -476,8 +476,8 @@ fn latency_writes_render_identically_at_block_sizes_1_and_4096() {
             }
             l.into_iter().zip(r)
         };
-        let first = render(1).zip(render(LARGE_BLOCK)).position(|((l1, r1), (l2, r2))| {
-            l1.to_bits() != l2.to_bits() || r1.to_bits() != r2.to_bits()
+        let first = render(1).zip(render(LARGE_BLOCK)).position(|((l_small, r_small), (l_large, r_large))| {
+            l_small.to_bits() != l_large.to_bits() || r_small.to_bits() != r_large.to_bits()
         });
         if let Some(sample) = first {
             differences.push((rate, sample));

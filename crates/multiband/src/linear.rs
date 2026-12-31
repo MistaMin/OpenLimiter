@@ -8,14 +8,16 @@
 //! delayed input by construction; only f32 rounding is left.
 //!
 //! The FIRs run as a uniformly partitioned convolution (blocks of `B`, kernel `8 B` long, FFT of
-//! `2 B`) on `eq_core::fft::Fft`. Latency is half the kernel plus one block, `5 B`. A new split
+//! `2 B`) on eq-core's FFT (`crate::fft`, the same bits in lanes). A real signal's spectrum
+//! mirrors its lower half, so every spectrum is kept as bins `0..=B` only, a row of real parts
+//! and a row of imaginary parts, and the multiply-adds run in lanes over the rows. Latency is half the kernel plus one block, `5 B`. A new split
 //! frequency gets a new kernel; for one block the old and the new filter both run and their
 //! outputs are crossfaded, so a change does not click. Nothing allocates after `prepare`.
 #![forbid(unsafe_code)]
 
 use crate::crossover::{Slope, DEFAULT_FREQS, FREQ_MIN, MAX_BANDS, MAX_SPLITS};
 use eq_core::cx::C32;
-use eq_core::fft::Fft;
+use crate::fft::Fft;
 
 /// Partitions of a kernel.
 const PARTS: usize = 8;
@@ -27,8 +29,8 @@ const KERNEL_S: f64 = 0.085;
 struct Channel {
     /// The block being collected, and the input of the last `kernel / 2 + block` samples.
     history: Vec<f32>,
-    /// Spectra of the last `PARTS + 1` input blocks, newest at `head`.
-    fdl: Vec<C32>,
+    /// Spectra of the last `PARTS + 1` input blocks, newest at `head`, as half spectra (`half_len`).
+    fdl: Vec<f32>,
     /// Per split: the tail of the last frame, added to the next block.
     overlap: [Vec<f32>; MAX_SPLITS],
     /// The bands of the last finished block, read while the next one is collected.
@@ -50,14 +52,16 @@ pub struct LinearCrossover {
     conv: Option<Fft>,
     design: Option<Fft>,
     window: Vec<f32>,
-    /// Per split: `PARTS` spectra of `2 * block` bins. `next` is the kernel a split changes to.
-    kernel: [Vec<C32>; MAX_SPLITS],
-    next: Vec<C32>,
+    /// Per split: `PARTS` half spectra (`half_len`). `next` is the kernel a split changes to.
+    kernel: [Vec<f32>; MAX_SPLITS],
+    next: Vec<f32>,
     ch: [Channel; 2],
-    /// Scratch: the kernel in time, a kernel-long FFT buffer, two frames, a block of low-pass output.
+    /// Scratch: the kernel in time, a kernel-long FFT buffer, a half spectrum being summed, two
+    /// frames (real parts), a block of low-pass output.
     taps: Vec<f32>,
     long: Vec<C32>,
-    frame: [Vec<C32>; 2],
+    acc: Vec<f32>,
+    frame: [Vec<f32>; 2],
     low: [Vec<f32>; 2],
 }
 
@@ -81,6 +85,7 @@ impl Default for LinearCrossover {
             ch: Default::default(),
             taps: Vec::new(),
             long: Vec::new(),
+            acc: Vec::new(),
             frame: Default::default(),
             low: Default::default(),
         }
@@ -90,6 +95,11 @@ impl Default for LinearCrossover {
 /// The kernel length `prepare` takes at a rate.
 fn kernel_len(sample_rate: f32) -> usize {
     ((KERNEL_S * f64::from(sample_rate)) as usize).next_power_of_two().clamp(1 << 9, 1 << 16)
+}
+
+/// Floats of one half spectrum: bins `0..=block` as a row of real parts, then a row of imaginary parts.
+fn half_len(block: usize) -> usize {
+    2 * (block + 1)
 }
 
 /// The latency a crossover prepared at this rate has.
@@ -115,17 +125,19 @@ impl LinearCrossover {
                 if edge >= 1.0 { 1.0 } else { (0.5 - 0.5 * (std::f64::consts::PI * edge).cos()) as f32 }
             })
             .collect();
-        self.kernel = std::array::from_fn(|_| vec![C32::ZERO; PARTS * 2 * block]);
-        self.next = vec![C32::ZERO; PARTS * 2 * block];
+        let spectrum = half_len(block);
+        self.kernel = std::array::from_fn(|_| vec![0.0; PARTS * spectrum]);
+        self.next = vec![0.0; PARTS * spectrum];
         for ch in &mut self.ch {
             ch.history = vec![0.0; len / 2 + block];
-            ch.fdl = vec![C32::ZERO; (PARTS + 1) * 2 * block];
+            ch.fdl = vec![0.0; (PARTS + 1) * spectrum];
             ch.overlap = std::array::from_fn(|_| vec![0.0; block]);
             ch.out = std::array::from_fn(|_| vec![0.0; block]);
         }
         self.taps = vec![0.0; len];
         self.long = vec![C32::ZERO; len];
-        self.frame = [vec![C32::ZERO; 2 * block], vec![C32::ZERO; 2 * block]];
+        self.acc = vec![0.0; spectrum];
+        self.frame = [vec![0.0; 2 * block], vec![0.0; 2 * block]];
         self.low = [vec![0.0; block], vec![0.0; block]];
         self.designed = [0.0; MAX_SPLITS];
         self.reset();
@@ -135,7 +147,7 @@ impl LinearCrossover {
     pub fn reset(&mut self) {
         for ch in &mut self.ch {
             ch.history.fill(0.0);
-            ch.fdl.fill(C32::ZERO);
+            ch.fdl.fill(0.0);
             ch.overlap.iter_mut().chain(&mut ch.out).for_each(|v| v.fill(0.0));
         }
         (self.fill, self.head, self.since) = (0, 0, 0);
@@ -150,17 +162,26 @@ impl LinearCrossover {
     /// Takes over `from`'s audio for a switch to `bands` and `slope`: `set_topology` with them
     /// then does here what it would do to `from`. A change of either clears the audio there, so
     /// nothing needs copying. Never allocates; both must be prepared for the same rate.
-    pub(crate) fn follow(&mut self, from: &Self, bands: usize, slope: Slope) {
+    ///
+    /// A kernel is made from its frequency, the slope and the rate alone, so a split whose kernel
+    /// here was made for the same frequency and slope as `from`'s keeps it: no copy.
+    pub fn follow(&mut self, from: &Self, bands: usize, slope: Slope) {
         self.raw_freqs = from.raw_freqs;
+        let same_slope = self.slope == from.slope;
         (self.bands, self.slope) = (from.bands, from.slope);
         if (bands, slope) != (from.bands, from.slope) {
+            // `set_topology` makes every kernel again; none here may pass for one of `from`'s slope.
+            self.designed = [0.0; MAX_SPLITS];
             return;
         }
-        self.designed = from.designed;
         (self.fill, self.head, self.since) = (from.fill, from.head, from.since);
-        for (kernel, from) in self.kernel.iter_mut().zip(&from.kernel).take(bands - 1) {
-            kernel.copy_from_slice(from);
+        for split in 0..bands - 1 {
+            let kept = same_slope && from.designed[split] > 0.0 && self.designed[split] == from.designed[split];
+            if !kept {
+                self.kernel[split].copy_from_slice(&from.kernel[split]);
+            }
         }
+        self.designed = from.designed;
         for (ch, from) in self.ch.iter_mut().zip(&from.ch) {
             ch.history.copy_from_slice(&from.history);
             ch.fdl.copy_from_slice(&from.fdl);
@@ -197,7 +218,7 @@ impl LinearCrossover {
     /// The low-pass kernel of one split, as `PARTS` spectra: straight into the split's place, or
     /// into `next` when the split changes from a kernel in use.
     fn make_kernel(&mut self, freq: f32, place: Option<usize>) {
-        let (Some(design), Some(conv)) = (&self.design, &self.conv) else { return };
+        let (Some(design), Some(conv)) = (&mut self.design, &mut self.conv) else { return };
         let len = self.taps.len();
         let block = self.block;
         let order = match self.slope {
@@ -217,43 +238,41 @@ impl LinearCrossover {
             sum += f64::from(*tap);
         }
         let scale = if sum.abs() > 1e-12 { (1.0 / sum) as f32 } else { 1.0 };
+        self.taps.iter_mut().for_each(|tap| *tap *= scale);
         let target = match place {
             Some(split) => &mut self.kernel[split],
             None => &mut self.next,
         };
-        for (part, spectrum) in target.chunks_exact_mut(2 * block).enumerate() {
-            for (i, bin) in spectrum.iter_mut().enumerate() {
-                *bin = if i < block { C32::new(self.taps[part * block + i] * scale, 0.0) } else { C32::ZERO };
-            }
-            conv.forward(spectrum);
+        for (taps, spectrum) in self.taps.chunks_exact(block).zip(target.chunks_exact_mut(half_len(block))) {
+            let (re, im) = spectrum.split_at_mut(block + 1);
+            conv.forward_real(taps, re, im);
         }
     }
 
     /// One frame of a convolution: the spectra of the blocks up to `back` blocks ago, each times
     /// its part of the kernel, back in time. Its first half belongs to that block, its second
     /// half to the one after.
-    fn convolve(conv: &Fft, fdl: &[C32], kernel: &[C32], head: usize, back: usize, block: usize, frame: &mut [C32]) {
-        let size = 2 * block;
-        frame.fill(C32::ZERO);
+    /// `acc` is scratch of `half_len`; `frame` gets the real parts.
+    #[allow(clippy::too_many_arguments)]
+    fn convolve(conv: &mut Fft, fdl: &[f32], kernel: &[f32], head: usize, back: usize, block: usize, acc: &mut [f32], frame: &mut [f32]) {
+        let size = half_len(block);
+        let (acc_re, acc_im) = acc.split_at_mut(block + 1);
+        acc_re.fill(0.0);
+        acc_im.fill(0.0);
         for (part, h) in kernel.chunks_exact(size).enumerate() {
             let slot = (head + PARTS + 1 - back - part) % (PARTS + 1);
-            let x = &fdl[slot * size..(slot + 1) * size];
-            // A real signal: the upper half of the spectrum mirrors the lower.
-            for ((acc, a), b) in frame[..=block].iter_mut().zip(&x[..=block]).zip(&h[..=block]) {
-                acc.re += a.re * b.re - a.im * b.im;
-                acc.im += a.re * b.im + a.im * b.re;
-            }
+            let (xr, xi) = fdl[slot * size..(slot + 1) * size].split_at(block + 1);
+            let (hr, hi) = h.split_at(block + 1);
+            multiply_add(acc_re, acc_im, xr, xi, hr, hi);
         }
-        for i in 1..block {
-            frame[size - i] = frame[i].conj();
-        }
-        conv.inverse(frame);
+        // A real signal: the upper half of the spectrum mirrors the lower.
+        conv.inverse_real(acc_re, acc_im, frame);
     }
 
     /// A block of input is complete: its bands replace the last block's.
     fn finish_block(&mut self) {
         let block = self.block;
-        let size = 2 * block;
+        let size = half_len(block);
         let half = self.taps.len() / 2;
         let splits = self.bands - 1;
         // The active splits' frequencies, sorted, as the minimum-phase crossover takes them.
@@ -264,13 +283,12 @@ impl LinearCrossover {
 
         self.head = (self.head + 1) % (PARTS + 1);
         let head = self.head;
-        if let Some(conv) = &self.conv {
+        // One band reads no spectrum: its band is the delayed input. A change to more bands clears
+        // the spectra (`set_topology`), so none made here is ever read.
+        if let Some(conv) = self.conv.as_mut().filter(|_| splits > 0) {
             for ch in &mut self.ch {
-                let spectrum = &mut ch.fdl[head * size..(head + 1) * size];
-                for (i, bin) in spectrum.iter_mut().enumerate() {
-                    *bin = if i < block { C32::new(ch.history[half + i], 0.0) } else { C32::ZERO };
-                }
-                conv.forward(spectrum);
+                let (re, im) = ch.fdl[head * size..(head + 1) * size].split_at_mut(block + 1);
+                conv.forward_real(&ch.history[half..half + block], re, im);
             }
         }
         for split in 0..splits {
@@ -283,27 +301,26 @@ impl LinearCrossover {
                 self.make_kernel(freq, None);
             }
             self.designed[split] = freq;
-            let Some(conv) = &self.conv else { return };
+            let Some(conv) = &mut self.conv else { return };
             for (c, ch) in self.ch.iter_mut().enumerate() {
                 let [frame, other] = &mut self.frame;
-                Self::convolve(conv, &ch.fdl, &self.kernel[split], head, 0, block, frame);
+                let acc = &mut self.acc;
+                Self::convolve(conv, &ch.fdl, &self.kernel[split], head, 0, block, acc, frame);
                 let low = &mut self.low[c];
                 for i in 0..block {
-                    low[i] = frame[i].re + ch.overlap[split][i];
+                    low[i] = frame[i] + ch.overlap[split][i];
                 }
                 if changed {
                     // The new filter over the same input: the last block's frame for its tail, this
                     // block's for the rest. Old to new across the block.
-                    Self::convolve(conv, &ch.fdl, &self.next, head, 1, block, other);
-                    Self::convolve(conv, &ch.fdl, &self.next, head, 0, block, frame);
+                    Self::convolve(conv, &ch.fdl, &self.next, head, 1, block, acc, other);
+                    Self::convolve(conv, &ch.fdl, &self.next, head, 0, block, acc, frame);
                     for i in 0..block {
-                        let new = frame[i].re + other[block + i].re;
+                        let new = frame[i] + other[block + i];
                         low[i] += (new - low[i]) * ((i + 1) as f32 / block as f32);
                     }
                 }
-                for i in 0..block {
-                    ch.overlap[split][i] = frame[block + i].re;
-                }
+                ch.overlap[split].copy_from_slice(&frame[block..]);
                 // Band `split` is this low-pass minus the one below; the band above starts from it.
                 let (below, above) = ch.out.split_at_mut(split + 1);
                 for i in 0..block {
@@ -347,6 +364,71 @@ impl LinearCrossover {
                 self.fill = 0;
                 self.finish_block();
             }
+        }
+    }
+}
+
+/// `acc += x * h` per bin over the rows, as `C32::mul` and the sum wrote it bin by bin.
+fn multiply_add(acc_re: &mut [f32], acc_im: &mut [f32], xr: &[f32], xi: &[f32], hr: &[f32], hi: &[f32]) {
+    let n = acc_re.len();
+    let (acc_im, xr, xi, hr, hi) = (&mut acc_im[..n], &xr[..n], &xi[..n], &hr[..n], &hi[..n]);
+    for k in 0..n {
+        acc_re[k] += xr[k] * hr[k] - xi[k] * hi[k];
+        acc_im[k] += xr[k] * hi[k] + xi[k] * hr[k];
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Microseconds of a boundary's parts at 384 kHz (blocks of 4,096): a forward transform, the
+    /// multiply-adds of one convolution, its inverse.
+    #[test]
+    #[ignore = "a measurement"]
+    fn cost() {
+        let mut x = LinearCrossover::default();
+        x.prepare(384_000.0);
+        x.set_topology(6, Slope::Db24);
+        let block = x.block;
+        let mut seed = 1u32;
+        for ch in &mut x.ch {
+            for v in ch.fdl.iter_mut() {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                *v = (seed >> 8) as f32 / 16_777_216.0 - 0.5;
+            }
+        }
+        let n = x.kernel[0].len();
+        x.kernel[0].copy_from_slice(&x.ch[1].fdl[..n]);
+        let conv = x.conv.as_mut().unwrap();
+        let turns = 200;
+        for _ in 0..3 {
+            let start = std::time::Instant::now();
+            for _ in 0..turns {
+                let (re, im) = x.acc.split_at_mut(block + 1);
+                conv.forward_real(&x.ch[0].history[..block], re, im);
+            }
+            let fwd = start.elapsed().as_secs_f64() * 1e6 / turns as f64;
+            let start = std::time::Instant::now();
+            for _ in 0..turns {
+                let size = half_len(block);
+                let (acc_re, acc_im) = x.acc.split_at_mut(block + 1);
+                acc_re.fill(0.0);
+                acc_im.fill(0.0);
+                for (part, h) in x.kernel[0].chunks_exact(size).enumerate() {
+                    let (xr, xi) = x.ch[0].fdl[part * size..(part + 1) * size].split_at(block + 1);
+                    let (hr, hi) = h.split_at(block + 1);
+                    multiply_add(acc_re, acc_im, xr, xi, hr, hi);
+                }
+            }
+            let mac = start.elapsed().as_secs_f64() * 1e6 / turns as f64;
+            let start = std::time::Instant::now();
+            for _ in 0..turns {
+                let (re, im) = x.acc.split_at(block + 1);
+                conv.inverse_real(re, im, &mut x.frame[0]);
+            }
+            let inv = start.elapsed().as_secs_f64() * 1e6 / turns as f64;
+            println!("COST forward_real {fwd:.1} us, multiply-adds of 8 partitions {mac:.1} us, inverse_real {inv:.1} us");
         }
     }
 }

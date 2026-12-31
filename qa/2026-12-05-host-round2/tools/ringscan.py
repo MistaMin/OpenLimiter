@@ -102,8 +102,8 @@ for path in rings:
                 continue
             b = blocks[k]
             mark = "*" if b in st else " "
-            print("    %s B %s host=%s tc=%s tf=%s tpl=%s tpos=%s pl=%s pos=%s n=%s calln=%s off=%s from=%s pf=%s plast=%s lent=%s pres=%s same=%s shut=%s closed=%s gate=%s ready=%s lat=%s qf=%s qs=%s t=%s ph=%s" % (
-                mark, b["seq"], b["host"], b["tc"], b["tf"], b["tpl"], b["tpos"], b["pl"], b["pos"], b["n"], b["calln"], b["off"], b["from"], b["pf"], b["plast"], b["lent"], b["pres"], b["same"], b["shut"], b["closed"], b["gate"], b["ready"], b["lat"], b["qfull"], b["qskip"], b["t"], b["ph"]))
+            print("    %s B %s host=%s tcalls=%s tf=%s tpl=%s tpos=%s pl=%s pos=%s n=%s calln=%s off=%s from=%s pf=%s plast=%s lent=%s pres=%s same=%s shut=%s closed=%s gate=%s ready=%s lat=%s qf=%s qs=%s t=%s ph=%s" % (
+                mark, b["seq"], b["host"], b["tcalls"], b["tf"], b["tpl"], b["tpos"], b["pl"], b["pos"], b["n"], b["calln"], b["off"], b["from"], b["pf"], b["plast"], b["lent"], b["pres"], b["same"], b["shut"], b["closed"], b["gate"], b["ready"], b["lat"], b["qfull"], b["qskip"], b["t"], b["ph"]))
         t0, t1 = int(a["t"]) - 400_000, int(z["t"]) + 200_000
         print("    worker lines from 400 ms before the stretch to 200 ms after it (us since process start):")
         for t, text in wlines:

@@ -139,6 +139,17 @@ pub mod view {
 }
 
 /// The curve settings of a parameter set (for [`curve`]).
+/// One channel's gain and harmonic stage over a chunk, as passes.
+#[inline(always)]
+fn gain_stage(o: &mut [f32], gains: &[f32], makeup: f32, harm: &mut Harmonics, harm_on: bool, ch: usize) {
+    for (v, gr) in o.iter_mut().zip(gains) {
+        *v = *v * gr * makeup;
+    }
+    if harm_on {
+        harm.run_block(o, ch);
+    }
+}
+
 pub fn curve_params(values: &[f32; idx::COUNT]) -> (Mode, CurveParams) {
     let mode = Mode::from_index(values[idx::MODE].round() as i32);
     (
@@ -189,6 +200,8 @@ pub struct HarmonicCompressor {
     input_peak_db: f32,
     output_peak_db: f32,
     key_active: bool,
+    /// The last block ran at least one pipelined pass (Optical only).
+    pipelined: bool,
 }
 
 impl Default for HarmonicCompressor {
@@ -226,6 +239,7 @@ impl Default for HarmonicCompressor {
             input_peak_db: -72.0,
             output_peak_db: -72.0,
             key_active: false,
+            pipelined: false,
         };
         m.prepare(48000.0, 512);
         m
@@ -241,6 +255,13 @@ impl HarmonicCompressor {
     /// Index of the parameter with this id.
     pub fn index_of(id: &str) -> Option<usize> {
         PARAMS.iter().position(|p| p.id == id)
+    }
+
+    /// Whether the last block ran at least one pipelined pass (Optical only, finite values): the
+    /// path, which the output's bits do not show.
+    #[doc(hidden)]
+    pub fn last_block_pipelined(&self) -> bool {
+        self.pipelined
     }
 
     /// All current plain values.
@@ -394,6 +415,10 @@ impl HarmonicCompressor {
         let mut det_peak = 0.0f32;
         self.harmonics.set_amounts(h2, h3, h4, h5);
         let harm_on = self.harmonics.active();
+        // Optical's mode step is a long serial chain (two powf per step): the last chunk's gain and
+        // harmonic stage runs beside it. In the other modes that costs more than it hides.
+        let pipe = mode == Mode::Optical;
+        let mut ran_pipe = false;
         {
             let (ol, or) = self.multirate.os_block();
             let modes = &mut self.modes;
@@ -410,8 +435,12 @@ impl HarmonicCompressor {
             };
             // In chunks: the detector and the mode for each sample, then each channel's gain and
             // harmonic stage as a pass (the channels and the detector do not feed each other).
+            // Pipelined: the chunk whose gains wait for the gain and harmonic stage (start, length,
+            // gains); the stage runs per sample beside the next chunk's mode steps (`run` is
+            // `run_block` per sample; the two share no state).
             let mut s0 = 0;
-            while s0 < os_len {
+            let mut prev = (0usize, 0usize, [0.0f32; harmonics::CHUNK]);
+            while s0 < os_len || prev.1 > 0 {
                 let s1 = (s0 + harmonics::CHUNK).min(os_len);
                 let mut gains = [0.0f32; harmonics::CHUNK];
                 let mut dets = [0.0f32; harmonics::CHUNK];
@@ -430,20 +459,51 @@ impl HarmonicCompressor {
                         or[s] = sc1;
                     }
                 }
-                // the mode as one pass (it reads only the detector), then the deepest gain in order
-                modes.process_block(mode, &dets[..s1 - s0], &mut gains[..s1 - s0]);
+                if pipe {
+                    let (p0, pn, pg) = prev;
+                    let side_n = if listen { 0 } else { pn };
+                    let (pl, pr) = (&mut ol[p0..p0 + pn], &mut or[p0..p0 + pn]);
+                    // Pipelined only with finite stage inputs and harmonic states, which then make
+                    // no NaN before the DC blocker (whose steps are the same on both paths). Which
+                    // of two NaNs an operation keeps is the compiler's choice per loop, so any other
+                    // chunk runs the code of the other modes, steps and stage (exact NaN bits). The
+                    // detector and Optical's state need no check: `mag()` turns NaN into 0, and an
+                    // infinite detector value is limited before the power, so the steps stay finite.
+                    let (mut al, mut ar) = ([0.0f32; harmonics::CHUNK], [0.0f32; harmonics::CHUNK]);
+                    let mut finite = !harm_on || (harm.finite(0) && harm.finite(1));
+                    for j in 0..side_n {
+                        (al[j], ar[j]) = (pl[j] * pg[j] * makeup, pr[j] * pg[j] * makeup);
+                        finite &= al[j].is_finite() & ar[j].is_finite();
+                    }
+                    if finite {
+                        ran_pipe |= side_n > 0;
+                        modes.optical_block_with(&dets[..s1 - s0], &mut gains[..s1 - s0], side_n, |j| {
+                            if harm_on {
+                                pl[j] = harm.run(al[j], 0);
+                                pr[j] = harm.run(ar[j], 1);
+                            } else {
+                                (pl[j], pr[j]) = (al[j], ar[j]);
+                            }
+                        });
+                    } else {
+                        modes.process_block(mode, &dets[..s1 - s0], &mut gains[..s1 - s0]);
+                        if side_n > 0 {
+                            gain_stage(pl, &pg, makeup, harm, harm_on, 0);
+                            gain_stage(pr, &pg, makeup, harm, harm_on, 1);
+                        }
+                    }
+                    prev = (s0, s1 - s0, gains);
+                } else {
+                    // the mode as one pass (it reads only the detector)
+                    modes.process_block(mode, &dets[..s1 - s0], &mut gains[..s1 - s0]);
+                }
+                // the deepest gain in order
                 for &gr in &gains[..s1 - s0] {
                     min_gain = jmin(min_gain, gr);
                 }
-                if !listen {
-                    for (o, ch) in [(&mut ol[s0..s1], 0), (&mut or[s0..s1], 1)] {
-                        for (v, gr) in o.iter_mut().zip(&gains) {
-                            *v = *v * gr * makeup;
-                        }
-                        if harm_on {
-                            harm.run_block(o, ch);
-                        }
-                    }
+                if !listen && !pipe {
+                    gain_stage(&mut ol[s0..s1], &gains, makeup, harm, harm_on, 0);
+                    gain_stage(&mut or[s0..s1], &gains, makeup, harm, harm_on, 1);
                 }
                 s0 = s1;
             }
@@ -451,6 +511,7 @@ impl HarmonicCompressor {
                 harm.bypass([ol[os_len - 1], or[os_len - 1]]);
             }
         }
+        self.pipelined = ran_pipe;
         self.block_reduction_db = -gain_to_db_floor(min_gain, -120.0);
         self.detector_peak_db = gain_to_db_floor(det_peak, -120.0);
         self.multirate.downsample(l, r);

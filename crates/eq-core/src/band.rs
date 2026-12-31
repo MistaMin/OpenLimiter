@@ -3,7 +3,7 @@
 //! recursion, and Digital+ phase-compensating all-passes. Never allocates.
 
 use crate::pipe::{self, F64x2, Unit, KMAX};
-use crate::response::{design_band, digital_plus_all_pass, normalize, Norm, MAX_STAGES, NORM_UNITY};
+use crate::response::{design_band, normalize, DigitalPlusGrid, Norm, MAX_STAGES, NORM_UNITY};
 use crate::types::*;
 
 pub const CHUNK: usize = 512;
@@ -16,6 +16,16 @@ fn snap(x: f64) -> f64 {
     } else {
         x
     }
+}
+
+/// `NORM_UNITY` as exact bits: a stage that returns its input and keeps a +0 state +0.
+const IDENTITY_BITS: [u64; 5] = [1.0f64.to_bits(), 0, 0, 0, 0];
+
+/// +0 or a normal finite number. An identity stage returns it exactly and keeps +0 state +0.
+/// -0, subnormals, infinities and NaN take the stages.
+pub(crate) fn plain(x: f32) -> bool {
+    let b = x.to_bits();
+    b == 0 || ((b >> 23) & 0xff).wrapping_sub(1) < 0xfe
 }
 
 #[derive(Clone, Copy, Default)]
@@ -52,11 +62,14 @@ fn dd_scale(a: Dd, b: f64) -> Dd {
 pub struct EqBand {
     sample_rate: f64,
     coeffs: [Norm; MAX_STAGES],
+    /// `coeffs` in both lanes of a vector, kept from the moment a design is installed.
+    lane_coeffs: [[F64x2; 5]; MAX_STAGES],
     active_stages: usize,
     state: [[[f64; 2]; MAX_STAGES]; 2],
     dd_state: [[[Dd; 2]; MAX_STAGES]; 2],
     ultra: bool,
     digital_plus: usize,
+    digital_plus_grid: Box<DigitalPlusGrid>,
     ready: bool,
     applied_type: FilterType,
     applied_frequency: f32,
@@ -74,11 +87,13 @@ impl Default for EqBand {
         EqBand {
             sample_rate: 44100.0,
             coeffs: [NORM_UNITY; MAX_STAGES],
+            lane_coeffs: [std::array::from_fn(|i| F64x2::splat(NORM_UNITY[i])); MAX_STAGES],
             active_stages: 1,
             state: [[[0.0; 2]; MAX_STAGES]; 2],
             dd_state: [[[Dd::default(); 2]; MAX_STAGES]; 2],
             ultra: false,
             digital_plus: 0,
+            digital_plus_grid: Box::default(),
             ready: false,
             applied_type: FilterType::Bell,
             applied_frequency: -1.0,
@@ -97,6 +112,7 @@ impl EqBand {
     pub fn prepare(&mut self, sample_rate: f64) {
         self.sample_rate = sample_rate;
         self.coeffs = [NORM_UNITY; MAX_STAGES];
+        self.lane_coeffs = [std::array::from_fn(|i| F64x2::splat(NORM_UNITY[i])); MAX_STAGES];
         self.active_stages = 1;
         self.ready = false;
         self.applied_frequency = -1.0;
@@ -133,15 +149,10 @@ impl EqBand {
                 if to_write >= MAX_STAGES {
                     break;
                 }
-                let mut existing = [(0.0f64, 0.0f64); MAX_STAGES];
-                let mut ec = 0;
-                for _ in 0..self.digital_plus {
-                    if to_write >= MAX_STAGES {
-                        break;
-                    }
-                    let (d1, d2) = digital_plus_all_pass(&d.raw[i], d.frequency, self.sample_rate, 0.5, 2.0, &existing[..ec]);
-                    existing[ec] = (d1, d2);
-                    ec += 1;
+                let steps = self.digital_plus.min(MAX_STAGES - to_write);
+                let mut all_passes = [(0.0f64, 0.0f64); MAX_STAGES];
+                self.digital_plus_grid.all_passes(&d.raw[i], d.frequency, self.sample_rate, &mut all_passes[..steps]);
+                for &(d1, d2) in &all_passes[..steps] {
                     d.raw[to_write] = [d2, d1, 1.0, 1.0, d1, d2];
                     to_write += 1;
                 }
@@ -152,7 +163,9 @@ impl EqBand {
             || to_write != self.active_stages
             || (is_cut(ty) && slope_db != self.applied_slope);
         for i in 0..to_write {
-            self.coeffs[i] = normalize(&d.raw[i]);
+            let n = normalize(&d.raw[i]);
+            self.coeffs[i] = n;
+            self.lane_coeffs[i] = std::array::from_fn(|j| F64x2::splat(n[j]));
         }
         self.active_stages = to_write;
         self.applied_type = ty;
@@ -213,6 +226,28 @@ impl EqBand {
         self.designs
     }
 
+    /// True when every active stage is the identity and every state of `lanes` is +0 (OpenEQ's
+    /// identity guard: resting +0 state, identity coefficients).
+    pub(crate) fn is_identity_resting(&self, lanes: [usize; 2]) -> bool {
+        if !self.ready || self.ultra {
+            return false;
+        }
+        for s in 0..self.active_stages {
+            if self.coeffs[s].map(f64::to_bits) != IDENTITY_BITS {
+                return false;
+            }
+        }
+        for &lane in &lanes {
+            for s in 0..self.active_stages {
+                let z = self.state[lane][s];
+                if z[0].to_bits() != 0 || z[1].to_bits() != 0 {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
     pub fn magnitude(&self, f: f64) -> f64 {
         if !self.ready {
             return 1.0;
@@ -230,7 +265,7 @@ impl EqBand {
         let k = self.active_stages.min(out.len());
         for (s, u) in out[..k].iter_mut().enumerate() {
             let (za, zb) = (self.state[lanes[0]][s], self.state[lanes[1]][s]);
-            *u = Unit { c: self.coeffs[s], s1: [za[0], zb[0]], s2: [za[1], zb[1]], first: s == 0, last: s + 1 == k, ms };
+            *u = Unit { c: self.lane_coeffs[s], s1: [za[0], zb[0]], s2: [za[1], zb[1]], first: s == 0, last: s + 1 == k, ms };
         }
         k
     }
@@ -260,9 +295,13 @@ impl EqBand {
         self.take_lane(units, 1, 1);
     }
 
-    /// Processes one lane (0 or 1) in place.
+    /// Processes one lane (0 or 1) in place. A resting identity band returns plain input
+    /// unchanged (OpenEQ's guard: +0 or normal input, resting +0 state).
     pub fn process(&mut self, data: &mut [f32], lane: usize) {
         if data.is_empty() || !self.ready {
+            return;
+        }
+        if self.is_identity_resting([lane.min(1); 2]) && data.iter().all(|&x| plain(x)) {
             return;
         }
         let lane = lane.min(1);
@@ -283,11 +322,15 @@ impl EqBand {
         }
     }
 
-    /// Processes lane 0 on `a` and lane 1 on `b`.
+    /// Processes lane 0 on `a` and lane 1 on `b`. A resting identity band returns plain input
+    /// unchanged.
     pub fn process_pair(&mut self, a: &mut [f32], b: &mut [f32]) {
         if a.len() != b.len() || a.is_empty() || !self.ready || self.ultra {
             self.process(a, 0);
             self.process(b, 1);
+            return;
+        }
+        if self.is_identity_resting([0, 1]) && a.iter().zip(b.iter()).all(|(&x, &y)| plain(x) && plain(y)) {
             return;
         }
         let mut units = [Unit::default(); MAX_STAGES];

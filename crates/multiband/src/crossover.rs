@@ -49,38 +49,77 @@ impl Slope {
     }
 }
 
+/// The left and the right sample side by side. Every operation is the same scalar operation on
+/// each side, in the order the one-channel filters did them (a product and a sum stay two
+/// operations), so each side's bits are those of a filter of its own; the compiler puts the two
+/// in one two-lane register where the processor has one.
+#[derive(Clone, Copy, Default)]
+struct Pair([f64; 2]);
+
+impl std::ops::Add for Pair {
+    type Output = Pair;
+    #[inline(always)]
+    fn add(self, other: Pair) -> Pair {
+        Pair([self.0[0] + other.0[0], self.0[1] + other.0[1]])
+    }
+}
+
+impl std::ops::Sub for Pair {
+    type Output = Pair;
+    #[inline(always)]
+    fn sub(self, other: Pair) -> Pair {
+        Pair([self.0[0] - other.0[0], self.0[1] - other.0[1]])
+    }
+}
+
+impl std::ops::Mul<f64> for Pair {
+    type Output = Pair;
+    #[inline(always)]
+    fn mul(self, factor: f64) -> Pair {
+        Pair([self.0[0] * factor, self.0[1] * factor])
+    }
+}
+
+impl std::ops::Neg for Pair {
+    type Output = Pair;
+    #[inline(always)]
+    fn neg(self) -> Pair {
+        Pair([-self.0[0], -self.0[1]])
+    }
+}
+
 /// 1-pole trapezoidal filter (used for LR2).
 #[derive(Clone, Copy, Default)]
 struct OnePole {
-    s: f64,
+    s: Pair,
 }
 
 impl OnePole {
-    #[inline]
-    fn lp(&mut self, x: f64, big_g: f64) -> f64 {
+    #[inline(always)]
+    fn lp(&mut self, x: Pair, big_g: f64) -> Pair {
         let v = (x - self.s) * big_g;
         let y = v + self.s;
         self.s = y + v;
         y
     }
 
-    #[inline]
-    fn hp(&mut self, x: f64, big_g: f64) -> f64 {
+    #[inline(always)]
+    fn hp(&mut self, x: Pair, big_g: f64) -> Pair {
         x - self.lp(x, big_g)
     }
 
     /// First-order all-pass `LP - HP`, matching `LP^2 - HP^2`.
-    #[inline]
-    fn ap(&mut self, x: f64, big_g: f64) -> f64 {
-        2.0 * self.lp(x, big_g) - x
+    #[inline(always)]
+    fn ap(&mut self, x: Pair, big_g: f64) -> Pair {
+        self.lp(x, big_g) * 2.0 - x
     }
 }
 
 /// 2-pole trapezoidal SVF (Cytomic / Simper), used for LR4 and LR8.
 #[derive(Clone, Copy, Default)]
 struct Svf2 {
-    ic1: f64,
-    ic2: f64,
+    ic1: Pair,
+    ic2: Pair,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -122,35 +161,35 @@ impl Coefs {
 }
 
 impl Svf2 {
-    #[inline]
-    fn tick(&mut self, x: f64, c: SvfCoefs) -> (f64, f64, f64) {
+    #[inline(always)]
+    fn tick(&mut self, x: Pair, c: SvfCoefs) -> (Pair, Pair, Pair) {
         let v3 = x - self.ic2;
-        let v1 = c.a1 * self.ic1 + c.a2 * v3;
-        let v2 = self.ic2 + c.a2 * self.ic1 + c.a3 * v3;
-        self.ic1 = 2.0 * v1 - self.ic1;
-        self.ic2 = 2.0 * v2 - self.ic2;
-        (v2, v1, x - c.k * v1 - v2)
+        let v1 = self.ic1 * c.a1 + v3 * c.a2;
+        let v2 = self.ic2 + self.ic1 * c.a2 + v3 * c.a3;
+        self.ic1 = v1 * 2.0 - self.ic1;
+        self.ic2 = v2 * 2.0 - self.ic2;
+        (v2, v1, x - v1 * c.k - v2)
     }
 
-    #[inline]
-    fn lp(&mut self, x: f64, c: SvfCoefs) -> f64 {
+    #[inline(always)]
+    fn lp(&mut self, x: Pair, c: SvfCoefs) -> Pair {
         self.tick(x, c).0
     }
 
-    #[inline]
-    fn hp(&mut self, x: f64, c: SvfCoefs) -> f64 {
+    #[inline(always)]
+    fn hp(&mut self, x: Pair, c: SvfCoefs) -> Pair {
         self.tick(x, c).2
     }
 
     /// Second-order all-pass `LP - k*BP + HP = x - 2*k*BP`.
-    #[inline]
-    fn ap(&mut self, x: f64, c: SvfCoefs) -> f64 {
+    #[inline(always)]
+    fn ap(&mut self, x: Pair, c: SvfCoefs) -> Pair {
         let (_, bp, _) = self.tick(x, c);
-        x - 2.0 * c.k * bp
+        x - bp * (2.0 * c.k)
     }
 }
 
-/// One two-way Linkwitz-Riley split (one channel).
+/// One two-way Linkwitz-Riley split (both channels).
 #[derive(Clone, Copy, Default)]
 struct SplitCell {
     lp1: [OnePole; 2],
@@ -164,8 +203,8 @@ impl SplitCell {
         *self = Self::default();
     }
 
-    #[inline]
-    fn run(&mut self, x: f64, slope: Slope, c: Coefs) -> (f64, f64) {
+    #[inline(always)]
+    fn run(&mut self, x: Pair, slope: Slope, c: Coefs) -> (Pair, Pair) {
         match slope {
             Slope::Db12 => {
                 let bg = c.bg;
@@ -199,7 +238,7 @@ impl SplitCell {
     }
 }
 
-/// One matched all-pass cell (one channel) matching a [`SplitCell`] at the same `g` and `slope`.
+/// One matched all-pass cell (both channels) matching a [`SplitCell`] at the same `g` and `slope`.
 #[derive(Clone, Copy, Default)]
 struct ApCell {
     p1: OnePole,
@@ -211,8 +250,8 @@ impl ApCell {
         *self = Self::default();
     }
 
-    #[inline]
-    fn run(&mut self, x: f64, slope: Slope, c: Coefs) -> f64 {
+    #[inline(always)]
+    fn run(&mut self, x: Pair, slope: Slope, c: Coefs) -> Pair {
         match slope {
             Slope::Db12 => self.p1.ap(x, c.bg),
             Slope::Db24 => self.s2[0].ap(x, c.a),
@@ -224,7 +263,7 @@ impl ApCell {
     }
 }
 
-/// One mono N-band crossover channel plus its matched phase-reference chain.
+/// The N-band crossover of both channels plus its matched phase-reference chain.
 #[derive(Clone, Copy, Default)]
 struct Channel {
     splits: [SplitCell; MAX_SPLITS],
@@ -262,7 +301,7 @@ pub struct Crossover {
     g_target: [f64; MAX_SPLITS],
     raw_freqs: [f32; MAX_SPLITS],
     smooth: f64,
-    ch: [Channel; 2],
+    ch: Channel,
 }
 
 impl Default for Crossover {
@@ -275,7 +314,7 @@ impl Default for Crossover {
             g_target: [0.01; MAX_SPLITS],
             raw_freqs: DEFAULT_FREQS,
             smooth: 1.0,
-            ch: [Channel::default(); 2],
+            ch: Channel::default(),
         };
         x.prepare(48_000.0);
         x
@@ -299,8 +338,7 @@ impl Crossover {
     }
 
     pub fn reset(&mut self) {
-        self.ch[0].reset();
-        self.ch[1].reset();
+        self.ch.reset();
         self.g = self.g_target;
     }
 
@@ -410,50 +448,50 @@ impl Crossover {
         let slope = self.slope;
         let smooth = self.smooth;
         let mut coefs = [Coefs::default(); MAX_SPLITS];
-        for i in 0..n {
-            for ((g, &t), c) in self.g.iter_mut().zip(&self.g_target).zip(&mut coefs).take(splits) {
-                *g += (t - *g) * smooth;
-                *c = Coefs::new(*g, slope);
+        // A split frequency at rest: the step below leaves `g` as it is (it has reached its
+        // target, or the step has become smaller than `g` can show), so it does on every sample
+        // of the block, and the coefficients are those of the first.
+        let resting = self.g.iter().zip(&self.g_target).take(splits).all(|(&g, &t)| g + (t - g) * smooth == g);
+        if resting {
+            for (&g, c) in self.g.iter().zip(&mut coefs).take(splits) {
+                *c = Coefs::new(g, slope);
             }
-            for c in 0..2 {
-                let x = if c == 0 { in_l[i] as f64 } else { in_r[i] as f64 };
-                let x = if x.is_finite() { x } else { 0.0 }; // ST-2: NaN in the state never leaves
-                let ch = &mut self.ch[c];
-                let mut bands = [0.0f64; MAX_BANDS];
-                let mut rem = x;
-                for k in 0..splits {
-                    let g = coefs[k];
-                    let (lo, hi) = ch.splits[k].run(rem, slope, g);
-                    bands[k] = lo;
-                    // Phase-align all previously peeled lower bands with split `k`.
-                    for (b, v) in bands[..k].iter_mut().enumerate() {
-                        *v = ch.ap[b][k].run(*v, slope, g);
-                    }
-                    rem = hi;
+        }
+        // ST-2: NaN in the state never leaves
+        let clean = |x: f32| if x.is_finite() { f64::from(x) } else { 0.0 };
+        let ch = &mut self.ch;
+        for i in 0..n {
+            if !resting {
+                for ((g, &t), c) in self.g.iter_mut().zip(&self.g_target).zip(&mut coefs).take(splits) {
+                    *g += (t - *g) * smooth;
+                    *c = Coefs::new(*g, slope);
                 }
-                bands[splits] = rem;
-                if ref_l.is_some() {
-                    let mut r = x;
-                    for (ap, &c) in ch.ref_ap.iter_mut().zip(&coefs).take(splits) {
-                        r = ap.run(r, slope, c);
-                    }
-                    if c == 0 {
-                        if let Some(buf) = ref_l.as_deref_mut() {
-                            buf[i] = r as f32;
-                        }
-                    } else if let Some(buf) = ref_r.as_deref_mut() {
-                        buf[i] = r as f32;
-                    }
+            }
+            let x = Pair([clean(in_l[i]), clean(in_r[i])]);
+            let mut bands = [Pair::default(); MAX_BANDS];
+            let mut rem = x;
+            for k in 0..splits {
+                let g = coefs[k];
+                let (lo, hi) = ch.splits[k].run(rem, slope, g);
+                bands[k] = lo;
+                // Phase-align all previously peeled lower bands with split `k`.
+                for (b, v) in bands[..k].iter_mut().enumerate() {
+                    *v = ch.ap[b][k].run(*v, slope, g);
                 }
-                if c == 0 {
-                    for b in 0..self.bands {
-                        out_l[b][i] = bands[b] as f32;
-                    }
-                } else {
-                    for b in 0..self.bands {
-                        out_r[b][i] = bands[b] as f32;
-                    }
+                rem = hi;
+            }
+            bands[splits] = rem;
+            if let (Some(left), Some(right)) = (ref_l.as_deref_mut(), ref_r.as_deref_mut()) {
+                let mut r = x;
+                for (ap, &c) in ch.ref_ap.iter_mut().zip(&coefs).take(splits) {
+                    r = ap.run(r, slope, c);
                 }
+                left[i] = r.0[0] as f32;
+                right[i] = r.0[1] as f32;
+            }
+            for (b, band) in bands.iter().enumerate().take(splits + 1) {
+                out_l[b][i] = band.0[0] as f32;
+                out_r[b][i] = band.0[1] as f32;
             }
         }
     }

@@ -11,8 +11,9 @@
 //! * `<arch>-<os>.txt`: the digests of the reference build, never edited by hand. They are recorded
 //!   by running this file on the reference sources (commit 99ce8de, whose audio code is 5334247's);
 //!   the second recording added a signalling NaN on one channel to the hostile signal. The third
-//!   (Round 3) added `fuzz505-22050-1`, scenario 505 of the review's module fuzz, which needs the
-//!   harmonics stage's pinned adds on x86_64. Its output differs from the reference by ruling 1
+//!   (Round 3) added `fuzz505-22050-1`, scenario 505 of the review's module fuzz, which fails on
+//!   x86_64 without the harmonics stage's pinned adds (they hold this build's own output there;
+//!   the reference's bits do not depend on them). Its output differs from the reference by ruling 1
 //!   alone (with ruling 1 undone it has the reference digest on arm64 and x86_64 release), so its
 //!   head digests are in the ruled files.
 //! * `<arch>-<os>-ruled.txt`: the cases whose output was changed on purpose by the owner's ruling 1
@@ -42,6 +43,8 @@ enum Ev {
     LoudReset,
     Offline(bool),
     ZeroLatency(bool),
+    /// `prepare` at this rate (the signal keeps its own).
+    Prepare(f32),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -196,6 +199,7 @@ fn module_digest(c: &Case) -> u64 {
                 Ev::LoudReset => m.reset_loudness(),
                 Ev::Offline(on) => m.set_offline(on),
                 Ev::ZeroLatency(on) => m.set_zero_latency(on),
+                Ev::Prepare(rate) => m.prepare(rate, max_block),
             }
             ev += 1;
         }
@@ -463,8 +467,9 @@ mod fuzz {
 
 /// Scenario 505 of the review's module fuzz, NaN class (seed `2 << 40 | 505`): 22.05 kHz, one
 /// frame per block, a quiet programme with NaNs of both signs and random payloads, and 126 events
-/// (settings, resets, offline and zero-latency switches). On x86_64 it needs the harmonics stage's
-/// pinned adds: without them the NaN that survives where two meet differs.
+/// (settings, resets, offline and zero-latency switches). On x86_64 it guards the harmonics stage's
+/// pinned adds: without them this build's own output differs, in the NaN that survives where two
+/// meet after ruling 1 has acted. The reference's bits do not depend on them there.
 fn fuzz505() -> Case {
     const RATE: f32 = 22_050.0;
     let at = |frame: u32| (frame as f64 + 0.5) / RATE as f64;
@@ -636,6 +641,32 @@ fn harmonic_moves() -> Vec<(f64, Ev)> {
     ]
 }
 
+/// Modes switched into and out of Optical (the pipelined path) and between the others, resets,
+/// the oversampling and Listen changed in Optical, and a prepare at every rate.
+fn optical_moves() -> Vec<(f64, Ev)> {
+    let mut v = vec![
+        (0.01, Ev::Set(idx::MODE, 4.0)),
+        (0.02, Ev::Set(idx::MODE, 5.0)),
+        (0.03, Ev::Reset),
+        (0.04, Ev::Set(idx::MODE, 0.0)),
+        (0.05, Ev::Set(idx::MODE, 5.0)),
+        (0.055, Ev::Set(idx::OS_MODE, 1.0)),
+        (0.06, Ev::Set(idx::SC_LISTEN, 1.0)),
+        (0.065, Ev::Set(idx::SC_LISTEN, 0.0)),
+        (0.068, Ev::Set(idx::OS_MODE, 3.0)),
+        (0.07, Ev::Set(idx::MODE, 6.0)),
+        (0.075, Ev::Set(idx::MODE, 5.0)),
+        (0.08, Ev::Reset),
+    ];
+    for (k, rate) in [22_050.0f32, 44_100.0, 48_000.0, 88_200.0, 96_000.0, 192_000.0, 384_000.0].into_iter().enumerate() {
+        let t = 0.09 + 0.015 * k as f64;
+        v.push((t, Ev::Prepare(rate)));
+        v.push((t + 0.005, Ev::Set(idx::MODE, if k % 2 == 0 { 5.0 } else { 1.0 })));
+        v.push((t + 0.01, Ev::Set(idx::MODE, if k % 2 == 0 { 2.0 } else { 5.0 })));
+    }
+    v
+}
+
 fn cases() -> Vec<Case> {
     let mut out = Vec::new();
     let bname = |b: usize| if b == 0 { "ragged".to_string() } else { b.to_string() };
@@ -696,11 +727,21 @@ fn cases() -> Vec<Case> {
             out.push(case(format!("moves-{pname}-48000-{}", bname(block)), 48_000.0, block, 0.2, sets.clone(), moves(), Sig::Mix));
         }
     }
-    for (pname, sets) in [("fet", fet(1.0, 0.0)), ("idle", idle()), ("fet8xlin", fet(3.0, 1.0))] {
+    // heavy: Optical (pipelined), harmonics from off, makeup on: the bypass after a pipelined block
+    let heavy_off = [heavy(), vec![(idx::H2, 0.0), (idx::H3, 0.0), (idx::H4, 0.0), (idx::H5, 0.0), (idx::MAKEUP, 6.0)]].concat();
+    for (pname, sets) in [("fet", fet(1.0, 0.0)), ("idle", idle()), ("fet8xlin", fet(3.0, 1.0)), ("heavy", heavy_off)] {
         for (rate, block) in [(48_000.0f32, 64usize), (96_000.0, 0), (44_100.0, 1)] {
             out.push(case(format!("hmoves-{pname}-{}-{}", rate as u32, bname(block)), rate, block, 0.2, sets.clone(), harmonic_moves(), Sig::Mix));
         }
         out.push(case(format!("hmoves-{pname}-48000-settle"), 48_000.0, 32, 0.3, sets.clone(), harmonic_moves(), Sig::Settle));
+    }
+    for (pname, sets) in [("heavy", heavy()), ("classa8x", class_a_8x()), ("fet", fet(1.0, 0.0))] {
+        for rate in RATES {
+            for block in [64usize, 0] {
+                out.push(case(format!("optmoves-{pname}-{}-{}", rate as u32, bname(block)), rate, block, 0.2, sets.clone(), optical_moves(), Sig::Mix));
+            }
+        }
+        out.push(case(format!("optmoves-{pname}-48000-hostile"), 48_000.0, 0, 0.2, sets.clone(), optical_moves(), Sig::Hostile));
     }
     out.push(fuzz505());
     out
