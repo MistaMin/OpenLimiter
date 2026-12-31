@@ -209,10 +209,15 @@ fn page_pop_left(ui: &Ui) -> f32 {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn name_width(ui: &Ui) -> f32 {
+    text::width(&slot_label(ui.slot()).to_uppercase(), 13.0)
+}
+
 pub(crate) fn header_line(ui: &Ui) -> Option<String> {
     let key = ui.slot().map_or("dither", |s| LAYOUT.slots[s].key);
     let (name, line) = if ui.slot().is_none() { ("REQUANTISE", "Word-length reduction and dither, always last") } else { (slot_label(ui.slot()), module_names(key).1) };
-    let x = if ui.slot().is_some() { 172.0 } else { 120.0 };
+    let x = super::name_left(ui);
     let after = x + text::width(&name.to_uppercase(), 13.0) + 12.0;
     // The latency text (up to "88888 smp") on module pages, else the menu button.
     let end = if ui.slot().is_some() { LATENCY_RIGHT - text::width("88888 smp", 10.0) } else { page_pop_left(ui) };
@@ -226,7 +231,7 @@ fn page_frame(s: &mut Scene, t: &Theme, ui: &Ui) {
     s.line(Point::new(z.page.0 + 12.0, z.header.1 + z.header.3), Point::new(z.page.0 + z.page.2 - 12.0, z.header.1 + z.header.3), t.border, 1.0);
     let key = ui.slot().map_or("dither", |s| LAYOUT.slots[s].key);
     let (name, line) = if ui.slot().is_none() { ("REQUANTISE", "Word-length reduction and dither, always last") } else { (slot_label(ui.slot()), module_names(key).1) };
-    let x = if ui.slot().is_some() { 172.0 } else { 120.0 };
+    let x = super::name_left(ui);
     let name = name.to_uppercase();
     let y = z.header.1 + 20.0;
     s.text(Point::new(x, y), name.clone(), t.text, 13.0, false);
@@ -265,7 +270,7 @@ fn page_frame(s: &mut Scene, t: &Theme, ui: &Ui) {
 /// The x spans the page and the shell's switches take in the header row: cells, and what
 /// the page paints there (static and moving), ignoring anything that also reaches left of
 /// the module name (frames around the whole page).
-fn header_taken(ui: &Ui) -> Vec<(f32, f32)> {
+pub(crate) fn header_taken(ui: &Ui) -> Vec<(f32, f32)> {
     let z = ui.zones();
     let (top, bottom) = (z.header.1 + 4.0, z.header.1 + z.header.3 - 4.0);
     let mut v: Vec<(f32, f32)> = Vec::new();

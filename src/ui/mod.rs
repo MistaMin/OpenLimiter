@@ -155,6 +155,20 @@ pub(crate) fn page_pop(z: &Zones) -> R {
     (956.0, z.header.1 + 11.0, 22.0, 18.0)
 }
 
+/// Autogain in the header of a module by itself, which has no plug-in header to hold it.
+fn alone_autogain(z: &Zones) -> R {
+    (170.0, z.header.1 + 9.0, 76.0, 22.0)
+}
+
+/// Where the module's name starts in the page's header.
+pub(crate) fn name_left(ui: &Ui) -> f32 {
+    match ui.slot() {
+        None => 120.0,
+        Some(_) if ui.alone => 254.0,
+        Some(_) => 172.0,
+    }
+}
+
 /// Loudness targets the bar and the radar measure against.
 pub(crate) const TARGETS: [f32; 6] = [-23.0, -18.0, -16.0, -14.0, -11.0, -9.0];
 /// The radar: one turn per this many loudness entries.
@@ -449,6 +463,9 @@ pub(crate) struct Ui {
     page_popped: bool,
     /// This editor is a module page in a window of its own (`pagepop`), not the plug-in window.
     in_window: bool,
+    /// It is that and the instance's only editor (`make_module_editor`): its changes go to the
+    /// host by themselves, and the module cannot be taken off a chain that is not OpenLimiter's.
+    alone: bool,
 }
 
 impl Ui {
@@ -611,7 +628,8 @@ fn shell_cells(ui: &Ui) -> Vec<Cell> {
         v.push(Cell::value(LAYOUT.input_gain[c], "", GAIN_VALUE[c]).format(|v| format!("{v:+.1}")));
     }
     v.push(Cell::pill(LAYOUT.input_link, "LINK", GAIN_LINK).tip("Link the input gains"));
-    v.push(Cell::pill(LAYOUT.autogain, "AUTOGAIN", AUTOGAIN_PILL).tip("Listen at the input's loudness. Meters still show the real output. Switch off before printing"));
+    let autogain = if ui.alone && ui.slot().is_some() { alone_autogain(&ui.zones()) } else { AUTOGAIN_PILL };
+    v.push(Cell::pill(LAYOUT.autogain, "AUTOGAIN", autogain).tip("Listen at the input's loudness. Meters still show the real output. Switch off before printing"));
     v.push(Cell::pill(LAYOUT.delta, "DELTA", DELTA_PILL).tip("Listen to what the plugin changes: output minus input. Switch off before printing"));
     let z = ui.zones();
     if let Some(slot) = ui.slot() {
@@ -796,6 +814,7 @@ impl OpenLimiterEditor {
                 popped: [false; 2],
                 page_popped: false,
                 in_window: false,
+                alone: false,
             },
             host,
             pages_host,
@@ -1144,8 +1163,11 @@ impl OpenLimiterEditor {
     /// The page header's "..." menu.
     fn page_menu_items(&self) -> Vec<String> {
         let mut items = vec!["Reset module".to_string()];
-        if self.ui.slot().is_some() {
+        if self.ui.slot().is_some() && !self.ui.alone {
             items.push("Remove from chain".into());
+        }
+        if self.ui.alone {
+            items.extend(ThemeId::ALL.map(|id| format!("Colours: {}{}", id.name(), if id == self.ui.theme { " (now)" } else { "" })));
         }
         let values = self.ui.values.clone();
         let cx = self.ui.ctx(&values);
@@ -1219,10 +1241,12 @@ impl OpenLimiterEditor {
                 }
             },
             PopFor::PageMenu => {
-                let own = if self.ui.slot().is_some() { 2 } else { 1 };
+                let removable = self.ui.slot().is_some() && !self.ui.alone;
+                let own = 1 + usize::from(removable) + if self.ui.alone { ThemeId::ALL.len() } else { 0 };
                 match item {
                     0 => self.reset_module(),
-                    1 if own == 2 => {
+                    i if self.ui.alone && i < own => self.set_theme(ThemeId::from_index(i - 1), true),
+                    1 if removable => {
                         if let Some(s) = self.ui.slot() {
                             self.remove_module(s);
                         }
@@ -1642,8 +1666,9 @@ impl Editor for OpenLimiterEditor {
         self.shared = state.and_then(|s| s.downcast::<Shared>().ok());
         // A plug-in window takes the page windows' changes to the host while it is open.
         // The new count is made before the old one goes, so binding again closes nothing.
-        self.counted = self.shared.clone().filter(|_| !self.ui.in_window).map(|s| OpenEditor::new(s, self.pages_host.clone()));
-        *self.copy.borrow_mut() = self.shared.clone().filter(|_| !self.ui.in_window);
+        let takes_changes = !self.ui.in_window || self.ui.alone;
+        self.counted = self.shared.clone().filter(|_| takes_changes).map(|s| OpenEditor::new(s, self.pages_host.clone()));
+        *self.copy.borrow_mut() = self.shared.clone().filter(|_| takes_changes);
         self.read = self.shared.as_ref().map_or(0, |s| s.head());
         self.loud_read = self.shared.as_ref().map_or(0, |s| s.loud_head());
         if let Some(shared) = self.shared.clone() {
@@ -1682,6 +1707,12 @@ impl Editor for OpenLimiterEditor {
     }
 
     fn tick(&mut self, dt: f32) {
+        // A page opened from the plug-in window has that window's theme.
+        if !self.ui.in_window || self.ui.alone {
+            if let Some(id) = theme::held_theme().filter(|id| *id != self.ui.theme) {
+                self.set_theme(id, false);
+            }
+        }
         let Some(shared) = self.shared.clone() else { return };
         let dt = dt.clamp(0.0, 0.25);
         if !self.ui.in_window {
@@ -2141,6 +2172,22 @@ impl Editor for OpenLimiterEditor {
 /// The editor factory for every format.
 pub fn make_editor(host: EditorHost) -> Option<Box<dyn Editor>> {
     Some(Box::new(OpenLimiterEditor::new(host)))
+}
+
+/// The editor of `OpenLimiter::module(slot)`: that module's page and nothing else. `state` is the
+/// instance's own (`Plugin::editor_state`); `None` for another plugin's or past the dither.
+pub fn make_module_editor(slot: usize, state: EditorState, host: EditorHost) -> Option<Box<dyn Editor>> {
+    let shared = state.downcast::<Shared>().ok()?;
+    (slot <= dither_page()).then(|| Box::new(pagepop::PageWindow::alone(slot, shared, host)) as Box<dyn Editor>)
+}
+
+/// How slot `slot` goes by where modules are listed: its group, its name, and what it does.
+pub fn module_about(slot: usize) -> Option<(&'static str, &'static str, &'static str)> {
+    if slot == dither_page() {
+        return Some(("DITHER", "Requantise", "Word length, dither and noise shaping: the last unit of a chain"));
+    }
+    let s = LAYOUT.slots.get(slot)?;
+    Some((module_group(s.key), s.label, module_names(s.key).1))
 }
 
 #[cfg(test)]

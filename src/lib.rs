@@ -26,7 +26,8 @@ use shared::{Entry, Loud, HIST_RATE, LOUD_RATE};
 use olm_api::{Kind, Meters, Module, ParamDesc};
 use std::sync::{Arc, LazyLock};
 
-pub use ui::make_editor;
+pub use ui::theme::{set_window_theme, window_theme};
+pub use ui::{make_editor, make_module_editor, module_about};
 use openplugin::core::EditorState;
 use shared::Shared;
 use openplugin::prelude::*;
@@ -497,7 +498,33 @@ impl Default for OpenLimiter {
     }
 }
 
+/// The word length the dither has by itself (in the plugin it starts at Off).
+pub fn dither_word() -> f32 {
+    requantiser::Requantiser::default().params()[0].default
+}
+
 impl OpenLimiter {
+    /// One module of [`LAYOUT`] by itself, as a host with a chain of its own loads it: the same
+    /// parameters at the same indices, but only slot `slot` runs. The number after the last slot
+    /// is the dither, which starts with a word length chosen. `None` past that.
+    /// Its editor is [`make_module_editor`].
+    pub fn module(slot: usize) -> Option<Self> {
+        if slot > LAYOUT.slots.len() {
+            return None;
+        }
+        let mut plugin = Self::default();
+        plugin.chain = std::mem::replace(&mut plugin.chain, Chain::new(Vec::new())).alone(slot);
+        for (i, s) in LAYOUT.slots.iter().enumerate() {
+            let value = if i == slot { 1.0 } else { 0.0 };
+            plugin.values[s.on] = value;
+            plugin.shared.set_value(s.on, value);
+        }
+        if slot == LAYOUT.slots.len() {
+            plugin.set_param_index(LAYOUT.dither_base, dither_word());
+        }
+        Some(plugin)
+    }
+
     fn run(&mut self, io: &mut [&mut [f32]], sidechain: Option<&[&[f32]]>, frames: usize) {
         let Some(mut taps) = self.taps.take() else { return };
         let Some(mut monitor) = self.monitor.take() else {
