@@ -50,7 +50,18 @@ impl PageWindow {
     pub fn new(selected: usize, shared: Arc<Shared>) -> Self {
         let (theme_i, target) = shared.look().unwrap_or((0, load_target()));
         let begun = Begun::default();
-        let mut ed = OpenLimiterEditor::with_theme(page_host(shared.clone(), begun.clone()), ThemeId::from_index(theme_i));
+        let ed = OpenLimiterEditor::with_theme(page_host(shared.clone(), begun.clone()), ThemeId::from_index(theme_i));
+        Self::with(ed, selected, shared, target, begun)
+    }
+
+    /// The page of `selected` as the instance's only editor: no plug-in window has to be open.
+    pub fn alone(selected: usize, shared: Arc<Shared>, host: EditorHost) -> Self {
+        let mut ed = OpenLimiterEditor::new(host);
+        ed.ui.alone = true;
+        Self::with(ed, selected, shared, load_target(), Begun::default())
+    }
+
+    fn with(mut ed: OpenLimiterEditor, selected: usize, shared: Arc<Shared>, target: usize, begun: Begun) -> Self {
         ed.ui.target = target;
         ed.ui.in_window = true;
         // No free channel (all page windows taken): the page shows no read-out, only its controls.
@@ -586,6 +597,49 @@ mod tests {
         assert_eq!(count(log, |g| *g == Gesture::Begin(p)), 1, "{:?}", log.borrow());
         assert_eq!(count(log, |g| *g == Gesture::End(p)), 1, "{:?}", log.borrow());
         assert_eq!(log.borrow().last(), Some(&Gesture::End(p)));
+    }
+
+    /// A module by itself: its page is the whole editor, and its changes reach the host with no
+    /// plug-in window open.
+    #[test]
+    fn a_module_alone_shows_its_page_and_its_changes_reach_the_host() {
+        let state = || -> EditorState { Arc::new(Shared::default()) };
+        assert!(make_module_editor(dither_page() + 1, state(), EditorHost::detached()).is_none());
+        assert!(make_module_editor(0, Arc::new(0u8), EditorHost::detached()).is_none());
+        assert!(module_about(dither_page() + 1).is_none());
+        for slot in 0..=dither_page() {
+            let (group, name, about) = module_about(slot).unwrap();
+            assert!(!group.is_empty() && !name.is_empty() && !about.is_empty(), "{slot}");
+            let shared = Arc::new(Shared::default());
+            let seen: Log = Rc::default();
+            let log = seen.clone();
+            let mut win = PageWindow::alone(slot, shared.clone(), EditorHost::new(move |g| log.borrow_mut().push(g)));
+            let frame = win.render(1.0);
+            assert!(frame.width >= 300 && frame.height >= 200, "{name}: {}x{}", frame.width, frame.height);
+            assert!(!win.ed.page_menu_items().iter().any(|i| i.contains("Remove")), "{name}");
+            // The header has the auto gain switch (not on the dither, whose steps it would undo),
+            // clear of the name and of what the page puts beside it.
+            let bar = win.ed.ui.zones().page;
+            let auto = win.ed.ui.cells.iter().find(|c| c.param == LAYOUT.autogain).unwrap().rect;
+            assert_eq!(auto.1 >= bar.1, slot < dither_page(), "{name}");
+            if slot < dither_page() {
+                let end = super::super::name_left(&win.ed.ui) + super::super::chrome::name_width(&win.ed.ui);
+                for (l, r) in super::super::chrome::header_taken(&win.ed.ui) {
+                    assert!(l >= end || r <= auto.0, "{name}: {l}..{r} meets the header up to {end}");
+                }
+            }
+            // The menu has the colours of the unit windows.
+            for (i, id) in ThemeId::ALL.into_iter().enumerate() {
+                win.ed.ui.pop = Some(Pop { list: Popover::list(win.ed.page_menu_items(), (0.0, 0.0, 9.0, 9.0), usize::MAX, 9.0, bar), what: PopFor::PageMenu });
+                win.ed.choose(1 + i);
+                assert!(win.ed.ui.theme == id, "{name}: colours {}", id.name());
+            }
+            let (base, v) = other_value(&win);
+            win.ed.set_value(base, v);
+            win.tick(0.016);
+            let sent = Gesture::Perform(base as u32, v);
+            assert!(seen.borrow().contains(&sent), "{name}: {:?}", seen.borrow());
+        }
     }
 
     #[test]

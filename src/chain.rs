@@ -45,6 +45,9 @@ pub struct Chain {
     /// The top of every slot's position parameter.
     position_max: usize,
     slots: Vec<Slot>,
+    /// The one slot that exists for the audio, when the plugin runs a single module: the others
+    /// keep their parameter indices, but are never prepared, switched on or asked for anything.
+    only: Option<usize>,
     /// Slot indices in processing order.
     order: Vec<usize>,
     /// The right channel of a mono stream.
@@ -146,7 +149,21 @@ impl Chain {
             .collect();
         let order = (0..slots.len()).collect();
         let position_max = slots.len().max(2);
-        Self { position_max, slots, order, scratch: Vec::new(), max_block: 0, key_ring: [Vec::new(), Vec::new()], key_pos: 0, key_valid: 0, key_buf: [Vec::new(), Vec::new()], watch: [None; WATCHES], tap: Default::default(), tap_len: [0; WATCHES], view: Default::default(), view_len: [0; WATCHES], playing: false, position: 0 }
+        Self { position_max, slots, only: None, order, scratch: Vec::new(), max_block: 0, key_ring: [Vec::new(), Vec::new()], key_pos: 0, key_valid: 0, key_buf: [Vec::new(), Vec::new()], watch: [None; WATCHES], tap: Default::default(), tap_len: [0; WATCHES], view: Default::default(), view_len: [0; WATCHES], playing: false, position: 0 }
+    }
+
+    /// Runs slot `slot` alone, switched on.
+    pub fn alone(mut self, slot: usize) -> Self {
+        self.only = Some(slot);
+        for (i, s) in self.slots.iter_mut().enumerate() {
+            s.on = i == slot;
+        }
+        self
+    }
+
+    /// Whether slot `slot` can take part in the audio.
+    fn runs(&self, slot: usize) -> bool {
+        self.only.is_none_or(|only| only == slot)
     }
 
     pub fn slots(&self) -> &[Slot] {
@@ -185,6 +202,9 @@ impl Chain {
     /// Sets host parameter `index` to a plain, already clamped value. No allocation.
     pub fn set(&mut self, index: usize, value: f32) -> bool {
         let Some(i) = self.slots.iter().position(|s| index >= s.base && index < s.base + s.count + 2) else { return false };
+        if !self.runs(i) {
+            return true;
+        }
         let slot = &mut self.slots[i];
         slot.known_latency = None;
         match index - slot.base {
@@ -216,7 +236,8 @@ impl Chain {
         self.key_valid = 0;
         self.tap = std::array::from_fn(|_| std::array::from_fn(|_| vec![0.0; self.max_block]));
         self.view = std::array::from_fn(|_| vec![0.0; crate::shared::VIEW_LEN]);
-        for slot in &mut self.slots {
+        let only = self.only;
+        for (_, slot) in self.slots.iter_mut().enumerate().filter(|(i, _)| only.is_none_or(|o| o == *i)) {
             slot.known_latency = None;
             slot.module.prepare(sample_rate, self.max_block);
         }
@@ -226,7 +247,8 @@ impl Chain {
         // Invalidate the history without touching its entire backing buffer.
         self.key_pos = 0;
         self.key_valid = 0;
-        for slot in &mut self.slots {
+        let only = self.only;
+        for (_, slot) in self.slots.iter_mut().enumerate().filter(|(i, _)| only.is_none_or(|o| o == *i)) {
             slot.known_latency = None;
             slot.module.reset();
         }
@@ -235,7 +257,8 @@ impl Chain {
     /// The plugin's loudness meter was reset: every module that measures loudness starts again.
     /// Audio thread: no module may allocate here.
     pub fn reset_loudness(&mut self) {
-        for slot in &mut self.slots {
+        let only = self.only;
+        for (_, slot) in self.slots.iter_mut().enumerate().filter(|(i, _)| only.is_none_or(|o| o == *i)) {
             slot.known_latency = None;
             slot.module.reset_loudness();
         }
@@ -263,6 +286,9 @@ impl Chain {
     /// The latency of a slot that is off (`None` when it is on or out of range). Asks the module
     /// only when something changed it since the last time.
     pub fn off_latency(&mut self, slot: usize) -> Option<usize> {
+        if !self.runs(slot) {
+            return None;
+        }
         let s = self.slots.get_mut(slot).filter(|s| !s.on)?;
         Some(*s.known_latency.get_or_insert_with(|| s.module.latency()))
     }

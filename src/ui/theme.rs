@@ -1,6 +1,6 @@
 //! Colours and the remembered choices (theme, loudness target).
 
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use openplugin::dri::goodlookindri::color::Color as C;
 
@@ -233,6 +233,25 @@ pub fn loud_colour(t: &Theme, lu: f32) -> C {
 /// The theme and the loudness target are one choice for every instance, remembered between sessions.
 static THEME: AtomicU8 = AtomicU8::new(u8::MAX);
 static TARGET: AtomicU8 = AtomicU8::new(u8::MAX);
+/// A program that holds OpenLimiter chooses the theme: open windows follow it, and it is not kept
+/// as OpenLimiter's own choice.
+static HELD: AtomicBool = AtomicBool::new(false);
+
+/// The theme of every window from now on, as an index into [`ThemeId::ALL`].
+pub fn set_window_theme(index: usize) {
+    THEME.store(ThemeId::from_index(index) as u8, Ordering::Relaxed);
+    HELD.store(true, Ordering::Relaxed);
+}
+
+/// The theme windows open in, which the theme button of any of them changes too.
+pub fn window_theme() -> usize {
+    load_theme() as usize
+}
+
+/// The theme the holding program has chosen, if one has.
+pub fn held_theme() -> Option<ThemeId> {
+    HELD.load(Ordering::Relaxed).then(load_theme)
+}
 
 pub fn pref_file(name: &str) -> Option<std::path::PathBuf> {
     let base = if cfg!(target_os = "windows") {
@@ -287,7 +306,7 @@ pub fn load_theme() -> ThemeId {
 
 pub fn store_theme(id: ThemeId) {
     THEME.store(id as u8, Ordering::Relaxed);
-    if cfg!(test) {
+    if cfg!(test) || HELD.load(Ordering::Relaxed) {
         return;
     }
     if let Some(path) = theme_file() {
