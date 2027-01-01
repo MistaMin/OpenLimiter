@@ -35,7 +35,7 @@ fn toy_bytes() -> Vec<u8> {
 
 fn model_of(name: &'static str, bytes: &[u8]) -> Model {
     let sha: &'static str = Box::leak(hex(&Sha256::digest(bytes)).into_boxed_str());
-    Model { name, size: bytes.len() as u64, sha256: sha }
+    Model { name, ending: "onnx", size: bytes.len() as u64, sha256: sha, maker: None }
 }
 
 /// A fresh folder for one test, under the test's own target folder (the Developer drive).
@@ -293,7 +293,7 @@ fn names(dir: &Path) -> Vec<String> {
 
 /// Files of the model in the folder (the terms file, the validator and the lock aside).
 fn model_files(dir: &Path) -> Vec<String> {
-    names(dir).into_iter().filter(|n| n.ends_with(".onnx") || n.ends_with(".part") || n.contains(".tmp-")).collect()
+    names(dir).into_iter().filter(|n| n.ends_with(".onnx") || n.ends_with(".th") || n.ends_with(".part") || n.contains(".tmp-")).collect()
 }
 
 fn wait_for(mut ready: impl FnMut() -> bool) {
@@ -339,34 +339,43 @@ fn the_models_folder_per_system_and_its_override() {
     }
 }
 
-/// The model expected is the one the stems crate makes (`crates/stems/tools/make-model.sh`), when
-/// it is on disk (it is not in the repository).
+/// The models expected are the ones the stems crate makes (`crates/stems/tools`), and Demucs as its
+/// maker publishes it, when they are on disk (they are not in the repository).
 #[test]
-fn the_stem_model_expected_is_the_one_the_stems_crate_makes() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../stems/build/4stems.onnx");
-    if !path.is_file() {
-        eprintln!("skipped: {} not found", path.display());
-        return;
+fn the_stem_models_expected_are_the_ones_the_stems_crate_makes() {
+    for (model, file) in [(SPLEETER, "4stems.onnx"), (SCNET, "scnet/scnet.onnx"), (DEMUCS, "demucs/955717e8-8726e21a.th")] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../stems/build").join(file);
+        if !path.is_file() {
+            eprintln!("skipped: {} not found", path.display());
+            continue;
+        }
+        assert!(load_file(&model, &path).is_ok(), "{} is not the model expected (its size or SHA-256)", path.display());
     }
-    assert!(load_file(&STEM_MODEL, &path).is_ok(), "{} is not the model expected (its size or SHA-256)", path.display());
 }
 
 #[test]
-fn the_stem_model_is_named_by_its_hash() {
-    // A neutral name with the hash, on disk and in the address: the origin is in the terms only.
-    assert_eq!(STEM_MODEL.file_name().as_deref(), Some("stem-model-2c163067.onnx"));
-    assert!(MODEL_ADDRESS.starts_with("https://"));
-    assert!(fetch::check_address(MODEL_ADDRESS).is_some());
-    assert!(MODEL_ADDRESS.ends_with("/stem-model-2c163067.onnx"), "{MODEL_ADDRESS}");
+fn the_stem_models_are_named_by_their_hashes_and_have_their_addresses() {
+    assert_eq!(MODELS.map(|model| model.file_name().unwrap()), ["stem-model-2c163067.onnx", "scnet-222701ea.onnx", "demucs-8726e21a.th"]);
+    // OpenGrid's files are in one folder; what OpenGrid does not hand on comes from its maker.
+    let addresses = MODELS.map(|model| model_address(&model));
+    assert_eq!(addresses[0], format!("{MODELS_ADDRESS}/stem-model-2c163067.onnx"));
+    assert_eq!(addresses[1], format!("{MODELS_ADDRESS}/scnet-222701ea.onnx"));
+    assert_eq!(addresses[2], "https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/955717e8-8726e21a.th");
+    assert!(addresses.iter().all(|address| fetch::check_address(address).is_some_and(|a| a.secure)));
+    // The page tells a picked file by its size before its installer checks the hash.
+    const { assert!(SPLEETER.size != SCNET.size && SCNET.size != DEMUCS.size && DEMUCS.size != SPLEETER.size) };
     // Names that could leave the folder are refused.
     for name in ["../x", "a/b", "a\\b", "", "A"] {
-        assert_eq!(Model { name, ..STEM_MODEL }.file_name(), None, "{name}");
+        assert_eq!(Model { name, ..SPLEETER }.file_name(), None, "{name}");
     }
-    assert_eq!(Model { sha256: "../../../../../../../../../../../../../../../../../../../../../../", ..STEM_MODEL }.file_name(), None);
+    for ending in ["/x", "", "..", "a/b"] {
+        assert_eq!(Model { ending, ..SPLEETER }.file_name(), None, "{ending}");
+    }
+    assert_eq!(Model { sha256: "../../../../../../../../../../../../../../../../../../../../../../", ..SPLEETER }.file_name(), None);
     // Sizes the progress word cannot carry, and an empty model.
-    assert_eq!(Model { size: 1 << 56, ..STEM_MODEL }.file_name(), None);
-    assert_eq!(Model { size: 0, ..STEM_MODEL }.file_name(), None);
-    assert!(Model { size: (1 << 56) - 1, ..STEM_MODEL }.file_name().is_some());
+    assert_eq!(Model { size: 1 << 56, ..SPLEETER }.file_name(), None);
+    assert_eq!(Model { size: 0, ..SPLEETER }.file_name(), None);
+    assert!(Model { size: (1 << 56) - 1, ..SPLEETER }.file_name().is_some());
 }
 
 #[test]
@@ -950,7 +959,7 @@ fn the_folder_and_its_files_are_private() {
     let picked = scratch("private-picked").join("m.onnx");
     std::fs::write(&picked, &bytes).unwrap();
     // An existing file the installer writes (the lock) left open to others is made private.
-    let lock = dir.join(".install.lock");
+    let lock = dir.join(install::Names::of(&model).unwrap().lock);
     std::fs::write(&lock, b"").unwrap();
     std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o644)).unwrap();
     let mut installer = accepted(model, &dir, String::new());
@@ -1115,7 +1124,7 @@ fn f6_no_request_before_the_tick_and_the_click() {
 
 #[test]
 fn every_state_survives_its_word() {
-    let total = STEM_MODEL.size;
+    let total = SPLEETER.size;
     let states = [
         State::NoModel,
         State::Downloading { done: total - 1, total },
@@ -1205,7 +1214,7 @@ fn a_plain_http_address_to_another_host_is_refused() {
     // The rule the test build relaxes for 127.0.0.1 only; `tests/release_rules.rs` checks a
     // normal build refuses the loopback too.
     let dir = scratch("bad-address");
-    let mut installer = accepted(STEM_MODEL, &dir, "http://example.com/m.onnx".into());
+    let mut installer = accepted(SPLEETER, &dir, "http://example.com/m.onnx".into());
     assert_eq!(installer.download(), Err(Refused::BadAddress));
 }
 
@@ -1245,20 +1254,134 @@ fn without_a_backend_only_install_from_file() {
     assert_eq!(settle(&mut installer), State::Installed);
 }
 
-/// The real model through Install from file and the load check, timed. Ignored: it needs the
-/// 157 MB file, named by MODEL_INSTALL_REAL_FILE.
+/// Two models are fetched at once, each with its own lock, files and terms. The one installed last
+/// is in use; the user can switch back; one whose file is gone is not in use; and without a note
+/// (Spleeter, installed before there was a choice) the first installed one is.
+#[cfg(any(target_os = "macos", windows))]
+#[test]
+fn two_models_install_side_by_side_and_one_is_in_use() {
+    let bytes = toy_bytes();
+    let (a, b) = (model_of("toy-a", &bytes), Model { ending: "th", ..model_of("toy-b", &bytes[1..]) });
+    let dir = scratch("side-by-side");
+    let used = || in_use_in(&[b, a], &dir);
+    assert_eq!(used(), None);
+    let stalled = Server::start(Plan { stall: true, ..Plan::serving(bytes.clone()) });
+    let mut first = accepted(a, &dir, stalled.address("/a.onnx"));
+    first.download().unwrap();
+    wait_for(|| stalled.seen().len() == 1);
+    let server = Server::start(Plan::serving(bytes[1..].to_vec()));
+    let mut second = opened(b, &dir, server.address("/b.th"));
+    assert_eq!(second.state(), State::NoModel, "the other model's download is not this one's");
+    assert!(!second.terms_accepted(), "each model has its own terms");
+    second.accept_terms().unwrap();
+    second.download().unwrap();
+    assert_eq!(settle(&mut second), State::Installed);
+    assert!(running(&first), "the first still waits for its server");
+    assert_eq!(used(), Some(b));
+    drop(stalled);
+    settle(&mut first);
+
+    let picked = scratch("side-by-side-picked").join("a.onnx");
+    std::fs::write(&picked, &bytes).unwrap();
+    first.install_from_file(&picked).unwrap();
+    assert_eq!(settle(&mut first), State::Installed);
+    assert_eq!(used(), Some(a), "installed last");
+    second.use_model().unwrap();
+    assert_eq!(used(), Some(b), "switched back, with nothing fetched");
+    std::fs::remove_file(second.model_path().unwrap()).unwrap();
+    assert_eq!(used(), Some(a), "a model that is gone is not in use");
+    std::fs::write(dir.join(b.file_name().unwrap()), &bytes[1..]).unwrap();
+    for note in [None, Some("not a hash")] {
+        let _ = std::fs::remove_file(dir.join(install::IN_USE));
+        if let Some(text) = note {
+            std::fs::write(dir.join(install::IN_USE), text).unwrap();
+        }
+        assert_eq!(used(), Some(b), "{note:?}: the first of the list that is installed");
+    }
+}
+
+/// Every failure, for a model with its own ending as its maker publishes it: no network, another
+/// file from the server, a full disk, Cancel and Resume, a damaged file, and another file picked.
+#[cfg(any(target_os = "macos", windows))]
+#[test]
+fn a_makers_own_file_fails_and_recovers_like_the_others() {
+    let bytes = toy_bytes();
+    let model = Model { ending: "th", ..model_of("toy-th", &bytes) };
+    let dir = scratch("makers-own");
+    let mut wrong = bytes.clone();
+    wrong[bytes.len() / 2] ^= 1;
+    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let mut installer = accepted(model, &dir, format!("http://127.0.0.1:{port}/m.th"));
+    installer.download().unwrap();
+    assert_eq!(settle(&mut installer), State::Failed(Failure::NoNetwork));
+
+    let server = Server::start(Plan::serving(wrong.clone()));
+    let mut installer = opened(model, &dir, server.address("/m.th"));
+    installer.download().unwrap();
+    assert_eq!(settle(&mut installer), State::Failed(Failure::NotTheModel));
+    assert!(model_files(&dir).is_empty(), "{:?}", names(&dir));
+
+    let server = Server::start(Plan { pause: Duration::from_millis(5), ..Plan::serving(bytes.clone()) });
+    let mut installer = Installer::with_options(model, Options { fault: Some((100_000, enospc())), ..options(&dir, server.address("/m.th")) });
+    installer.wait();
+    installer.download().unwrap();
+    assert_eq!(settle(&mut installer), State::Failed(Failure::DiskFull));
+    assert!(model_files(&dir).is_empty(), "{:?}", names(&dir));
+
+    let mut installer = opened(model, &dir, server.address("/m.th"));
+    installer.download().unwrap();
+    wait_for(|| matches!(installer.state(), State::Downloading { done, .. } if done > 0));
+    installer.cancel();
+    assert!(matches!(settle(&mut installer), State::Failed(Failure::Interrupted { done, .. }) if done > 0));
+    assert_eq!(model_files(&dir), [format!("{}.part", model.file_name().unwrap())]);
+    installer.download().unwrap();
+    assert_eq!(settle(&mut installer), State::Installed);
+    assert!(server.seen().last().unwrap().range.is_some(), "resumed, not started over");
+    assert_eq!(load_in(&model, &dir).as_ref(), Ok(&bytes));
+
+    std::fs::write(installer.model_path().unwrap(), &wrong).unwrap();
+    assert_eq!(load_in(&model, &dir), Err(LoadError::Damaged));
+    let mut installer = opened(model, &dir, server.address("/m.th"));
+    assert_eq!(installer.state(), State::Failed(Failure::Damaged));
+    let picked = scratch("makers-own-picked").join("m.th");
+    std::fs::write(&picked, &wrong).unwrap();
+    installer.install_from_file(&picked).unwrap();
+    assert_eq!(settle(&mut installer), State::Failed(Failure::NotTheModel));
+    assert_eq!(std::fs::read(&picked).unwrap(), wrong, "the picked file is left as it was");
+}
+
+/// A real model through Install from file and the load check, timed. Ignored: it needs the file of
+/// one of the models, named by MODEL_INSTALL_REAL_FILE.
 #[test]
 #[ignore]
 fn the_real_model_installs_from_file_and_checks_at_load() {
     let Some(source) = std::env::var_os("MODEL_INSTALL_REAL_FILE").map(PathBuf::from) else { panic!("set MODEL_INSTALL_REAL_FILE") };
+    let size = std::fs::metadata(&source).unwrap().len();
+    let model = MODELS.into_iter().find(|model| model.size == size).expect("the file has the size of one of the models");
     let dir = scratch("real");
-    let mut installer = opened(STEM_MODEL, &dir, String::new());
+    let mut installer = opened(model, &dir, String::new());
     let start = Instant::now();
     installer.install_from_file(&source).unwrap();
     assert_eq!(settle(&mut installer), State::Installed);
     let installed = start.elapsed();
     let start = Instant::now();
-    assert_eq!(load_in(&STEM_MODEL, &dir).map(|bytes| bytes.len() as u64), Ok(STEM_MODEL.size));
-    println!("install from file {installed:?}, load check {:?}", start.elapsed());
+    assert_eq!(load_in(&model, &dir).map(|bytes| bytes.len() as u64), Ok(model.size));
+    println!("{}: install from file {installed:?}, load check {:?}", model.name, start.elapsed());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Demucs from its maker's server, as the user's click fetches it. Ignored: 84 MB over the network.
+#[cfg(any(target_os = "macos", windows))]
+#[test]
+#[ignore]
+fn demucs_comes_from_its_makers_server() {
+    let dir = scratch("makers-server");
+    let mut installer = accepted(DEMUCS, &dir, model_address(&DEMUCS));
+    let start = Instant::now();
+    installer.download().unwrap();
+    assert_eq!(settle(&mut installer), State::Installed);
+    println!("downloaded and checked in {:?}", start.elapsed());
+    assert_eq!(in_use_in(&MODELS, &dir), Some(DEMUCS));
+    assert!(load_in(&DEMUCS, &dir).is_ok());
     std::fs::remove_dir_all(&dir).unwrap();
 }

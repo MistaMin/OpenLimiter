@@ -253,6 +253,8 @@ impl Hold {
 pub(crate) struct Shelf {
     hold: Mutex<Hold>,
     pub(crate) version: AtomicU32,
+    /// Which installed model is in use, counted from 1 (`Storage::model`).
+    pub(crate) model: AtomicU32,
 }
 
 impl Shelf {
@@ -437,6 +439,13 @@ impl Storage {
         let note = if unsaved { Some(UNSAVED.to_string()) } else { hold.note.clone() };
         let (unreachable, changed) = hold.look.as_ref().map(|look| (look.unreachable.clone(), look.changed.clone())).unwrap_or_default();
         StorageView { answer: hold.answer, folder, folder_state, loaded: hold.loaded.clone(), identifier: hold.place.identifier, note, unreachable, changed }
+    }
+
+    /// Which of the installed models the module was given (`set_checked_models`) is in use, as the
+    /// worker last saw it (within a second, whether the host plays or not); `None`: none is there,
+    /// or the module is not prepared. No file system call.
+    pub fn model(&self) -> Option<usize> {
+        (self.0.model.load(Acquire) as usize).checked_sub(1)
     }
 
     /// "Choose folder", "Locate", "Choose another": the stems are kept in `folder` from now on;

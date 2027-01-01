@@ -1,7 +1,8 @@
-//! Installs OpenLimiter's stem separation model for the user: download (macOS, Windows), or a
-//! file the user picked (everywhere), checked by size and SHA-256, put in place atomically, one
-//! installer at a time on the machine. No user interface: the stems page shows [`State`] and calls
-//! [`Installer`] on the user's clicks. `API.md` beside this crate is the page's guide.
+//! Installs the stem separation models people choose from ([`MODELS`]): download (macOS, Windows),
+//! or a file the user picked (everywhere), checked by size and SHA-256, put in place atomically, one
+//! installer at a time for each model on the machine. Several can be installed; one is in use
+//! ([`in_use`]). No user interface: the stems page shows [`State`] and calls [`Installer`] on the
+//! user's clicks. `API.md` beside this crate is the page's guide.
 //!
 //! Nothing here runs on the audio thread, and nothing leaves the machine without an explicit call
 //! ([`Installer::download`]).
@@ -29,35 +30,63 @@ use sha2::{Digest, Sha256};
 
 pub use fetch::address_host;
 
-/// A model file: its name, size and SHA-256. The file on disk is named `<name>-<first 8 hex>.onnx`,
-/// so a new model (a new hash) never takes an old one's name.
+/// A model file: its name, size, SHA-256 and where it comes from. The file on disk is named
+/// `<name>-<first 8 hex>.<ending>`, so a new model (a new hash) never takes an old one's name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Model {
     /// Letters, digits and `-` only.
     pub name: &'static str,
+    /// The file's ending, lowercase letters: `onnx`, or the ending of its maker's own file.
+    pub ending: &'static str,
     /// Bytes; more than 0 and below 2^56 (the progress field).
     pub size: u64,
     /// 64 lowercase hex digits.
     pub sha256: &'static str,
+    /// Its maker's own address, for a model OpenGrid does not hand on; the others are in
+    /// [`MODELS_ADDRESS`].
+    pub maker: Option<&'static str>,
 }
 
-/// The stem model: the 4-stem separation model, full precision (`crates/stems/build/4stems.onnx`,
-/// made by `crates/stems/tools/make-model.sh` and hashed 2026-12-08; hash it again at the release). Its origin and attribution are in the terms the
-/// page shows, nowhere else.
-pub const STEM_MODEL: Model = Model {
+/// Spleeter, 4 stems, full precision (`crates/stems/tools/make-model.sh`). Its file keeps the name
+/// it had as the only model: people have it installed.
+pub const SPLEETER: Model = Model {
     name: "stem-model",
+    ending: "onnx",
     size: 157_198_893,
     sha256: "2c1630678a5214459a6567ae72f891a184ca667f7a19060d4828b4f1b115b7b9",
+    maker: None,
 };
 
-/// Where the model is downloaded from: a neutral file name on OpenGrid's server. The one place of
-/// the address.
+/// SCNet (`crates/stems/tools/make-torch-model.sh`).
+pub const SCNET: Model = Model {
+    name: "scnet",
+    ending: "onnx",
+    size: 42_895_902,
+    sha256: "222701ead8e948dd5f7c6f7bc7f2224f95bd52dca09e78fd49a27953480e08ff",
+    maker: None,
+};
+
+/// Demucs (htdemucs): the weights exactly as their maker publishes them, and only from there.
+pub const DEMUCS: Model = Model {
+    name: "demucs",
+    ending: "th",
+    size: 84_141_911,
+    sha256: "8726e21a993978c7ba086d3872e7608d7d5bfca646ca4aca459ffda844faa8b4",
+    maker: Some("https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/955717e8-8726e21a.th"),
+};
+
+/// The models people choose from, in the page's order. With none noted as in use ([`in_use`]) the
+/// first installed one counts: Spleeter, which was there before there was a choice.
+pub const MODELS: [Model; 3] = [SPLEETER, SCNET, DEMUCS];
+
+/// The folder on OpenGrid's server with the models OpenGrid hands on, each under its own file name.
+/// The one place of the address.
 /// shortcut: a placeholder in the reserved `.invalid` domain (never resolves) until the owner names
 /// the server; the release cannot be cut before this is the real address.
-pub const MODEL_ADDRESS: &str = "https://models.invalid/openlimiter/stem-model-2c163067.onnx";
+pub const MODELS_ADDRESS: &str = "https://models.invalid/openlimiter";
 
-/// Replaces [`MODEL_ADDRESS`] when set: a test and developer setting, never for users. Must be
-/// `https` in a build.
+/// A folder that replaces [`MODELS_ADDRESS`] and every maker's address when set: a test and
+/// developer setting, never for users. Must be `https` in a build.
 pub const ADDRESS_ENV: &str = "OPENLIMITER_MODEL_URL";
 /// Replaces the models folder when set to an absolute path: a test and developer setting, never for
 /// users. The folder named is used as the models folder (made private when an install writes it).
@@ -73,7 +102,8 @@ const PAYLOAD: u64 = (1 << 56) - 1;
 impl Model {
     /// The installed file's name, `stem-model-2c163067.onnx`; `None` for a malformed model.
     pub fn file_name(&self) -> Option<String> {
-        self.stem().map(|stem| format!("{stem}.onnx"))
+        let ending_ok = !self.ending.is_empty() && self.ending.bytes().all(|b| b.is_ascii_lowercase());
+        self.stem().filter(|_| ending_ok).map(|stem| format!("{stem}.{}", self.ending))
     }
 
     /// `<name>-<first 8 hex>`, the base of every file this model has in the folder.
@@ -189,13 +219,33 @@ fn dir_from(over: Option<PathBuf>, home: Option<PathBuf>, local: Option<PathBuf>
     base.map(|base| base.join(tail))
 }
 
-/// The address the download uses: [`ADDRESS_ENV`] when set, else [`MODEL_ADDRESS`].
-pub fn model_address() -> String {
-    std::env::var(ADDRESS_ENV).ok().filter(|a| !a.is_empty()).unwrap_or_else(|| MODEL_ADDRESS.to_string())
+/// The address `model` is downloaded from: its maker's, else its file in [`MODELS_ADDRESS`]; with
+/// [`ADDRESS_ENV`] set, its file in that folder.
+pub fn model_address(model: &Model) -> String {
+    let over = std::env::var(ADDRESS_ENV).ok().filter(|a| !a.is_empty());
+    match (over, model.maker) {
+        (None, Some(maker)) => maker.to_string(),
+        (over, _) => format!("{}/{}", over.as_deref().unwrap_or(MODELS_ADDRESS), model.file_name().unwrap_or_default()),
+    }
+}
+
+/// The model in use, for every host and session of this user: the one installed or switched to last
+/// ([`Installer::use_model`]), while its file is there; else the first of `models` that is
+/// installed. Reads names and one small file; the model itself is checked by the load
+/// ([`load_installed`]). Never on the audio thread.
+pub fn in_use(models: &[Model]) -> Option<Model> {
+    in_use_in(models, &models_dir()?)
+}
+
+fn in_use_in(models: &[Model], path: &Path) -> Option<Model> {
+    let dir = dir::Dir::open(path, false).ok()?;
+    let there = |model: &&Model| model.file_name().is_some_and(|name| matches!(dir.entry(&name), Ok(Some(_))));
+    let noted = install::read_small(&dir, install::IN_USE).unwrap_or_default();
+    models.iter().filter(|model| model.sha256 == noted.trim()).find(there).or_else(|| models.iter().find(there)).copied()
 }
 
 /// The installed model's bytes, read once and checked by size and SHA-256 (about 0.3 s for the
-/// stem model): the bytes returned are the bytes checked, so nothing can change between the check
+/// largest): the bytes returned are the bytes checked, so nothing can change between the check
 /// and the load. Call it on a worker before every load, never on the audio thread. The file is
 /// opened in the models folder without following a link; a damaged file is reported, not used.
 pub fn load_installed(model: &Model) -> Result<Vec<u8>, LoadError> {
@@ -299,7 +349,7 @@ impl Installer {
     /// An installer for `model` in [`models_dir`], downloading from [`model_address`] with this
     /// system's backend (none on Linux).
     pub fn new(model: Model) -> Self {
-        Self::with_options(model, install::Options::from_env())
+        Self::with_options(model, install::Options::from_env(&model))
     }
 
     fn with_options(model: Model, options: install::Options) -> Self {
@@ -354,6 +404,13 @@ impl Installer {
         Ok(())
     }
 
+    /// Takes this installed model into use, in every host and session ([`in_use`]); an install that
+    /// ends well has done it. One small private file in the models folder, written like the terms.
+    pub fn use_model(&self) -> Result<(), Failure> {
+        let dir = self.options.dir.as_ref().ok_or(Failure::Other { code: -1 })?;
+        install::note_in_use(&self.model, dir).map_err(|e| install::failure_of(&e))
+    }
+
     /// Download (or Resume, by an HTTP range where the server shows it is the same file) on the
     /// user's click, on a thread of its own. The only call that sends a request.
     pub fn download(&mut self) -> Result<(), Refused> {
@@ -389,7 +446,7 @@ impl Installer {
     }
 
     fn check_start(&self) -> Result<(), Refused> {
-        if self.model.stem().is_none() {
+        if self.model.file_name().is_none() {
             return Err(Refused::BadModel);
         }
         if self.options.dir.is_none() {

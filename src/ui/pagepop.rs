@@ -721,7 +721,7 @@ mod tests {
         let shared = Arc::new(Shared::default());
         let screen = shared.model_screen.get_or_init(ModelScreen::default);
         settled(screen);
-        screen.accept_terms();
+        screen.clicked(crate::ui::pages::first_run::Hit::Tick, Some(0));
         until(screen, "the tick is written", |shown| shown.facts.accepted);
         let (_main, _) = logged(&shared);
         let stems = LAYOUT.slots.iter().position(|s| s.key == "stems").expect("the stem module");
