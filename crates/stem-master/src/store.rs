@@ -716,13 +716,14 @@ fn list_bytes(list: &List) -> Vec<u8> {
 /// The read, the join and the replacing are one step for every process with this holding place
 /// (`publication`); a file at the list's name that is not a list is never replaced. Gives the
 /// bytes it put there.
-pub(crate) fn write_list(home: &Path, dir: &Path, identifier: &[u8; 12], list: &List, gone: &BTreeSet<usize>, pages: usize) -> io::Result<Vec<u8>> {
+/// `any`: stems of any model are joined (`Disk::installed`), else those of this list's only.
+pub(crate) fn write_list(home: &Path, dir: &Path, identifier: &[u8; 12], list: &List, gone: &BTreeSet<usize>, pages: usize, any: bool) -> io::Result<Vec<u8>> {
     let _one = publication(home)?;
     let path = list_path(dir, identifier);
     let mut joined = list.clone();
     if fs::symlink_metadata(&path).is_ok() {
         let there = read_list(&path, ANY_PAGES).ok_or_else(|| io::Error::other("a file that is not a list has the list's name"))?;
-        if there.rate == list.rate && there.model == list.model {
+        if there.rate == list.rate && (any || there.model == list.model) {
             for (index, entry) in there.entries {
                 if index < pages && !gone.contains(&index) {
                     joined.entries.entry(index).or_insert(entry);
@@ -1308,6 +1309,10 @@ pub(crate) struct Disk {
     pub(crate) identifier: [u8; 12],
     /// The model's file, and its identity once that is worked out (`identify`).
     model: PathBuf,
+    /// Where the installed models are, when it is one of those: the stems of each are the
+    /// instance's, and it may be changed for another. Empty: a file of the caller's, and only its
+    /// own stems are.
+    installed: Vec<PathBuf>,
     pub(crate) list: List,
     identified: bool,
     /// The page table's length: no page of a list is beyond it.
@@ -1376,10 +1381,11 @@ pub(crate) struct Disk {
 }
 
 impl Disk {
-    /// Opens the instance's place for stems at `rate` made by the model at `model`, for a
-    /// timeline of `pages` pages. Reads lists at the most, and those only when the model's
-    /// identity is to hand; `restore` reads stems, and `identify` finishes what was put off.
-    pub(crate) fn open(place: &Place, rate: u32, model: Option<&Path>, pages: usize) -> Option<Self> {
+    /// Opens the instance's place for stems at `rate` made by the model at `model` (one of
+    /// `installed`, or a file of the caller's without them), for a timeline of `pages` pages. Reads
+    /// lists at the most, and for a file of the caller's only when the model's identity is to hand;
+    /// `restore` reads stems, and `identify` finishes what was put off.
+    pub(crate) fn open_for(place: &Place, rate: u32, model: Option<&Path>, installed: Vec<PathBuf>, pages: usize) -> Option<Self> {
         let (home, model) = (place.home.clone()?, model?.to_path_buf());
         let mut disk = Self {
             home,
@@ -1387,6 +1393,7 @@ impl Disk {
             named_folder: place.folder.clone(),
             identifier: place.identifier.unwrap_or_else(new_identifier),
             model,
+            installed,
             list: List { rate, model: [0; 32], entries: BTreeMap::new() },
             identified: false,
             pages,
@@ -1419,6 +1426,9 @@ impl Disk {
             strand_from: 0,
             unresumed: None,
         };
+        if !disk.installed.is_empty() {
+            disk.own_lists();
+        }
         disk.identify(false);
         if disk.named {
             disk.resume_leaving();
@@ -1437,17 +1447,24 @@ impl Disk {
         }
         let Some(model) = model_identity(&self.model, wait) else { return false };
         (self.list.model, self.identified) = (model, true);
+        if self.installed.is_empty() {
+            self.own_lists();
+        }
+        true
+    }
+
+    /// The list of a named instance, from each of its places.
+    fn own_lists(&mut self) {
         if self.named {
             let dirs: Vec<PathBuf> = self.dirs().map(Path::to_path_buf).collect();
             self.read_lists(&dirs);
         }
         self.pin_waiting();
-        true
     }
 
     /// The instance's own lists in `dirs`, the newer over the older: their pages wait to be read.
     fn read_lists(&mut self, dirs: &[PathBuf]) {
-        let (rate, model, pages) = (self.list.rate, self.list.model, self.pages);
+        let (rate, model, pages, any) = (self.list.rate, self.list.model, self.pages, !self.installed.is_empty());
         let mut lists: Vec<_> = dirs.iter().filter_map(|dir| {
             let path = list_path(dir, &self.identifier);
             Some((fs::metadata(&path).ok()?.modified().ok()?, path))
@@ -1458,7 +1475,7 @@ impl Disk {
                 if let Some((dir, bytes)) = path.parent().zip(fs::read(&path).ok()) {
                     self.knew(dir, &bytes);
                 }
-                if let Some(list) = read_list(&path, pages).filter(|list| list.rate == rate && list.model == model) {
+                if let Some(list) = read_list(&path, pages).filter(|list| list.rate == rate && (any || list.model == model)) {
                     for (index, entry) in list.entries {
                         self.waiting.entry(index).or_insert_with(|| Pending { entries: Arc::default(), next: 0, proven: false }).add(entry);
                     }
@@ -1673,13 +1690,14 @@ impl Disk {
         let dir = self.write_dir();
         self.hold_list(&list_path(&self.home, &self.identifier));
         let home = self.home.clone();
-        let mut written = write_list(&home, &dir, &self.identifier, &self.list, &self.gone, self.pages);
+        let any = !self.installed.is_empty();
+        let mut written = write_list(&home, &dir, &self.identifier, &self.list, &self.gone, self.pages, any);
         let mut at = dir.clone();
         if dir != home {
             if written.is_err() {
                 self.fell_back = true;
                 at = home.clone();
-                written = write_list(&home, &home, &self.identifier, &self.list, &self.gone, self.pages);
+                written = write_list(&home, &home, &self.identifier, &self.list, &self.gone, self.pages, any);
             } else {
                 // The list is in the folder: the page says the stems are there only when every
                 // stem file it names is.
@@ -1747,12 +1765,18 @@ impl Disk {
         found
     }
 
-    /// Another model: nothing of the list is this instance's any more. The identity is worked
-    /// out again, and the list for it found.
+    /// Another model, whose identity is worked out again. One of the installed models: what the
+    /// instance has stays, and only what was found by a key of the model before is looked up again.
+    /// A file of the caller's: nothing of the list is this instance's any more, and the list for
+    /// that model is found.
     pub(crate) fn remodel(&mut self, model: &Path) {
+        (self.model, self.identified, self.others) = (model.to_path_buf(), false, None);
+        if !self.installed.is_empty() {
+            self.waiting.retain(|_, pending| !pending.proven);
+            return;
+        }
         let all: Vec<usize> = self.list.entries.keys().copied().collect();
         all.into_iter().for_each(|index| self.forget(index));
-        (self.model, self.identified, self.others) = (model.to_path_buf(), false, None);
         self.waiting.clear();
         self.held_lists.clear();
         self.list_holds.clear();
@@ -1801,22 +1825,32 @@ impl Disk {
 
     /// For an offline render: a stored page, in this instance's folders, whose audio begins as
     /// `frames` does (`PREFIX` of them at least) and is these frames to the bit, of this rate and
-    /// model; lent at `index`, with the pages after it in its file (an analysis is a run of the
-    /// timeline), up to `ahead` more, each at the next place. All of them are proven as they play.
-    /// Each stem file taken into the lookup index counts a step on `beat` (the worker's passes).
+    /// model, or else of another installed model; lent at `index`, with the pages after it in its
+    /// file (an analysis is a run of the timeline), up to `ahead` more, each at the next place. All
+    /// of them are proven as they play. Each stem file taken into the lookup index, and each model
+    /// identified, counts a step on `beat` (the worker's passes).
     pub(crate) fn by_start(&mut self, index: usize, frames: &[[f32; 2]], ahead: usize, beat: &AtomicU64) -> Vec<Lent> {
         let Some(start) = start_key(frames).filter(|_| self.identified) else { return Vec::new() };
-        let (rate, model) = (self.list.rate, self.list.model);
-        let dirs: Vec<PathBuf> = self.dirs().map(Path::to_path_buf).collect();
-        for dir in dirs {
-            for entry in by_start_in(&dir, start, beat) {
-                let Some((page, mix)) = read_stems(&dir, &entry.file, &[entry]).pop().flatten() else { continue };
-                if mix[..frames.len()] != *frames || page_key(&mix[..], rate, &model) != entry.key {
+        let (rate, dirs) = (self.list.rate, self.dirs().map(Path::to_path_buf).collect::<Vec<_>>());
+        // The other models are read only when there is a page that one of them may have made.
+        let near = std::cell::Cell::new(false);
+        let others = self.installed.iter().filter(|path| near.get() && **path != self.model).filter_map(|path| {
+            beat.fetch_add(1, Relaxed);
+            model_identity(path, true)
+        });
+        for (model, dir) in std::iter::once(self.list.model).chain(others).flat_map(|model| dirs.iter().map(move |dir| (model, dir))) {
+            for entry in by_start_in(dir, start, beat) {
+                let Some((page, mix)) = read_stems(dir, &entry.file, &[entry]).pop().flatten() else { continue };
+                if mix[..frames.len()] != *frames {
+                    continue;
+                }
+                near.set(true);
+                if page_key(&mix[..], rate, &model) != entry.key {
                     continue;
                 }
                 let mut lent = vec![Lent { index, page, mix, proven: false }];
-                let following: Vec<Entry> = stem_entries(&stems_path(&dir, &entry.file)).unwrap_or_default().into_iter().skip(entry.slot as usize + 1).take(ahead).collect();
-                for (next, read) in following.iter().zip(read_stems(&dir, &entry.file, &following)) {
+                let following: Vec<Entry> = stem_entries(&stems_path(dir, &entry.file)).unwrap_or_default().into_iter().skip(entry.slot as usize + 1).take(ahead).collect();
+                for (next, read) in following.iter().zip(read_stems(dir, &entry.file, &following)) {
                     let Some((page, mix)) = read.filter(|(_, mix)| page_key(&mix[..], rate, &model) == next.key) else { break };
                     lent.push(Lent { index: index + lent.len(), page, mix, proven: false });
                 }
@@ -1886,7 +1920,7 @@ impl Disk {
                 let bytes = fs::symlink_metadata(&path).is_ok().then(|| read_own(&path, list_most(ANY_PAGES))).flatten();
                 self.list_before = Some((path, bytes));
             }
-            match write_list(&home, to, &self.identifier, &self.list, &self.gone, self.pages) {
+            match write_list(&home, to, &self.identifier, &self.list, &self.gone, self.pages, !self.installed.is_empty()) {
                 Ok(bytes) => {
                     self.knew(to, &bytes);
                     self.list_wrote = Some(bytes);

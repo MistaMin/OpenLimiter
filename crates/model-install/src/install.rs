@@ -17,8 +17,8 @@ use crate::dir::{Dir, Mode};
 use crate::fetch::{self, Fetch, FetchError, Head, Sink, MAX_HEADER};
 use crate::{hash_reader, Failure, Model, Shared, State};
 
-/// The lock every installer on the machine takes in the models folder.
-pub(crate) const LOCK_NAME: &str = ".install.lock";
+/// The file in the models folder that says which model is in use: its whole SHA-256.
+pub(crate) const IN_USE: &str = "in-use";
 /// How often a watcher looks at another installer's files.
 const WATCH_PERIOD: Duration = Duration::from_millis(100);
 /// A temporary this old whose writer holds no lock on it was left by a crash.
@@ -40,10 +40,10 @@ pub(crate) struct Options {
 }
 
 impl Options {
-    pub fn from_env() -> Self {
+    pub fn from_env(model: &Model) -> Self {
         Self {
             dir: crate::models_dir(),
-            address: crate::model_address(),
+            address: crate::model_address(model),
             backend: fetch::system_backend(),
             #[cfg(test)]
             fault: None,
@@ -75,17 +75,20 @@ pub(crate) struct Names {
     pub part: String,
     pub validator: String,
     pub terms: String,
+    /// The lock every installer of this model on the machine takes.
+    pub lock: String,
     stem: String,
 }
 
 impl Names {
     pub fn of(model: &Model) -> Option<Self> {
-        let stem = model.stem()?;
+        let (stem, file) = (model.stem()?, model.file_name()?);
         Some(Self {
-            model: format!("{stem}.onnx"),
-            part: format!("{stem}.onnx.part"),
-            validator: format!("{stem}.onnx.part.validator"),
+            part: format!("{file}.part"),
+            validator: format!("{file}.part.validator"),
+            model: file,
             terms: format!("{stem}.terms"),
+            lock: format!(".{stem}.lock"),
             stem,
         })
     }
@@ -107,8 +110,8 @@ pub(crate) fn run(model: &Model, options: &Options, shared: &Shared, job: Job) -
     let (Some(path), Some(names)) = (options.dir.as_deref(), Names::of(model)) else {
         return State::Failed(Failure::Other { code: -1 });
     };
-    match job {
-        Job::Open => open(model, options, path, &names, shared),
+    let state = match job {
+        Job::Open => return open(model, options, path, &names, shared),
         Job::Download => match Dir::open(path, true) {
             Ok(dir) => match take_lock(model, options, &dir, &names, shared, true) {
                 Taken::Lock(lock) => {
@@ -121,7 +124,13 @@ pub(crate) fn run(model: &Model, options: &Options, shared: &Shared, job: Job) -
             Err(e) => State::Failed(failure_of(&e)),
         },
         Job::FromFile(source) => from_file(model, options, path, &names, &source, shared),
+    };
+    if state == State::Installed {
+        // The user asked for this model: it is the one in use from now on. Where that cannot be
+        // noted it is installed all the same, and the page offers to use it.
+        let _ = note_in_use(model, path);
     }
+    state
 }
 
 /// The page's first state, decided on this thread: the model checked by hash, else a partial
@@ -137,7 +146,7 @@ fn open(model: &Model, options: &Options, path: &Path, names: &Names, shared: &S
         shared.terms.store(true, Ordering::Release);
     }
     clean_temporaries(&dir, names);
-    if lock_is_held(&dir) {
+    if lock_is_held(&dir, names) {
         match take_lock(model, options, &dir, names, shared, false) {
             Taken::Lock(lock) => drop(lock),
             Taken::Done(state) => return state,
@@ -170,9 +179,9 @@ fn partial(model: &Model, dir: &Dir, names: &Names) -> State {
     }
 }
 
-/// Whether another installer holds the lock now (opens the lock file only if it exists).
-pub(crate) fn lock_is_held(dir: &Dir) -> bool {
-    let Ok(file) = dir.file(LOCK_NAME, Mode::Read) else { return false };
+/// Whether another installer holds this model's lock now (opens the lock file only if it exists).
+pub(crate) fn lock_is_held(dir: &Dir, names: &Names) -> bool {
+    let Ok(file) = dir.file(&names.lock, Mode::Read) else { return false };
     matches!(file.try_lock_shared(), Err(std::fs::TryLockError::WouldBlock))
 }
 
@@ -181,7 +190,7 @@ enum Taken {
     Done(State),
 }
 
-/// Takes the machine's install lock, or, while another installer holds it, follows that one:
+/// Takes the model's install lock, or, while another installer holds it, follows that one:
 /// its partial file's size, and its model when it appears (checked by hash). `create`: make the
 /// lock file (an install); a watch only opens an existing one.
 fn take_lock(model: &Model, options: &Options, dir: &Dir, names: &Names, shared: &Shared, create: bool) -> Taken {
@@ -190,7 +199,7 @@ fn take_lock(model: &Model, options: &Options, dir: &Dir, names: &Names, shared:
         if shared.cancel.load(Ordering::Acquire) {
             return Taken::Done(shared.before());
         }
-        let file = match dir.file(LOCK_NAME, if create { Mode::Update } else { Mode::Read }) {
+        let file = match dir.file(&names.lock, if create { Mode::Update } else { Mode::Read }) {
             Ok(file) => file,
             Err(e) if !create && e.kind() == io::ErrorKind::NotFound => return Taken::Done(partial(model, dir, names)),
             Err(e) => return Taken::Done(State::Failed(failure_of(&e))),
@@ -651,6 +660,12 @@ pub(crate) fn accept_terms(model: &Model, path: &Path) -> io::Result<()> {
     write_small(&dir, &names, &names.terms, format!("{}\n", model.sha256).as_bytes())
 }
 
+/// Notes `model` as the one in use, in the same way.
+pub(crate) fn note_in_use(model: &Model, path: &Path) -> io::Result<()> {
+    let names = Names::of(model).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "a malformed model"))?;
+    write_small(&Dir::open(path, false)?, &names, IN_USE, format!("{}\n", model.sha256).as_bytes())
+}
+
 /// Writes a small file atomically: a temporary made new (never one that exists), locked while it
 /// is written, synced, renamed over `name`; removed again when any step fails.
 fn write_small(dir: &Dir, names: &Names, name: &str, bytes: &[u8]) -> io::Result<()> {
@@ -673,7 +688,7 @@ fn write_small(dir: &Dir, names: &Names, name: &str, bytes: &[u8]) -> io::Result
 }
 
 /// A small file of the folder (at most [`MAX_HEADER`] bytes), as text.
-fn read_small(dir: &Dir, name: &str) -> Option<String> {
+pub(crate) fn read_small(dir: &Dir, name: &str) -> Option<String> {
     let file = dir.file(name, Mode::Read).ok()?;
     let mut text = String::new();
     file.take(MAX_HEADER as u64 + 1).read_to_string(&mut text).ok()?;

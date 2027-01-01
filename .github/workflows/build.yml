@@ -47,6 +47,10 @@ jobs:
       - name: Tests
         working-directory: w/openlimiter
         run: cargo test --release --locked
+      # The separation engine picks its matrix code by processor, its LSTM too: its own tests here.
+      - name: Tests of the separation engine
+        working-directory: w/openlimiter/crates/stems
+        run: cargo test --release --locked
       # UIAutomationCore.DLL is the Windows accessibility library the editor's window
       # code uses; it is part of Windows, not a runtime to install.
       - name: Build VST3 and CLAP
@@ -116,6 +120,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Tests
         working-directory: w/openlimiter
+        run: cargo test --release --locked
+      # The separation engine picks its matrix code by processor, its LSTM too: its own tests here.
+      - name: Tests of the separation engine
+        working-directory: w/openlimiter/crates/stems
         run: cargo test --release --locked
       - name: Build CLAP and LV2
         run: |

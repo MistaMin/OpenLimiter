@@ -147,8 +147,9 @@ pub static LAYOUT: LazyLock<&'static Layout> = LazyLock::new(|| &TABLE.1);
 pub static INFO: LazyLock<PluginInfo> = LazyLock::new(|| PluginInfo::new("com.opengrid.openlimiter", "OpenLimiter", "OpenGrid", env!("CARGO_PKG_VERSION"), Category::Dynamics, &TABLE.0).with_editor(true));
 
 /// The movable modules, one slot each. Append only: the order fixes the host parameter indices.
-/// The Stem Mastering module with its model: the installed one (the first-run screen installs it),
-/// or, for developers and tests, the file `OPENLIMITER_STEM_MODEL` names.
+/// The Stem Mastering module with its model: the installed one in use (the page's screen installs
+/// models and switches between them), or, for developers and tests, the file
+/// `OPENLIMITER_STEM_MODEL` names.
 fn stem_module(shared: Option<&Arc<Shared>>) -> stem_master::StemMaster {
     let mut module = stem_master::StemMaster::default();
     if let Some(shared) = shared {
@@ -158,7 +159,7 @@ fn stem_module(shared: Option<&Arc<Shared>>) -> stem_master::StemMaster {
     match std::env::var_os("OPENLIMITER_STEM_MODEL") {
         Some(path) => module.set_model(std::path::Path::new(&path)),
         None => {
-            module.set_checked_model(model_install::STEM_MODEL);
+            module.set_checked_models(&model_install::MODELS);
             if let Some(shared) = shared {
                 let _ = shared.model_screen.set(model_screen::ModelScreen::default());
             }

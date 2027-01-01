@@ -173,8 +173,9 @@ pub(crate) struct Shared {
     /// When the worker last opened its store (tests read it: `StemMaster::render_waits`).
     pub(crate) opened: Mutex<Option<Instant>>,
     pub(crate) model_version: AtomicU32,
-    /// The model is the installed one: looked for while there is none, loaded checked.
-    pub(crate) checked: Option<model_install::Model>,
+    /// The installed models: the one in use is looked for, and loaded checked. Empty: `model` is a
+    /// file of the caller's.
+    pub(crate) checked: &'static [model_install::Model],
     /// Stretches of the song handed over whole (`StemMaster::supply`), with their timeline
     /// position. Main thread and worker only.
     pub(crate) supplied: Mutex<Vec<(u64, Vec<[f32; 2]>)>>,
@@ -211,6 +212,8 @@ pub(crate) struct Shared {
     /// Tests only: each tool takes this many milliseconds longer to make, as a large tool on a
     /// busy machine.
     pub(crate) make_ms: AtomicU64,
+    /// Tests only: how much longer each load of an installed model takes (`slow_load`).
+    pub(crate) load_ms: AtomicU64,
     /// Passes the worker has ended, and the steps of a long pass (each tool made, each lookup
     /// answered, each stem file indexed): an offline render tells a slow worker from one that
     /// hangs. A single call that does not return (a disk that does not answer) shows no step.
@@ -273,7 +276,7 @@ impl Worker {
     /// `disk`: where the instance's stems are kept, and `restored` the pages that were read from
     /// there already, each with its place on the timeline and the audio it was made from.
     /// `shelf`: where the place may change from, with the change it was opened at.
-    pub(crate) fn start(rate: f64, max_pages: usize, (model, checked): (Option<PathBuf>, Option<model_install::Model>), plan: Arc<Plan>, disk: Option<Disk>, restored: Restored, shelf: (Arc<Shelf>, u32)) -> Option<Self> {
+    pub(crate) fn start(rate: f64, max_pages: usize, (model, checked): (Option<PathBuf>, &'static [model_install::Model]), plan: Arc<Plan>, disk: Option<Disk>, restored: Restored, shelf: (Arc<Shelf>, u32)) -> Option<Self> {
         // Two seconds of input may wait for the worker; a page update is two words.
         let (capture, capture_rx) = ring::channel((2.0 * rate) as usize / CHUNK + 8);
         let (updates_tx, updates) = ring::channel(1024);
@@ -311,6 +314,7 @@ impl Worker {
             quick: AtomicBool::new(false),
             slow_ms: AtomicU64::new(0),
             make_ms: AtomicU64::new(0),
+            load_ms: AtomicU64::new(0),
             passes: AtomicU64::new(0),
             generation: AtomicU64::new(0),
         });
@@ -763,9 +767,14 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
     // When the worker last looked whether a missing session folder came back, and what it last
     // told the page of a folder that refused a write.
     let (mut looked_back, mut fell_back) = (Instant::now(), false);
-    // When the worker last looked whether the installed model has come (installed by any
+    // When the worker last looked which installed model is in use (installed or switched to by any
     // instance, or picked for this session).
     let mut looked_model = Instant::now();
+    let used = |path: &Option<PathBuf>| path.as_ref().and_then(|path| crate::model_at(shared.checked, path)).map_or(0, |index| index as u32 + 1);
+    shelf.model.store(used(&active_model), Release);
+    // When its file was written: a damaged one may be installed again at the same place.
+    let written = |path: &Option<PathBuf>| std::fs::metadata(path.as_ref()?).ok()?.modified().ok();
+    let mut active_written = written(&active_model);
     // When the worker last looked at the folders for the page (`session::look`); `None`: now.
     let mut looked: Option<Instant> = None;
     // Since when a Remove waits for a worker let go.
@@ -790,14 +799,28 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
             break 'work;
         }
         let mut busy = false;
-        if active_model.is_none() && looked_model.elapsed() >= Duration::from_secs(1) {
+        if !shared.checked.is_empty() && looked_model.elapsed() >= Duration::from_secs(1) {
             looked_model = Instant::now();
-            if let Some(path) = shared.checked.as_ref().and_then(crate::checked_path) {
-                if let Ok(mut model) = shared.model.lock() {
-                    *model = Some(path);
+            let (path, was) = (crate::checked_path(shared.checked), active_written);
+            shelf.model.store(used(&path), Release);
+            active_written = written(&path);
+            if active_model.is_none() {
+                if let (Some(_), Ok(mut model)) = (&path, shared.model.lock()) {
+                    *model = path;
                     // Nothing was analysed or lent without a model: the change clears nothing that counts.
                     shared.model_version.fetch_add(1, Release);
                 }
+            } else if path.is_some() && (path != active_model || active_written != was) {
+                // The user took another of the installed models, or this one is installed again. The
+                // stems there are stay, in memory and on disk; what has none yet, a running analysis
+                // included, is the new one's.
+                if let (Some(disk), Some(path)) = (&mut disk, &path) {
+                    disk.remodel(path);
+                }
+                store.pages.values_mut().for_each(|page| page.looked &= page.analysed);
+                store.stale |= job.is_some();
+                error = ERROR_NONE;
+                active_model = path;
             }
         }
         if shared.model_version.load(Acquire) != model_version {
@@ -823,7 +846,7 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
                 (None, Some(model)) => {
                     // Opened without the lock: the page reads the place meanwhile.
                     let place = shelf.lock().place.clone();
-                    disk = Disk::open(&place, rate.round() as u32, Some(model), max_pages);
+                    disk = Disk::open_for(&place, rate.round() as u32, Some(model), crate::installed_paths(shared.checked), max_pages);
                     shared.opened_now(disk.is_some());
                     let mut hold = shelf.lock();
                     // Let go while it opened: the identifier is the newer worker's to give.
@@ -863,7 +886,7 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
                     let lent: Vec<usize> = store.pages.iter().filter(|(_, page)| page.lent.is_some()).map(|(index, _)| *index).collect();
                     lent.into_iter().for_each(|index| store.remove(index));
                     unscoped = store.outbox.len();
-                    disk = Disk::open(&place, rate.round() as u32, active_model.as_deref(), max_pages);
+                    disk = Disk::open_for(&place, rate.round() as u32, active_model.as_deref(), crate::installed_paths(shared.checked), max_pages);
                     shared.opened_now(disk.is_some());
                 }
             }
@@ -1160,11 +1183,15 @@ fn run(rate: f64, max_pages: usize, shared: &Shared, plan: &Plan, ends: Ends, di
                         }
                         let (left, right) = (store.channel(&range, 0), store.channel(&range, 1));
                         job = Some(match shared.checked {
-                            Some(checked) => {
-                                let path = path.clone();
-                                stems::Job::start_with(move || crate::load_checked(&checked, &path), left, right, rate)
+                            [] => stems::Job::start(path, left, right, rate),
+                            checked => {
+                                let (path, slow) = (path.clone(), shared.load_ms.load(Acquire));
+                                let load = move || {
+                                    thread::sleep(Duration::from_millis(slow));
+                                    crate::load_checked(checked, &path)
+                                };
+                                stems::Job::start_with(load, left, right, rate)
                             }
-                            None => stems::Job::start(path, left, right, rate),
                         });
                         (store.job, store.stale) = (range, false);
                     }

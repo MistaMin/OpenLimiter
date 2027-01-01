@@ -1040,10 +1040,17 @@ fn text_is_whole_apart_and_readable() {
                 continue;
             }
             e.ui.more = more;
-            for state in 0..e.ui.page.states() {
+            // The stem models' screen too, in everything it can show.
+            let screens = if key == "stems" && !more { pages::first_run::tests::screens() } else { Vec::new() };
+            let states = (0..e.ui.page.states()).map(|state| (state, String::new(), None)).chain(screens.into_iter().map(|(name, shown)| (0, name, Some(shown))));
+            for (state, screen, shown) in states.collect::<Vec<_>>() {
             e.ui.page.set_state(state);
+            if shown.is_some() {
+                e.ui.model = shown;
+                e.tick(1.0 / 30.0);
+            }
             e.rebuild();
-            let key = format!("{key} more={more} state={state}");
+            let key = format!("{key} more={more} state={state} {screen}");
             let mut dl = openplugin::dri::DrawList::default();
             chrome::paint_static(&e.ui, &mut dl);
             chrome::paint_dynamic(&e.ui, &mut dl, &|_| true);
@@ -1076,8 +1083,8 @@ fn text_is_whole_apart_and_readable() {
                         if *size < 8.0 {
                             bad.push(format!("SMALL {key} tall={tall}: {s:?} size {size}"));
                         }
-                        // "measuring…" is the Smart Limiter's own wording, not a cut label
-                        if s.contains('…') && s != "measuring…" {
+                        // The Smart Limiter's and the stem models' own wording, not cut labels.
+                        if s.contains('…') && !["measuring…", "Checking the file…", "Install from file…"].contains(&s.as_str()) {
                             bad.push(format!("TRUNCATED {key} tall={tall}: {s:?} size {size} at ({:.0},{:.0})", at.x, at.y));
                         }
                         texts.push((x0, y0, x0 + w, y1, s.clone(), *size));
@@ -1115,11 +1122,58 @@ fn text_is_whole_apart_and_readable() {
                 }
             }
             }
+            e.ui.model = None;
+            e.tick(1.0 / 30.0);
             }
             e.ui.more = false;
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Only the Stem Mastering page looks at the installed models (each look reads them whole); once it
+/// has, an install goes on whatever page is open.
+#[test]
+fn the_models_are_looked_at_once_the_stem_page_is_open() {
+    use crate::model_screen::{tests as models, ModelScreen};
+    let _env = models::ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = models::folder("looked");
+    let (mut e, shared) = editor(ThemeId::Light);
+    let screen = shared.model_screen.get_or_init(ModelScreen::default);
+    e.tick(1.0 / 30.0);
+    assert!(!screen.looked_at() && e.ui.model.is_none());
+    e.param_changed(LAYOUT.slots[slot_of("stems")].on, 1.0);
+    e.open_page(slot_of("stems"));
+    e.tick(1.0 / 30.0);
+    assert!(screen.looked_at());
+    models::settled(screen);
+    e.open_page(0);
+    e.tick(1.0 / 30.0);
+    assert!(e.ui.model.as_ref().is_some_and(|shown| shown.missing()));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The stem models' screen in the states worth a look, every theme, both heights. Writes
+/// `build/models/<state>-<theme>-<tall|low>.ppm` at 2x. Run with `--ignored`.
+#[test]
+#[ignore]
+fn dump_models() {
+    let dir = format!("{}/build/models", env!("CARGO_MANIFEST_DIR"));
+    std::fs::create_dir_all(&dir).expect("build dir");
+    for (id, name) in ThemeId::ALL.map(|t| (t, t.name())) {
+        let (mut e, shared) = editor(id);
+        feed(&shared, WINDOW);
+        e.param_changed(LAYOUT.slots[slot_of("stems")].on, 1.0);
+        e.open_page(slot_of("stems"));
+        for (state, shown) in pages::first_run::tests::pictures() {
+            for tall in [false, true] {
+                e.set_tall(tall);
+                e.ui.model = Some(shown.clone());
+                e.tick(1.0 / 30.0);
+                write_ppm(&mut e, 2.0, &format!("{dir}/{state}-{name}-{}.ppm", if tall { "tall" } else { "low" }));
+            }
+        }
+    }
 }
 
 /// The pop-out views fill at any size, follow the window, and stay fast enough to redraw;

@@ -39,8 +39,9 @@ printed. This is a beta.
     and difference monitoring. Switch off before printing.
   - **Stem Mastering:** on-device 4-stem separation (Vocals, Drums, Bass,
     Other) with residual preservation, per-stem tools, stems as sidechain key
-    sources, ARA 2 pre-analysis when first in the chain, and a first-run
-    SHA-256-verified model installer.
+    sources, ARA 2 pre-analysis when first in the chain, and a choice of three
+    stem models (Spleeter, SCNet, Demucs), each shown with its quality, speed
+    and terms before you download it, and verified by SHA-256.
 - **Pop-out module windows:** any module page (and Requantise) opens in its own
   window alongside History and Loudness Radar.
 - **Performance:** bit-exact DSP speed-ups across the core engine and every
@@ -75,8 +76,10 @@ printed. This is a beta.
 - Windows and Linux builds are made by GitHub Actions and have only been
   through automated tests, not a host.
 - There is no standalone application.
-- Stem Mastering requires downloading or installing the 157 MB 4-stem model on
-  first use.
+- Stem Mastering needs a stem model, which you choose and download on first use:
+  Spleeter (157 MB), SCNet (43 MB) or Demucs (84 MB). Demucs is for scientific
+  purposes only and comes from its maker. SCNet and Demucs learned from songs
+  that are mostly licensed for non-commercial use only; their terms say so.
 - Chain slot `position` parameters widened from 1–17 to 1–24 to accommodate up
   to 24 slots.
 

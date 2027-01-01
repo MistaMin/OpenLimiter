@@ -400,7 +400,7 @@ pub(crate) struct Ui {
     clip_age: f32,
     /// Stem Mastering's storage as last looked at (`Shared::stems_storage`).
     storage: Option<stem_master::StorageView>,
-    /// The stem model's first-run screen as last looked at (`Shared::model_screen`).
+    /// The stem models' screen as last looked at (`Shared::model_screen`).
     model: Option<crate::model_screen::Shown>,
     target: usize,
     loud_hist: VecDeque<(f32, f32)>,
@@ -1610,7 +1610,7 @@ impl Editor for OpenLimiterEditor {
     }
 
     fn take_file_dialog(&mut self) -> Option<openplugin::core::editor::FileDialog> {
-        std::mem::take(&mut self.want_file).then(|| openplugin::core::editor::FileDialog { tag: 2, title: "Pick the stem model file".into(), extensions: vec!["onnx".into()], multiple: false })
+        std::mem::take(&mut self.want_file).then(|| openplugin::core::editor::FileDialog { tag: 2, title: "Pick the stem model file".into(), extensions: vec!["onnx".into(), "th".into()], multiple: false })
     }
 
     fn file_dialog_done(&mut self, _tag: u32, paths: Option<Vec<std::path::PathBuf>>) {
@@ -1692,7 +1692,9 @@ impl Editor for OpenLimiterEditor {
         // Taken before the page's tick, so that the damage it gives covers what it paints from
         // them; a change repaints the whole window. A busy installer keeps what was shown.
         let storage = shared.stems_storage.get().map(stem_master::Storage::view);
-        let model = shared.model_screen.get().and_then(crate::model_screen::ModelScreen::shown).or_else(|| self.ui.model.clone());
+        let used = shared.stems_storage.get().and_then(stem_master::Storage::model);
+        let stems = self.ui.slot().is_some_and(|slot| LAYOUT.slots[slot].key == "stems");
+        let model = shared.model_screen.get().filter(|screen| stems || screen.looked_at()).and_then(|screen| screen.shown(used)).or_else(|| self.ui.model.clone());
         if storage != self.ui.storage || model != self.ui.model {
             (self.ui.storage, self.ui.model) = (storage, model);
             self.damage.add_all();

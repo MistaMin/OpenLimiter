@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use model_install::{Installer, Refused, ADDRESS_ENV, DIR_ENV, STEM_MODEL};
+use model_install::{Installer, Refused, ADDRESS_ENV, DIR_ENV, SPLEETER};
 
 #[test]
 fn a_normal_build_refuses_plain_http_even_to_the_loopback() {
@@ -12,8 +12,8 @@ fn a_normal_build_refuses_plain_http_even_to_the_loopback() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::env::set_var(DIR_ENV, &dir);
-    std::env::set_var(ADDRESS_ENV, "http://127.0.0.1:9/m.onnx");
-    let mut installer = Installer::new(STEM_MODEL);
+    std::env::set_var(ADDRESS_ENV, "http://127.0.0.1:9");
+    let mut installer = Installer::new(SPLEETER);
     installer.accept_terms().unwrap();
     // The opening check runs first; until it ends a click is Busy.
     let deadline = Instant::now() + Duration::from_secs(60);

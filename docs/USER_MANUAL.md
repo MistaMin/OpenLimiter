@@ -130,8 +130,27 @@ On the Multiband page, the part of each band's level above its threshold is draw
 
 ![Stem Mastering page](images/stems.png)
 
-- **Model setup:** on first use, the Stem Mastering page prompts to download and verify the 157 MB 4-stem separation model (macOS and Windows) or install it from a local file (all platforms), verified by size and SHA-256.
 - **How stems are captured:** separation runs offline on a worker thread as the host plays, keyed to the host timeline. In builds with ARA 2 enabled, placing Stem Mastering as the **first active module in the chain** lets it analyse clips ahead of time without a playback pass. Stems can also serve as sidechain key sources for keyed stem tools.
+
+#### Model setup
+
+Stem Mastering needs a model that splits the song. The first time you open its page, it shows three. You choose one and download it once for every host and session.
+
+| Model | Quality | Separation | Download | Four-minute song | Memory | What you may use it for |
+|---|---|---|---|---|---|---|
+| Spleeter | Good | 5.9 dB | 157 MB | 24 s | 0.6 GB | Any work, paid work too (MIT licence) |
+| SCNet | Best | 9.0 dB | 43 MB | 44 s | 0.7 GB | MIT licence, but it learned from songs that are mostly for non-commercial use: see its terms |
+| Demucs | Best | 8.8 dB | 84 MB | 86 s | 1.8 GB | Scientific purposes only: not for releases, not for paid work |
+
+![The choice of stem models](images/stem-models.png)
+
+The separation is the average of the four stems on a set of test songs (MUSDB18-HQ), as the papers of SCNet and Demucs give it; more is better. The time is the wait for the stems after a four-minute song was played once, and the memory is what the separation needs at most; both were measured on a Mac with an M1 Max (10 cores, 32 GB), and other computers may take longer. Minimum: a processor with 4 cores and 8 GB of memory. No graphics card is needed.
+
+- **Install a model:** click **Choose**, read its terms, tick **I accept these terms** and click **Download**. If you have the file already, click **Install from file…** instead. OpenLimiter checks every file by size and SHA-256 and uses it only if it is the right one.
+- **Take another one later:** click **Stem model: …** at the top right of the page. You can install several; **Use** switches between them.
+- **After a switch** the stems you have stay as they are, and the model in use makes the new ones. To split a song again with the new model, click **Remove stems**, save, close and reopen the project, and play the song once.
+- **Demucs** comes from its maker's server (`https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/955717e8-8726e21a.th`). OpenGrid helps you download it, but does not provide or license it.
+- **Linux** has no editor, so put the model's file into `~/.local/share/OpenGrid/OpenLimiter/models/` under the name OpenLimiter looks for: `stem-model-2c163067.onnx` for Spleeter, `scnet-222701ea.onnx` for SCNet or `demucs-8726e21a.th` for Demucs.
 
 ### Requantise
 

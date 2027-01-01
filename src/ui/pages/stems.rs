@@ -22,7 +22,7 @@ use crate::ui::kit::{self, Cell, Kind as CellKind, Size};
 use crate::ui::page::{Ctx, Io, Live, Page, Pointer, Response};
 use crate::ui::raster::R;
 use crate::model_screen::Shown;
-use super::first_run::{self, Hit, State as ModelState};
+use super::first_run::{self, Action, Hit, State as ModelState};
 use crate::INFO;
 
 const PREFIX: &str = "stems.";
@@ -486,13 +486,15 @@ impl Geo {
         (self.picture.0, self.picture.1 + 2.0, self.picture.2, 22.0)
     }
 
-    /// The first-run screen: the picture under the status bar.
+    /// The stem models' screen: the picture under the status bar, and where that is low the
+    /// controls under it too.
     fn screen(&self) -> R {
-        (self.picture.0, self.picture.1 + 28.0, self.picture.2, self.picture.3 - 28.0)
+        let (top, last) = (self.picture.1 + 28.0, if self.tall { self.picture } else { self.control });
+        (self.picture.0, top, self.picture.2, last.1 + last.3 - top)
     }
 
-    /// The model's note (InPlace): the header slot, which this page leaves free.
-    fn note(&self) -> R {
+    /// The model in use and the way to the choice: the header slot, which this page leaves free.
+    fn header(&self) -> R {
         (self.slot.0, self.slot.1 - 1.0, self.slot.2, 26.0)
     }
 
@@ -555,8 +557,8 @@ struct Stems {
     status: Status,
     sig: u64,
     storage: Option<StorageView>,
-    /// The stem model's first-run screen as last looked at, and whether the controls are to be
-    /// built again because the screen came or went.
+    /// The stem models' screen as last looked at, and whether the controls are to be built again
+    /// because the screen came or went.
     model: Option<Shown>,
     rebuild: bool,
     /// The installed model is to be checked again / was, for the module's present failure.
@@ -864,19 +866,14 @@ impl Stems {
         Geo::new(cx)
     }
 
-    /// The first-run screen, while there is no model to use; not for the opening check of an
-    /// installed one, which takes a moment.
+    /// The stem models' screen, while there is no model to use or the user has opened it.
     fn screen(&self) -> Option<&Shown> {
-        self.model.as_ref().filter(|m| match m.state {
-            ModelState::Installed | ModelState::InPlace => false,
-            ModelState::Checking => m.facts.started.is_some(),
-            _ => true,
-        })
+        self.model.as_ref().filter(|m| m.covers())
     }
 
-    /// The model's note over the header slot (InPlace: the page stays usable).
-    fn note(&self) -> Option<&Shown> {
-        self.model.as_ref().filter(|m| m.state == ModelState::InPlace)
+    /// The header's button to that screen, while the page shows.
+    fn header(&self) -> Option<&Shown> {
+        self.model.as_ref().filter(|m| !m.covers())
     }
 
     fn control_cells(&self, cx: &Ctx) -> Vec<Cell> {
@@ -945,7 +942,7 @@ impl Page for Stems {
     }
 
     fn has_more(&self) -> bool {
-        true
+        self.screen().is_none()
     }
 
     fn cells(&self, cx: &Ctx) -> Vec<Cell> {
@@ -959,7 +956,9 @@ impl Page for Stems {
             cells.push(Cell::pill(cx.p(stem.solo), "S", geo.solo(*strip)).tip("Solo: only soloed stems are heard"));
             cells.push(Cell::pill(cx.p(stem.mute), "M", geo.mute(*strip)).tip("Mute: this stem leaves the sum; the residual stays"));
         }
-        cells.extend(self.control_cells(cx));
+        if self.screen().is_none() || geo.tall {
+            cells.extend(self.control_cells(cx));
+        }
         cells
     }
 
@@ -999,10 +998,10 @@ impl Page for Stems {
         }
 
         if let Some(m) = self.screen() {
-            first_run::paint(s, t, geo.screen(), m.state, &m.facts);
+            first_run::paint(s, t, geo.screen(), m);
         }
-        if let Some(m) = self.note() {
-            first_run::paint_note(s, t, geo.note(), m.state, &m.facts);
+        if let Some(m) = self.header() {
+            first_run::paint_header(s, t, geo.header(), m);
         }
 
         // Tools under the stems they are on.
@@ -1060,6 +1059,9 @@ impl Page for Stems {
             s.text(Point::new(sel.0 + 8.0, sel.1 + 20.0), "NO BAND OR PAGE CHOICE FOR THIS TOOL", t.dim, 8.5, false);
         }
 
+        if self.screen().is_some() && !geo.tall {
+            return;
+        }
         // Control-zone labels the shell does not paint: the tool and view, and dropdown labels.
         s.text(Point::new(geo.control.0 + 8.0, geo.control.1 + 10.0), format!("{} · {}", tool.name, self.view().title), t.dim, 8.5, false);
         let cap = 20 - tool.header_len();
@@ -1079,7 +1081,8 @@ impl Page for Stems {
     }
 
     fn paint_rects(&self, cx: &Ctx) -> Vec<R> {
-        vec![cx.zones.picture, cx.zones.control, self.geo(cx).note()]
+        let geo = self.geo(cx);
+        vec![cx.zones.picture, cx.zones.control, geo.header(), geo.screen()]
     }
 
     fn warning(&self, _cx: &Ctx) -> bool {
@@ -1092,7 +1095,7 @@ impl Page for Stems {
         let unusable = status.state == STATE_ERROR as i32 && status.error == ERROR_MODEL_UNUSABLE as i32;
         if !unusable {
             self.checked = false;
-        } else if !self.checked && live.model.is_some_and(|m| m.state == ModelState::Installed) {
+        } else if !self.checked && live.model.is_some_and(|m| m.models.iter().any(|m| m.state == ModelState::Installed)) {
             (self.check, self.checked) = (true, true);
         }
         let sig = tool_signature(self.layout, cx);
@@ -1155,26 +1158,18 @@ impl Page for Stems {
                 return Response::NONE;
             }
         }
-        if let Some(m) = self.note() {
-            if first_run::hit_note(geo.note(), m.state, &m.facts, x, y) == Some(Hit::Button(first_run::Action::InstallFromFile)) {
-                *io.want_file = true;
-                return Response::NONE;
+        if self.header().is_some() && kit::inside(first_run::header_button(geo.header()), x, y) {
+            if let Some(screen) = io.model {
+                screen.open();
             }
+            return Response::NONE;
         }
         if let Some(m) = self.screen() {
             let r = geo.screen();
-            match first_run::hit(r, m.state, &m.facts, x, y) {
-                Some(Hit::Button(first_run::Action::InstallFromFile)) => *io.want_file = true,
-                Some(hit) => {
-                    if let Some(screen) = io.model {
-                        match hit {
-                            Hit::Tick => screen.accept_terms(),
-                            Hit::Button(first_run::Action::Download) => screen.download(),
-                            Hit::Button(_) => screen.cancel(),
-                        }
-                    }
-                }
-                None => {}
+            let hit = first_run::hit(r, m, x, y);
+            *io.want_file |= hit == Some(Hit::Button(Action::InstallFromFile));
+            if let (Some(hit), Some(screen)) = (hit, io.model) {
+                screen.clicked(hit, m.model());
             }
             if kit::inside(r, x, y) {
                 return Response::NONE;
@@ -1206,12 +1201,13 @@ impl Page for Stems {
     fn tips(&self, cx: &Ctx) -> Vec<Tooltip> {
         let tip = |r: R, text: &str| Tooltip { rect: DamageRect::new(r.0, r.1, r.2, r.3), text: text.into() };
         let geo = self.geo(cx);
-        let mut tips = vec![
-            tip(geo.status(), "What the module is doing. Until the stems are ready the audio passes unchanged"),
-            tip(geo.selector(), "Pick a band, a section or a page of the selected tool"),
-        ];
-        for (stem, strip) in geo.strips().iter().enumerate().filter(|_| self.screen().is_none()) {
-            tips.push(tip(*strip, ["Vocals", "Drums", "Bass", "Other"][stem]));
+        let mut tips = vec![tip(geo.status(), "What the module is doing. Until the stems are ready the audio passes unchanged")];
+        if self.header().is_some() {
+            tips.push(tip(first_run::header_button(geo.header()), "The model that splits the song. Click to take another one"));
+        }
+        if self.screen().is_none() {
+            tips.push(tip(geo.selector(), "Pick a band, a section or a page of the selected tool"));
+            tips.extend(geo.strips().iter().zip(["Vocals", "Drums", "Bass", "Other"]).map(|(strip, name)| tip(*strip, name)));
         }
         tips
     }
@@ -1331,78 +1327,98 @@ mod tests {
         assert!(!status(0, stem_master::KEPT_ON_DISK).1);
     }
 
-    /// The first-run screen: while there is no model it covers the stems and their controls go
-    /// (the shell builds them again); its buttons are the user's, Install from file asks for the
-    /// file chooser. The opening check of an installed model and an installed model show nothing.
+    /// What the page is shown of the models: all three in `state`, `used` in use.
+    fn models(state: ModelState, used: Option<usize>) -> Shown {
+        let facts = first_run::Facts { size: 1, address: "https://models.invalid/m.onnx".into(), host: "models.invalid".into(), folder: "/models".into(), can_download: true, started: None, accepted: true, picked: false };
+        Shown { models: vec![crate::model_screen::Look { state, facts }; 3], used, open: false, page: None, session: false }
+    }
+
+    /// The models' screen: while there is no model it covers the stems and their controls go (the
+    /// shell builds them again), on the low page the tool's too; its buttons are the user's,
+    /// Install from file asks for the file chooser. An opening check and a model in use leave the
+    /// page as it is, with the way back to the choice in its header.
     #[test]
-    fn without_a_model_the_first_run_screen_covers_the_stems() {
-        use crate::model_screen::Shown;
-        use super::super::first_run::{self, Facts, State};
+    fn without_a_model_the_models_screen_covers_the_page() {
+        use crate::model_screen::{tests as models_tests, ModelScreen};
+        let _env = models_tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = models_tests::folder("page");
+        let installers = ModelScreen::default();
+        models_tests::settled(&installers);
         let values: Vec<f32> = INFO.params.iter().map(|p| p.default).collect();
-        let cx = test_ctx(&values);
         let hist = std::collections::VecDeque::new();
-        let mut page = Stems::default();
-        let plain = page.cells(&cx).len();
-        let facts = Facts { address: "https://models.invalid/m.onnx".into(), host: "models.invalid".into(), folder: "/models".into(), can_download: true, started: None, accepted: false };
-        let tick = |page: &mut Stems, state: State| {
-            let shown = Shown { state, facts: facts.clone() };
-            let live = Live { view: &[], gr: 0.0, gr_hist: &hist, hist_rate: 30.0, audio: None, key: (false, -120.0), latency: 0, sample_rate: 48_000.0, dt: 1.0 / 30.0, storage: None, model: Some(&shown) };
-            page.tick(&cx, &live);
-            page.wants_rebuild()
-        };
-        assert!(!tick(&mut page, State::Checking), "the opening check shows nothing");
-        assert_eq!(page.cells(&cx).len(), plain);
-        assert!(tick(&mut page, State::NoModel), "the screen comes: the controls are built again");
-        assert_eq!(page.cells(&cx).len(), plain - 12, "the stems' level, solo and mute go under the screen");
-        let r = page.geo(&cx).screen();
-        let buttons = first_run::buttons(State::NoModel, &facts);
-        let at = buttons.iter().position(|b| b.1 == first_run::Action::InstallFromFile).unwrap();
-        let b = first_run::layout(r, buttons.len()).buttons[at];
         let host = openplugin::core::EditorHost::detached();
-        let (mut vals, mut touched, mut want_folder, mut want_file) = (values.clone(), Vec::new(), false, false);
-        let mut io = Io { host: &host, mods: openplugin::core::editor::Modifiers::NONE, values: &mut vals, touched: &mut touched, storage: None, want_folder: &mut want_folder, model: None, want_file: &mut want_file };
-        page.pointer(Pointer::Down { x: b.0 + 5.0, y: b.1 + 5.0, clicks: 1 }, &cx, &mut io);
-        assert!(want_file, "Install from file asks for the file chooser");
-        assert!(tick(&mut page, State::Installed), "installed: the screen goes");
-        assert_eq!(page.cells(&cx).len(), plain);
-        assert!(!tick(&mut page, State::InPlace), "in place: the stems stay");
-        assert_eq!(page.cells(&cx).len(), plain);
-        let note = page.geo(&cx).note();
-        let b = first_run::note_buttons(note, 1)[0];
-        let mut want_file = false;
-        let mut io = Io { host: &host, mods: openplugin::core::editor::Modifiers::NONE, values: &mut vals, touched: &mut touched, storage: None, want_folder: &mut want_folder, model: None, want_file: &mut want_file };
-        page.pointer(Pointer::Down { x: b.0 + 5.0, y: b.1 + 5.0, clicks: 1 }, &cx, &mut io);
-        assert!(want_file, "the note's Install from file asks for the file chooser");
-        assert!(page.paint_rects(&cx).contains(&note), "the note is repainted");
+        for tall in [false, true] {
+            let cx = Ctx { zones: crate::ui::page::Zones::new(tall), ..test_ctx(&values) };
+            let mut page = Stems::default();
+            let tick = |page: &mut Stems, shown: &Shown| {
+                let live = Live { view: &[], gr: 0.0, gr_hist: &hist, hist_rate: 30.0, audio: None, key: (false, -120.0), latency: 0, sample_rate: 48_000.0, dt: 1.0 / 30.0, storage: None, model: Some(shown) };
+                page.tick(&cx, &live);
+                page.wants_rebuild()
+            };
+            // Whether the click asked for the file chooser.
+            let click = |page: &mut Stems, r: R| {
+                let (mut vals, mut touched, mut want_folder, mut want_file) = (values.clone(), Vec::new(), false, false);
+                let mut io = Io { host: &host, mods: openplugin::core::editor::Modifiers::NONE, values: &mut vals, touched: &mut touched, storage: None, want_folder: &mut want_folder, model: Some(&installers), want_file: &mut want_file };
+                page.pointer(Pointer::Down { x: r.0 + 5.0, y: r.1 + 5.0, clicks: 1 }, &cx, &mut io);
+                want_file
+            };
+            let asked = |open: bool| {
+                models_tests::wait(&installers, Some(0), "the screen follows the click", |shown| shown.open == open);
+            };
+            let (plain, tool) = (page.cells(&cx).len(), page.control_cells(&cx).len());
+            assert!(!tick(&mut page, &models(ModelState::Checking, None)), "the opening check shows nothing");
+            assert_eq!(page.cells(&cx).len(), plain);
+            assert!(tick(&mut page, &models(ModelState::NoModel, None)), "the screen comes: the controls are built again");
+            assert_eq!(page.cells(&cx).len(), if tall { tool } else { 0 }, "the stems' level, solo and mute go under the screen");
+            let screen = page.geo(&cx).screen();
+            assert!(page.paint_rects(&cx).contains(&screen), "the screen is repainted");
+            assert!(!click(&mut page, first_run::cards(screen, 3)[1].1));
+            asked(true);
+            let mut open = models(ModelState::NoModel, None);
+            (open.open, open.page) = (true, Some(1));
+            tick(&mut page, &open);
+            let buttons = first_run::buttons(ModelState::NoModel, &open.models[1].facts);
+            let at = buttons.iter().position(|b| b.1 == Action::InstallFromFile).unwrap();
+            assert!(click(&mut page, first_run::layout(screen, buttons.len()).buttons[at]), "Install from file asks for the file chooser");
+            assert!(tick(&mut page, &models(ModelState::Installed, Some(1))), "installed: the screen goes");
+            assert_eq!(page.cells(&cx).len(), plain);
+            assert!(!tick(&mut page, &models(ModelState::InPlace, Some(1))), "in place: the stems stay");
+            installers.clicked(Hit::Close, None);
+            asked(false);
+            let header = page.geo(&cx).header();
+            assert!(page.paint_rects(&cx).contains(&header), "the model in use is repainted");
+            assert!(!click(&mut page, first_run::header_button(header)));
+            asked(true);
+            installers.clicked(Hit::Close, None);
+        }
+        drop(installers);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The installed model fails in the module (damaged or removed since): the installer is asked
     /// to check it once, so the screen can say so and offer to install it again.
     #[test]
     fn a_model_the_module_cannot_use_is_checked_again_once() {
-        use crate::model_screen::Shown;
-        use super::super::first_run::{Facts, State};
         let values: Vec<f32> = INFO.params.iter().map(|p| p.default).collect();
         let cx = test_ctx(&values);
         let hist = std::collections::VecDeque::new();
         let mut page = Stems::default();
-        let facts = Facts { address: "https://models.invalid/m.onnx".into(), host: "models.invalid".into(), folder: "/models".into(), can_download: true, started: None, accepted: true };
         let mut view = vec![0.0; stem_master::VIEW_LEN];
-        let mut tick = |page: &mut Stems, state: State, error: u32| {
+        let mut tick = |page: &mut Stems, state: ModelState, error: u32| {
             view[VIEW_STATE] = (if error == 0 { STATE_READY } else { STATE_ERROR }) as f32;
             view[VIEW_ERROR] = error as f32;
-            let shown = Shown { state, facts: facts.clone() };
+            let shown = models(state, Some(0));
             let live = Live { view: &view, gr: 0.0, gr_hist: &hist, hist_rate: 30.0, audio: None, key: (false, -120.0), latency: 0, sample_rate: 48_000.0, dt: 1.0 / 30.0, storage: None, model: Some(&shown) };
             page.tick(&cx, &live);
             page.wants_model_check()
         };
-        assert!(!tick(&mut page, State::Installed, 0));
-        assert!(!tick(&mut page, State::Installed, ERROR_NO_MODEL), "not yet found is not a failure");
-        assert!(tick(&mut page, State::Installed, ERROR_MODEL_UNUSABLE), "the installed model fails: checked again");
-        assert!(!tick(&mut page, State::Installed, ERROR_MODEL_UNUSABLE), "once for the failure");
-        assert!(!tick(&mut page, State::InPlace, ERROR_MODEL_UNUSABLE), "not an installed model");
-        assert!(!tick(&mut page, State::Installed, 0));
-        assert!(tick(&mut page, State::Installed, ERROR_MODEL_UNUSABLE), "a new failure: checked again");
+        assert!(!tick(&mut page, ModelState::Installed, 0));
+        assert!(!tick(&mut page, ModelState::Installed, ERROR_NO_MODEL), "not yet found is not a failure");
+        assert!(tick(&mut page, ModelState::Installed, ERROR_MODEL_UNUSABLE), "the installed model fails: checked again");
+        assert!(!tick(&mut page, ModelState::Installed, ERROR_MODEL_UNUSABLE), "once for the failure");
+        assert!(!tick(&mut page, ModelState::InPlace, ERROR_MODEL_UNUSABLE), "not an installed model");
+        assert!(!tick(&mut page, ModelState::Installed, 0));
+        assert!(tick(&mut page, ModelState::Installed, ERROR_MODEL_UNUSABLE), "a new failure: checked again");
     }
 
     fn test_ctx(values: &[f32]) -> Ctx<'_> {

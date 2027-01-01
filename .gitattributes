@@ -1,0 +1,2 @@
+# Never text: Windows checkouts would change their line endings, and the Demucs graph has no zero byte early on to give it away.
+*.onnx binary

@@ -1,21 +1,22 @@
 //! Offline stem separation: a stereo mix in, time-aligned stems out that sum back to the mix.
 //!
-//! Spleeter uses ratio masks at the source rate. HTDemucs runs at 44.1 kHz and
-//! uses centred resampling around its waveform separator. Its residual goes
+//! Spleeter uses ratio masks at the source rate. HTDemucs and SCNet run at 44.1 kHz with
+//! centred resampling around them, and give each stem's own sound. What they leave over goes
 //! to the other stem so the aligned outputs sum to the original mix.
-//! Both paths process overlapping segments and bound the network work in flight.
+//! All of them process overlapping segments and bound the network work in flight.
 //! Nothing here is meant for the audio thread: run [`Job::start`] and poll it.
 
 use realfft::{num_complex::Complex32, RealFftPlanner};
 use rubato::{sinc_interpolator::{ScalarInterpolator, SincInterpolator}, WindowFunction};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::io::Read;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
-use tract_onnx::prelude::*;
+use tract_onnx::{data_resolver::ModelDataResolver, pb::ModelProto, prelude::*, Onnx};
+
+mod lstm;
 
 /// Frames shared by two neighbouring segments; the masks are crossfaded across them.
 pub const OVERLAP: usize = 64;
@@ -23,14 +24,13 @@ pub const OVERLAP: usize = 64;
 const MODEL_RATE: f64 = 44_100.0;
 const MODEL_HOP: f64 = 1024.0;
 const EPS: f32 = 1e-10;
-/// Segments analysed at once; each costs about 110 MB of network activations.
+/// Segments analysed at once; each costs about 110 MB of network activations with Spleeter, 120 MB
+/// with SCNet and 340 MB with HTDemucs.
 const MAX_WORKERS: usize = 4;
-const DEMUCS_NFFT: usize = 4096;
-const DEMUCS_HOP: usize = 1024;
-const DEMUCS_BINS: usize = DEMUCS_NFFT / 2;
-const DEMUCS_OVERLAP: f64 = 0.25;
-/// At most 2 htdemucs segments in flight (attention activations take ~1 GB per segment).
-const MAX_DEMUCS_WORKERS: usize = 2;
+/// The transform HTDemucs and SCNet were both trained on, and how far their segments overlap.
+const NFFT: usize = 4096;
+const HOP: usize = 1024;
+const SEGMENT_OVERLAP: f64 = 0.25;
 
 /// One analysis thread's buffers.
 struct Work {
@@ -69,11 +69,30 @@ enum ModelKind {
         t: usize,
         f: usize,
     },
-    HtDemucs {
+    Segments {
+        net: Net,
         length: usize,
         frames: usize,
         other_stem: usize,
     },
+}
+
+/// The networks that give each stem's own sound, a segment at a time.
+#[derive(Clone, Copy, PartialEq)]
+enum Net {
+    /// Gets the audio and its spectrum without the Nyquist bin, and gives both for each stem.
+    HtDemucs,
+    /// Gets the spectrum and gives one for each stem.
+    Scnet,
+}
+
+impl Net {
+    fn bins(self) -> usize {
+        match self {
+            Net::HtDemucs => NFFT / 2,
+            Net::Scnet => NFFT / 2 + 1,
+        }
+    }
 }
 
 pub struct Model {
@@ -83,50 +102,66 @@ pub struct Model {
 }
 
 impl Model {
+    /// A model file: a graph with its weights inside or in the file beside it that it names, or
+    /// the publisher's htdemucs file (its graph is part of this crate).
     pub fn load(path: &Path) -> Result<Self, Error> {
-        let path = path.to_owned();
-        // A malformed protobuf should come back as an error; the guard covers a parser that panics instead.
-        std::panic::catch_unwind(move || Self::load_inner(&path, None))
+        let bytes = std::fs::read(path).map_err(|e| Error::Model(format!("{}: {e}", path.display())))?;
+        Self::guarded(path, bytes, |name| {
+            std::fs::read(path.with_file_name(name)).map_err(|_| Error::Model(format!("missing weights file {name} next to {}", path.display())))
+        })
+    }
+
+    /// The same from a file's bytes that were checked (by size and SHA-256) as they were read: what
+    /// was checked is what is loaded. A graph with its weights in another file is refused, since
+    /// those would not be what was checked.
+    pub fn load_bytes(bytes: Vec<u8>) -> Result<Self, Error> {
+        Self::guarded(Path::new("the stem model"), bytes, |_| Err(Error::Model("the stem model: its weights are in another file".into())))
+    }
+
+    /// A malformed protobuf should come back as an error; the guard covers a parser that panics instead.
+    fn guarded(path: &Path, bytes: Vec<u8>, beside: impl FnOnce(&str) -> Result<Vec<u8>, Error>) -> Result<Self, Error> {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Self::load_inner(path, bytes, beside)))
             .unwrap_or_else(|_| Err(Error::Model("the model file could not be parsed".into())))
     }
 
-    /// A model from bytes that were checked (by size and SHA-256) as they were read: what was
-    /// checked is what is loaded. One file: a graph with its weights in another file is refused,
-    /// since those would not be what was checked.
-    pub fn load_bytes(bytes: &[u8]) -> Result<Self, Error> {
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Self::load_inner(Path::new("the stem model"), Some(bytes))))
-            .unwrap_or_else(|_| Err(Error::Model("the model file could not be parsed".into())))
-    }
-
-    fn load_inner(path: &Path, bytes: Option<&[u8]>) -> Result<Self, Error> {
+    fn load_inner(path: &Path, bytes: Vec<u8>, beside: impl FnOnce(&str) -> Result<Vec<u8>, Error>) -> Result<Self, Error> {
         let bad = |e: TractError| Error::Model(format!("{}: {e}", path.display()));
-        if bytes.is_none() && !path.is_file() {
-            return Err(Error::Model(format!("{}: no such file", path.display())));
-        }
-        let onnx = tract_onnx::onnx();
-        let proto = match bytes {
-            Some(bytes) => onnx.proto_model_for_read(&mut &bytes[..]),
-            None => onnx.proto_model_for_path(path),
-        }
-        .map_err(bad)?;
+        // The publisher's file is a ZIP archive, and the only one that goes with this graph.
+        let (bytes, publishers) = if bytes.starts_with(b"PK\x03\x04") { (HTDEMUCS.to_vec(), Some(bytes)) } else { (bytes, None) };
+        let mut onnx = tract_onnx::onnx();
+        onnx.op_register.insert("LSTM", lstm::build);
+        let proto = onnx.proto_model_for_read(&mut &bytes[..]).map_err(bad)?;
+        drop(bytes);
         let meta: HashMap<&str, &str> = proto.metadata_props.iter().map(|p| (p.key.as_str(), p.value.as_str())).collect();
-        match bytes {
-            None => verify_external_weights(path, &proto, &meta)?,
-            Some(_) if has_external_weights(&proto, &meta) => {
-                return Err(Error::Model(format!("{}: its weights are in another file", path.display())));
-            }
-            Some(_) => {}
+        let external = has_external_weights(&proto, &meta);
+        if external {
+            let name = weights_file(path, &meta)?;
+            let weights = match publishers {
+                Some(weights) => weights,
+                None => beside(name)?,
+            };
+            check_external_weights(name, &weights, &proto, &meta)?;
+            onnx.provider = Arc::new(CheckedWeights(weights));
         }
-        let model = match bytes {
-            Some(bytes) => onnx.model_for_read(&mut &bytes[..]),
-            None => onnx.model_for_path(path),
-        }
-        .map_err(bad)?
-        .into_optimized()
-        .map_err(bad)?;
+        let model = parse(&onnx, &proto, external).and_then(|model| model.into_optimized()).map_err(bad)?;
         let shape = |fact: &TypedFact| fact.shape.as_concrete().map(|s| s.to_vec());
         let n_inputs = model.input_outlets().map_err(bad)?.len();
         let (kind, names) = match n_inputs {
+            1 if model.input_fact(0).is_ok_and(|fact| fact.rank() == 4 && fact.shape[2] == Net::Scnet.bins().to_dim()) => {
+                let input = model.input_fact(0).ok().and_then(shape);
+                let frames = match input.as_deref() {
+                    // An even number of frames, as its network needs: then its own padding is one hop.
+                    Some(&[1, 4, _, t]) if t >= 6 && t % 2 == 0 => t,
+                    _ => return Err(Error::Model(format!("{}: SCNet's input must be [1, 4, {}, T], T even, got {input:?}", path.display(), Net::Scnet.bins()))),
+                };
+                let output = model.output_fact(0).ok().and_then(shape);
+                let n_stems = match output.as_deref() {
+                    Some(&[1, s, 4, bins, t]) if s >= 2 && bins == Net::Scnet.bins() && t == frames && model.output_outlets().map_err(bad)?.len() == 1 => s,
+                    _ => return Err(Error::Model(format!("{}: SCNet's output must be [1, S, 4, {}, {frames}], got {output:?}", path.display(), Net::Scnet.bins()))),
+                };
+                let (names, other_stem) = stem_names(path, &meta, n_stems)?;
+                (ModelKind::Segments { net: Net::Scnet, length: (frames - 2) * HOP, frames, other_stem }, names)
+            }
             1 => {
                 let input = model.input_fact(0).ok().and_then(shape);
                 let (t, f) = match input.as_deref() {
@@ -151,11 +186,12 @@ impl Model {
                 let in0 = model.input_fact(0).ok().and_then(shape);
                 let in1 = model.input_fact(1).ok().and_then(shape);
                 let (length, frames) = match (in0.as_deref(), in1.as_deref()) {
-                    (Some(&[1, 2, l]), Some(&[1, 4, DEMUCS_BINS, t])) if l >= DEMUCS_NFFT && t == l.div_ceil(DEMUCS_HOP) => (l, t),
+                    (Some(&[1, 2, l]), Some(&[1, 4, bins, t])) if bins == Net::HtDemucs.bins() && l >= NFFT && t == l.div_ceil(HOP) => (l, t),
                     _ => {
                         return Err(Error::Model(format!(
-                            "{}: htdemucs inputs must be [1, 2, L] and [1, 4, {DEMUCS_BINS}, ceil(L/{DEMUCS_HOP})], got {in0:?} and {in1:?}",
-                            path.display()
+                            "{}: htdemucs inputs must be [1, 2, L] and [1, 4, {}, ceil(L/{HOP})], got {in0:?} and {in1:?}",
+                            path.display(),
+                            Net::HtDemucs.bins()
                         )));
                     }
                 };
@@ -165,27 +201,17 @@ impl Model {
                 let out0 = model.output_fact(0).ok().and_then(shape);
                 let out1 = model.output_fact(1).ok().and_then(shape);
                 let n_stems = match (out0.as_deref(), out1.as_deref()) {
-                    (Some(&[1, s0, 4, DEMUCS_BINS, t]), Some(&[1, s1, 2, l])) if s0 >= 2 && s0 == s1 && t == frames && l == length => s0,
+                    (Some(&[1, s0, 4, bins, t]), Some(&[1, s1, 2, l])) if s0 >= 2 && s0 == s1 && bins == Net::HtDemucs.bins() && t == frames && l == length => s0,
                     _ => {
                         return Err(Error::Model(format!(
-                            "{}: htdemucs outputs must be [1, S, 4, {DEMUCS_BINS}, {frames}] and [1, S, 2, {length}], got {out0:?} and {out1:?}",
-                            path.display()
+                            "{}: htdemucs outputs must be [1, S, 4, {}, {frames}] and [1, S, 2, {length}], got {out0:?} and {out1:?}",
+                            path.display(),
+                            Net::HtDemucs.bins()
                         )));
                     }
                 };
-                let names: Vec<String> = match meta.get("stems") {
-                    Some(csv) => {
-                        let parsed: Vec<String> = csv.split(',').map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect();
-                        if parsed.len() != n_stems {
-                            return Err(Error::Model(format!("{}: metadata stems count {} != {n_stems}", path.display(), parsed.len())));
-                        }
-                        parsed
-                    }
-                    None if n_stems == 4 => ["drums", "bass", "other", "vocals"].into_iter().map(String::from).collect(),
-                    None => (0..n_stems).map(|i| format!("stem{i}")).collect(),
-                };
-                let other_stem = names.iter().position(|n| n == "other").unwrap_or(n_stems - 1);
-                (ModelKind::HtDemucs { length, frames, other_stem }, names)
+                let (names, other_stem) = stem_names(path, &meta, n_stems)?;
+                (ModelKind::Segments { net: Net::HtDemucs, length, frames, other_stem }, names)
             }
             _ => return Err(Error::Model(format!("{}: expected 1 or 2 model inputs, got {n_inputs}", path.display()))),
         };
@@ -224,8 +250,8 @@ pub fn separate(
     }
     match model.kind {
         ModelKind::Mask { t, f } => separate_mask(model, (t, f), left, right, sample_rate, progress, cancel),
-        ModelKind::HtDemucs { length, frames, other_stem } => {
-            separate_htdemucs(model, (length, frames, other_stem), left, right, sample_rate, progress, cancel)
+        ModelKind::Segments { net, length, frames, other_stem } => {
+            separate_segments(model, &Stft::new(net, length, frames), other_stem, left, right, sample_rate, progress, cancel)
         }
     }
 }
@@ -310,7 +336,7 @@ fn separate_mask(
     };
 
     let mut audio: Vec<[Vec<f32>; 2]> = (0..n_stems).map(|_| [vec![0.0; n], vec![0.0; n]]).collect();
-    let workers = workers(MAX_WORKERS, segments);
+    let workers = workers(segments);
     let mut work: Vec<Work> = (0..workers)
         .map(|_| Work {
             mix: vec![0.0; t * f * 2],
@@ -376,10 +402,10 @@ fn separate_mask(
     Ok(Stems { names: model.names.clone(), audio })
 }
 
-/// Segments analysed at once: one per core, at most `max`.
-// shortcut: STEMS_WORKERS overrides `max` for measurements; make it a `Job` option when the plugin has to bound memory.
-fn workers(max: usize, segments: usize) -> usize {
-    let max = std::env::var("STEMS_WORKERS").ok().and_then(|v| v.parse().ok()).unwrap_or(max);
+/// Segments analysed at once: one per core, at most `MAX_WORKERS`.
+// shortcut: STEMS_WORKERS overrides `MAX_WORKERS` for measurements; make it a `Job` option when the plugin has to bound memory.
+fn workers(segments: usize) -> usize {
+    let max = std::env::var("STEMS_WORKERS").ok().and_then(|v| v.parse().ok()).unwrap_or(MAX_WORKERS);
     std::thread::available_parallelism().map_or(1, |p| p.get()).min(max).min(segments).max(1)
 }
 
@@ -438,27 +464,26 @@ fn is_hex(s: &str, min_len: usize, max_len: usize) -> bool {
     (min_len..=max_len).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// Its graph, made by `tools/make-torch-model.sh`: the network without weights, each of them a
+/// range of bytes in the publisher's file.
+const HTDEMUCS: &[u8] = include_bytes!("../models/htdemucs.onnx");
+
 /// The graph keeps weights in another file.
-fn has_external_weights(proto: &tract_onnx::pb::ModelProto, meta: &HashMap<&str, &str>) -> bool {
+fn has_external_weights(proto: &ModelProto, meta: &HashMap<&str, &str>) -> bool {
     let ext_loc = Some(tract_onnx::pb::tensor_proto::DataLocation::External as i32);
     meta.contains_key("weights_file") || proto.graph.as_ref().is_some_and(|g| g.initializer.iter().any(|t| t.data_location == ext_loc || !t.external_data.is_empty()))
 }
 
-/// Checks external weight files declared in `metadata_props` before tract resolves external data.
-fn verify_external_weights(
-    model_path: &Path,
-    proto: &tract_onnx::pb::ModelProto,
-    meta: &HashMap<&str, &str>,
-) -> Result<(), Error> {
-    let ext_loc = Some(tract_onnx::pb::tensor_proto::DataLocation::External as i32);
-    if !has_external_weights(proto, meta) {
-        return Ok(());
-    }
-    let wf = meta
-        .get("weights_file")
+/// The file beside a graph that holds its weights: a plain file name.
+fn weights_file<'a>(path: &Path, meta: &HashMap<&str, &'a str>) -> Result<&'a str, Error> {
+    meta.get("weights_file")
         .copied()
         .filter(|s| !s.is_empty() && !s.contains('/') && !s.contains('\\') && Path::new(s).file_name().and_then(|n| n.to_str()) == Some(*s))
-        .ok_or_else(|| Error::Model(format!("{}: external weights graph is missing valid weights_file metadata", model_path.display())))?;
+        .ok_or_else(|| Error::Model(format!("{}: external weights graph is missing valid weights_file metadata", path.display())))
+}
+
+/// Checks weights from another file, as the graph's `metadata_props` declare them, before tract reads them.
+fn check_external_weights(wf: &str, weights: &[u8], proto: &ModelProto, meta: &HashMap<&str, &str>) -> Result<(), Error> {
     let expected_size: u64 = meta
         .get("weights_size")
         .and_then(|s| s.parse().ok())
@@ -481,6 +506,7 @@ fn verify_external_weights(
         return Err(Error::Model(format!("{wf}: graph must specify weights_sha256 or weights_prefix")));
     }
 
+    let ext_loc = Some(tract_onnx::pb::tensor_proto::DataLocation::External as i32);
     if let Some(g) = &proto.graph {
         for init in g.initializer.iter().filter(|t| t.data_location == ext_loc || !t.external_data.is_empty()) {
             let kv: HashMap<&str, &str> = init.external_data.iter().map(|e| (e.key.as_str(), e.value.as_str())).collect();
@@ -496,43 +522,55 @@ fn verify_external_weights(
         }
     }
 
-    let weights_path = model_path.parent().unwrap_or_else(|| Path::new(".")).join(wf);
-    let mut file = std::fs::File::open(&weights_path)
-        .map_err(|_| Error::Model(format!("missing weights file {wf} next to {}", model_path.display())))?;
-    let actual_size = file
-        .metadata()
-        .map_err(|e| Error::Model(format!("{wf}: {e}")))?
-        .len();
-    if actual_size != expected_size {
-        return Err(Error::Model(format!("{wf}: expected {expected_size} bytes, got {actual_size}")));
+    if weights.len() as u64 != expected_size {
+        return Err(Error::Model(format!("{wf}: expected {expected_size} bytes, got {}", weights.len())));
     }
-
-    let mut hasher = Sha256::new();
-    let mut buf = [0u8; 65_536];
-    loop {
-        let n = file.read(&mut buf).map_err(|e| Error::Model(format!("{wf}: {e}")))?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
+    let got_hex: String = Sha256::digest(weights).iter().map(|b| format!("{b:02x}")).collect();
+    if want_sha.is_some_and(|h| !got_hex.eq_ignore_ascii_case(h)) {
+        return Err(Error::Model(format!("{wf}: SHA-256 mismatch")));
     }
-    let digest = hasher.finalize();
-    let mut got_hex = String::with_capacity(64);
-    for b in digest {
-        use std::fmt::Write;
-        let _ = write!(got_hex, "{b:02x}");
-    }
-    if let Some(h) = want_sha {
-        if !got_hex.eq_ignore_ascii_case(h) {
-            return Err(Error::Model(format!("{wf}: SHA-256 mismatch")));
-        }
-    }
-    if let Some(p) = want_prefix {
-        if !got_hex[..p.len()].eq_ignore_ascii_case(p) {
-            return Err(Error::Model(format!("{wf}: SHA-256 prefix mismatch")));
-        }
+    if want_prefix.is_some_and(|p| !got_hex[..p.len()].eq_ignore_ascii_case(p)) {
+        return Err(Error::Model(format!("{wf}: SHA-256 prefix mismatch")));
     }
     Ok(())
+}
+
+/// Weights from another file once they are checked: tract reads these very bytes, no file.
+struct CheckedWeights(Vec<u8>);
+
+impl ModelDataResolver for CheckedWeights {
+    fn read_bytes_from_path(&self, _: &mut Vec<u8>, path: &Path, _: usize, _: Option<usize>) -> TractResult<()> {
+        Err(TractError::msg(format!("{} was not checked", path.display())))
+    }
+
+    fn read_external(&self, buf: &mut Vec<u8>, _: &str, location: &str, offset: usize, length: Option<usize>) -> TractResult<()> {
+        let range = self.0.get(offset..).and_then(|rest| rest.get(..length.unwrap_or(rest.len())));
+        buf.extend_from_slice(range.ok_or_else(|| TractError::msg(format!("{location}: a range outside the file")))?);
+        Ok(())
+    }
+}
+
+/// The network of a decoded graph; weights from another file come from `onnx.provider`.
+fn parse(onnx: &Onnx, proto: &ModelProto, external: bool) -> TractResult<InferenceModel> {
+    let parsed = onnx.parse(proto, external.then_some(""))?;
+    match parsed.unresolved_inputs.first() {
+        Some(name) => Err(TractError::msg(format!("nothing gives {name}"))),
+        None => Ok(parsed.model),
+    }
+}
+
+/// The stems in the order of the network's output, and which of them gets what is left over.
+fn stem_names(path: &Path, meta: &HashMap<&str, &str>, n_stems: usize) -> Result<(Vec<String>, usize), Error> {
+    let names: Vec<String> = match meta.get("stems") {
+        Some(csv) => csv.split(',').map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect(),
+        None if n_stems == 4 => ["drums", "bass", "other", "vocals"].into_iter().map(String::from).collect(),
+        None => (0..n_stems).map(|i| format!("stem{i}")).collect(),
+    };
+    if names.len() != n_stems {
+        return Err(Error::Model(format!("{}: metadata stems count {} != {n_stems}", path.display(), names.len())));
+    }
+    let other = names.iter().position(|n| n == "other").unwrap_or(n_stems - 1);
+    Ok((names, other))
 }
 
 /// Exact port of `demucs/hdemucs.py::pad1d(..., mode="reflect")`.
@@ -561,11 +599,17 @@ fn reflect_pad(x: &[f32], mut pad_left: usize, mut pad_right: usize) -> Vec<f32>
     out
 }
 
-/// Demucs CaC STFT / iSTFT (`demucs/htdemucs.py` `_spec`, `_magnitude`, `_mask`, `_ispec`).
-struct DemucsStft {
+/// The transforms around a network that gives each stem's own sound, to and from `[L.re, L.im, R.re, R.im]`:
+/// HTDemucs' (`demucs/htdemucs.py` `_spec`, `_magnitude`, `_mask`, `_ispec`) and SCNet's
+/// (`scnet/SCNet.py`, `torch.stft` and `torch.istft` without a window function).
+struct Stft {
+    net: Net,
     length: usize,
     frames: usize,
+    bins: usize,
+    /// HTDemucs pads the audio once more and leaves the outer frames out.
     pad: usize,
+    skip: usize,
     full_len: usize,
     window: Vec<f32>,
     win_sq: Vec<f32>,
@@ -573,7 +617,7 @@ struct DemucsStft {
     inv: Arc<dyn realfft::ComplexToReal<f32>>,
 }
 
-struct DemucsWork {
+struct StftWork {
     time: Vec<f32>,
     bins: Vec<Complex32>,
     fscratch: Vec<Complex32>,
@@ -581,11 +625,11 @@ struct DemucsWork {
     ola: Vec<f32>,
 }
 
-struct DemucsSegWork {
+struct SegmentWork {
     mix_in: Vec<f32>,
     spec_in: Vec<f32>,
     seg_out: Vec<[Vec<f32>; 2]>,
-    stft: DemucsWork,
+    stft: StftWork,
 }
 
 fn aligned_interpolator(taps: usize, phases: usize, cutoff: f32) -> Box<dyn SincInterpolator<f32>> {
@@ -642,9 +686,11 @@ fn resample_channels(
     Ok(out)
 }
 
-fn separate_htdemucs(
+#[allow(clippy::too_many_arguments)]
+fn separate_segments(
     model: &Model,
-    (length, frames, other_stem): (usize, usize, usize),
+    stft: &Stft,
+    other_stem: usize,
     left: &[f32],
     right: &[f32],
     sample_rate: f64,
@@ -656,11 +702,11 @@ fn separate_htdemucs(
     }
     let n = left.len();
     let mut audio = if sample_rate == MODEL_RATE {
-        run_htdemucs_44k(model, (length, frames), left, right, progress, cancel)?
+        run_segments_44k(model, stft, left, right, progress, cancel)?
     } else {
         let len_44k = ((n as f64 * MODEL_RATE / sample_rate).round() as usize).max(1);
         let down = resample_channels(&[left, right], MODEL_RATE / sample_rate, len_44k, cancel)?;
-        let stems_44k = run_htdemucs_44k(model, (length, frames), &down[0], &down[1], progress, cancel)?;
+        let stems_44k = run_segments_44k(model, stft, &down[0], &down[1], progress, cancel)?;
         let flat_refs: Vec<&[f32]> = stems_44k.iter().flat_map(|[l, r]| [l.as_slice(), r.as_slice()]).collect();
         let up = resample_channels(&flat_refs, sample_rate / MODEL_RATE, n, cancel)?;
         let mut channels = up.into_iter();
@@ -679,11 +725,11 @@ fn separate_htdemucs(
     Ok(Stems { names: model.names.clone(), audio })
 }
 
-/// Runs HTDemucs at 44.1 kHz with mono mean/std normalisation and 25 %-overlap triangular crossfade
-/// (`demucs/separate.py` and `demucs/apply.py` with `shifts=0`).
-fn run_htdemucs_44k(
+/// Runs HTDemucs or SCNet at 44.1 kHz with mono mean/std normalisation and 25 %-overlap triangular
+/// crossfade (`demucs/separate.py` and `demucs/apply.py` with `shifts=0`; SCNet's inference is the same).
+fn run_segments_44k(
     model: &Model,
-    (length, frames): (usize, usize),
+    stft: &Stft,
     left: &[f32],
     right: &[f32],
     progress: &dyn Fn(f32),
@@ -691,6 +737,7 @@ fn run_htdemucs_44k(
 ) -> Result<Vec<[Vec<f32>; 2]>, Error> {
     let n = left.len();
     let n_stems = model.names.len();
+    let &Stft { net, length, frames, bins, .. } = stft;
 
     let mut mono_sum = 0.0f64;
     for (&l, &r) in left.iter().zip(right) {
@@ -707,7 +754,7 @@ fn run_htdemucs_44k(
     } else {
         1.0
     };
-    let stride = ((1.0 - DEMUCS_OVERLAP) * length as f64) as usize;
+    let stride = ((1.0 - SEGMENT_OVERLAP) * length as f64) as usize;
     let stride = stride.max(1);
     let segments = n.div_ceil(stride);
 
@@ -724,12 +771,11 @@ fn run_htdemucs_44k(
         *w /= w_max;
     }
 
-    let stft = DemucsStft::new(length);
-    let workers = workers(MAX_DEMUCS_WORKERS, segments);
-    let mut work: Vec<DemucsSegWork> = (0..workers)
-        .map(|_| DemucsSegWork {
+    let workers = workers(segments);
+    let mut work: Vec<SegmentWork> = (0..workers)
+        .map(|_| SegmentWork {
             mix_in: vec![0.0; 2 * length],
-            spec_in: vec![0.0; 4 * DEMUCS_BINS * frames],
+            spec_in: vec![0.0; 4 * bins * frames],
             seg_out: (0..n_stems).map(|_| [vec![0.0; length], vec![0.0; length]]).collect(),
             stft: stft.make_work(),
         })
@@ -737,7 +783,7 @@ fn run_htdemucs_44k(
 
     let mut audio: Vec<[Vec<f32>; 2]> = (0..n_stems).map(|_| [vec![0.0; n], vec![0.0; n]]).collect();
 
-    let analyse = |seg: usize, w: &mut DemucsSegWork| -> Result<(), Error> {
+    let analyse = |seg: usize, w: &mut SegmentWork| -> Result<(), Error> {
         if cancel.load(Ordering::Relaxed) {
             return Err(Error::Cancelled);
         }
@@ -763,21 +809,21 @@ fn run_htdemucs_44k(
         if cancel.load(Ordering::Relaxed) {
             return Err(Error::Cancelled);
         }
-        let t_mix = Tensor::from_shape(&[1, 2, length], &w.mix_in).map_err(|e| Error::Model(e.to_string()))?;
-        let t_spec = Tensor::from_shape(&[1, 4, DEMUCS_BINS, frames], &w.spec_in).map_err(|e| Error::Model(e.to_string()))?;
-        let values = model.plan.run(tvec!(t_mix.into(), t_spec.into())).map_err(|e| Error::Model(e.to_string()))?;
+        let mut inputs = tvec!();
+        if net == Net::HtDemucs {
+            inputs.push(Tensor::from_shape(&[1, 2, length], &w.mix_in).map_err(|e| Error::Model(e.to_string()))?.into());
+        }
+        inputs.push(Tensor::from_shape(&[1, 4, bins, frames], &w.spec_in).map_err(|e| Error::Model(e.to_string()))?.into());
+        let values = model.plan.run(inputs).map_err(|e| Error::Model(e.to_string()))?;
         if cancel.load(Ordering::Relaxed) {
             return Err(Error::Cancelled);
         }
-        let spec_out = values[0]
-            .try_as_plain_ram()
-            .and_then(|v| v.as_slice::<f32>())
+        let outs: Vec<&[f32]> = values
+            .iter()
+            .map(|o| o.try_as_plain_ram().and_then(|v| v.as_slice::<f32>()))
+            .collect::<Result<_, _>>()
             .map_err(|e| Error::Model(e.to_string()))?;
-        let time_out = values[1]
-            .try_as_plain_ram()
-            .and_then(|v| v.as_slice::<f32>())
-            .map_err(|e| Error::Model(e.to_string()))?;
-        stft.ispec_and_sum(spec_out, time_out, n_stems, &mut w.seg_out, &mut w.stft)
+        stft.ispec_and_sum(outs[0], outs.get(1).copied(), n_stems, &mut w.seg_out, &mut w.stft)
     };
 
     for batch in (0..segments).step_by(workers) {
@@ -827,30 +873,30 @@ fn run_htdemucs_44k(
     Ok(audio)
 }
 
-impl DemucsStft {
-    fn new(length: usize) -> Self {
-        let frames = length.div_ceil(DEMUCS_HOP);
-        let pad = (DEMUCS_HOP / 2) * 3;
-        let frames_z = frames + 4;
-        let full_len = DEMUCS_NFFT + (frames_z - 1) * DEMUCS_HOP;
-        let window: Vec<f32> = (0..DEMUCS_NFFT)
-            .map(|i| (0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / DEMUCS_NFFT as f64).cos()) as f32)
-            .collect();
+impl Stft {
+    fn new(net: Net, length: usize, frames: usize) -> Self {
+        let (pad, skip) = if net == Net::HtDemucs { ((HOP / 2) * 3, 2) } else { (0, 0) };
+        let all_frames = frames + 2 * skip;
+        let full_len = NFFT + (all_frames - 1) * HOP;
+        let window: Vec<f32> = match net {
+            Net::HtDemucs => (0..NFFT).map(|i| (0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / NFFT as f64).cos()) as f32).collect(),
+            Net::Scnet => vec![1.0; NFFT],
+        };
         let mut win_sq = vec![0.0f32; full_len];
-        for m in 0..frames_z {
-            let base = m * DEMUCS_HOP;
-            for (dst, &w) in win_sq[base..base + DEMUCS_NFFT].iter_mut().zip(&window) {
+        for m in 0..all_frames {
+            let base = m * HOP;
+            for (dst, &w) in win_sq[base..base + NFFT].iter_mut().zip(&window) {
                 *dst += w * w;
             }
         }
         let mut planner = RealFftPlanner::<f32>::new();
-        let fwd = planner.plan_fft_forward(DEMUCS_NFFT);
-        let inv = planner.plan_fft_inverse(DEMUCS_NFFT);
-        Self { length, frames, pad, full_len, window, win_sq, fwd, inv }
+        let fwd = planner.plan_fft_forward(NFFT);
+        let inv = planner.plan_fft_inverse(NFFT);
+        Self { net, length, frames, bins: net.bins(), pad, skip, full_len, window, win_sq, fwd, inv }
     }
 
-    fn make_work(&self) -> DemucsWork {
-        DemucsWork {
+    fn make_work(&self) -> StftWork {
+        StftWork {
             time: self.fwd.make_input_vec(),
             bins: self.fwd.make_output_vec(),
             fscratch: self.fwd.make_scratch_vec(),
@@ -859,65 +905,71 @@ impl DemucsStft {
         }
     }
 
-    /// Computes CaC input `[1, 4, 2048, frames]` (`[c0.re, c0.im, c1.re, c1.im]`) for stereo `mix` of length `self.length`.
-    fn spec(&self, mix: [&[f32]; 2], out: &mut [f32], w: &mut DemucsWork) -> Result<(), Error> {
-        let norm = 1.0 / (DEMUCS_NFFT as f32).sqrt();
-        let right_pad = self.pad + self.frames * DEMUCS_HOP - self.length;
+    /// The network's input `[1, 4, bins, frames]` (`[c0.re, c0.im, c1.re, c1.im]`) for stereo `mix` of length `self.length`.
+    fn spec(&self, mix: [&[f32]; 2], out: &mut [f32], w: &mut StftWork) -> Result<(), Error> {
+        let norm = 1.0 / (NFFT as f32).sqrt();
         for (c, ch) in mix.into_iter().enumerate() {
-            let p1 = reflect_pad(ch, self.pad, right_pad);
-            let p2 = reflect_pad(&p1, DEMUCS_NFFT / 2, DEMUCS_NFFT / 2);
+            let p1 = match self.net {
+                Net::HtDemucs => reflect_pad(ch, self.pad, self.pad + self.frames * HOP - self.length),
+                Net::Scnet => [ch, &[0.0; HOP]].concat(),
+            };
+            let p2 = reflect_pad(&p1, NFFT / 2, NFFT / 2);
             for t in 0..self.frames {
-                let start = (t + 2) * DEMUCS_HOP;
-                for (dst, (&x, &win)) in w.time.iter_mut().zip(p2[start..start + DEMUCS_NFFT].iter().zip(&self.window)) {
+                let start = (t + self.skip) * HOP;
+                for (dst, (&x, &win)) in w.time.iter_mut().zip(p2[start..start + NFFT].iter().zip(&self.window)) {
                     *dst = x * win;
                 }
                 self.fwd
                     .process_with_scratch(&mut w.time, &mut w.bins, &mut w.fscratch)
                     .map_err(|e| Error::Input(e.to_string()))?;
-                for b in 0..DEMUCS_BINS {
-                    out[((2 * c) * DEMUCS_BINS + b) * self.frames + t] = w.bins[b].re * norm;
-                    out[((2 * c + 1) * DEMUCS_BINS + b) * self.frames + t] = w.bins[b].im * norm;
+                for b in 0..self.bins {
+                    out[((2 * c) * self.bins + b) * self.frames + t] = w.bins[b].re * norm;
+                    out[((2 * c + 1) * self.bins + b) * self.frames + t] = w.bins[b].im * norm;
                 }
             }
         }
         Ok(())
     }
 
-    /// Reconstructs `time_out + _ispec(_mask(spec_out), length)` into `out[stem][channel][0..length]`.
+    /// Each stem's audio `out[stem][channel][0..length]` from its spectrum, plus HTDemucs' waveform branch.
     fn ispec_and_sum(
         &self,
         spec_out: &[f32],
-        time_out: &[f32],
+        time_out: Option<&[f32]>,
         n_stems: usize,
         out: &mut [[Vec<f32>; 2]],
-        w: &mut DemucsWork,
+        w: &mut StftWork,
     ) -> Result<(), Error> {
-        let norm = 1.0 / (DEMUCS_NFFT as f32).sqrt();
-        let crop_start = DEMUCS_NFFT / 2 + self.pad;
+        let norm = 1.0 / (NFFT as f32).sqrt();
+        let crop_start = NFFT / 2 + self.pad;
         for (s, stem_out) in out.iter_mut().enumerate().take(n_stems) {
             for (c, ch_out) in stem_out.iter_mut().enumerate() {
                 w.ola.fill(0.0);
                 for t in 0..self.frames {
-                    for b in 0..DEMUCS_BINS {
-                        let re = spec_out[(((s * 4 + 2 * c) * DEMUCS_BINS + b) * self.frames) + t];
-                        let im = spec_out[(((s * 4 + 2 * c + 1) * DEMUCS_BINS + b) * self.frames) + t];
+                    w.bins[NFFT / 2] = Complex32::new(0.0, 0.0);
+                    for b in 0..self.bins {
+                        let re = spec_out[(((s * 4 + 2 * c) * self.bins + b) * self.frames) + t];
+                        let im = spec_out[(((s * 4 + 2 * c + 1) * self.bins + b) * self.frames) + t];
                         w.bins[b] = Complex32::new(re * norm, im * norm);
                     }
                     // torch.fft.irfft discards DC and Nyquist imaginary components; realfft requires zero.
                     w.bins[0].im = 0.0;
-                    w.bins[DEMUCS_BINS] = Complex32::new(0.0, 0.0);
+                    w.bins[NFFT / 2].im = 0.0;
                     self.inv
                         .process_with_scratch(&mut w.bins, &mut w.time, &mut w.iscratch)
                         .map_err(|e| Error::Input(e.to_string()))?;
-                    let base = (t + 2) * DEMUCS_HOP;
-                    for (dst, (&v, &win)) in w.ola[base..base + DEMUCS_NFFT].iter_mut().zip(w.time.iter().zip(&self.window)) {
+                    let base = (t + self.skip) * HOP;
+                    for (dst, (&v, &win)) in w.ola[base..base + NFFT].iter_mut().zip(w.time.iter().zip(&self.window)) {
                         *dst += v * win;
                     }
                 }
-                let t_base = (s * 2 + c) * self.length;
-                for j in 0..self.length {
-                    let idx = crop_start + j;
-                    ch_out[j] = w.ola[idx] / self.win_sq[idx] + time_out[t_base + j];
+                for (y, (sum, win)) in ch_out.iter_mut().zip(w.ola[crop_start..].iter().zip(&self.win_sq[crop_start..])) {
+                    *y = sum / win;
+                }
+                if let Some(wave) = time_out {
+                    for (y, x) in ch_out.iter_mut().zip(&wave[(s * 2 + c) * self.length..]) {
+                        *y += x;
+                    }
                 }
             }
         }
@@ -928,70 +980,6 @@ impl DemucsStft {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn read_f32(path: &Path) -> Vec<f32> {
-        std::fs::read(path).unwrap().as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect()
-    }
-
-    /// Error energy over reference energy, in dB.
-    fn db(got: &[f32], want: &[f32]) -> f64 {
-        assert_eq!(got.len(), want.len());
-        let (mut err, mut reference) = (0.0f64, 0.0f64);
-        for (g, w) in got.iter().zip(want) {
-            err += (f64::from(*g) - f64::from(*w)).powi(2);
-            reference += f64::from(*w).powi(2);
-        }
-        10.0 * (err / reference).log10()
-    }
-
-    /// One segment of music, stage by stage, against probes recorded from the PyTorch model
-    /// (`build/demucs/export_htdemucs.py`): the forward STFT, the inverse STFT plus the time branch, and the network in tract.
-    fn check_segment_probes(dir: &str) {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(dir);
-        if !dir.join("htdemucs_graph.onnx").is_file() {
-            eprintln!("skipped: {} not found", dir.display());
-            return;
-        }
-        let l = 343_980usize;
-        let mix = read_f32(&dir.join("probe_mix.f32"));
-        let stft = DemucsStft::new(l);
-        let mut work = stft.make_work();
-        let mut got_spec = vec![0.0f32; 4 * DEMUCS_BINS * stft.frames];
-        stft.spec([&mix[..l], &mix[l..]], &mut got_spec, &mut work).unwrap();
-        let spec_db = db(&got_spec, &read_f32(&dir.join("probe_spec.f32")));
-
-        // `_ispec(_mask(spec_out), L) + time_out`, as PyTorch computes it from the same network outputs.
-        let want_spec_out = read_f32(&dir.join("probe_spec_out.f32"));
-        let want_time_out = read_f32(&dir.join("probe_time_out.f32"));
-        let mut stems_buf: Vec<[Vec<f32>; 2]> = (0..4).map(|_| [vec![0.0; l], vec![0.0; l]]).collect();
-        stft.ispec_and_sum(&want_spec_out, &want_time_out, 4, &mut stems_buf, &mut work).unwrap();
-        let got_stems: Vec<f32> = stems_buf.iter().flatten().flatten().copied().collect();
-        let ispec_db = db(&got_stems, &read_f32(&dir.join("probe_stems.f32")));
-
-        // The network: tract on the weight-free graph, its weights read from the file's byte ranges.
-        let model = Model::load(&dir.join("htdemucs_graph.onnx")).unwrap();
-        assert_eq!(model.stem_names(), ["drums", "bass", "other", "vocals"]);
-        let t_mix = Tensor::from_shape(&[1, 2, l], &mix).unwrap();
-        let t_spec = Tensor::from_shape(&[1, 4, DEMUCS_BINS, stft.frames], &got_spec).unwrap();
-        let outs = model.plan.run(tvec!(t_mix.into(), t_spec.into())).unwrap();
-        let got_so = outs[0].try_as_plain_ram().unwrap();
-        let got_to = outs[1].try_as_plain_ram().unwrap();
-        let (got_so, got_to) = (got_so.as_slice::<f32>().unwrap(), got_to.as_slice::<f32>().unwrap());
-        let net_db = db(got_so, &want_spec_out).max(db(got_to, &want_time_out));
-        eprintln!("{}: stft {spec_db:.1} dB, istft {ispec_db:.1} dB, tract against PyTorch {net_db:.1} dB", dir.display());
-        // The transforms are exact; tract and PyTorch agree on the trained network to about -60 dB.
-        assert!(spec_db < -120.0 && ispec_db < -120.0 && net_db < -55.0);
-    }
-
-    #[test]
-    fn demucs_segment_matches_probes_standin() {
-        check_segment_probes("build/demucs");
-    }
-
-    #[test]
-    fn demucs_segment_matches_probes_real_weights() {
-        check_segment_probes("build/demucs/real");
-    }
 
     #[test]
     fn resampler_roundtrip_keeps_zero_delay() {

@@ -158,7 +158,16 @@ run "the state's word drops high bits of the byte count" src/lib.rs \
   tests::every_state_survives
 run "a model too large for the progress word is accepted" src/lib.rs \
   's/let size_ok = self\.size > 0 && self\.size <= PAYLOAD;/let size_ok = true;/' \
-  tests::the_stem_model_is_named
+  tests::the_stem_models_are_named
+run "one lock for every model" src/install.rs \
+  's/            lock: format!\("\.\{stem\}\.lock"\),/            lock: ".install.lock".into(),/' \
+  tests::two_models_install
+run "an installed model is not taken into use" src/install.rs \
+  's/        let _ = note_in_use\(model, path\);//' \
+  tests::two_models_install
+run "a model that is gone stays in use" src/lib.rs \
+  's/\.find\(there\)\.or_else/.next().or_else/' \
+  tests::two_models_install
 run "an install starts though the pin failed" src/lib.rs \
   's/        if !pinned \{/        if false {/' \
   tests::an_install_never_starts_unless

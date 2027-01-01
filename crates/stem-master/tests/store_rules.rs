@@ -10,7 +10,8 @@ use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{Seek, SeekFrom, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicU64;
 use std::time::{Duration, SystemTime};
 use store::*;
 
@@ -44,6 +45,13 @@ fn largest_allocation(work: impl FnOnce()) -> usize {
     MAX_ALLOC.with(|max| max.set(0));
     work();
     MAX_ALLOC.with(Cell::get)
+}
+
+impl Disk {
+    /// For a model that is a file of the caller's.
+    fn open(place: &Place, rate: u32, model: Option<&Path>, pages: usize) -> Option<Self> {
+        Self::open_for(place, rate, model, Vec::new(), pages)
+    }
 }
 
 struct Scratch(PathBuf);
@@ -548,6 +556,34 @@ fn stems_for_another_rate_or_model_are_not_taken() {
     assert!(open.identify(true) && open.waiting() == 0 && open.list.entries.is_empty());
     assert_eq!(open.find(&[(0, old_key)]), 1, "the orphan index can offer an old stored key");
     assert!(open.restore(0, u64::MAX, Duration::from_secs(5)).is_empty(), "the payload key cannot validate against another model");
+}
+
+/// Of the installed models they are: a list is taken whichever of them made it, and joined with
+/// nothing lost while its pages still wait to be read; a change in an open place keeps what it has;
+/// and an offline render finds the pages of each by how they begin.
+#[test]
+fn stems_of_every_installed_model_are_taken() {
+    let dir = Scratch::new("installed");
+    let models = [dir.model(), dir.0.join("other-model")];
+    fs::write(&models[1], b"another model").unwrap();
+    let place = Place { home: Some(dir.home()), folder: None, identifier: Some([1; 12]) };
+    let open = |place: &Place, model: usize| Disk::open_for(place, 48_000, Some(&models[model]), models.to_vec(), PAGES).unwrap();
+    let levels = [[0.25; 4], [0.125; 4]];
+    for (model, levels) in levels.into_iter().enumerate() {
+        let mut disk = open(&place, model);
+        assert_eq!(disk.waiting(), model, "the page of the model before waits");
+        let key = page_key(&page(levels).1, 48_000, &disk.list.model);
+        keep(&mut disk, model, key, levels);
+        disk.flush();
+    }
+    let mut disk = open(&place, 1);
+    assert_eq!(disk.restore(0, u64::MAX, Duration::from_secs(5)).len(), 2, "both are in the list");
+    disk.remodel(&models[0]);
+    assert!(disk.identify(true) && disk.list.entries.len() == 2);
+    let mut render = open(&Place { identifier: None, ..place }, 1);
+    for levels in levels {
+        assert_eq!(render.by_start(0, &page(levels).1, 0, &AtomicU64::new(0)).len(), 1);
+    }
 }
 
 /// With a session folder that cannot be written, what went to the holding place is found again.

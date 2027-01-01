@@ -1,13 +1,43 @@
 Demucs (https://github.com/facebookresearch/demucs)
 ===================================================
 
-The htdemucs path ports its transforms, normalisation and segment handling, and the graph the
-engine loads is exported from its model code. Its trained weights are not part of this notice:
-they are not under the MIT licence and are not shipped.
+The htdemucs path ports its transforms, normalisation and segment handling, and the graph inside
+the engine is exported from its model code. Its trained weights are not part of this notice: they
+are not under the MIT licence and are not shipped; people download them from their maker.
 
 MIT License
 
 Copyright (c) Meta Platforms, Inc. and affiliates.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+SCNet (https://github.com/starrytong/SCNet)
+===========================================
+
+The SCNet path ports its transforms and normalisation, and its trained model is distributed for
+this engine, converted to another file format. Its author confirmed that the licence covers the
+trained model, also in such a form (issue 35).
+
+MIT License
+
+Copyright (c) 2024 starrytong
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

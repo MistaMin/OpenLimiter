@@ -1,6 +1,6 @@
 //! Stems sum to the mix, stay aligned, cancel, and fail cleanly on bad models and bad input.
-//! The toy fixtures have the real model's contract, so these run without the weights;
-//! the `real_*` tests also run the shipped model when `build/4stems.onnx` exists.
+//! The toy fixtures have the real models' contracts, so these run without the weights;
+//! the `real_*` tests also run the shipped models when they are in `build/`.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -75,8 +75,10 @@ fn best_lag(a: &[f32], b: &[f32], max: i64) -> i64 {
 
 // Peak level of the test mix is about 1.4; f32 STFT round trips stay near 1e-6 of that.
 const SUM_TOLERANCE: f32 = 1e-4;
-// Every stage but the network is exact to -130 dB; the network in fp32 differs between runtimes by about -60 dB.
-const REFERENCE_SNR_DB: f64 = 55.0;
+// Every stage but the network is exact to -130 dB; the networks in fp32 differ between runtimes by -80 dB or less.
+const REFERENCE_SNR_DB: f64 = 60.0;
+/// HTDemucs' and SCNet's signatures: both run through the same segments.
+const SEGMENT_FIXTURES: [&str; 2] = ["toy_demucs.onnx", "toy_scnet.onnx"];
 
 #[test]
 fn stems_sum_to_mix_at_every_rate() {
@@ -201,42 +203,61 @@ fn real_model_stems_sum_and_align() {
 }
 
 #[test]
-fn htdemucs_fixture_sums_and_aligns_across_rates() {
-    let model = Model::load(&fixture("toy_demucs.onnx")).unwrap();
-    assert_eq!(model.stem_names(), ["drums", "bass", "other", "vocals"]);
-    for rate in [8_000.0, 22_050.0, 44_100.0, 48_000.0, 96_000.0, 384_000.0] {
-        // Multiple overlapping 8193-frame segments and a short, odd-sized tail.
-        let (l, r) = test_mix(rate, 0.731);
-        let stems = run(&model, &l, &r, rate);
-        assert_eq!(stems.audio.len(), 4);
-        for (index, stem) in stems.audio.iter().enumerate() {
-            for (channel, (mix, samples)) in [&l, &r].into_iter().zip(stem).enumerate() {
-                assert_eq!(samples.len(), mix.len());
-                assert!(samples.iter().all(|sample| sample.is_finite()));
-                assert!(samples.iter().any(|sample| sample.abs() > 0.01));
-                assert_eq!(best_lag(mix, samples, 32), 0, "{rate} Hz, stem {index}, channel {channel}");
+fn segment_models_sum_and_align_across_rates() {
+    for name in SEGMENT_FIXTURES {
+        let model = Model::load(&fixture(name)).unwrap();
+        assert_eq!(model.stem_names(), ["drums", "bass", "other", "vocals"]);
+        for rate in [8_000.0, 22_050.0, 44_100.0, 48_000.0, 96_000.0, 384_000.0] {
+            // Multiple overlapping segments of about 8192 samples and a short, odd-sized tail.
+            let (l, r) = test_mix(rate, 0.731);
+            let stems = run(&model, &l, &r, rate);
+            assert_eq!(stems.audio.len(), 4);
+            for (index, stem) in stems.audio.iter().enumerate() {
+                for (channel, (mix, samples)) in [&l, &r].into_iter().zip(stem).enumerate() {
+                    assert_eq!(samples.len(), mix.len());
+                    assert!(samples.iter().all(|sample| sample.is_finite()));
+                    assert!(samples.iter().any(|sample| sample.abs() > 0.01));
+                    assert_eq!(best_lag(mix, samples, 32), 0, "{name}, {rate} Hz, stem {index}, channel {channel}");
+                }
             }
+            let error = sum_error(&stems, &l, &r);
+            assert!(error < SUM_TOLERANCE, "{name}, {rate} Hz: sum error {error}");
         }
-        let error = sum_error(&stems, &l, &r);
-        assert!(error < SUM_TOLERANCE, "{rate} Hz: sum error {error}");
-    }
 
-    let stems = run(&model, &[0.2], &[-0.1], 44_100.0);
-    assert!(sum_error(&stems, &[0.2], &[-0.1]) < SUM_TOLERANCE);
+        let stems = run(&model, &[0.2], &[-0.1], 44_100.0);
+        assert!(sum_error(&stems, &[0.2], &[-0.1]) < SUM_TOLERANCE);
+    }
+}
+
+/// SCNet's transforms give back what goes in: the fixture only scales each stem's spectrum.
+#[test]
+fn scnet_stems_are_the_mix_at_the_networks_levels() {
+    let model = Model::load(&fixture("toy_scnet.onnx")).unwrap();
+    let (l, r) = test_mix(44_100.0, 0.9);
+    let stems = run(&model, &l, &r, 44_100.0);
+    let mean = l.iter().zip(&r).map(|(l, r)| 0.5 * (l + r)).sum::<f32>() / l.len() as f32;
+    for (stem, scale) in [(0, 0.2), (1, 0.3), (3, 0.4)] {
+        for (mix, got) in [&l, &r].into_iter().zip(&stems.audio[stem]) {
+            // The song's mean is taken off before the network and put back after it.
+            assert!(mix.iter().zip(got).all(|(x, y)| (scale * (x - mean) + mean - y).abs() < 1e-5));
+        }
+    }
 }
 
 #[test]
-fn htdemucs_can_cancel_after_first_segment() {
+fn segment_models_can_cancel_after_the_first_segment() {
     use std::sync::atomic::Ordering;
-    let model = Model::load(&fixture("toy_demucs.onnx")).unwrap();
-    let (left, right) = test_mix(48_000.0, 0.75);
-    let cancel = AtomicBool::new(false);
-    let progress = |value| {
-        assert!(value > 0.0 && value < 1.0);
-        cancel.store(true, Ordering::Relaxed);
-    };
-    assert!(matches!(separate(&model, &left, &right, 48_000.0, &progress, &cancel), Err(Error::Cancelled)));
-    assert!(cancel.load(Ordering::Relaxed));
+    for name in SEGMENT_FIXTURES {
+        let model = Model::load(&fixture(name)).unwrap();
+        let (left, right) = test_mix(48_000.0, 0.75);
+        let cancel = AtomicBool::new(false);
+        let progress = |value| {
+            assert!(value > 0.0 && value < 1.0);
+            cancel.store(true, Ordering::Relaxed);
+        };
+        assert!(matches!(separate(&model, &left, &right, 48_000.0, &progress, &cancel), Err(Error::Cancelled)));
+        assert!(cancel.load(Ordering::Relaxed));
+    }
 }
 
 #[test]
@@ -277,37 +298,14 @@ fn htdemucs_requires_the_external_weight_size_and_digest() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-#[test]
-fn local_htdemucs_stand_in_separates_end_to_end() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("build/demucs");
-    if !dir.is_dir() {
-        eprintln!("skipped: stand-in graph directory is absent");
-        return;
-    }
-    let model = Model::load(&dir.join("htdemucs_graph.onnx")).unwrap();
-    assert_eq!(model.stem_names(), ["drums", "bass", "other", "vocals"]);
-    let (left, right) = test_mix(48_000.0, 0.2);
-    let stems = run(&model, &left, &right, 48_000.0);
-    assert_eq!(stems.audio.len(), 4);
-    for stem in &stems.audio {
-        assert!(stem.iter().all(|channel| channel.len() == left.len() && channel.iter().all(|x| x.is_finite())));
-        assert!(stem.iter().flatten().any(|x| x.abs() > 1e-6));
-    }
-    assert!(sum_error(&stems, &left, &right) < SUM_TOLERANCE);
-    for (c, mix) in [left, right].into_iter().enumerate() {
-        let sum: Vec<f32> = (0..mix.len()).map(|i| stems.audio.iter().map(|s| s[c][i]).sum()).collect();
-        assert_eq!(best_lag(&mix, &sum, 32), 0);
-    }
-}
-
-/// A song through the engine against `demucs.apply.apply_model` on the same weights (recorded by
-/// `build/demucs/export_htdemucs.py` and `build/demucs/real/reference.py`). The reference stems do not
-/// sum to the mix, so the reference "other" gets the same residual the engine adds.
-fn check_against_reference(dir: &str) {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(dir);
-    // shortcut: skipped unless the weights and a recorded reference are on disk; they are never committed.
-    if !dir.join("ref_song/mix.f32").is_file() || !dir.join("htdemucs_graph.onnx").is_file() {
-        eprintln!("skipped: {} holds no weights and recorded reference", dir.display());
+/// A song through the engine against the publisher's own PyTorch code with the same weights, recorded by
+/// `tools/make-torch-model.sh`. The reference stems do not sum to the mix, so the reference "other"
+/// gets the same residual the engine adds.
+fn check_against_reference(dir: &str, file: &str) {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("build").join(dir);
+    // shortcut: skipped unless the model and a recorded reference are on disk; they are never committed.
+    if !dir.join("ref_song/mix.f32").is_file() || !dir.join(file).is_file() {
+        eprintln!("skipped: {} holds no model and recorded reference", dir.display());
         return;
     }
     let planar = |name: &str| {
@@ -316,7 +314,7 @@ fn check_against_reference(dir: &str) {
         [left, right]
     };
     let [left, right] = planar("mix");
-    let model = Model::load(&dir.join("htdemucs_graph.onnx")).unwrap();
+    let model = Model::load_bytes(std::fs::read(dir.join(file)).unwrap()).unwrap();
     let stems = run(&model, &left, &right, 44_100.0);
     assert!(sum_error(&stems, &left, &right) < SUM_TOLERANCE);
 
@@ -341,16 +339,14 @@ fn check_against_reference(dir: &str) {
     }
 }
 
-/// Stand-in weights (every parameter perturbed), 11 s: two segments, the overlap and a short last segment.
 #[test]
-fn htdemucs_stand_in_matches_the_reference() {
-    check_against_reference("build/demucs");
+fn real_htdemucs_matches_the_published_code() {
+    check_against_reference("demucs", "955717e8-8726e21a.th");
 }
 
-/// The publisher's weights, a full 4-minute song.
 #[test]
-fn htdemucs_real_weights_match_the_reference() {
-    check_against_reference("build/demucs/real");
+fn real_scnet_matches_the_published_code() {
+    check_against_reference("scnet", "scnet.onnx");
 }
 
 /// A graph that names the publisher's file cannot choose its own digest.
@@ -366,13 +362,21 @@ fn htdemucs_publisher_file_has_a_pinned_digest() {
 }
 
 /// A model loaded from bytes is the same model as from its file; one whose weights are in another
-/// file is refused, since what was checked would not be all that is loaded.
+/// file is refused, since what was checked would not be all that is loaded. A ZIP archive is taken
+/// for the publisher's htdemucs file and has to be that very file.
 #[test]
 fn a_model_loads_from_its_checked_bytes_and_only_whole() {
     let path = fixture("toy_demucs.onnx");
-    let from_bytes = Model::load_bytes(&std::fs::read(&path).unwrap()).unwrap();
+    let from_bytes = Model::load_bytes(std::fs::read(&path).unwrap()).unwrap();
     assert_eq!(from_bytes.stem_names(), Model::load(&path).unwrap().stem_names());
-    let split = std::fs::read(fixture("toy_demucs_sha.onnx")).unwrap();
-    assert!(matches!(Model::load_bytes(&split), Err(Error::Model(_))));
-    assert!(matches!(Model::load_bytes(b"not a model"), Err(Error::Model(_))));
+    let refused = |bytes: Vec<u8>, expected: &str| match Model::load_bytes(bytes) {
+        Err(Error::Model(message)) => assert!(message.contains(expected), "{message}"),
+        _ => panic!("expected a model error containing {expected}"),
+    };
+    refused(std::fs::read(fixture("toy_demucs_sha.onnx")).unwrap(), "another file");
+    refused(b"not a model".to_vec(), "model");
+    refused(b"PK\x03\x04 another archive".to_vec(), "expected 84141911 bytes");
+    let mut same_size = vec![0; 84_141_911];
+    same_size[..4].copy_from_slice(b"PK\x03\x04");
+    refused(same_size, "SHA-256 mismatch");
 }
