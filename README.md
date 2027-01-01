@@ -34,8 +34,8 @@ and automation lanes load unchanged.
 
 - **Four new modules** (twenty-one in the movable chain, plus Requantise pinned
   at the end): **OpenMultiband**, **OpenClip**, **Codec Preview** and **Stem
-  Mastering** (with a first-run model installer and optional ARA 2 pre-analysis
-  when first in the chain).
+  Mastering** (with a choice of three stem models and optional ARA 2
+  pre-analysis when first in the chain).
 - **Pop-out module pages:** any module page (and Requantise) opens in its own
   window alongside History and Loudness Radar.
 - **Performance:** bit-exact DSP speed-ups across the core engine and every
