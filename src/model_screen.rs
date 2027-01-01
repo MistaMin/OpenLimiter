@@ -497,11 +497,14 @@ pub(crate) mod tests {
         assert_eq!(model_install::in_use(models), Some(a));
 
         // Switched: shown at once, before Stem Mastering has said so, whose word counts from then on.
+        // Its present word is heard before each click: a change of it ends what the switch shows.
+        assert_eq!(wait(&screen, Some(0), "said so", |_| true).used, Some(0));
         screen.clicked(Hit::Use(1), None);
         wait(&screen, Some(0), "the second one in use", |shown| shown.used == Some(1) && !shown.session);
         assert_eq!(model_install::in_use(models), Some(b));
         assert_eq!(wait(&screen, Some(1), "said so", |_| true).used, Some(1));
         assert_eq!(wait(&screen, Some(0), "switched elsewhere", |_| true).used, Some(0));
+        assert_eq!(wait(&screen, Some(1), "and back", |_| true).used, Some(1));
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
