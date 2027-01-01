@@ -2288,7 +2288,7 @@ pub(crate) fn checked_path(model: &model_install::Model) -> Option<PathBuf> {
 /// loaded. Off the audio thread (the job's thread).
 pub(crate) fn load_checked(model: &model_install::Model, path: &Path) -> Result<stems::Model, stems::Error> {
     let bytes = if installed_path(model).as_deref() == Some(path) { model_install::load_installed(model) } else { model_install::load_file(model, path) };
-    stems::Model::load_bytes(&bytes.map_err(|e| stems::Error::Model(format!("{}: {e:?}", path.display())))?)
+    stems::Model::load_bytes(bytes.map_err(|e| stems::Error::Model(format!("{}: {e:?}", path.display())))?)
 }
 
 #[cfg(test)]

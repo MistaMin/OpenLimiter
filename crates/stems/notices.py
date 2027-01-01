@@ -21,10 +21,15 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE."""
 PROJECTS = [
     ("Demucs (https://github.com/facebookresearch/demucs)",
-     "The htdemucs path ports its transforms, normalisation and segment handling, and the graph the\n"
-     "engine loads is exported from its model code. Its trained weights are not part of this notice:\n"
-     "they are not under the MIT licence and are not shipped.",
+     "The htdemucs path ports its transforms, normalisation and segment handling, and the graph inside\n"
+     "the engine is exported from its model code. Its trained weights are not part of this notice: they\n"
+     "are not under the MIT licence and are not shipped; people download them from their maker.",
      "Copyright (c) Meta Platforms, Inc. and affiliates."),
+    ("SCNet (https://github.com/starrytong/SCNet)",
+     "The SCNet path ports its transforms and normalisation, and its trained model is distributed for\n"
+     "this engine, converted to another file format. Its author confirmed that the licence covers the\n"
+     "trained model, also in such a form (issue 35).",
+     "Copyright (c) 2024 starrytong"),
     ("Spleeter (https://github.com/deezer/spleeter)",
      "The mask path ports its inference steps, and its 4-stem pre-trained model is distributed for this\n"
      "engine, converted to another file format.",

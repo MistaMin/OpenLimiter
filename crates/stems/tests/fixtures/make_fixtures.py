@@ -1,11 +1,12 @@
-"""Generate synthetic HTDemucs-signature ONNX fixtures without model weights."""
+"""Generate synthetic ONNX fixtures with HTDemucs' and SCNet's signatures, without model weights."""
 
 import hashlib
 from pathlib import Path
 import struct
 
+import numpy as np
 import onnx
-from onnx import TensorProto as TP, helper
+from onnx import TensorProto as TP, helper, numpy_helper
 
 LENGTH = 8193
 BINS = 2048
@@ -74,3 +75,29 @@ write_fixture("toy_demucs_sha.onnx", "sha256")
 write_fixture("toy_demucs_prefix.onnx", "prefix")
 # Names the publisher's file but carries the toy file's digest: the engine must refuse it.
 write_fixture("toy_demucs_pinned.onnx", "sha256", "955717e8-8726e21a.th")
+
+
+def write_scnet():
+    """Each stem is the spectrum at its own level; 10 frames are segments of 8192 samples."""
+    spectrum = helper.make_tensor_value_info("spectrum", TP.FLOAT, [1, 4, BINS + 1, 10])
+    stems = helper.make_tensor_value_info("stems", TP.FLOAT, [1, 4, 4, BINS + 1, 10])
+    weights = [helper.make_tensor("axis", TP.INT64, [1], [1]), helper.make_tensor("scale", TP.FLOAT, [1, 4, 1, 1, 1], SCALES)]
+    nodes = [helper.make_node("Unsqueeze", ["spectrum", "axis"], ["bins"]), helper.make_node("Mul", ["bins", "scale"], ["stems"])]
+    model = helper.make_model(helper.make_graph(nodes, "toy_spectrum_separator", [spectrum], [stems], weights), opset_imports=[helper.make_opsetid("", 17)])
+    helper.set_model_props(model, {"stems": "drums,bass,other,vocals"})
+    (DIR / "toy_scnet.onnx").write_bytes(model.SerializeToString())
+
+
+def write_lstm():
+    """A small bidirectional LSTM with random weights: 9 steps, a batch of 33, 5 channels to 7."""
+    random = np.random.default_rng(1)
+    weights = [numpy_helper.from_array(random.standard_normal(shape).astype(np.float32), name) for name, shape in [("w", (2, 28, 5)), ("r", (2, 28, 7)), ("b", (2, 56))]]
+    node = helper.make_node("LSTM", ["x", "w", "r", "b"], ["y"], direction="bidirectional", hidden_size=7)
+    ports = [helper.make_tensor_value_info("x", TP.FLOAT, [9, 33, 5]), helper.make_tensor_value_info("y", TP.FLOAT, [9, 2, 33, 7])]
+    model = helper.make_model(helper.make_graph([node], "lstm", ports[:1], ports[1:], weights), opset_imports=[helper.make_opsetid("", 17)])
+    onnx.checker.check_model(model)
+    (DIR / "toy_lstm.onnx").write_bytes(model.SerializeToString())
+
+
+write_scnet()
+write_lstm()
