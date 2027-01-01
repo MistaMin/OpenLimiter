@@ -125,4 +125,7 @@ Tools for both (`tools/make-torch-model.sh` pins them): uv 0.11 with CPython 3.1
 2.8.0 (opset 17), onnx 1.18.0, numpy 1.26.4, protobuf 7.37.1. Checkpoints are opened with
 `torch.load(..., weights_only=True)` only. With a song (44.1 kHz, stereo) the script also writes what the
 published code makes of it to `build/<model>/ref_song/`, and `cargo test --release real_` compares the
-engine with that (at least 60 dB in every stem).
+engine with that (at least 60 dB in every stem). Built with `--target x86_64-apple-darwin`, the same
+tests run on an Apple processor as an Intel program: as they are with SSE4.2, and with
+`TRACT_CPU_ISA=+avx,+avx2,+fma,+f16c` with the AVX2 kernels that most PCs use. Both ways the difference
+is at least 108 dB down with SCNet and 98 dB with Demucs.

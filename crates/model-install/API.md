@@ -42,7 +42,7 @@ Spleeter keeps the file name it had as the only model: people have it installed.
 
 - `load_installed(&model) -> Result<Vec<u8>, LoadError>`: reads the installed model once, checks its
   size and SHA-256 (about 0.3 s for the largest) and returns those very bytes. Give them to the
-  loader as they are (`stems::load_bytes`, which reads Demucs' weights from them too): what was
+  loader as they are (`stems::Model::load_bytes`, which reads Demucs' weights from them too): what was
   checked is what is loaded, and nothing can change the file in between. The file is opened in the
   models folder without following a link, and it must be a plain file with one name, owned by the
   user. `LoadError::Damaged` means show "The stem model file is damaged" [Install again];

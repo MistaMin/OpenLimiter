@@ -144,24 +144,35 @@ impl EvalOp for Lstm {
 mod tests {
     use tract_onnx::prelude::*;
 
+    /// At the file's size and at SCNet's four: the size decides which of a processor's kernels runs.
     #[test]
     fn gives_what_tracts_own_lstm_gives() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/toy_lstm.onnx");
-        let x: Vec<f32> = (0..9 * 33 * 5).map(|i| (i as f32 * 0.7).sin()).collect();
-        let run = |fused: bool| {
-            let mut onnx = tract_onnx::onnx();
-            if fused {
-                onnx.op_register.insert("LSTM", super::build);
+        let noise = |n: usize| (0..n).map(|i| (i * 7919 % 1009) as f32 / 1009.0 - 0.5);
+        for (steps, batch, channels, hidden) in [(9, 33, 5, 7), (3, 241, 256, 256), (3, 57, 256, 256), (3, 480, 128, 128), (3, 57, 128, 128)] {
+            let mut file = tract_onnx::onnx().proto_model_for_path(&path).unwrap();
+            let graph = file.graph.as_mut().unwrap();
+            graph.node[0].attribute.iter_mut().find(|a| a.name == "hidden_size").unwrap().i = hidden as i64;
+            for (weights, dims) in graph.initializer.iter_mut().zip([vec![2, 4 * hidden, channels], vec![2, 4 * hidden, hidden], vec![2, 8 * hidden]]) {
+                weights.raw_data = noise(dims.iter().product()).flat_map(f32::to_le_bytes).collect();
+                weights.dims = dims.iter().map(|&d| d as i64).collect();
             }
-            let model = onnx.model_for_path(&path).unwrap().into_optimized().unwrap();
-            assert_eq!(model.nodes().iter().any(|n| n.op_is::<super::Lstm>()), fused);
-            let x = Tensor::from_shape(&[9, 33, 5], &x).unwrap();
-            let y = model.into_runnable().unwrap().run(tvec!(x.into())).unwrap().remove(0);
-            assert_eq!(y.shape(), [9, 2, 33, 7]);
-            y.try_as_plain_ram().unwrap().as_slice::<f32>().unwrap().to_vec()
-        };
-        let (got, want) = (run(true), run(false));
-        assert!(want.iter().any(|y| y.abs() > 0.1));
-        assert!(got.iter().zip(&want).all(|(a, b)| (a - b).abs() < 1e-5));
+            let shape = [steps, batch, channels];
+            let x = Tensor::from_shape(&shape, &noise(steps * batch * channels).collect::<Vec<_>>()).unwrap();
+            let run = |fused: bool| {
+                let mut onnx = tract_onnx::onnx().with_ignore_output_shapes(true);
+                if fused {
+                    onnx.op_register.insert("LSTM", super::build);
+                }
+                let model = onnx.model_for_proto_model(&file).unwrap().with_input_fact(0, f32::fact(shape).into()).unwrap().into_optimized().unwrap();
+                assert_eq!(model.nodes().iter().any(|n| n.op_is::<super::Lstm>()), fused);
+                let y = model.into_runnable().unwrap().run(tvec!(x.clone().into())).unwrap().remove(0);
+                assert_eq!(y.shape(), [steps, 2, batch, hidden]);
+                y.try_as_plain_ram().unwrap().as_slice::<f32>().unwrap().to_vec()
+            };
+            let (got, want) = (run(true), run(false));
+            assert!(want.iter().any(|y| y.abs() > 0.1));
+            assert!(got.iter().zip(&want).all(|(a, b)| (a - b).abs() < 1e-5), "a batch of {batch}, {channels} channels to {hidden}");
+        }
     }
 }
